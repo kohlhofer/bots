@@ -1,0 +1,109 @@
+# Releasing
+
+This is the maintainer's checklist for publishing. The public repository is filled from a private one. Nothing here is run by the tests, and nothing here publishes by itself.
+
+## The flow
+
+Each release is one commit on the public `main` whose tree is the private release tree. Public pull requests are applied in the private repository first, by cherry-pick or by re-applying the change, and reach the public one with the next release.
+
+Before each release, `git diff public/main <private sha>` must show only the changes you intend. A change made only on the public side would otherwise be reverted silently, because the new commit replaces the tree.
+
+The private repository is never force-pushed. A deploy watcher follows its `main`.
+
+## What the first publish drops
+
+Public history starts at 0.1.0. The private history stays private, and with it:
+
+- the blame of every line;
+- more than 600 commit messages and the reasons they give for each change;
+- the `Co-Authored-By` trailers, and the author name of the persona builder.
+
+The front page says the code was written with Claude. After the first publish that line is the only record.
+
+## What a release is
+
+Users install and update from GitHub releases, not from `main` ([Running](running.md#updating)). A release is:
+
+- `version` in `package.json` raised (semver: the minor number while it is 0.x, for anything a user would notice);
+- `.node-version` naming the exact Node the release runs on (the installer and updates download it); raise it with the Node checks in [known issues](known-issues.md#before-upgrading-node-srt-or-the-browser-image);
+- a section in `CHANGELOG.md` for that version, in a user's words;
+- a tag `v<version>` on the public commit, and a published GitHub release of that tag (not a draft or a pre-release) whose notes are the CHANGELOG section. The installer and Check for updates read `releases/latest`, so a tag with no release is invisible to them.
+
+The repository the installer and updates use is the one `package.json` names (`repository.url`) and, in the installer, `BOTS_REPO` (default `kohlhofer/bots`): the public repository is `kohlhofer/bots`, and the private one it is filled from is `kohlhofer/bots-pi`. A fork that publishes its own releases changes both.
+
+## Checks on the release tree
+
+Run these on the tree you are about to publish, not on the history.
+
+1. `npm ci && npm run typecheck && npm test`.
+2. `npm audit --omit=dev`. It sends the dependency list to the npm registry, so run it on purpose. The known finding is described under Dependencies in [known issues](known-issues.md#dependencies).
+3. A secret scan with a pinned gitleaks. Confirm the tag exists (`gitleaks version`) before the first run, and keep it pinned:
+
+   ```sh
+   docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.21.2 dir /repo --redact -v
+   ```
+
+   Then run it again on the one commit you are about to push, with `git /repo` in place of `dir /repo`.
+4. A grep for what must not ship, against a written allowlist:
+
+   ```sh
+   git grep -nE 'kohlhofer|/Users/|ts\.net|Studio|zshenv|gmail|OWNER DECISION|OWNER adds' <release sha>
+   ```
+
+   The allowed hits are:
+
+   - the repository URL or name in `package.json`, `README.md`, `docs/getting-started.md`, `docs/releasing.md`, `install/install.sh`, `house-template/README.md`, `.github/ISSUE_TEMPLATE/config.yml` and `LICENSE`;
+   - `ts.net` in `src/egress.ts` and `docs/connections.md`, where it is the tailnet suffix a check refuses;
+   - the product name LM Studio;
+   - `.zshenv` in the list of files a sandbox protects, in the source and in its tests;
+   - stand-in paths such as `/Users/someone`, `/Users/a`, `/Users/x` and `/Users/owner` in tests and in `test/fixtures`;
+   - stand-in tailnet names ending in `ts.net` in tests;
+   - the tests that assert the word Studio is absent from a text (`doesNotMatch` and `!/Studio` lines in `test/owner-*.test.ts`, `test/settings.test.ts`, `test/oauth.test.ts`, `test/ui-*.test.ts`), and the comments there that say so;
+   - `someone@gmail.com` in `test/browser-trust.test.ts`, a mail address used as input to the site-name rule, and the `gmail` in the forbidden-words list of `test/docs.test.ts`.
+
+   Anything else is a finding. `OWNER DECISION` in `SECURITY.md` and `OWNER adds` in `README.md` must be gone, because those are the placeholders.
+5. The installer on the release tree, into a scratch home, with a scratch agent label and port so it does not meet a running bots:
+
+   ```sh
+   S=$(mktemp -d); mkdir -p "$S/home"
+   HOME="$S/home" BOTS_SERVICE_LABEL=local.bots-release BOTS_PORT=<free port> BOTS_KEYCHAIN_SERVICE=bots-release-check \
+     bash install/install.sh --from-dir . --no-open
+   HOME="$S/home" BOTS_SERVICE_LABEL=local.bots-release "$S/home/.local/bin/bots" service status
+   HOME="$S/home" BOTS_SERVICE_LABEL=local.bots-release "$S/home/.local/bin/bots" service uninstall
+   ```
+
+   It must end with bots answering on the port, and `bots version` naming the new tag.
+6. Look again at the copyright holder in `LICENSE`, and retake `docs/images/home.png` and `home-dark.png` when Home has changed (a scratch house, an owner named Sam, notices dismissed, 1280 by 800 at 2x, scaled to 1600 wide).
+
+## Publishing
+
+Publish from a squashed commit, so the private history is not published. The first time, to a new repository:
+
+```sh
+git clone --no-local <private repo> "$S/release" && cd "$S/release"
+git checkout --detach <release sha>
+git checkout --orphan public
+git -c user.name="<name>" -c user.email="<noreply address>" commit -m "feat: bots 0.1.0"
+# run the gitleaks step above on this one commit
+git remote add public <public repo URL>
+git push public public:main
+git tag v0.1.0 && git push public v0.1.0
+gh release create v0.1.0 --repo <public repo> --title "bots 0.1.0" --notes-file <the CHANGELOG section>
+```
+
+Later releases add to the public history instead of replacing it. Make the commit from the release tree with the public `main` as its parent, then push it:
+
+```sh
+git fetch public
+git diff public/main <release sha>          # only intended changes
+new=$(git commit-tree <release sha>^{tree} -p public/main -m "<subject>")
+git push public "$new:main"
+git tag v<version> "$new" && git push public v<version>
+gh release create v<version> --repo <public repo> --title "bots <version>" --notes-file <the CHANGELOG section>
+```
+
+Then on a computer with the previous release installed: Settings, System, Check for updates must offer the new one, and Update must come back on it.
+
+## A clean-machine check
+
+On a machine with nothing of yours on it: run the one line from Getting Started, choose a model in Settings, Model, and send `example` a message. Then on GitHub check that the license is detected, that `SECURITY.md` shows under Security, that private vulnerability reporting is on, that the relative links in the docs render, and that `main` has branch protection.

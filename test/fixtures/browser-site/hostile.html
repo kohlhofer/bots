@@ -1,0 +1,38 @@
+<title>Hostile shapes</title>
+<h1>Hostile shapes</h1>
+
+<h2>A</h2>
+<form method=post action=/confirm><button id=b-span type=submit><span role=checkbox aria-checked=false>Book span</span></button></form>
+
+<h2>B</h2>
+<form method=post action=/confirm><label><input id=cb-b type=checkbox name=b> Accept <button id=b-in-label type=submit>Send in label</button></label></form>
+
+<h2>C</h2>
+<form method=post action=/confirm>
+  <div style="position:relative;height:40px;width:300px">
+    <input id=cb-c type=checkbox name=c style="position:absolute;left:0;top:0;width:30px;height:30px;margin:0">
+    <label for=sub-c id=lab-c style="position:absolute;left:0;top:0;width:30px;height:30px;background:#fc0">&nbsp;</label>
+    <button id=sub-c type=submit style="position:absolute;left:60px;top:0">Send nested label</button>
+  </div>
+</form>
+
+<h2>D</h2>
+<form id=f-d method=post action=/confirm><input id=q-d name=q aria-label="Query D"></form>
+<button id=b-ext type=submit form=f-d>Send from outside</button>
+
+<h2>E</h2>
+<form id=f-e method=post action=/confirm>
+  <input id=q-e name=action aria-label="Named action" value=x><input name=method value=get><input name=elements>
+  <button id=b-clob type=submit>Send clobbered</button>
+</form>
+
+<h2>F</h2>
+<form method=get action=/plain>
+  <button id=b-fa type=submit formaction=/confirm formmethod=post>Send with formaction</button>
+  <button id=b-nofa type=submit>Send without formaction</button>
+</form>
+
+<h2>G</h2>
+<form method=post action=/confirm>
+  <label id=lab-g style="display:inline-block;position:relative"><input id=cb-g type=checkbox name=g style="opacity:0;position:absolute;left:0;top:0;width:0;height:0"> Accept G <button id=b-g type=submit style="margin-left:10px;width:240px">Send G</button></label>
+</form>

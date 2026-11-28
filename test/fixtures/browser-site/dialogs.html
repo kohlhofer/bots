@@ -1,0 +1,7 @@
+<title>Dialogs</title>
+<h1>Dialogs</h1>
+<a id=conf href="/p2" onclick="return confirm('Really leave?')">Leave</a>
+<a id=ale href="/p3" onclick="alert('Heads up')">Heads up</a>
+<a id=down href="/plain" onmousedown="alert('down')">Down alert</a>
+<button id=askbtn type=button onclick="document.getElementById('r').textContent = confirm('Delete this?') ? 'yes' : 'no'">Ask</button>
+<p id=r>unanswered</p>

@@ -1,0 +1,735 @@
+// The Settings page's writes: the routes that stage a change to bots.yaml, apply it and restart, and the `edit` block GET /api/settings carries.
+// Nothing here writes bots.yaml except `applyCandidate` (src/config-apply.ts), which only the restart route calls: every other route stages a candidate
+// in runs/. Every write needs the bearer token (checked before a route is reached), this computer's own browser, a JSON body of at most 64 KB read
+// within 10 seconds, one write at a time and at most 30 in 10 minutes. No route takes a path from the client.
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import type http from "node:http";
+import path from "node:path";
+import YAML from "yaml";
+import { applyCandidate, clearReverted, currentSha, dropCandidate, readCandidate, readMarker, readReverted, readYaml, writeCandidate, sha, type Candidate } from "./config-apply.ts";
+import { edit, EditRefused, type FolderList, type Op } from "./config-edit.ts";
+import { formatDuration, parseConfig, readConfigText, resolveSpec, type Config } from "./config.ts";
+import { fingerprint, foldersOf, offers, resolveChoice, specFor, type Folders } from "./plugin-folder.ts";
+import { tilde } from "./settings.ts";
+import { escapeControls } from "./text.ts";
+import { changeLabels, changeOps, changedKeys, LIMITS, modelOps, pageKey, type ModelAt } from "./settings-fields.ts";
+import { DEFAULT_KIND, PROVIDER_DIRS, providerFor, providers } from "./providers.ts";
+import type { PluginProvider, ProviderEndpoint } from "./plugin-api.ts";
+import type { ModelSettings } from "./model.ts";
+import { unified } from "./diff.ts";
+import { KEY_OVER_HTTP, keyOverPlainHttp, listModels, resolveModel } from "./model.ts";
+import { ensureOwnDir } from "./secret-file.ts";
+import { judgePlugins, type PluginsJson } from "./plugin-cli.ts";
+import { bundledOn, claimable, claimRefusal, startRefusal } from "./plugin.ts";
+import { CORE_OPT_INS } from "./persona.ts";
+import { headSha, type Runtime } from "./runtime.ts";
+import { CHECKOUT, realOr } from "./shell-box.ts";
+import { detectSupervisor, supervisorName, thisProcess, type Detected } from "./supervisor.ts";
+import { checkView, copyOf, performUpdate, updateView, run as runProgram, type Copy, type Fetch, type UpdateView } from "./release.ts";
+
+type Res = http.ServerResponse;
+
+/** A process that has run less than this long is not restarted from the page: a start that has not lasted a minute counts as a failed one (src/config-apply.ts), and the launcher of an update counts it too. */
+export const MIN_UPTIME_MS = 120_000;
+const BODY_MAX = 64 * 1024;
+const READ_MS = 10_000;
+const WINDOW_MS = 10 * 60_000;
+const MAX_WRITES = 30;
+/** After the answer is sent, so it reaches the browser before the web server closes every connection. */
+const FLUSH_MS = 300;
+const CHECK_MS = 45_000;
+
+/** What the routes need that only the process that started the server can give; a test gives its own. */
+export type SettingsHooks = {
+	/** Closes the runtime as a normal shutdown does and exits with the restart status. */
+	restart?: () => void;
+	/** Whether something starts this process again when it exits. */
+	supervisor?: () => Detected;
+	/** `plugins --json` run in a child process against the house's bots.yaml as it is on disk, or against one folder. */
+	pluginsJson?: (house: string, folder?: string) => Promise<PluginsJson | undefined>;
+	/** HEAD of the checkout bots runs from. */
+	headSha?: () => string | null;
+	/** The sha256 of bots.yaml when this process read it. */
+	startSha?: string;
+	flushMs?: number;
+	/** The two folders the plugin picker offers from; a test gives scratch ones. */
+	folders?: Folders;
+	/** The home folder `~/` means: HOME. */
+	home?: string;
+	/** The copy of bots that runs (src/release.ts); a test gives its own. */
+	copy?: Copy;
+	/** What an update does; default: performUpdate with the network and npm. */
+	update?: (copy: Copy, to: string | undefined) => Promise<{ from: string; to: string }>;
+	/** Asks GitHub for the latest release; default: fetch. */
+	fetch?: Fetch;
+	/** Lists a server's models for the Model form; default: listModels. */
+	listModels?: typeof listModels;
+};
+
+/** A key file's name: a file in ~/.config/bots, no folder (as the openai provider's key_file). */
+const KEY_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
+
+/** How long an answer from GitHub about the latest release is reused. */
+const UPDATE_CHECK_MS = 10 * 60_000;
+
+/**
+ * Runs `node src/cli.ts plugins --json-file=<file> [folder]` as the runtime would load them, in a child that is killed after 45 seconds. The report
+ * is read from the file, never from what the child prints: a plugin's code runs in that child and can print anything, a last line of JSON included.
+ * (It could also write the file; what that cannot get past is the next start, which loads the plugins itself and reverts a file that does not load.)
+ */
+export function runPluginsJson(house: string, folder?: string): Promise<PluginsJson | undefined> {
+	return new Promise((resolve) => {
+		const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-check-"));
+		const file = path.join(dir, "report.json");
+		let killed = false;
+		const done = (v: PluginsJson | undefined) => {
+			clearTimeout(timer);
+			let said: PluginsJson | undefined = v;
+			if (!killed && !said) {
+				try {
+					said = JSON.parse(fs.readFileSync(file, "utf8")) as PluginsJson;
+				} catch {}
+			}
+			fs.rmSync(dir, { recursive: true, force: true });
+			resolve(said);
+		};
+		const child = spawn(process.execPath, [path.join(CHECKOUT, "src", "cli.ts"), "plugins", `--json-file=${file}`, ...(folder ? [folder] : [])], { cwd: CHECKOUT, env: { ...process.env, BOTS_HOUSE: house }, stdio: "ignore" });
+		const timer = setTimeout(() => {
+			killed = true;
+			child.kill("SIGKILL");
+		}, CHECK_MS);
+		child.on("error", () => done(undefined));
+		child.on("close", () => done(killed ? { ok: false, error: `it did not finish loading within ${CHECK_MS / 1000} seconds` } : undefined));
+	});
+}
+
+export type Helpers = {
+	config: Config;
+	hooks: SettingsHooks;
+	/** The page's own token, so a model key that is the token is refused. */
+	token?: string;
+	json(res: Res, status: number, body: unknown, headers?: Record<string, string>): void;
+	readRaw(req: http.IncomingMessage, max: number, timeoutMs?: number): Promise<Buffer>;
+	/** A browser on this computer, or the owner's own device on its tailnet (fromOwnerDevice in web.ts). */
+	fromOwnerDevice(config: Config, req: Pick<http.IncomingMessage, "headers" | "socket">): boolean;
+};
+
+/** A parser's sentence without the file it names, for the page. */
+export const plain = (m: string): string => m.replace(/^parsing \S*bots\.yaml: /, "").replace(/^bots\.yaml: /, "");
+
+/** A body the route reads: a JSON object. */
+export type Body = Record<string, unknown>;
+
+/** How long a look at a plugin folder stays good for adding it. */
+const LOOK_MS = 30 * 60_000;
+
+export function settingsWrites(h: Helpers) {
+	const { config, hooks } = h;
+	const home = hooks.home ?? process.env.HOME ?? "/";
+	const folders = hooks.folders ?? foldersOf(config.house, CHECKOUT);
+	/** What the owner looked at, by choice: the hash of the folder and the name its plugin gave, until it is added or 30 minutes pass. */
+	const looked = new Map<string, { hash: string; name: string; at: number }>();
+	let writing = false;
+	let restarting = false;
+	const at: number[] = [];
+	const startSha = hooks.startSha ?? currentSha(config.house);
+	// Read once: what supervises this process does not change while it runs, and the check on a Mac runs a program. An answer of "unknown" is only
+	// remembered for a minute (the page reads it on every load), and the restart route asks again when it is the one that is remembered.
+	let sup: { is: Detected; at: number } | undefined;
+	const supervisor = (fresh = false): Detected => {
+		if (hooks.supervisor) return hooks.supervisor();
+		if (!sup || (sup.is.state === "unknown" && (fresh || Date.now() - sup.at > 60_000))) sup = { is: detectSupervisor(thisProcess()), at: Date.now() };
+		return sup.is;
+	};
+
+	/**
+	 * The guards every write shares, in order, then the handler with the parsed body. The handler's answer is `{status, body}`. Returns after the
+	 * answer is sent. 403 comes before anything that reads the request, as on the Apps routes.
+	 */
+	async function guarded(r: Runtime, req: http.IncomingMessage, res: Res, keys: string[], run: (body: Body) => Promise<{ status: number; body: unknown }>): Promise<void> {
+		const reply = (status: number, body: unknown) => h.json(res, status, body, { "cache-control": "no-store" });
+		const refuse = (status: number, message: string, extra: Body = {}) => reply(status, { error: message, ...extra });
+		if (!h.fromOwnerDevice(config, req)) return refuse(403, `Settings are changed on the computer bots runs on, or from your own devices through Tailscale Serve. Open http://127.0.0.1:${config.port}/#/settings there.`);
+		if ((req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase() !== "application/json") return refuse(415, "The request must be JSON.");
+		let raw: Buffer;
+		try {
+			raw = await h.readRaw(req, BODY_MAX, READ_MS);
+		} catch (err) {
+			return (err as { status?: number }).status === 408 ? refuse(408, "The request body did not arrive in time.") : refuse(413, "The request is too large.");
+		}
+		let body: unknown;
+		try {
+			body = JSON.parse(raw.toString("utf8"));
+		} catch {
+			return refuse(400, "The body is not valid JSON.");
+		}
+		if (!body || typeof body !== "object" || Array.isArray(body)) return refuse(400, "The body must be a JSON object.");
+		const got = Object.keys(body);
+		const extra = got.filter((k) => !keys.includes(k));
+		if (extra.length) return refuse(400, `The body takes ${keys.map((k) => `"${k}"`).join(", ")}, not ${extra.map((k) => `"${k.slice(0, 40)}"`).join(", ")}.`);
+		const now = r.now();
+		while (at.length && at[0] <= now - WINDOW_MS) at.shift();
+		if (writing || restarting || at.length >= MAX_WRITES) return refuse(429, writing || restarting ? "Another change is on its way. Try again in a moment." : "Too many changes in ten minutes. Try again later.");
+		writing = true;
+		at.push(now);
+		try {
+			const out = await run(body as Body);
+			return reply(out.status, out.body);
+		} finally {
+			writing = false;
+		}
+	}
+
+	const copy = hooks.copy ?? copyOf();
+	let checked: { view: UpdateView; at: number } | undefined;
+	/** The update card: what runs, and the latest release when it was asked for (by the Check button or `bots update`), cached for ten minutes. */
+	async function updateState(r: Runtime, ask: boolean): Promise<UpdateView> {
+		if (ask && (!checked || r.now() - checked.at > UPDATE_CHECK_MS || checked.view.error)) checked = { view: await checkView(copy, hooks.fetch, () => new Date(r.now())), at: r.now() };
+		return checked?.view ?? updateView(copy);
+	}
+
+	/** POST /api/settings/update {to}: downloads a release beside this one, switches to it and restarts, as Apply and restart does. */
+	async function update(r: Runtime, req: http.IncomingMessage, res: Res): Promise<void> {
+		return guarded(r, req, res, ["to"], async (b) => {
+			if (b.to !== undefined && b.to !== null && typeof b.to !== "string") return { status: 400, body: { error: 'The body must be {"to": null} or {"to": "v1.2.3"}.' } };
+			if (copy.kind !== "installed") return { status: 409, body: { error: (await updateState(r, false)).why_not } };
+			const why = refusal(r);
+			if (why) return { status: 409, body: { error: why } };
+			const found = supervisor(true);
+			if (found.state === "unknown") return { status: 409, body: { error: "bots could not tell whether it is restarted for you. Nothing was changed. Try again." } };
+			const sup = found.state === "supervised" ? found.sup : undefined;
+			r.holdForRestart(true);
+			let keep = false;
+			try {
+				const to = typeof b.to === "string" ? b.to : undefined;
+				let done: { from: string; to: string };
+				try {
+					done = await (hooks.update ?? ((c, t) => performUpdate(c, { fetch: hooks.fetch ?? (fetch as unknown as Fetch), run: runProgram, log: (l) => r.log(`INFO update: ${l}`) }, { to: t, allowOlder: !!t })))(copy, to);
+				} catch (err) {
+					r.log(`WARN update did not happen: ${(err as Error).message}`);
+					return { status: 409, body: { error: (err as Error).message } };
+				}
+				r.log(`EVENT update from ${done.from} to ${done.to}; ${sup ? `restarting through ${supervisorName(sup)}` : "nothing supervises bots, so it stays up on the old version until it is restarted by hand"}`);
+				checked = undefined;
+				if (!sup) return { status: 200, body: { restarting: false, by_hand: true, to: done.to, said: `bots ${done.to} is installed. Nothing keeps bots running on this computer, so it cannot start itself again: stop it and start it again to run ${done.to}.` } };
+				keep = true;
+				setTimeout(() => (hooks.restart ?? (() => {}))(), hooks.flushMs ?? FLUSH_MS).unref();
+				return { status: 202, body: { restarting: true, to: done.to, said: `bots ${done.to} is installed and bots is restarting on it. If it does not stay up, bots goes back to ${done.from} by itself.` } };
+			} finally {
+				if (!keep) r.holdForRestart(false);
+				else restarting = true;
+			}
+		});
+	}
+
+	/** Why the process cannot be restarted from the page right now, or undefined. Checked before anything is written. */
+	function refusal(r: Runtime): string | undefined {
+		// From when bots reported up, as the deploy watcher's stable window is, not from the constructor: init can take a while.
+		if (r.upAt === undefined || r.now() - r.upAt < MIN_UPTIME_MS) return "bots started a moment ago; try again in a minute.";
+		const busy = r.busyWith();
+		// Work waits in the queue while the model does not answer, and then it never finishes by itself: say so, since the restart that would fix the model's address is the one refused.
+		if (busy.length) return `bots is not idle: ${busy.slice(0, 3).join(", ")}${busy.length > 3 ? `, and ${busy.length - 3} more` : ""}. ${r.model === true ? "Restart when it finishes, or stop the run on the Runs page." : "The model is not answering, so waiting work will not finish by itself. Stop it on the Runs page, or change bots.yaml by hand and restart bots."}`;
+		const moved = (hooks.headSha ?? (() => headSha(CHECKOUT)))();
+		if (moved && r.sha && moved !== r.sha) return "bots' code changed since it started, so a restart is already on its way.";
+		return undefined;
+	}
+
+	/** The checks a start makes on a candidate, by the functions a start uses: its config, its model, and the plugin refusal against what is loaded now. */
+	function validate(r: Runtime, text: string): string | undefined {
+		let cfg: Config;
+		try {
+			cfg = parseConfig(text, config.house, process.env);
+			const model = resolveModel(cfg);
+			// A start only warns about this; the page that wrote the file refuses it, and so does the route that applies it.
+			if (model.settings && keyOverPlainHttp(model.settings)) return `${KEY_OVER_HTTP}`;
+		} catch (err) {
+			return plain((err as Error).message);
+		}
+		// The plugins a candidate lists are loaded by the check after the write, which asks startRefusal too; a file that lists the same ones is judged now, before anything is written.
+		const same = JSON.stringify(cfg.plugins ?? null) === JSON.stringify(r.config.plugins ?? null) && JSON.stringify(cfg.pluginsOff ?? null) === JSON.stringify(r.config.pluginsOff ?? null);
+		return same ? (startRefusal(cfg, r.personas.personas, r.plugins.catalog, CORE_OPT_INS) ?? claimsOf(cfg, r)) : undefined;
+	}
+
+	/** A key of the candidate that no loaded plugin claims, or a claimed key its plugin refuses: the start would refuse it too. */
+	function claimsOf(cfg: Config, r: Runtime): string | undefined {
+		const why = claimRefusal(claimable(cfg), r.plugins);
+		return why ? plain(why) : undefined;
+	}
+
+	/** What the page's edits start from: the staged candidate when there is a fresh one, else bots.yaml. A candidate made from a file that has changed since is stale. */
+	function base(): { text: string; fileSha: string; baseSha: string; cand?: Candidate } | { error: string; stale?: true } {
+		let file: ReturnType<typeof readYaml>;
+		try {
+			file = readYaml(config.house);
+		} catch (err) {
+			return { error: (err as Error).message };
+		}
+		const cand = readCandidate(config.house);
+		if (cand && cand.base_sha !== file.sha) return { error: "bots.yaml was changed by hand after the edits staged here were made. Discard them, then make the change again.", stale: true };
+		return { text: cand ? cand.text : file.text, fileSha: file.sha, baseSha: file.sha, ...(cand ? { cand } : {}) };
+	}
+
+	/** The two files as parsed values, or undefined when one does not parse. */
+	const parsed = (a: string, b: string): [unknown, unknown] | undefined => {
+		try {
+			return [YAML.parse(a), YAML.parse(b)];
+		} catch {
+			return undefined;
+		}
+	};
+
+	/** What a staged text changes against bots.yaml as it is, in words: read from the two files, never from what the candidate's record says. */
+	function labelsOf(text: string, file = readConfigText(config.house)): string[] {
+		const both = parsed(file, text);
+		return both ? changeLabels(both[0], both[1]) : [];
+	}
+
+	/** A sentence when `text` differs from `current` in a key this page does not write (bind, port, allowed_hosts, mcp_config, model.compat ...), else undefined. */
+	function outsideThePage(current: string, text: string): string | undefined {
+		const both = parsed(current, text);
+		if (!both) return "The staged file does not read as bots.yaml.";
+		const outside = changedKeys(both[0], both[1]).filter((k) => !pageKey(k));
+		return outside.length ? `The staged file changes ${outside.slice(0, 4).map((k) => k.slice(0, 40)).join(", ")}, which this page does not write.` : undefined;
+	}
+
+	/** Applies `ops` to what is staged (or bots.yaml) and stages the result: the checks a start makes first, bots.yaml never touched. */
+	async function stage(r: Runtime, ops: readonly Op[], confirm: boolean): Promise<{ status: number; body: unknown }> {
+		const b = base();
+		if ("error" in b) return { status: 409, body: b };
+		let out: { text: string; lost: string[]; changed: Op[] };
+		try {
+			out = edit(b.text, ops);
+		} catch (err) {
+			if (err instanceof EditRefused) return { status: 409, body: { error: err.message, by_hand: true } };
+			throw err;
+		}
+		if (out.lost.length && !confirm) return { status: 409, body: { error: `That removes a line with a comment: ${out.lost.map((c) => c.slice(0, 80)).join(" ")}. Confirm to remove it.`, needs_confirm: true, comments_lost: out.lost } };
+		let cfg: Config;
+		try {
+			cfg = parseConfig(out.text, config.house, process.env);
+		} catch (err) {
+			return { status: 400, body: { error: plain((err as Error).message) } };
+		}
+		const model = resolveModel(cfg);
+		if (model.settings && keyOverPlainHttp(model.settings)) return { status: 400, body: { error: `Not saved: ${KEY_OVER_HTTP}. Use an https address, or leave the key file out.` } };
+		const same = JSON.stringify(cfg.plugins ?? null) === JSON.stringify(r.config.plugins ?? null) && JSON.stringify(cfg.pluginsOff ?? null) === JSON.stringify(r.config.pluginsOff ?? null);
+		const refused = same ? (startRefusal(cfg, r.personas.personas, r.plugins.catalog, CORE_OPT_INS) ?? claimsOf(cfg, r)) : undefined;
+		if (refused) return { status: 400, body: { error: refused } };
+		clearReverted(config.house);
+		const file = readConfigText(config.house);
+		if (out.text === file) {
+			dropCandidate(config.house);
+			return { status: 200, body: { staged: false, already: true, version: b.fileSha, candidate: null, changes: [] } };
+		}
+		if (b.cand && out.text === b.cand.text) return { status: 200, body: { staged: true, already: true, version: b.fileSha, candidate: b.cand.candidate_sha, changes: labelsOf(b.cand.text, file) } };
+		const changes = labelsOf(out.text, file);
+		writeCandidate(config.house, out.text, b.baseSha, changes, new Date(r.now()).toISOString());
+		return { status: 200, body: { staged: true, version: b.fileSha, candidate: sha(out.text), changes } };
+	}
+
+	/** POST /api/settings/restart {version, candidate}: writes the staged candidate over bots.yaml and ends the process for its supervisor to start again. */
+	async function restart(r: Runtime, req: http.IncomingMessage, res: Res): Promise<void> {
+		return guarded(r, req, res, ["version", "candidate"], async (b) => {
+			if (typeof b.version !== "string" || typeof b.candidate !== "string") return { status: 400, body: { error: 'The body must be {"version": ..., "candidate": ...}.' } };
+			const cand = readCandidate(config.house);
+			if (!cand) return { status: 409, body: { error: "Nothing is staged. Change something on this page first." } };
+			if (b.candidate !== cand.candidate_sha) return { status: 409, body: { error: "The staged edits are not the ones this page showed. Look again, then try once more.", changed: true } };
+			if (b.version !== currentSha(config.house) || cand.base_sha !== currentSha(config.house)) return { status: 409, body: { error: "bots.yaml was changed by hand after these edits were made. Nothing was written.", stale: true } };
+			const why = refusal(r);
+			if (why) return { status: 409, body: { error: why } };
+			// Before anything is written: a supervisor that could not be asked in time may well restart bots, and nothing here can say. A file written
+			// without a restart under this page's control is the one the next deploy's restart would first start, and a failure there reads as a bad deploy.
+			const found = supervisor(true);
+			if (found.state === "unknown") return { status: 409, body: { error: "bots could not tell whether it is restarted for you. Nothing was written. Try again." } };
+			const sup = found.state === "supervised" ? found.sup : undefined;
+			// From here nothing new starts, until the file is written and the process is ending, or this fails.
+			r.holdForRestart(true);
+			let keep = false;
+			try {
+				const before = readConfigText(config.house);
+				const out = await applyCandidate(config.house, {
+					scope: (text, current) => outsideThePage(current, text),
+					validate: (text) => validate(r, text),
+					check: async () => judgePlugins(await (hooks.pluginsJson ?? runPluginsJson)(config.house)),
+					now: () => new Date(r.now()),
+					// Work that began in spite of the hold (the sweep starts nothing; a script's job may, and a message may be queued) would be cut off by the restart,
+					// and a file left written with no restart is what the next deploy would first start: it is undone as a failed check is, and the owner tries again.
+					...(sup ? { recheck: () => {
+						const late = r.busyWith();
+						return late.length ? `Nothing was written: bots started work while the change was being checked (${late.slice(0, 3).join(", ")}). Try again when bots is idle.` : undefined;
+					} } : {}),
+				}, { candidate: b.candidate, version: b.version });
+				if (!out.ok) return { status: out.status, body: { error: out.error, ...(out.stale ? { stale: true } : {}), ...(out.changed ? { changed: true } : {}) } };
+				const said = labelsOf(readConfigText(config.house), before);
+				r.log(`EVENT bots.yaml written from Settings (${said.join(", ") || "changes"}); ${sup ? `restarting through ${supervisorName(sup)}` : "nothing supervises bots, so it stays up until it is restarted by hand"}`);
+				r.bus.emitBots("settings.changed", null, null, { changes: said });
+				if (!sup) return { status: 200, body: { written: true, restarting: false, by_hand: true, error: undefined, said: "bots.yaml is written. Nothing keeps bots running on this computer, so it cannot start itself again: stop it in its terminal and start it again to use the new settings." } };
+				keep = true;
+				setTimeout(() => (hooks.restart ?? (() => {}))(), hooks.flushMs ?? FLUSH_MS).unref();
+				return { status: 202, body: { restarting: true, via: sup.kind, written_sha: out.written_sha } };
+			} finally {
+				if (!keep) r.holdForRestart(false);
+				else restarting = true;
+			}
+		});
+	}
+
+	/** The fields as the page shows them: what the file will make of them at the next start (the staged text when there is some), beside what runs now. */
+	function fields(r: Runtime) {
+		const from = base();
+		if ("error" in from) return { error: from.error, fields: null };
+		let cfg: Config;
+		try {
+			cfg = parseConfig(from.text, config.house, process.env);
+		} catch (err) {
+			return { error: from.cand ? `The staged changes would not start: ${plain((err as Error).message)}. Discard them to go on.` : `bots.yaml does not read as it is: ${plain((err as Error).message)}`, fields: null };
+		}
+		const raw = (YAML.parse(from.text) ?? {}) as Record<string, unknown> & { owner?: { name?: unknown } };
+		const value = (c: Config, key: string): number | string => {
+			switch (key) {
+				case "concurrency": return c.concurrency;
+				case "hop_limit": return c.hopLimit;
+				case "runs_per_hour": return c.runsPerHour;
+				case "turns": return c.turns;
+				case "timeout": return formatDuration(c.timeoutMs);
+				case "max_messages_per_run": return c.maxMessagesPerRun;
+				case "memory_chars": return c.memoryChars;
+				case "tasks_daily": return c.tasksDaily;
+				case "builds_daily": return c.buildsDaily;
+				default: return formatDuration(c.buildTimeoutMs);
+			}
+		};
+		const s = cfg.model;
+		const fallback = cfg.owner.why === "legacy" ? "Alex" : "the owner";
+		return {
+			error: null,
+			fields: {
+				owner: { explicit: typeof raw.owner?.name === "string" ? raw.owner.name : null, file: cfg.owner.name, running: r.config.owner.name, fallback, legacy: cfg.owner.why === "legacy" },
+				limits: LIMITS.map((l) => ({ key: l.key, label: l.label, help: l.help, kind: l.kind, min: l.min, running: value(r.config, l.key), file: value(cfg, l.key) })),
+				model: s
+					? (() => {
+							const at = modelAt(cfg);
+							const p = providerFor(s.kind);
+							return {
+								configured: true,
+								base_url: s.baseUrl,
+								id: s.id,
+								key_file: s.keyFile ?? null,
+								thinking: s.thinking,
+								context_window: s.contextWindow,
+								max_tokens: s.maxTokens,
+								images: s.images,
+								explicit: Object.keys(entryRaw(raw, at) ?? {}),
+								running_id: r.config.model?.id ?? null,
+								name: s.name,
+								kind: s.kind,
+								where: at.path.join("."),
+								models: cfg.models.length,
+								provider: p ? providerView(p) : null,
+								values: p ? p.values(endpointOf(s)) : {},
+							};
+						})()
+					: { configured: false, running_id: r.config.model?.id ?? null, providers: providers().map(providerView) },
+			},
+		};
+	}
+
+	/** The `edit` block of GET /api/settings. Reads only. */
+	function editView(r: Runtime, req: http.IncomingMessage) {
+		const local = h.fromOwnerDevice(config, req);
+		const file = currentSha(config.house);
+		const cand = readCandidate(config.house);
+		const marker = readMarker(config.house);
+		const found = supervisor();
+		const sup = found.state === "supervised" ? found.sup : undefined;
+		const reverted = readReverted(config.house);
+		let staged: null | { changes: string[]; at: string; stale: boolean; diff: { text: string; additions: number; deletions: number } | null } = null;
+		if (cand) {
+			const stale = cand.base_sha !== file;
+			let diff = null;
+			// The lines around a change are the file's own: only this computer's browser is shown them, and a URL's user name and password never are (build_repo can hold a token).
+			if (!stale && local) {
+				const d = unified(readConfigText(config.house), cand.text);
+				diff = { text: d.text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s@]*@/gi, "$1…@"), additions: d.additions, deletions: d.deletions };
+			}
+			staged = { changes: stale ? cand.changes : labelsOf(cand.text), at: cand.at, stale, diff };
+		}
+		const why = refusal(r);
+		const f = fields(r);
+		return {
+			local,
+			// Why the forms cannot be used, or null: not this computer's browser, or a bots.yaml this page cannot read as it is.
+			writable: local && !f.error,
+			why_not: !local ? `Settings are changed on the computer bots runs on, or from your own devices through Tailscale Serve. Open http://127.0.0.1:${config.port}/#/settings there.` : f.error,
+			fields: f.fields,
+			version: file,
+			candidate: cand?.candidate_sha ?? null,
+			staged,
+			// Written to bots.yaml and not yet running: bots was not restarted (nothing supervises it, or the owner has not yet).
+			waiting: marker && marker.written_sha === file && file !== startSha ? { at: marker.at } : null,
+			restart: { can: !!cand && !staged?.stale && !why, why_not: !cand ? "Nothing is staged." : (why ?? null), via: sup ? supervisorName(sup) : null, supervised: !!sup, unknown: found.state === "unknown", min_uptime_s: MIN_UPTIME_MS / 1000 },
+			reverted: reverted ? { at: reverted.at, why: reverted.why } : null,
+			picker: f.fields ? pickerView(r) : null,
+			// The folders that are off as the staged text (or the file) has them, so a switch shows what waits for the restart.
+			plugins_off: offNow(r).map((l) => tilde(l.abs, home)),
+			access: { bind: config.bind, port: config.port, allowed_hosts: config.allowedHosts },
+		};
+	}
+
+	/** The plugins bots.yaml lists now, as the staged text (or the file) writes them: each spec as written and the folder it resolves to. */
+	function listedNow(r: Runtime, key: FolderList = "plugins"): { spec: string; abs: string }[] {
+		const from = base();
+		const text = "error" in from ? readConfigText(config.house) : from.text;
+		let list: unknown;
+		try {
+			list = (YAML.parse(text) as Record<string, unknown> | null)?.[key];
+		} catch {
+			list = undefined;
+		}
+		const specs = Array.isArray(list) ? (list as unknown[]).filter((x): x is string => typeof x === "string").map((x) => x.trim()) : [];
+		return specs.map((spec) => ({ spec, abs: resolveSpec(spec, config.house, home) }));
+	}
+
+	/** The folders `plugins_off:` names now, as the staged text (or the file) has them. */
+	const offNow = (r: Runtime) => listedNow(r, "plugins_off");
+
+	/** Every folder bots.yaml already knows: listed, off, a bundled plugin running now, or a model provider (always on). The picker offers none of them. */
+	const known = (r: Runtime) => new Set([...PROVIDER_DIRS.map(realOr), ...listedNow(r).map((l) => realOr(l.abs)), ...offNow(r).map((l) => realOr(l.abs)), ...(r.config.plugins ?? []), ...r.plugins.report.flatMap((p) => (p.path ? [p.path] : []))]);
+
+	/** The picker, for the edit block: choices only, no plugin code run and no folder read beyond its names. */
+	function pickerView(r: Runtime) {
+		const listed = known(r);
+		return offers(folders, config.house, listed).map((o) => ({ source: o.source, label: o.label, path: tilde(o.path, home), usable: o.usable, why: o.why, choices: o.choices }));
+	}
+
+	/** The personas that would lose tools if the plugin `name` went, with the tools. */
+	function holders(r: Runtime, name: string) {
+		const mine = new Set([...r.plugins.catalog].filter(([, d]) => d.plugin === name).map(([t]) => t));
+		return [...r.personas.personas.values()].flatMap((p) => {
+			const tools = [...p.tools, ...(p.workers?.tools ?? [])].filter((t, i, a) => mine.has(t) && a.indexOf(t) === i);
+			return tools.length ? [{ persona: p.id, name: r.displayName(p.id), tools }] : [];
+		});
+	}
+
+	/** POST /api/settings/plugins/look {choice, confirm: "run"}: runs the folder's plugin once in a child process and says what it gives. The only call that runs plugin code. */
+	async function look(r: Runtime, req: http.IncomingMessage, res: Res): Promise<void> {
+		return guarded(r, req, res, ["choice", "confirm"], async (b) => {
+			if (b.confirm !== "run") return { status: 409, body: { error: "Say you want to run it first: this runs the plugin's code once." } };
+			const listed = known(r);
+			const pick = resolveChoice(b.choice, folders, config.house, listed);
+			if (!pick) return { status: 400, body: { error: "That folder is not one this page offers. Pick one from the list." } };
+			const fp = fingerprint(pick.dir);
+			if ("problem" in fp) return { status: 409, body: { error: `Not looked at: ${fp.problem}.` } };
+			const out = await (hooks.pluginsJson ?? runPluginsJson)(config.house, pick.dir);
+			if (!out) return { status: 502, body: { error: "The check did not answer. Nothing was added." } };
+			if ("error" in out) return /did not finish loading/.test(out.error) ? { status: 504, body: { error: "It did not finish loading within 45 seconds. bots stopped it, and nothing was added." } } : { status: 422, body: { error: out.error } };
+			const entry = out.plugins[0];
+			if (!entry) return { status: 422, body: { error: "The folder gave no plugin." } };
+			let problem: string | null = null;
+			// Every string a plugin supplied is shown with its control characters made visible, as on the Settings page's list.
+			const clean = (t: string | null) => (t === null ? null : escapeControls(t));
+			if (entry.state !== "loaded") problem = `It did not load: ${clean(entry.error ?? entry.state)}.`;
+			else if (entry.name && r.plugins.report.some((p) => p.name === entry.name && p.state === "loaded")) problem = `Another plugin is called ${entry.name}: the one named first keeps the name. Rename this one, or remove the other first.`;
+			const clashes = entry.tools.filter((t) => r.plugins.catalog.has(t.name)).map((t) => ({ name: t.name, why: "a plugin that is already installed has this name" }));
+			if (!problem && entry.name) looked.set(b.choice as string, { hash: fp.hash, name: entry.name, at: r.now() });
+			else looked.delete(b.choice as string);
+			const tools = entry.tools.map((t) => ({ name: t.name, says: t.says, available: clean(t.available), warning: clean(t.warning), min_timeout: t.min_timeout }));
+			return { status: 200, body: { choice: b.choice, name: entry.name, description: clean(entry.description), hash: fp.hash, files: { count: fp.files, bytes: fp.bytes, names: fp.names.map((n) => escapeControls(n)) }, tools, skipped: [...entry.skipped.map((k) => ({ name: escapeControls(k.name), why: escapeControls(k.why) })), ...clashes], problem } };
+		});
+	}
+
+	/** POST /api/settings/plugins {action: "add", choice, hash, confirm: "<name>"} | {action: "remove" | "off", spec, confirm?: true} | {action: "on", spec}. */
+	async function plugins(r: Runtime, req: http.IncomingMessage, res: Res): Promise<void> {
+		return guarded(r, req, res, ["action", "choice", "hash", "spec", "confirm"], async (b) => {
+			if (b.action === "add") {
+				const listed = known(r);
+				const pick = resolveChoice(b.choice, folders, config.house, listed);
+				if (!pick) return { status: 400, body: { error: "That folder is not one this page offers. Pick one from the list." } };
+				const seen = looked.get(b.choice as string);
+				if (!seen || r.now() - seen.at > LOOK_MS) return { status: 409, body: { error: "Look inside it first, so you see what it gives before it is added." } };
+				const fp = fingerprint(pick.dir);
+				if ("problem" in fp) return { status: 409, body: { error: `Not added: ${fp.problem}.` } };
+				// The folder as it is now must be the folder that was looked at, and the one the page showed.
+				if (fp.hash !== seen.hash || b.hash !== seen.hash) return { status: 409, body: { error: "It changed since you looked. Look again.", changed: true } };
+				if (b.confirm !== seen.name) return { status: 409, body: { error: `Type ${seen.name} to add it.` } };
+				if (r.plugins.report.some((p) => p.name === seen.name && p.state === "loaded")) return { status: 409, body: { error: `Another plugin is called ${seen.name}.` } };
+				const out = await stage(r, [{ kind: "plugin-add", spec: specFor(pick.source, pick.name, pick.dir, home) }], true);
+				if (out.status === 200) looked.delete(b.choice as string);
+				return out;
+			}
+			if (b.action === "remove") {
+				if (typeof b.spec !== "string") return { status: 400, body: { error: 'The body must be {"action": "remove", "spec": ...}.' } };
+				const wanted = resolveSpec(b.spec.startsWith("~/") ? b.spec : b.spec, config.house, home);
+				const entry = listedNow(r).find((l) => l.abs === wanted);
+				if (!entry) return { status: 409, body: { error: "bots.yaml does not list that folder. Look at the page again." } };
+				const name = r.plugins.report.find((p) => p.path === entry.abs || p.spec === entry.abs)?.name;
+				const lose = name ? holders(r, name) : [];
+				const resolve = (x: string) => resolveSpec(x, config.house, home);
+				const op: Op = { kind: "plugin-remove", abs: entry.abs, resolve };
+				const from = base();
+				let lost: string[] = [];
+				if (!("error" in from)) {
+					try {
+						lost = edit(from.text, [op]).lost;
+					} catch {}
+				}
+				if (b.confirm !== true) return { status: 200, body: { error: lose.length ? `${lose.map((h) => h.name).join(" and ")} use${lose.length === 1 ? "s" : ""} its tools and would lose them.` : "Remove it?", needs_confirm: true, name: name ?? null, holders: lose, comments_lost: lost } };
+				return stage(r, [op], true);
+			}
+			if (b.action === "off" || b.action === "on") {
+				if (typeof b.spec !== "string") return { status: 400, body: { error: `The body must be {"action": "${b.action}", "spec": ...}.` } };
+				const wanted = realOr(resolveSpec(b.spec, config.house, home));
+				const resolve = (x: string) => realOr(resolveSpec(x, config.house, home));
+				const offEntry = offNow(r).find((l) => realOr(l.abs) === wanted);
+				if (b.action === "on") {
+					if (!offEntry) return { status: 409, body: { error: "That plugin is not off. Look at the page again." } };
+					return stage(r, [{ kind: "plugin-remove", abs: wanted, resolve, list: "plugins_off" }], true);
+				}
+				if (offEntry) return { status: 409, body: { error: "That plugin is already off. Look at the page again." } };
+				// On now: a folder bots.yaml lists, or a bundled plugin its key loads. A folder bots.yaml does not know is added, not switched.
+				const loaded = r.plugins.report.find((p) => p.path === wanted);
+				const listedEntry = listedNow(r).some((l) => realOr(l.abs) === wanted);
+				const bundled = bundledOn(r.config).some((d) => realOr(d) === wanted);
+				if (!loaded && !listedEntry && !bundled) return { status: 409, body: { error: "bots.yaml does not have that plugin. Look at the page again." } };
+				const name = loaded?.name;
+				const lose = name ? holders(r, name) : [];
+				if (b.confirm !== true) return { status: 200, body: { error: lose.length ? `${lose.map((x) => x.name).join(" and ")} use${lose.length === 1 ? "s" : ""} its tools and would lose them.` : "Turn it off?", needs_confirm: true, name: name ?? null, holders: lose, comments_lost: [] } };
+				return stage(r, [{ kind: "plugin-add", spec: tilde(wanted, home), list: "plugins_off" }], true);
+			}
+			return { status: 400, body: { error: 'action must be "add", "remove", "off" or "on".' } };
+		});
+	}
+
+	async function handle(r: Runtime, req: http.IncomingMessage, res: Res, method: string, route: string): Promise<boolean> {
+		if (method !== "POST") return false;
+		if (route === "/api/settings/restart") {
+			await restart(r, req, res);
+			return true;
+		}
+		if (route === "/api/settings/update") {
+			await update(r, req, res);
+			return true;
+		}
+		// POST /api/settings/change {set: {"owner.name" | <limit key>: value | null, ...}, confirm?}: stages the edits together or none.
+		if (route === "/api/settings/change") {
+			await guarded(r, req, res, ["set", "confirm"], async (b) => {
+				if (!b.set || typeof b.set !== "object" || Array.isArray(b.set) || !Object.keys(b.set).length) return { status: 400, body: { error: 'The body must be {"set": {"<setting>": value}}.' } };
+				if (b.confirm !== undefined && typeof b.confirm !== "boolean") return { status: 400, body: { error: "confirm must be true or false." } };
+				const ops = changeOps(b.set as Record<string, unknown>);
+				if (typeof ops === "string") return { status: 400, body: { error: ops } };
+				return stage(r, ops, b.confirm === true);
+			});
+			return true;
+		}
+		// POST /api/settings/model {block: {base_url, id, key_file, thinking, context_window, max_tokens, images}, confirm?}: the model block, key by key.
+		if (route === "/api/settings/model") {
+			await guarded(r, req, res, ["block", "confirm"], async (b) => {
+				if (!b.block || typeof b.block !== "object" || Array.isArray(b.block)) return { status: 400, body: { error: 'The body must be {"block": {...}}.' } };
+				if (b.confirm !== undefined && typeof b.confirm !== "boolean") return { status: 400, body: { error: "confirm must be true or false." } };
+				const from = base();
+				if ("error" in from) return { status: 409, body: from };
+				let explicit = new Set<string>();
+				let now: Record<string, unknown> = {};
+				let at: ModelAt = { path: ["model"], kind: DEFAULT_KIND };
+				try {
+					const cfg = parseConfig(from.text, config.house, process.env);
+					at = modelAt(cfg);
+					const m = entryRaw((YAML.parse(from.text) ?? {}) as Record<string, unknown>, at);
+					if (m) explicit = new Set(Object.keys(m));
+					const s = cfg.model;
+					const p = s && providerFor(s.kind);
+					if (s) now = { ...(p ? p.values(endpointOf(s)) : {}), id: s.id, thinking: s.thinking, context_window: s.contextWindow, max_tokens: s.maxTokens, images: s.images };
+				} catch {}
+				const ops = modelOps(b.block as Record<string, unknown>, explicit, now, at);
+				if (typeof ops === "string") return { status: 400, body: { error: ops } };
+				if (!ops.length) return { status: 200, body: { staged: !!from.cand, already: true, version: from.fileSha, candidate: from.cand?.candidate_sha ?? null, changes: from.cand ? labelsOf(from.cand.text) : [] } };
+				return stage(r, ops, b.confirm === true);
+			});
+			return true;
+		}
+		// POST /api/settings/model/key {file, key}: writes the model's key into ~/.config/bots/<file>, mode 0600, for the Model form. Never read back.
+		if (route === "/api/settings/model/key") {
+			await guarded(r, req, res, ["file", "key"], async (b) => {
+				const file = typeof b.file === "string" ? b.file.trim() : "";
+				const key = typeof b.key === "string" ? b.key.trim() : "";
+				if (!KEY_FILE.test(file) || ["token", "connections.json", "store.key"].includes(file.toLowerCase())) return { status: 400, body: { error: "The key file's name is letters, digits, dots, dashes and underscores, and not token, connections.json or store.key." } };
+				if (!key || key.length > 4096 || /[\s\0-\x1f\x7f]/.test(key)) return { status: 400, body: { error: "Paste the key alone: no spaces or line breaks, at most 4096 characters." } };
+				if (h.token && key === h.token) return { status: 400, body: { error: "That is this page's own access token, not the model's key." } };
+				const dir = path.join(home, ".config", "bots");
+				try {
+					ensureOwnDir(dir, (l) => r.log(l));
+					const tmp = path.join(dir, `.${file}.${process.pid}.tmp`);
+					fs.rmSync(tmp, { force: true });
+					fs.writeFileSync(tmp, `${key}\n`, { mode: 0o600 });
+					fs.renameSync(tmp, path.join(dir, file));
+				} catch (err) {
+					r.log(`WARN the model's key file ${file} was not written: ${(err as NodeJS.ErrnoException).code ?? "error"}`);
+					return { status: 500, body: { error: `The key could not be saved in ~/.config/bots/${file}. Nothing was changed.` } };
+				}
+				r.log(`INFO the model's key file ${file} was written from Settings`);
+				return { status: 200, body: { saved: true, file } };
+			});
+			return true;
+		}
+		// POST /api/settings/model/list {base_url, key_file}: the models that server lists, so the form offers them instead of a typed id. Reads only.
+		if (route === "/api/settings/model/list") {
+			await guarded(r, req, res, ["base_url", "key_file"], async (b) => {
+				let url: URL;
+				try {
+					url = new URL(typeof b.base_url === "string" ? b.base_url.trim() : "");
+				} catch {
+					return { status: 400, body: { error: "Type the server's address first, for example http://127.0.0.1:1234/v1." } };
+				}
+				if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) return { status: 400, body: { error: "The address starts with http:// or https:// and has no user name, query or #." } };
+				const keyFile = typeof b.key_file === "string" && b.key_file.trim() ? b.key_file.trim() : undefined;
+				if (keyFile && !KEY_FILE.test(keyFile)) return { status: 400, body: { error: "The key file's name is letters, digits, dots, dashes and underscores." } };
+				const base = `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+				if (keyOverPlainHttp({ baseUrl: base, keyFile })) return { status: 400, body: { error: KEY_OVER_HTTP } };
+				const out = await (hooks.listModels ?? listModels)(base, keyFile, { ...process.env, HOME: home });
+				return out.ok ? { status: 200, body: { models: out.models } } : { status: 409, body: { error: `Could not list the models: ${out.why}.` } };
+			});
+			return true;
+		}
+		if (route === "/api/settings/plugins/look") {
+			await look(r, req, res);
+			return true;
+		}
+		if (route === "/api/settings/plugins") {
+			await plugins(r, req, res);
+			return true;
+		}
+		// POST /api/settings/discard {}: drops the staged edits. bots.yaml is untouched.
+		if (route === "/api/settings/discard") {
+			await guarded(r, req, res, [], async () => {
+				dropCandidate(config.house);
+				clearReverted(config.house);
+				return { status: 200, body: { discarded: true } };
+			});
+			return true;
+		}
+		return false;
+	}
+
+	return { handle, editView, guarded, validate, refusal, updateState };
+}
+
+/** Where the page writes the default model: the `model:` block, or its entry of `models:`. */
+export function modelAt(cfg: Pick<Config, "model" | "models" | "modelShape">): ModelAt {
+	const s = cfg.model;
+	if (cfg.modelShape === "list" && s) return { path: ["models", String(cfg.models.indexOf(s))], kind: s.kind };
+	return { path: ["model"], kind: s?.kind ?? DEFAULT_KIND };
+}
+
+/** The entry at `at` in a parsed bots.yaml, as written. */
+function entryRaw(raw: Record<string, unknown>, at: ModelAt): Record<string, unknown> | undefined {
+	const v = at.path[0] === "models" ? (raw.models as unknown[] | undefined)?.[Number(at.path[1])] : raw.model;
+	return v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : undefined;
+}
+
+/** A model's endpoint, as its provider parsed it. */
+export const endpointOf = (s: ModelSettings): ProviderEndpoint => ({ api: s.api, baseUrl: s.baseUrl, ...(s.keyFile ? { keyFile: s.keyFile } : {}), compat: s.compat, label: s.provider });
+
+/** A provider as the Model tab draws its form: its words and its fields. */
+export const providerView = (p: PluginProvider) => ({ kind: p.kind, label: p.label, line: p.line ?? null, fields: p.fields.map((f) => ({ key: f.key, label: f.label, kind: f.kind, help: f.help ?? null, placeholder: f.placeholder ?? null, required: f.required === true, choices: f.choices ?? null })) });

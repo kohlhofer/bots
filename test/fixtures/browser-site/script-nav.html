@@ -1,0 +1,7 @@
+<title>Script navigation</title>
+<h1>Script navigation</h1>
+<input id=q type=text aria-label="Search" value="">
+<!-- A link whose click handler navigates by script and puts what was typed in the address (the documented limit: scripts can send what is typed). -->
+<a id=go href="/plain" onclick="event.preventDefault(); location.href = '/p2?q=' + encodeURIComponent(document.getElementById('q').value)">Go by script</a>
+<a id=blank href="/p3" target=_blank>Open in a new tab</a>
+<a id=plain href="/plain">Plain link</a>

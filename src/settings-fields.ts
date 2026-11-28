@@ -1,0 +1,162 @@
+// The fields the Settings page may change in bots.yaml, and how a value from the page becomes an edit (src/config-edit.ts). A short list on purpose:
+// the owner's name, the limits and the default model's entry (the keys every model has, and the fields its provider plugin declares). bind, port
+// and allowed_hosts decide who can open the page, so a wrong value locks the owner out: they are shown, never written. mcp_config, build_repo,
+// reflect_at, session_compact_tokens, a model's provider, api, compat, name and kind, and the models list itself stay by hand.
+// No key here is new: each is already one bots.yaml and persona.md readers accept, so older code reads the file this writes.
+import { isDeepStrictEqual } from "node:util";
+import type { Op } from "./config-edit.ts";
+import { providers } from "./providers.ts";
+
+export type LimitField = { key: string; label: string; kind: "int" | "duration"; min: number; help: string };
+
+export const LIMITS: readonly LimitField[] = [
+	{ key: "concurrency", label: "Runs at once", kind: "int", min: 1, help: "How many personas may work at once, sharing the one model." },
+	{ key: "hop_limit", label: "Hops before a message comes to you", kind: "int", min: 0, help: "A message passed on more often than this comes to you." },
+	{ key: "runs_per_hour", label: "Runs an hour", kind: "int", min: 1, help: "More runs than this in an hour pauses a persona and asks you (a persona's own setting wins)." },
+	{ key: "turns", label: "Tool rounds in a run", kind: "int", min: 1, help: "Rounds of tool calls one run may take (a persona's own setting wins)." },
+	{ key: "timeout", label: "Longest run", kind: "duration", min: 1, help: "How long one run may take, like 15m or 1h (a persona's own setting wins)." },
+	{ key: "max_messages_per_run", label: "Messages in a run", kind: "int", min: 1, help: "Inbox messages one run is given; the rest wait." },
+	{ key: "memory_chars", label: "Memory shown to a persona", kind: "int", min: 0, help: "A persona sees only the last this-many characters of its memory." },
+	{ key: "tasks_daily", label: "Tasks a day", kind: "int", min: 0, help: "Tasks a persona may create in a day." },
+	{ key: "builds_daily", label: "Builds a day", kind: "int", min: 0, help: "Code changes personas may ask for in a day, together." },
+	{ key: "build_timeout", label: "Longest build", kind: "duration", min: 1, help: "How long a build may run, like 90m or 2h." },
+];
+
+/** The keys of a model entry the page writes whatever its provider; a provider's own are its `fields`. */
+export const CORE_PAGE_MODEL_KEYS = ["id", "thinking", "context_window", "max_tokens", "images"] as const;
+/** Every key of a model entry the page may write, in the order it lists them: the server's keys of every provider, then the core's. */
+export const MODEL_KEYS: readonly string[] = [...new Set([...providers().flatMap((p) => p.fields.map((f) => f.key)).filter((k) => k === "base_url"), "id", ...providers().flatMap((p) => p.fields.map((f) => f.key)), ...CORE_PAGE_MODEL_KEYS])];
+/** Core keys a model entry may lose by sending null: the rest are required or have a value the parser would otherwise default. */
+const MODEL_REMOVABLE = new Set<string>(["max_tokens", "context_window", "thinking", "images"]);
+
+/** Plain words for a value that cannot be a limit. */
+export function limitProblem(f: LimitField, v: unknown): string | undefined {
+	if (f.kind === "duration") return typeof v === "string" && /^\d+[smh]$/.test(v.trim()) && Number(v.trim().slice(0, -1)) > 0 ? undefined : `${f.label} must be a length of time such as 15m, 90m or 2h.`;
+	return typeof v === "number" && Number.isInteger(v) && v >= f.min && v <= 1_000_000_000 ? undefined : `${f.label} must be a whole number${f.min ? `, at least ${f.min}` : ""}.`;
+}
+
+/** Edits for `{key: value | null}` of the owner's name and the limits; a string is the sentence for the first value that cannot be one. */
+export function changeOps(set: Record<string, unknown>): Op[] | string {
+	const ops: Op[] = [];
+	for (const [key, v] of Object.entries(set)) {
+		if (key === "owner.name") {
+			if (v === null) ops.push({ kind: "remove", path: ["owner", "name"] });
+			else if (typeof v === "string") ops.push({ kind: "set", path: ["owner", "name"], value: v.trim() });
+			else return "Your name must be text.";
+			continue;
+		}
+		const f = LIMITS.find((l) => l.key === key);
+		if (!f) {
+			if (["bind", "port", "allowed_hosts"].includes(key)) return `${key} is changed in bots.yaml by hand, because it decides who can open this page and a wrong value would lock you out.`;
+			return `${key.slice(0, 40)} is not a setting this page changes. Change it in bots.yaml by hand.`;
+		}
+		if (v === null) {
+			ops.push({ kind: "remove", path: [key] });
+			continue;
+		}
+		const bad = limitProblem(f, v);
+		if (bad) return bad;
+		ops.push({ kind: "set", path: [key], value: f.kind === "duration" ? (v as string).trim() : (v as number) });
+	}
+	return ops;
+}
+
+/** Where the page writes the default model: `model` for the one block, `models.<i>` for its entry of the list. */
+export type ModelAt = { path: string[]; kind: string };
+
+/**
+ * Edits for the default model's entry from the page: a key that is absent is left alone, null removes one that may go. `explicit` is the entry's
+ * own keys in the file, `now` what it reads as. The keys are the core's and the fields its provider declares (src/plugin-api.ts ProviderField).
+ */
+export function modelOps(block: Record<string, unknown>, explicit: ReadonlySet<string>, now: Partial<Record<string, unknown>>, at: ModelAt = { path: ["model"], kind: "openai" }): Op[] | string {
+	const ops: Op[] = [];
+	const name = at.path.join(".");
+	const fields = providers().find((p) => p.kind === at.kind)?.fields ?? [];
+	for (const [key, v] of Object.entries(block)) {
+		const field = fields.find((f) => f.key === key);
+		if (!field && !(CORE_PAGE_MODEL_KEYS as readonly string[]).includes(key)) return `${name}.${key.slice(0, 40)} is not a setting this page changes. Change it in bots.yaml by hand.`;
+		if (v === null || (field && !field.required && typeof v === "string" && !v.trim())) {
+			if (field ? field.required : !MODEL_REMOVABLE.has(key)) return `${name}.${key} cannot be left out.`;
+			if (explicit.has(key)) ops.push({ kind: "remove", path: [...at.path, key] });
+			continue;
+		}
+		const ok = key === "images" ? typeof v === "boolean" : key === "context_window" || key === "max_tokens" ? typeof v === "number" && Number.isInteger(v) : typeof v === "string";
+		if (!ok) return `${name}.${key} must be ${key === "images" ? "yes or no" : key === "context_window" || key === "max_tokens" ? "a whole number" : "text"}.`;
+		if (field?.kind === "choice" && !field.choices?.some(([c]) => c === (v as string).trim())) return `${name}.${key} must be one of ${field.choices?.map(([c]) => c).join(", ")}.`;
+		const value = typeof v === "string" ? v.trim() : (v as number | boolean);
+		// A value that is what the file already reads as changes nothing: for a key the file does not write it would add a line, and for one it writes it would re-quote the line as written.
+		if (now[key] === value) continue;
+		ops.push({ kind: "set", path: [...at.path, key], value });
+	}
+	return ops;
+}
+
+// ---- what a staged file changes, read from the two files and not from anything the candidate says about itself ----
+
+/** The keys the page writes, as dotted paths: everything else in bots.yaml (bind, port, allowed_hosts, mcp_config, build_repo, model.compat ...) it never changes. */
+export const PAGE_KEYS: ReadonlySet<string> = new Set(["owner.name", ...LIMITS.map((l) => l.key), ...MODEL_KEYS.map((k) => `model.${k}`), "plugins", "plugins_off"]);
+
+/** Whether a dotted key from changedKeys is one the page writes: PAGE_KEYS, or a model key of an entry of `models:` (`models.<i>.<key>`). */
+export const pageKey = (k: string): boolean => PAGE_KEYS.has(k) || (/^models\.\d+\./.test(k) && MODEL_KEYS.includes(k.replace(/^models\.\d+\./, "")));
+
+const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** The dotted keys whose values differ between two parsed bots.yaml: top-level keys, and one level down inside `owner` and `model`, which the page writes key by key. */
+export function changedKeys(was: unknown, now: unknown): string[] {
+	const a = isMap(was) ? was : {};
+	const b = isMap(now) ? now : {};
+	const out: string[] = [];
+	for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+		if (isDeepStrictEqual(a[k], b[k])) continue;
+		// The models list, entry by entry while its length and names stay: the page changes keys inside an entry, never the list.
+		if (k === "models" && Array.isArray(a[k]) && Array.isArray(b[k]) && (a[k] as unknown[]).length === (b[k] as unknown[]).length) {
+			const xs = a[k] as unknown[];
+			const ys = b[k] as unknown[];
+			if (xs.every((x, i) => isMap(x) && isMap(ys[i]) && x.name === (ys[i] as Record<string, unknown>).name)) {
+				xs.forEach((x, i) => {
+					const y = ys[i] as Record<string, unknown>;
+					const xm = x as Record<string, unknown>;
+					for (const j of new Set([...Object.keys(xm), ...Object.keys(y)])) if (!isDeepStrictEqual(xm[j], y[j])) out.push(`models.${i}.${j}`);
+				});
+				continue;
+			}
+		}
+		if (k === "owner" || k === "model") {
+			const x = a[k] ?? {};
+			const y = b[k] ?? {};
+			// Not a mapping on one side (a scalar, a list): the whole key changed, and the page does not write that.
+			if (!isMap(x) || !isMap(y)) {
+				out.push(k);
+				continue;
+			}
+			for (const j of new Set([...Object.keys(x), ...Object.keys(y)])) if (!isDeepStrictEqual(x[j], y[j])) out.push(`${k}.${j}`);
+		} else out.push(k);
+	}
+	return out;
+}
+
+/** The words for what a staged file changes, in the order the page lists them: the name, the limits, the model's keys, the plugins. Read from the two files. */
+export function changeLabels(was: unknown, now: unknown): string[] {
+	const keys = changedKeys(was, now);
+	const entryKey = (k: string) => (k.startsWith("model.") ? k.slice(6) : /^models\.\d+\./.test(k) ? k.replace(/^models\.\d+\./, "") : undefined);
+	const label = (k: string): string => (k === "owner.name" ? "Your name" : entryKey(k) !== undefined ? `Model ${entryKey(k)}` : (LIMITS.find((l) => l.key === k)?.label ?? k));
+	const rank = (k: string): number => (k === "owner.name" ? 0 : LIMITS.findIndex((l) => l.key === k) >= 0 ? 1 + LIMITS.findIndex((l) => l.key === k) : entryKey(k) !== undefined && MODEL_KEYS.includes(entryKey(k)!) ? 100 + MODEL_KEYS.indexOf(entryKey(k)!) : k === "plugins" ? 200 : 300);
+	const out = keys.filter((k) => k !== "plugins" && k !== "plugins_off").sort((x, y) => rank(x) - rank(y)).map(label);
+	if (keys.includes("plugins")) {
+		const list = (v: unknown) => (isMap(v) ? [] : Array.isArray(v) ? v.map(String) : []);
+		const w = list(isMap(was) ? was.plugins : undefined);
+		const n = list(isMap(now) ? now.plugins : undefined);
+		if (n.some((x) => !w.includes(x))) out.push("Plugin added");
+		if (w.some((x) => !n.includes(x))) out.push("Plugin removed");
+		if (!out.some((x) => x.startsWith("Plugin"))) out.push("Plugins");
+	}
+	if (keys.includes("plugins_off")) {
+		const list = (v: unknown) => (Array.isArray(v) ? v.map(String) : []);
+		const w = list(isMap(was) ? was.plugins_off : undefined);
+		const n = list(isMap(now) ? now.plugins_off : undefined);
+		const name = (x: string) => x.replace(/\/+$/, "").split("/").pop()!.replace(/\.(ts|js|mjs)$/, "");
+		for (const x of n.filter((x) => !w.includes(x))) out.push(`${name(x)} off`);
+		for (const x of w.filter((x) => !n.includes(x))) out.push(`${name(x)} on`);
+	}
+	return out;
+}

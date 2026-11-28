@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Template for an agent written by hand; `bots service install` writes and loads one for you (docs/running.md).
+     Replace @NODE@ (a Node 24 binary), @REPO@ (this checkout) and @HOME@, copy to ~/Library/LaunchAgents/ and load it. The model is the
+     model block of the house's bots.yaml and its key a file in ~/.config/bots/, so the plist holds neither. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.bots</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>@NODE@</string>
+		<string>@REPO@/src/cli.ts</string>
+		<string>up</string>
+	</array>
+	<key>WorkingDirectory</key>
+	<string>@REPO@</string>
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>BOTS_HOUSE</key>
+		<string>@HOME@/Bots</string>
+		<key>HOME</key>
+		<string>@HOME@</string>
+		<key>PATH</key>
+		<string>/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+	<key>RunAtLoad</key>
+	<true/>
+	<key>KeepAlive</key>
+	<true/>
+	<key>StandardOutPath</key>
+	<string>@HOME@/Library/Logs/bots.log</string>
+	<key>StandardErrorPath</key>
+	<string>@HOME@/Library/Logs/bots.log</string>
+</dict>
+</plist>

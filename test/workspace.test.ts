@@ -1,0 +1,155 @@
+// A persona's workspace (src/workspace.ts) against the fake CLI of test/shell-fake.ts: the real workspace guest (src/ws-guest.js) runs on
+// the host for the VM's life, so commands really run, at host paths, with the guest's /ws moved to a folder of the test's. No real
+// container is started and no network is used but loopback; the real one is test/workspace-real.test.ts, opt-in.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { houseSection } from "../src/prompt.ts";
+import { SLOTS } from "../src/workspace.ts";
+import { until } from "./helpers.ts";
+import { calls, seedContainer } from "./shell-fake.ts";
+import { CONNECT, listed, outside, real, script, spec, values } from "./shell-rig.ts";
+import { wsRig } from "./ws-rig.ts";
+import { LEGACY_OWNER } from "../src/owner.ts";
+
+const runs = (dir: string) => calls(dir).filter((a) => a[0] === "run" && a.some((x) => x.endsWith(":/run/s.sock")));
+
+test("a workspace keeps /ws between commands, in one VM, with its home and temp folder there, each command on its own slot's proxy", async (t) => {
+	const { house, dir, ws, root, proxyBase, boxes } = await wsRig(t);
+	const a = await ws.run(house, "kb", spec(), 'pwd; echo "$HOME|$TMPDIR|$HTTPS_PROXY|$NPM_CONFIG_PREFIX"; echo kept > f; exit 3', 20_000);
+	assert.equal(a.exit_code, 3, JSON.stringify(a));
+	assert.deepEqual(a.stdout.split("\n"), [root, `${root}/home|${root}/.tmp|http://127.0.0.1:${proxyBase}|${root}/home/.local`]);
+	const b = await ws.run(house, "kb", spec(), "cat f", 20_000);
+	assert.equal(b.stdout, "kept");
+	assert.equal(runs(dir).length, 1, "one VM for both");
+	// Two at once get two slots, so two proxies.
+	const [x, y] = await Promise.all([ws.run(house, "kb", spec(), "sleep 0.3; echo $HTTPS_PROXY", 20_000), ws.run(house, "kb", spec(), "sleep 0.3; echo $HTTPS_PROXY", 20_000)]);
+	assert.deepEqual([x.stdout, y.stdout].sort(), [`http://127.0.0.1:${proxyBase}`, `http://127.0.0.1:${proxyBase + 1}`]);
+	// The volume is made once, with its cap and labels, and given to the owner by a run that has only CAP_CHOWN and no socket.
+	const vol = ws.volumeName("kb");
+	assert.equal(vol, `bots-ws-${boxes.house}-kb`);
+	const creates = calls(dir).filter((c) => c[0] === "volume" && c[1] === "create");
+	assert.equal(creates.length, 1);
+	assert.deepEqual(values(creates[0], "-s"), ["20G"]);
+	assert.ok(values(creates[0], "--label").includes("bots.persona=kb"));
+	const chown = calls(dir).find((c) => c[0] === "run" && c.at(-3) === "chown")!;
+	assert.deepEqual([values(chown, "--cap-drop"), values(chown, "--cap-add"), values(chown, "--network"), values(chown, "-v")], [["ALL"], ["CHOWN"], ["none"], [`${vol}:/ws`]]);
+	assert.equal(chown.at(-2), `${process.getuid!()}:${process.getgid!()}`);
+	// The VM: read-only root, no network, the owner's uid, the caps, the volume at /ws, work/ and the socket, and nothing else of the Mac.
+	const argv = runs(dir)[0].slice(0, -1);
+	for (const f of ["--no-dns", "--read-only", "--rm"]) assert.ok(argv.includes(f), f);
+	assert.deepEqual([values(argv, "--network"), values(argv, "--cap-drop"), values(argv, "--user"), values(argv, "-m"), values(argv, "--cpus")], [["none"], ["ALL"], [`${process.getuid!()}:${process.getgid!()}`], ["8192M"], ["4"]]);
+	assert.match(values(argv, "--name")[0], /^bots-ws-[0-9a-z]{26}$/);
+	for (const l of ["bots.workspace=1", `bots.house=${boxes.house}`, `bots.boot=${boxes.boot}`, "bots.persona=kb"]) assert.ok(values(argv, "--label").includes(l), l);
+	const work = real(path.join(house.root, "work"));
+	assert.deepEqual(values(argv, "-v").filter((v) => !v.endsWith(":/run/s.sock")), [`${vol}:/ws`, `${work}:${work}`]);
+	assert.deepEqual(values(argv, "--mount"), [], "no listed path and not the persona's folder");
+});
+
+test("a listed write path is not mounted in a workspace", async (t) => {
+	const { house, dir, ws } = await wsRig(t);
+	const out = outside(t);
+	await ws.run(house, "kb", spec({ write: [out], read: [out] }), "true", 20_000);
+	const argv = runs(dir)[0];
+	assert.ok(!argv.some((a) => a.includes(out)), "the listed folder is not there");
+});
+
+test("a timeout kills the command, what it printed comes back, and the next command gets the slot at once", async (t) => {
+	const { house, ws, proxyBase } = await wsRig(t);
+	const slow = await ws.run(house, "kb", spec(), "echo started; sleep 30", 800);
+	assert.equal(slow.timed_out, true);
+	assert.equal(slow.exit_code, null);
+	assert.equal(slow.stdout, "started");
+	// The guest frees the slot when it has killed the command, well before the host's 10 s fallback.
+	await new Promise((r) => setTimeout(r, 300));
+	const next = await ws.run(house, "kb", spec(), "echo $HTTPS_PROXY", 20_000);
+	assert.equal(next.stdout, `http://127.0.0.1:${proxyBase}`, "slot 0 again");
+	// The killed command's process group is gone: asked until it is, for up to 10 s, since a loaded machine reaps late.
+	let left = "";
+	for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) {
+		left = (await ws.run(house, "kb", spec(), "ps -eo args | grep -c '^sleep 30$' || true", 20_000)).stdout;
+		if (left === "0") break;
+	}
+	assert.equal(left, "0");
+});
+
+test("an abort ends the command; more commands than slots are refused with a sentence, not queued", async (t) => {
+	const { house, ws } = await wsRig(t);
+	const ac = new AbortController();
+	const p = ws.run(house, "kb", spec(), "sleep 30", 20_000, ac.signal);
+	setTimeout(() => ac.abort(), 300);
+	assert.equal((await p).exit_code, null);
+	// Its slot comes back when the guest says so, a moment after.
+	await new Promise((r) => setTimeout(r, 300));
+	const all = Array.from({ length: SLOTS }, () => ws.run(house, "kb", spec(), "sleep 1; echo ok", 20_000));
+	await until(() => ws.running("kb"));
+	await new Promise((r) => setTimeout(r, 200));
+	const over = await ws.run(house, "kb", spec(), "echo over", 20_000);
+	assert.match(over.stderr, /^Not run: 8 commands are already running in this workspace/);
+	assert.ok((await Promise.all(all)).every((r) => r.stdout === "ok"));
+});
+
+test("with no command for the idle time the VM is removed and the volume stays; the next command starts a new VM on the same folder", async (t) => {
+	const { house, dir, ws, root } = await wsRig(t, { idleMs: 300 });
+	await ws.run(house, "kb", spec(), "echo v > f", 20_000);
+	await until(() => !ws.running("kb"), 5000);
+	assert.deepEqual(listed(dir).filter((n) => n.startsWith("bots-ws-")), []);
+	assert.ok(fs.existsSync(path.join(dir, `v-${ws.volumeName("kb")}`)), "the volume stays");
+	assert.equal((await ws.run(house, "kb", spec(), "cat f", 20_000)).stdout, "v");
+	assert.equal(runs(dir).length, 2);
+	assert.equal(calls(dir).filter((c) => c[0] === "volume" && c[1] === "create").length, 1, "not made again");
+	assert.ok(fs.existsSync(path.join(root, "f")));
+	// Removing the volume stops the VM first.
+	assert.equal(await ws.removeVolume("kb"), true);
+	assert.ok(!ws.running("kb"));
+	assert.ok(!fs.existsSync(path.join(dir, `v-${ws.volumeName("kb")}`)));
+});
+
+test("the guest exiting ends its commands with a sentence, and the next command starts a new VM", async (t) => {
+	const { house, dir, ws } = await wsRig(t);
+	const r = await ws.run(house, "kb", spec(), "kill -9 $PPID; sleep 5", 20_000);
+	assert.equal(r.exit_code, null);
+	assert.match(r.stderr, /The workspace ended while the command ran/);
+	await until(() => !ws.running("kb"), 5000);
+	assert.equal((await ws.run(house, "kb", spec(), "echo back", 20_000)).stdout, "back");
+	assert.equal(runs(dir).length, 2);
+});
+
+test("each command's connections go to its own egress: a refusal is in that command's footer, a run's host list holds for its command alone", async (t) => {
+	const { house, ws, dir } = await wsRig(t);
+	const c = script(dir, "connect.js", CONNECT);
+	const [open, narrow] = await Promise.all([
+		ws.run(house, "kb", spec(), `${c} $(echo $HTTPS_PROXY | sed 's/.*://') localhost:443`, 20_000),
+		ws.run(house, "kb", spec({ hosts: ["listed.test"] }), `sleep 0.2; ${c} $(echo $HTTPS_PROXY | sed 's/.*://') other.test:443`, 20_000, undefined, undefined, { hosts: ["listed.test"] }),
+	]);
+	assert.match(open.stderr, /\[container\] refused: localhost:443 \(not a public address, 1 request\)/, open.stderr);
+	assert.doesNotMatch(open.stderr, /other\.test/);
+	assert.match(narrow.stderr, /\[container\] refused: other\.test:443 \(not one of the hosts listed for this persona, 1 request\)/, narrow.stderr);
+	assert.doesNotMatch(narrow.stderr, /localhost/);
+});
+
+test("reap removes this house's workspace VMs of another boot, never a shell container, another house's, hermes or a volume", async (t) => {
+	const { dir, ws, boxes } = await wsRig(t);
+	seedContainer(dir, "bots-ws-old", { "bots.workspace": "1", "bots.house": boxes.house, "bots.boot": "other" });
+	seedContainer(dir, "bots-ws-mine", { "bots.workspace": "1", "bots.house": boxes.house, "bots.boot": boxes.boot });
+	seedContainer(dir, "bots-ws-theirs", { "bots.workspace": "1", "bots.house": "another", "bots.boot": "other" });
+	seedContainer(dir, "bots-shell-old", { "bots.shell": "1", "bots.house": boxes.house, "bots.boot": "other" });
+	fs.writeFileSync(path.join(dir, "v-keep"), "");
+	assert.equal(await ws.reap(), 1);
+	assert.deepEqual(listed(dir).sort(), ["bots-shell-old", "bots-ws-mine", "bots-ws-theirs", "hermes"]);
+	assert.ok(fs.existsSync(path.join(dir, "v-keep")));
+});
+
+test("the prompt tells a workspace persona where its files stay and what it cannot install", () => {
+	const text = houseSection(LEGACY_OWNER, ["shell"], 2000, undefined, "fresh", spec(), [], "workspace");
+	assert.match(text, /shell runs commands in your own workspace: .* whose folder \/ws stays between commands and runs \(its size, CPUs and memory are Alex's to set\)\./);
+	assert.match(text, /apt-get does not work/);
+	assert.match(text, /up to 8 run at once\./);
+	assert.match(text, /background: true/);
+	assert.match(text, /share_port: <its port>/);
+	assert.match(text, /the package registries \(npm, PyPI, crates\.io and the like\)/);
+	assert.doesNotMatch(text, /throwaway/);
+	void os;
+});

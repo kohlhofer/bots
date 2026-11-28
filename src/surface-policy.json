@@ -1,0 +1,238 @@
+{
+	"about": "What bots itself holds a surface to, on top of the catalog (surface-catalog.json, a v1.0 catalog definition): the caps, the shape of each property in the vocabulary src/surface.ts validates with, the patterns a regex check may use, the event names and what is refused outright. src/surface.ts reads this file to validate every surface when it is made, when it is read and when it is answered; test/a2ui-conformance.test.ts checks that the two files agree.",
+	"limits": {
+		"messageBytes": 65536,
+		"components": 200,
+		"depth": 12,
+		"stringChars": 2000,
+		"dataModelBytes": 262144,
+		"dataModelDepth": 4,
+		"checks": 4,
+		"messageChars": 200,
+		"options": 8,
+		"contextKeys": 20,
+		"buttonChecks": 12
+	},
+	"components": {
+		"Column": {
+			"required": [
+				"children"
+			],
+			"properties": {
+				"children": {
+					"type": "children"
+				},
+				"justify": {
+					"enum": [
+						"start",
+						"center",
+						"end",
+						"spaceBetween"
+					]
+				},
+				"align": {
+					"enum": [
+						"start",
+						"center",
+						"end",
+						"stretch"
+					]
+				}
+			}
+		},
+		"Row": {
+			"required": [
+				"children"
+			],
+			"properties": {
+				"children": {
+					"type": "children"
+				},
+				"justify": {
+					"enum": [
+						"start",
+						"center",
+						"end",
+						"spaceBetween"
+					]
+				},
+				"align": {
+					"enum": [
+						"start",
+						"center",
+						"end",
+						"stretch"
+					]
+				}
+			}
+		},
+		"Text": {
+			"required": [
+				"text"
+			],
+			"properties": {
+				"text": {
+					"type": "string"
+				},
+				"variant": {
+					"enum": [
+						"body",
+						"caption"
+					]
+				}
+			}
+		},
+		"Button": {
+			"required": [
+				"child",
+				"action"
+			],
+			"properties": {
+				"child": {
+					"type": "textId"
+				},
+				"variant": {
+					"enum": [
+						"default",
+						"primary",
+						"borderless"
+					]
+				},
+				"action": {
+					"type": "action"
+				},
+				"@checks": {
+					"type": "buttonChecks"
+				}
+			}
+		},
+		"TextField": {
+			"required": [
+				"label",
+				"value"
+			],
+			"properties": {
+				"label": {
+					"type": "string"
+				},
+				"value": {
+					"type": "stringBinding"
+				},
+				"variant": {
+					"enum": [
+						"shortText",
+						"number"
+					]
+				},
+				"@checks": {
+					"type": "checks"
+				}
+			}
+		},
+		"DateTimeInput": {
+			"required": [
+				"label",
+				"value",
+				"enableDate"
+			],
+			"properties": {
+				"label": {
+					"type": "string"
+				},
+				"value": {
+					"type": "stringBinding"
+				},
+				"enableDate": {
+					"const": true
+				},
+				"enableTime": {
+					"const": false
+				},
+				"@checks": {
+					"type": "checks"
+				}
+			}
+		},
+		"ChoicePicker": {
+			"required": [
+				"label",
+				"options",
+				"value"
+			],
+			"properties": {
+				"label": {
+					"type": "string"
+				},
+				"variant": {
+					"enum": [
+						"mutuallyExclusive"
+					]
+				},
+				"options": {
+					"type": "options"
+				},
+				"value": {
+					"type": "listBinding"
+				},
+				"@checks": {
+					"type": "checks"
+				}
+			}
+		}
+	},
+	"functions": {
+		"required": {
+			"args": [
+				"value"
+			]
+		},
+		"regex": {
+			"args": [
+				"value",
+				"pattern"
+			],
+			"patterns": [
+				"^-?\\d{1,15}(\\.\\d{1,6})?$",
+				"^(-?\\d{1,15}(\\.\\d{1,6})?)?$"
+			]
+		},
+		"length": {
+			"args": [
+				"value",
+				"min",
+				"max"
+			]
+		}
+	},
+	"events": {
+		"namePattern": "^[a-z][A-Za-z0-9_]{0,31}$"
+	},
+	"refused": [
+		"theme",
+		"updateComponents",
+		"updateDataModel",
+		"deleteSurface",
+		"callRendererFunction",
+		"agentFunctionResponse",
+		"functionCall",
+		"userMessage",
+		"@accessibility",
+		"@metadata",
+		"@catalogId",
+		"sendDataModel true",
+		"templates",
+		"Image",
+		"Video",
+		"AudioPlayer",
+		"Icon",
+		"Modal",
+		"Tabs",
+		"List",
+		"Card",
+		"Slider",
+		"CheckBox",
+		"Divider",
+		"TextField obscured",
+		"openUrl"
+	]
+}

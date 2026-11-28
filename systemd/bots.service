@@ -1,0 +1,22 @@
+# Template for a unit written by hand; `bots service install` writes and enables one for you (docs/running.md).
+# The Linux counterpart of launchd/bots.plist. Replace @NODE@ (a Node 24 binary), @REPO@ (this
+# checkout) and @HOME@, copy to ~/.config/systemd/user/bots.service, then:
+#   systemctl --user daemon-reload && systemctl --user enable --now bots
+# Run it without a login session with `loginctl enable-linger $USER`; read its log with `journalctl --user -u bots`.
+The model is the model block of the house's bots.yaml and its key a file in
+# ~/.config/bots/, so this file holds neither. HOME is the user manager's, so it is not set here. No sandboxing keys are set:
+# none has been measured with bots (docs/known-issues.md). If you set BOTS_STORE_KEY here (the secret store's key kept elsewhere), set
+# the same variable in the shell where you run `node src/cli.ts connection set`: the CLI does not read this unit.
+[Unit]
+Description=bots: the personas of a house in one process
+
+[Service]
+WorkingDirectory=@REPO@
+ExecStart=@NODE@ @REPO@/src/cli.ts up
+Environment=BOTS_HOUSE=@HOME@/Bots
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

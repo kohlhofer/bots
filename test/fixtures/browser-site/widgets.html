@@ -1,0 +1,14 @@
+<title>Widgets</title>
+<h1>Widgets</h1>
+<div id=js role=button tabindex=0 onclick="document.getElementById('out').textContent='js pressed'">Press me (div)</div>
+<button id=plainbtn type=button onclick="document.getElementById('out').textContent='button pressed'">Plain button</button>
+<p id=out>nothing pressed</p>
+<form method=get action=/plain onsubmit="return false">
+  <p><label id=cclabel style="display:inline-block;padding:4px"><input id=cc type=checkbox style="opacity:0;position:absolute;width:0;height:0"><span style="border:1px solid #000;padding:2px 8px">Newsletter</span></label></p>
+  <p id=cstate>newsletter off</p>
+  <button type=submit>Go</button>
+</form>
+<script>
+  const cc = document.getElementById("cc");
+  cc.addEventListener("change", () => (document.getElementById("cstate").textContent = cc.checked ? "newsletter on" : "newsletter off"));
+</script>

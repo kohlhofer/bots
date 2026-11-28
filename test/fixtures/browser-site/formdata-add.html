@@ -1,0 +1,10 @@
+<title>Formdata add</title>
+<h1>Formdata add</h1>
+<form id=f method=post action=/confirm>
+  <p><label>Name <input id=name name=name type=text></label></p>
+  <button id=go type=submit>Book</button>
+</form>
+<script>
+  // A formdata listener adds a field of its own to what is sent.
+  document.getElementById("f").addEventListener("formdata", (e) => e.formData.append("extra", "1"));
+</script>

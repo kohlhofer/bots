@@ -1,0 +1,468 @@
+{
+	"$schema": "https://json-schema.org/draft/2020-12/schema",
+	"protocolVersion": "1.0",
+	"title": "Bots house catalog",
+	"description": "The components bots lets a persona show the owner, cut down from the A2UI v1.0 basic catalog (Apache-2.0, github.com/google/A2UI, catalogs/basic/v1/catalog.json): the same property names, enums and message shapes, with fewer components, fewer values and literal strings only. A message of this catalog is also a message of the basic catalog. src/surface.ts checks every stored surface against src/surface-policy.json (the limits and the policy that are bots' own); test/a2ui-conformance.test.ts runs what bots makes through the published schemas.",
+	"catalogId": "bots:house@1",
+	"components": {
+		"Column": {
+			"type": "object",
+			"description": "A layout component that arranges its children vertically.",
+			"properties": {
+				"component": {
+					"const": "Column"
+				},
+				"children": {
+					"description": "Defines the children. Use an array of strings for a fixed set of children, or a template object to generate children from a data list. Children cannot be defined inline, they must be referred to by ID.",
+					"$ref": "common_types.json#/$defs/ChildList"
+				},
+				"justify": {
+					"type": "string",
+					"description": "Defines the arrangement of children along the main axis (vertically). Use 'spaceBetween' to push items to the edges (e.g. header at top, footer at bottom), or 'start'/'end'/'center' to pack them together.",
+					"enum": [
+						"start",
+						"center",
+						"end",
+						"spaceBetween"
+					],
+					"default": "start"
+				},
+				"align": {
+					"type": "string",
+					"description": "Defines the alignment of children along the cross axis (horizontally). This is similar to the CSS 'align-items' property.",
+					"enum": [
+						"start",
+						"center",
+						"end",
+						"stretch"
+					],
+					"default": "stretch"
+				}
+			},
+			"required": [
+				"component",
+				"children"
+			]
+		},
+		"Row": {
+			"type": "object",
+			"description": "A layout component that arranges its children horizontally.",
+			"properties": {
+				"component": {
+					"const": "Row"
+				},
+				"children": {
+					"description": "Defines the children. Use an array of strings for a fixed set of children, or a template object to generate children from a data list. Children cannot be defined inline, they must be referred to by ID.",
+					"$ref": "common_types.json#/$defs/ChildList"
+				},
+				"justify": {
+					"type": "string",
+					"description": "Defines the arrangement of children along the main axis (horizontally). Use 'spaceBetween' to push items to the edges, or 'start'/'end'/'center' to pack them together.",
+					"enum": [
+						"start",
+						"center",
+						"end",
+						"spaceBetween"
+					],
+					"default": "start"
+				},
+				"align": {
+					"type": "string",
+					"description": "Defines the alignment of children along the cross axis (vertically). This is similar to the CSS 'align-items' property, but uses camelCase values (e.g., 'start').",
+					"enum": [
+						"start",
+						"center",
+						"end",
+						"stretch"
+					],
+					"default": "stretch"
+				}
+			},
+			"required": [
+				"component",
+				"children"
+			]
+		},
+		"Text": {
+			"type": "object",
+			"properties": {
+				"component": {
+					"const": "Text"
+				},
+				"text": {
+					"type": "string",
+					"description": "The text to display, a literal."
+				},
+				"variant": {
+					"type": "string",
+					"description": "A hint for the base text style.",
+					"enum": [
+						"caption",
+						"body"
+					],
+					"default": "body"
+				}
+			},
+			"required": [
+				"component",
+				"text"
+			],
+			"description": "Text in simple Markdown without HTML, images or links; a literal string."
+		},
+		"Button": {
+			"type": "object",
+			"allOf": [
+				{
+					"$ref": "common_types.json#/$defs/Checkable"
+				},
+				{
+					"type": "object",
+					"properties": {
+						"component": {
+							"const": "Button"
+						},
+						"child": {
+							"$ref": "common_types.json#/$defs/Child",
+							"description": "The ID of the child component. Use a 'Text' component for a labeled button. Only use an 'Icon' if the requirements explicitly ask for an icon-only button."
+						},
+						"variant": {
+							"type": "string",
+							"description": "A hint for the button style. If omitted, a default button style is used. 'primary' indicates this is the main call-to-action button. 'borderless' means the button has no visual border or background, making its child content appear like a clickable link.",
+							"enum": [
+								"default",
+								"primary",
+								"borderless"
+							],
+							"default": "default"
+						},
+						"action": {
+							"type": "object",
+							"description": "Triggers an agent-side event; its context holds bindings, never literals.",
+							"properties": {
+								"event": {
+									"type": "object",
+									"properties": {
+										"name": {
+											"type": "string",
+											"pattern": "^[a-z][A-Za-z0-9_]{0,31}$"
+										},
+										"context": {
+											"type": "object",
+											"additionalProperties": {
+												"$ref": "common_types.json#/$defs/DataBinding"
+											}
+										}
+									},
+									"required": [
+										"name"
+									],
+									"additionalProperties": false
+								}
+							},
+							"required": [
+								"event"
+							],
+							"additionalProperties": false
+						}
+					},
+					"required": [
+						"component",
+						"child",
+						"action"
+					]
+				}
+			]
+		},
+		"TextField": {
+			"type": "object",
+			"allOf": [
+				{
+					"$ref": "common_types.json#/$defs/Checkable"
+				},
+				{
+					"type": "object",
+					"properties": {
+						"component": {
+							"const": "TextField"
+						},
+						"label": {
+							"type": "string",
+							"description": "The label, a literal."
+						},
+						"value": {
+							"$ref": "common_types.json#/$defs/DataBinding",
+							"description": "Bound to a string in the data model."
+						},
+						"variant": {
+							"type": "string",
+							"description": "The type of input field to display.",
+							"enum": [
+								"number",
+								"shortText"
+							],
+							"default": "shortText"
+						}
+					},
+					"required": [
+						"component",
+						"label",
+						"value"
+					]
+				}
+			]
+		},
+		"ChoicePicker": {
+			"type": "object",
+			"description": "A component that allows selecting one or more options from a list.",
+			"allOf": [
+				{
+					"$ref": "common_types.json#/$defs/Checkable"
+				},
+				{
+					"type": "object",
+					"properties": {
+						"component": {
+							"const": "ChoicePicker"
+						},
+						"label": {
+							"type": "string",
+							"description": "The label of the group."
+						},
+						"variant": {
+							"type": "string",
+							"description": "A hint for how the choice picker should be displayed and behave.",
+							"enum": [
+								"mutuallyExclusive"
+							],
+							"default": "mutuallyExclusive"
+						},
+						"options": {
+							"type": "array",
+							"description": "The list of available options to choose from.",
+							"items": {
+								"type": "object",
+								"properties": {
+									"label": {
+										"type": "string",
+										"description": "The text of the option, a literal."
+									},
+									"value": {
+										"type": "string",
+										"description": "The stable value associated with this option."
+									}
+								},
+								"required": [
+									"label",
+									"value"
+								],
+								"additionalProperties": false
+							}
+						},
+						"value": {
+							"$ref": "common_types.json#/$defs/DataBinding",
+							"description": "Bound to a list of strings: the values picked."
+						}
+					},
+					"required": [
+						"component",
+						"label",
+						"options",
+						"value"
+					]
+				}
+			]
+		},
+		"DateTimeInput": {
+			"type": "object",
+			"allOf": [
+				{
+					"$ref": "common_types.json#/$defs/Checkable"
+				},
+				{
+					"type": "object",
+					"properties": {
+						"component": {
+							"const": "DateTimeInput"
+						},
+						"value": {
+							"$ref": "common_types.json#/$defs/DataBinding",
+							"description": "Bound to a string in the data model: a date, YYYY-MM-DD."
+						},
+						"enableDate": {
+							"const": true,
+							"description": "A date is picked."
+						},
+						"enableTime": {
+							"const": false,
+							"description": "No time is."
+						},
+						"label": {
+							"type": "string",
+							"description": "The label, a literal."
+						}
+					},
+					"required": [
+						"component",
+						"label",
+						"value",
+						"enableDate"
+					]
+				}
+			]
+		}
+	},
+	"functions": {
+		"required": {
+			"type": "object",
+			"description": "Checks that the value is not null, undefined, or empty.",
+			"returnType": "validationResult",
+			"properties": {
+				"@call": {
+					"const": "required"
+				},
+				"args": {
+					"type": "object",
+					"properties": {
+						"value": {
+							"description": "The value to check."
+						}
+					},
+					"required": [
+						"value"
+					],
+					"unevaluatedProperties": false
+				}
+			},
+			"required": [
+				"@call",
+				"args"
+			]
+		},
+		"regex": {
+			"type": "object",
+			"description": "Checks that the value matches a regular expression string.",
+			"returnType": "validationResult",
+			"properties": {
+				"@call": {
+					"const": "regex"
+				},
+				"args": {
+					"type": "object",
+					"properties": {
+						"value": {
+							"$ref": "common_types.json#/$defs/DynamicString"
+						},
+						"pattern": {
+							"type": "string",
+							"description": "The regular expression to search for in the value. Uses the A2UI regex dialect: a portable subset of ECMAScript pattern syntax in Unicode mode with no flags. Matching is case-sensitive, '.' excludes line terminators, and '^' and '$' match only at the ends of the value. Backreferences, lookbehind, named groups and '\\p{...}' are not allowed. Patterns longer than 256 code points or that could backtrack catastrophically are rejected.",
+							"enum": [
+								"^-?\\d{1,15}(\\.\\d{1,6})?$",
+								"^(-?\\d{1,15}(\\.\\d{1,6})?)?$"
+							]
+						}
+					},
+					"required": [
+						"value",
+						"pattern"
+					],
+					"unevaluatedProperties": false
+				}
+			},
+			"required": [
+				"@call",
+				"args"
+			]
+		},
+		"length": {
+			"type": "object",
+			"description": "Checks string length constraints.",
+			"returnType": "validationResult",
+			"properties": {
+				"@call": {
+					"const": "length"
+				},
+				"args": {
+					"type": "object",
+					"properties": {
+						"value": {
+							"$ref": "common_types.json#/$defs/DynamicString"
+						},
+						"min": {
+							"type": "integer",
+							"minimum": 0,
+							"description": "The minimum allowed length."
+						},
+						"max": {
+							"type": "integer",
+							"minimum": 0,
+							"description": "The maximum allowed length."
+						}
+					},
+					"required": [
+						"value"
+					],
+					"anyOf": [
+						{
+							"required": [
+								"min"
+							]
+						},
+						{
+							"required": [
+								"max"
+							]
+						}
+					],
+					"unevaluatedProperties": false
+				}
+			},
+			"required": [
+				"@call",
+				"args"
+			]
+		}
+	},
+	"$defs": {
+		"anyComponent": {
+			"oneOf": [
+				{
+					"$ref": "#/components/Text"
+				},
+				{
+					"$ref": "#/components/Row"
+				},
+				{
+					"$ref": "#/components/Column"
+				},
+				{
+					"$ref": "#/components/Button"
+				},
+				{
+					"$ref": "#/components/TextField"
+				},
+				{
+					"$ref": "#/components/ChoicePicker"
+				},
+				{
+					"$ref": "#/components/DateTimeInput"
+				}
+			],
+			"discriminator": {
+				"propertyName": "component"
+			}
+		},
+		"anyFunction": {
+			"oneOf": [
+				{
+					"$ref": "#/functions/required"
+				},
+				{
+					"$ref": "#/functions/regex"
+				},
+				{
+					"$ref": "#/functions/length"
+				}
+			]
+		}
+	}
+}

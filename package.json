@@ -1,0 +1,40 @@
+{
+  "name": "bots",
+  "version": "0.1.0",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "description": "bots on Pi Durable: every persona of the house in one Node process.",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kohlhofer/bots.git"
+  },
+  "bugs": {
+    "url": "https://github.com/kohlhofer/bots/issues"
+  },
+  "homepage": "https://github.com/kohlhofer/bots#readme",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node src/cli.ts up",
+    "test": "node --test test/*.test.ts",
+    "typecheck": "tsc -p ."
+  },
+  "dependencies": {
+    "@anthropic-ai/sandbox-runtime": "0.0.81",
+    "@earendil-works/chord": "1.5.0",
+    "@earendil-works/pi-ai": "1.5.0",
+    "@earendil-works/pi-durable": "1.5.0",
+    "@earendil-works/pi-schema": "1.5.0",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "croner": "11.0.0",
+    "ws": "8.21.0",
+    "yaml": "2.9.1"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "@types/ws": "8.18.2",
+    "typescript": "7.0.2"
+  }
+}

@@ -1,0 +1,74 @@
+@media (max-width: 760px) {
+  /* A phone: the sheet is the whole screen and the window scrolls it; the rail is a tab bar at the bottom and the pane a drawer
+     the top bar's menu button opens from the right (Bots opens on its list). */
+  :root { --gap: 0px; --tabbar: 60px; }
+  #app, #app.has-pane { grid-template-columns: minmax(0, 1fr); height: auto; min-height: 100dvh; }
+  .side { display: contents; }
+  .col { margin: 0; height: auto; overflow: visible; border-radius: 0; box-shadow: none; min-height: 100dvh; padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); }
+  .rail {
+    position: fixed; z-index: 25; left: 0; right: 0; bottom: 0; display: block; height: calc(var(--tabbar) + env(safe-area-inset-bottom));
+    padding: 6px 6px calc(6px + env(safe-area-inset-bottom)); overflow: visible;
+    background: color-mix(in srgb, var(--bg) 78%, transparent); border-top: 1px solid var(--rule);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4);
+  }
+  .rail-mark, .rail-gap { display: none; }
+  .rail-nav { flex-direction: row; justify-content: space-around; gap: 0; }
+  .rail-nav a { flex: 1 1 0; width: auto; min-width: 0; max-width: 84px; padding: 5px 0 4px; }
+  .rail-nav a.on { background: none; box-shadow: none; color: var(--brand); }
+  .rail .w { font-size: 10px; letter-spacing: 0; max-width: 100%; }
+  .rail .n { box-shadow: 0 0 0 2px var(--bg); }
+  .pane { display: none; }
+  #app.menu-open .pane {
+    display: flex; position: fixed; z-index: 40; top: 0; right: 0; bottom: 0; width: min(86vw, 320px); margin: 0;
+    padding: calc(14px + env(safe-area-inset-top)) 10px calc(16px + env(safe-area-inset-bottom));
+    border-radius: 20px 0 0 20px; border-width: 0 0 0 1px; background: var(--bg); box-shadow: var(--sheet-shadow);
+    animation: drawer-in .2s ease-out;
+  }
+  .menu-btn { display: inline-grid; }
+  .scrim { display: block; position: fixed; z-index: 39; inset: 0; background: rgb(20 12 6 / .32); animation: scrim-in .2s ease-out; }
+  @keyframes drawer-in { from { transform: translateX(100%); } }
+  @keyframes scrim-in { from { opacity: 0; } }
+  /* Search sits in the top bar: the tab bar keeps to the places. */
+  .rail-nav a[href="#/search"] { display: none; }
+  /* In a chat the composer sits on the tab bar, so the other places stay one tap away. */
+  .composer-dock { bottom: calc(var(--tabbar) + env(safe-area-inset-bottom)); padding-bottom: 8px; }
+  .top {
+    display: flex; align-items: center; gap: 6px; position: sticky; top: 0; z-index: 10; background: var(--bg);
+    padding: calc(6px + env(safe-area-inset-top)) 8px 6px;
+  }
+  .top .title { flex: 1; min-width: 0; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 650; }
+  .top .title span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .health { padding: 6px 16px 0; }
+  main { padding: 14px 16px 28px; }
+  main h1 { font-size: 25px; }
+  .home .hero { margin-top: 7vh; }
+  .home .hero h1 { font-size: 26px; }
+  .home .needs { margin-top: 36px; }
+  .needs-group { padding: 2px 14px 6px; }
+  .more-unread { margin-left: 0; }
+  .btn.sm { padding: 8px 16px; font-size: 14px; }
+  .bar { top: calc(48px + env(safe-area-inset-top)); padding: 7px 16px; }
+  .bar .bar-who, .bar h1 { display: none; }
+  .bar.plain { display: none; }
+  .bar:not(.live) .line { white-space: normal; }
+  /* A Setup page's bar: the persona's description takes its own line, cut to one, and the actions sit under it at the right. */
+  .bar:has(~ main.set-page) .row { flex-wrap: wrap; row-gap: 4px; }
+  .bar:has(~ main.set-page) .t { flex: 1 1 100%; }
+  .bar:has(~ main.set-page) .line { white-space: nowrap; }
+  .bar:has(~ main.set-page) .acts { margin-left: auto; }
+  .bar .acts { gap: 12px; }
+  .bar .acts .btn { padding: 5px 12px; font-size: 14px; }
+  .msg.me .bubble { max-width: 88%; }
+  .sf-wrap { max-width: none; }
+  .sf { padding: 14px; }
+  .sf .btn, .sf-go, .sf-opt { min-height: 44px; }
+  .sf-row > .btn, .sf-row > .sf-go { flex: 1 1 auto; justify-content: center; }
+  .sf-row > .btn:only-child, .sf-row > .sf-go:only-child { width: 100%; }
+  /* A question's buttons stack, as wide as the panel, their words from the start. */
+  .sf-row:has(.sf-btn) { flex-direction: column; align-items: stretch; }
+  .sf-row:has(.sf-btn) > .btn { flex: none; }
+  .sf-row:has(.sf-btn) > .sf-btn { justify-content: flex-start; text-align: start; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}

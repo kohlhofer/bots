@@ -1,0 +1,151 @@
+// Held notes: a memory note a run may not write itself waits on the Approvals page instead of being refused. A run the owner did not start
+// alone, of a persona that holds a tool acting outside the house, or a run that read a web page or outside text, could be steered into
+// leaving words that later steer that tool. So the note is held: a card shows the exact line, who asked and what the run had read, and
+// only the owner's Keep appends it to memory.md. Nothing of a held note reaches any run's prompt before then. Files are the truth:
+// runs/proposals/notes/pending/<id>.json, an answered one in done/.
+import { createHash } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import type { Context } from "@earendil-works/chord";
+import type { ToolExecutionApi } from "@earendil-works/pi-durable";
+import { askedLine, isObj, isOrigin, isStr, readCardFile } from "./approval.ts";
+import type { RunState } from "./docs.ts";
+import type { Origin } from "./gate.ts";
+import { ulid, writeAtomic, type House } from "./house.ts";
+import { dropAnswered } from "./pending-cards.ts";
+import { localIso } from "./records.ts";
+import { escapeControls } from "./text.ts";
+
+/** Held notes waiting per persona: past this, a note is not held and the persona is told to wait. */
+export const MAX_HELD_NOTES = 20;
+
+/** Why the run could not write the note itself. */
+export type HeldWhy = "browsed" | "tainted" | "untrusted";
+
+export type NoteCard = {
+	id: string;
+	persona: string;
+	run: string;
+	/** Exactly what Keep appends, after the date stamp memory.md lines carry. */
+	line: string;
+	why: HeldWhy;
+	origin: Origin;
+	hash: string;
+	asked_at: string;
+	decision?: string;
+	decided_at?: string;
+};
+
+const dirs = (house: House) => ({ pending: path.join(house.runsDir(), "proposals", "notes", "pending"), done: path.join(house.runsDir(), "proposals", "notes", "done") });
+const sha256 = (t: string) => createHash("sha256").update(t).digest("hex");
+export const noteHash = (c: Pick<NoteCard, "id" | "persona" | "line">) => sha256(JSON.stringify([c.id, c.persona, c.line]));
+
+export function isNoteCard(c: unknown): c is NoteCard {
+	return isObj(c) && ["id", "persona", "run", "line", "why", "hash", "asked_at"].every((k) => isStr(c[k])) && ["browsed", "tainted", "untrusted"].includes(c.why as string) && isOrigin(c.origin);
+}
+
+function readDir(dir: string): NoteCard[] {
+	let names: string[] = [];
+	try {
+		names = fs.readdirSync(dir);
+	} catch {
+		return [];
+	}
+	return names
+		.sort()
+		.filter((n) => !n.startsWith(".") && n.endsWith(".json"))
+		.flatMap((n) => readCardFile(path.join(dir, n), n.slice(0, -5), isNoteCard, "a held note") ?? []);
+}
+
+export function readPendingNotes(house: House): NoteCard[] {
+	const d = dirs(house);
+	return dropAnswered(readDir(d.pending), d);
+}
+
+export function readNote(house: House, id: string): { card: NoteCard; done: boolean } | undefined {
+	for (const [dir, done] of [
+		[dirs(house).done, true],
+		[dirs(house).pending, false],
+	] as const) {
+		const card = readCardFile(path.join(dir, `${id}.json`), id, isNoteCard, "a held note");
+		if (card) return { card, done };
+	}
+	return undefined;
+}
+
+/** What the persona is told for a held note: that it is not in memory yet, and that it should not save it again. */
+const heldText = (owner: string, why: HeldWhy) =>
+	`Held for ${owner}: ${why === "browsed" ? "this run opened a web page" : why === "tainted" ? "this run read text from outside" : `${owner} did not start this run alone`}, so the note waits on ${owner}'s Approvals page and is added to your memory only if ${owner} keeps it. Do not save it again, and do not count on it until then.`;
+
+export type HoldEnv = { house: House; now(): number; log(line: string): void; noteAdded?(c: NoteCard): void };
+
+/** Holds a note for the owner, once across a crash (the id is memoized). Returns what the model is told. */
+export async function holdNote(env: HoldEnv, api: ToolExecutionApi, context: Context, req: { persona: string; run: RunState | undefined; line: string; why: HeldWhy }): Promise<string> {
+	const owner = env.house.owner.name;
+	const fixed = await api.memo<{ id: string; asked_at: string }>("held-note", { id: `note_${ulid(env.now())}`, asked_at: localIso(env.now()) }, context);
+	if (readNote(env.house, fixed.id)) return heldText(owner, req.why);
+	const pending = readPendingNotes(env.house).filter((c) => c.persona === req.persona);
+	if (pending.some((c) => c.line === req.line)) return heldText(owner, req.why);
+	if (pending.length >= MAX_HELD_NOTES) return `Not saved: ${MAX_HELD_NOTES} of your notes already wait for ${owner}. Say what is worth keeping in your answer instead.`;
+	const card: NoteCard = {
+		id: fixed.id,
+		persona: req.persona,
+		run: req.run?.runId ?? "",
+		line: req.line,
+		why: req.why,
+		origin: req.run?.origin ?? { from: "bots", hop: 0, quote: "(no run on record)" },
+		hash: "",
+		asked_at: fixed.asked_at,
+	};
+	card.hash = noteHash(card);
+	writeAtomic(path.join(dirs(env.house).pending, `${card.id}.json`), JSON.stringify(card, null, 2));
+	env.log(`EVENT note-held ${card.id} ${req.persona} ${req.why}`);
+	env.noteAdded?.(card);
+	return heldText(owner, req.why);
+}
+
+/** The approvals list entry. */
+export const noteJson = (c: NoteCard, name: (id: string) => string, ownerId: string) => ({
+	kind: "note",
+	id: c.id,
+	persona: c.persona,
+	run: c.run,
+	line: escapeControls(c.line),
+	why: c.why,
+	asked: askedLine(c.origin, name, ownerId),
+	origin: { ...c.origin, quote: escapeControls(c.origin.quote) },
+	hash: c.hash,
+	asked_at: c.asked_at,
+});
+
+/** Keep appends the line to memory.md (once: a line already there is not added again); Drop ends the card. Nothing is told to the persona. */
+export function answerNote(env: { house: House; now(): number; log(line: string): void; changed?(c: NoteCard): void }, id: string, decision: string, body: Record<string, unknown>): { status: number; body: unknown } {
+	const found = readNote(env.house, id);
+	if (!found || found.done) return { status: 404, body: { error: `no pending approval ${id}` } };
+	const c = found.card;
+	if (decision === "once") {
+		if (body.hash !== c.hash) return { status: 409, body: { error: "this is not the note you saw; reload the page and look again" } };
+		if (!fs.existsSync(env.house.personaDir(c.persona))) return finish(env, c, "stale", { status: 409, body: { error: `${c.persona} is gone` } });
+		const file = path.join(env.house.personaDir(c.persona), "memory.md");
+		let old = "";
+		try {
+			old = fs.readFileSync(file, "utf8");
+		} catch {}
+		const already = old.split("\n").some((l) => l.replace(/^- \S+ /, "") === c.line);
+		if (!already) fs.appendFileSync(file, `${old && !old.endsWith("\n") ? "\n" : ""}- ${new Date(env.now()).toISOString()} ${c.line}\n`);
+		env.log(`EVENT note-kept ${c.id} ${c.persona}`);
+		return finish(env, c, "kept", { status: 200, body: { ok: true } });
+	}
+	env.log(`EVENT note-dropped ${c.id} ${c.persona}`);
+	return finish(env, c, "dropped", { status: 200, body: { ok: true } });
+}
+
+function finish(env: { house: House; now(): number; changed?(c: NoteCard): void }, c: NoteCard, decision: string, out: { status: number; body: unknown }) {
+	c.decision = decision;
+	c.decided_at = localIso(env.now());
+	const d = dirs(env.house);
+	writeAtomic(path.join(d.done, `${c.id}.json`), JSON.stringify(c, null, 2));
+	fs.rmSync(path.join(d.pending, `${c.id}.json`), { force: true });
+	env.changed?.(c);
+	return out;
+}

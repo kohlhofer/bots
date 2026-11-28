@@ -1,0 +1,8 @@
+<title>A textbox host with a closed shadow</title>
+<h1>A textbox host</h1>
+<div id=host role=textbox tabindex=0 aria-label="Host field"></div>
+<script>
+const root = document.getElementById("host").attachShadow({ mode: "closed" });
+root.innerHTML = '<form method=post action=/confirm><button id=b>Send</button></form>';
+root.getElementById("b").focus();
+</script>

@@ -1,0 +1,22 @@
+<title>Book a table</title>
+<h1>Book a table</h1>
+<form id=f method=post action=/confirm>
+  <p><label>Name <input id=name name=name type=text></label></p>
+  <p><label>Email <input id=email name=email type=email></label></p>
+  <p><label>Date <input id=date name=date type=date></label></p>
+  <p><label>Party <select id=party name=party><option value=1>1 guest</option><option value=2>2 guests</option><option value=3>3 guests</option></select></label></p>
+  <p>Seating
+    <label><input id=seat-in type=radio name=seat value=inside> Inside</label>
+    <label><input id=seat-out type=radio name=seat value=outside> Outside</label></p>
+  <p><label><input id=accept type=checkbox name=accept> I accept</label></p>
+  <button id=go type=submit>Book</button>
+</form>
+<p id=state></p>
+<p><a href="/plain">Plain page</a></p>
+<script>
+  const f = document.getElementById("f"), state = document.getElementById("state");
+  const show = () => (state.textContent = "state " + JSON.stringify(Object.fromEntries(new FormData(f))));
+  f.addEventListener("input", show); f.addEventListener("change", show); show();
+  // #name, #party and so on: the page starts with that control focused, so a key goes to it.
+  if (location.hash.length > 1) document.getElementById(location.hash.slice(1))?.focus();
+</script>

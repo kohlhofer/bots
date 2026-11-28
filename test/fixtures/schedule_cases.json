@@ -1,0 +1,390 @@
+{
+ "about": "Cases bots_schedule_set (house-template/.opencode/plugins/bots.js) and the retired Rust daemon's schedule must agree on. 'error' is a substring both messages contain. Local-time cases sit a day or more from 'now' so the machine's time zone does not matter.",
+ "now": "2026-11-06T12:00:00+01:00",
+ "cases": [
+  {
+   "id": "weekly-review",
+   "note": "Look back at the week",
+   "when": "0 9 * * 1",
+   "ok": true,
+   "kind": "cron"
+  },
+  {
+   "id": "four",
+   "note": "x",
+   "when": "0 9,12,15,18 * * *",
+   "ok": true,
+   "kind": "cron",
+   "why": "4 a day is the limit"
+  },
+  {
+   "id": "half-hours",
+   "note": "x",
+   "when": "*/30 9,10 * * *",
+   "ok": true,
+   "kind": "cron",
+   "why": "2 minutes x 2 hours"
+  },
+  {
+   "id": "six-hourly",
+   "note": "x",
+   "when": "0 */6 * * *",
+   "ok": true,
+   "kind": "cron"
+  },
+  {
+   "id": "weekdays",
+   "note": "x",
+   "when": "15 8-20/4 * * 1-5",
+   "ok": true,
+   "kind": "cron",
+   "why": "hours 8, 12, 16, 20"
+  },
+  {
+   "id": "sunday",
+   "note": "x",
+   "when": "0 10 * * 7",
+   "ok": true,
+   "kind": "cron",
+   "why": "7 is Sunday"
+  },
+  {
+   "id": "monthly",
+   "note": "x",
+   "when": "0 9 1 * *",
+   "ok": true,
+   "kind": "cron"
+  },
+  {
+   "id": "spaced",
+   "note": "x",
+   "when": "  0  9 * * 1 ",
+   "ok": true,
+   "kind": "cron",
+   "why": "whitespace around and between fields"
+  },
+  {
+   "id": "follow-up",
+   "note": "Check the backup finished",
+   "when": "2026-11-07 09:00",
+   "ok": true,
+   "kind": "once",
+   "why": "local time"
+  },
+  {
+   "id": "follow-up-t",
+   "note": "x",
+   "when": "2026-11-07T09:00",
+   "ok": true,
+   "kind": "once",
+   "why": "local time with T"
+  },
+  {
+   "id": "in-a-minute",
+   "note": "x",
+   "when": "2026-11-06T12:01:00+01:00",
+   "ok": true,
+   "kind": "once",
+   "why": "exactly 60 s ahead"
+  },
+  {
+   "id": "utc",
+   "note": "x",
+   "when": "2026-11-07T08:00:00Z",
+   "ok": true,
+   "kind": "once"
+  },
+  {
+   "id": "far",
+   "note": "x",
+   "when": "2027-12-11T12:00:00+01:00",
+   "ok": true,
+   "kind": "once",
+   "why": "exactly 400 days ahead"
+  },
+  {
+   "id": "lines",
+   "note": "two\nlines\n\n and more ",
+   "when": "0 9 * * 1",
+   "ok": true,
+   "kind": "cron",
+   "note_out": "two lines and more"
+  },
+  {
+   "id": "unicode",
+   "note": "café ✓ 日本",
+   "when": "0 9 * * 1",
+   "ok": true,
+   "kind": "cron",
+   "note_out": "café ✓ 日本"
+  },
+  {
+   "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "note": "x",
+   "when": "0 9 * * 1",
+   "ok": true,
+   "kind": "cron",
+   "why": "32 characters"
+  },
+  {
+   "id": "n200",
+   "note": "éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "when": "0 9 * * 1",
+   "ok": true,
+   "kind": "cron",
+   "why": "200 characters"
+  },
+  {
+   "id": "0_id-x",
+   "note": "x",
+   "when": "0 9 * * 1",
+   "ok": true,
+   "kind": "cron"
+  },
+  {
+   "id": "every-quarter",
+   "note": "x",
+   "when": "*/15 * * * *",
+   "ok": false,
+   "error": "at most 4 times a day"
+  },
+  {
+   "id": "five",
+   "note": "x",
+   "when": "0 9-13 * * *",
+   "ok": false,
+   "error": "at most 4 times a day"
+  },
+  {
+   "id": "fifths",
+   "note": "x",
+   "when": "0 */5 * * *",
+   "ok": false,
+   "error": "at most 4 times a day"
+  },
+  {
+   "id": "minutes",
+   "note": "x",
+   "when": "* 9 * * *",
+   "ok": false,
+   "error": "at most 4 times a day"
+  },
+  {
+   "id": "stepped",
+   "note": "x",
+   "when": "5/15 * * * *",
+   "ok": false,
+   "error": "at most 4 times a day"
+  },
+  {
+   "id": "names",
+   "note": "x",
+   "when": "0 9 * * MON",
+   "ok": false,
+   "error": "use numbers"
+  },
+  {
+   "id": "names2",
+   "note": "x",
+   "when": "0 9 * JAN *",
+   "ok": false,
+   "error": "use numbers"
+  },
+  {
+   "id": "last",
+   "note": "x",
+   "when": "0 9 L * *",
+   "ok": false,
+   "error": "use numbers"
+  },
+  {
+   "id": "four-fields",
+   "note": "x",
+   "when": "0 9 * *",
+   "ok": false,
+   "error": "5 fields"
+  },
+  {
+   "id": "seconds",
+   "note": "x",
+   "when": "0 0 9 * * 1",
+   "ok": false,
+   "error": "5 fields"
+  },
+  {
+   "id": "minute61",
+   "note": "x",
+   "when": "61 9 * * *",
+   "ok": false,
+   "error": "not a valid cron expression"
+  },
+  {
+   "id": "hour24",
+   "note": "x",
+   "when": "0 24 * * *",
+   "ok": false,
+   "error": "not a valid cron expression"
+  },
+  {
+   "id": "day32",
+   "note": "x",
+   "when": "0 9 32 * *",
+   "ok": false,
+   "error": "not a valid cron expression"
+  },
+  {
+   "id": "month13",
+   "note": "x",
+   "when": "0 9 * 13 *",
+   "ok": false,
+   "error": "not a valid cron expression"
+  },
+  {
+   "id": "dow8",
+   "note": "x",
+   "when": "0 9 * * 8",
+   "ok": false,
+   "error": "not a valid cron expression"
+  },
+  {
+   "id": "now",
+   "note": "x",
+   "when": "2026-11-06T12:00:30+01:00",
+   "ok": false,
+   "error": "at least a minute from now"
+  },
+  {
+   "id": "yesterday",
+   "note": "x",
+   "when": "2026-11-05 09:00",
+   "ok": false,
+   "error": "at least a minute from now"
+  },
+  {
+   "id": "too-far",
+   "note": "x",
+   "when": "2027-12-11T12:00:01+01:00",
+   "ok": false,
+   "error": "within 400 days"
+  },
+  {
+   "id": "words",
+   "note": "x",
+   "when": "tomorrow",
+   "ok": false,
+   "error": "5 fields"
+  },
+  {
+   "id": "bad-date",
+   "note": "x",
+   "when": "2026-13-01 09:00",
+   "ok": false,
+   "error": "when must be a cron expression"
+  },
+  {
+   "id": "no-seconds",
+   "note": "x",
+   "when": "2026-11-07T09:00+01:00",
+   "ok": false,
+   "error": "when must be a cron expression"
+  },
+  {
+   "id": "empty-when",
+   "note": "x",
+   "when": "",
+   "ok": false,
+   "error": "when is empty"
+  },
+  {
+   "id": "blank-when",
+   "note": "x",
+   "when": "   ",
+   "ok": false,
+   "error": "when is empty"
+  },
+  {
+   "id": "Bad",
+   "note": "x",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "the id must be"
+  },
+  {
+   "id": "-x",
+   "note": "x",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "the id must be"
+  },
+  {
+   "id": "../x",
+   "note": "x",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "the id must be"
+  },
+  {
+   "id": "",
+   "note": "x",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "the id must be"
+  },
+  {
+   "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "note": "x",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "the id must be"
+  },
+  {
+   "id": "empty-note",
+   "note": "",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "the note is empty"
+  },
+  {
+   "id": "blank-note",
+   "note": "   \n  ",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "the note is empty"
+  },
+  {
+   "id": "long-note",
+   "note": "ééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "the note is over 200 characters"
+  },
+  {
+   "id": "bidi",
+   "note": "a‮b",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "control or bidi"
+  },
+  {
+   "id": "cr",
+   "note": "a\r\nb",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "control or bidi"
+  },
+  {
+   "id": "zw",
+   "note": "a​b",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "control or bidi"
+  },
+  {
+   "id": "esc",
+   "note": "a\u001b[2Kb",
+   "when": "0 9 * * 1",
+   "ok": false,
+   "error": "control or bidi"
+  }
+ ]
+}

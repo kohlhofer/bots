@@ -1,0 +1,11 @@
+<title>Double</title>
+<h1>Double</h1>
+<form id=f method=post action=/slowconfirm>
+  <p><label>Name <input id=name name=name type=text></label></p>
+  <button id=go type=submit>Book</button>
+</form>
+<script>
+  // The page sends the same form again 300 ms after the first, while the server is still answering it (/slowconfirm takes 1.5 s).
+  let n = 0;
+  document.getElementById("f").addEventListener("submit", () => { if (!n++) setTimeout(() => document.getElementById("f").requestSubmit(), 300); });
+</script>

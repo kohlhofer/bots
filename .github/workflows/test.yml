@@ -1,0 +1,126 @@
+# Typecheck and the suite on Ubuntu and on macOS, and on Ubuntu a start-up check. Read-only on purpose: persona builds push bots/* branches
+# and open pull requests, so this runs model-written code. It never gains write scope or a secret, and never runs on the triggers that give a
+# workflow write scope or secrets (AGENTS.md). Actions are pinned by commit SHA; the version is in the comment.
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - name: Verify the systemd unit with its placeholders filled
+        run: |
+          set -euo pipefail
+          unit="$(mktemp -d)/bots.service"
+          sed -e "s|@NODE@|$(command -v node)|g" -e "s|@REPO@|$PWD|g" -e "s|@HOME@|$HOME|g" systemd/bots.service > "$unit"
+          systemd-analyze verify "$unit"
+      - name: Start up on a throwaway house and read what a Linux persona is told
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          mkdir -p "$scratch/home" "$scratch/house"
+          cp -R house-template/. "$scratch/house/"
+          mkdir -p "$scratch/house/personas/shelly"
+          printf -- '---\ndescription: Holds shell.\nbots:\n  session: fresh\n  tools: [shell]\n---\nYou test.\n' > "$scratch/house/personas/shelly/persona.md"
+          HOME="$scratch/home" BOTS_HOUSE="$scratch/house" BOTS_PORT=7799 node src/cli.ts up > "$scratch/up.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:7799/api/status > /dev/null 2>&1 && break
+            kill -0 "$pid" || { cat "$scratch/up.log"; exit 1; }
+            sleep 1
+          done
+          token="$(cat "$scratch/home/.config/bots/token")"
+          curl -fsS -H "authorization: Bearer $token" http://127.0.0.1:7799/api/personas/shelly/setup > "$scratch/setup.json"
+          curl -fsS -H "authorization: Bearer $token" http://127.0.0.1:7799/api/connections > "$scratch/apps.json"
+          node --input-type=module -e '
+            import fs from "node:fs";
+            import { ownerUnavailable } from "./src/platform.ts";
+            const setup = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+            const apps = JSON.parse(fs.readFileSync(process.argv[2], "utf8"));
+            const row = setup.tools.rows.find((r) => r.tool === "shell");
+            if (!row || !row.on || row.unavailable !== ownerUnavailable("shell", { os: "linux", arch: "x64" })) throw new Error("shell row: " + JSON.stringify(row));
+            if (apps.store !== "file") throw new Error("the apps listing does not name the file store: " + JSON.stringify(Object.keys(apps)));
+            console.log("shell row says:", row.unavailable);
+          ' "$scratch/setup.json" "$scratch/apps.json"
+      - name: Install with install/install.sh into a scratch home and start the installed copy
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          mkdir -p "$scratch/home"
+          export HOME="$scratch/home" BOTS_PORT=7798 SHELL=/bin/bash
+          bash -n install/install.sh install/launch.sh install/bots.sh
+          bash install/install.sh --from-dir "$GITHUB_WORKSPACE" --no-service --no-open --name Sam
+          "$HOME/.local/bin/bots" version
+          test -f "$HOME/Bots/bots.yaml"
+          /bin/sh "$HOME/.local/share/bots/bin/launch" up > "$scratch/up.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:7798/api/status > /dev/null 2>&1 && break
+            kill -0 "$pid" || { cat "$scratch/up.log"; exit 1; }
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:7798/api/status
+      - name: Test, listing what is skipped and why
+        run: |
+          set -o pipefail
+          rc=0
+          node --test --test-reporter=spec test/*.test.ts 2>&1 | tee test.log || rc=$?
+          echo "--- skipped ---"
+          grep -E "^\s*﹣|# SKIP|skipped" test.log | grep -v "^ℹ" || true
+          exit "$rc"
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - name: Install with install/install.sh into a scratch home and start the installed copy
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          mkdir -p "$scratch/home"
+          export HOME="$scratch/home" BOTS_PORT=7797 SHELL=/bin/bash
+          bash -n install/install.sh install/launch.sh install/bots.sh
+          bash install/install.sh --from-dir "$GITHUB_WORKSPACE" --no-service --no-open --name Sam
+          "$HOME/.local/bin/bots" version
+          test -f "$HOME/Bots/bots.yaml"
+          /bin/sh "$HOME/.local/share/bots/bin/launch" up > "$scratch/up.log" 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do
+            curl -fsS http://127.0.0.1:7797/api/status > /dev/null 2>&1 && break
+            kill -0 "$pid" || { cat "$scratch/up.log"; exit 1; }
+            sleep 1
+          done
+          curl -fsS http://127.0.0.1:7797/api/status

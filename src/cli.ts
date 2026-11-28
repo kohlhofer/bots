@@ -1,0 +1,135 @@
+// bots on Pi Durable.
+//   node src/cli.ts up                    run the house (BOTS_HOUSE, default ~/Bots; BOTS_PORT overrides bots.yaml)
+//   node src/cli.ts status                what the running runtime says
+//   node src/cli.ts init [path] [flags]  make a house from house-template/ with the owner's name, a model block and the token
+//   node src/cli.ts send <to> <text...>   a message from the owner into a persona's inbox
+//   node src/cli.ts run <persona>         a manual run at the owner's priority
+//   node src/cli.ts config check [--no-probe]  load bots.yaml, print the model it resolves to (no key) and ask the server; exit 1 file, 2 server
+//   node src/cli.ts migrate-reflect       remove every persona's own tidy-memory schedule (the weekly review does it)
+//   node src/cli.ts connection list | set <name> [slot] | delete <name> [slot]
+//                                         the secrets behind ~/.config/bots/connections.json, in the Keychain
+//   node src/cli.ts plugins [folder]     load bots.yaml's plugins (or just that folder, listed or not) as the runtime would and list their tools; exit 1 when one does not load, a tool is left out or a persona names a tool none gives
+//   node src/cli.ts browser setup        check the container tool, pull the browser's image, run a smoke test
+//   node src/cli.ts version | update [--check] [--to <tag>] | open | service install|uninstall|status
+//                                         what runs, a new release, a signed-in browser, the login agent (src/update-cli.ts, src/service.ts)
+//   node src/cli.ts skill import <persona> <path> [--name x] [--summary y] [--replace]
+//                                         an agentskills.io SKILL.md, local and text only, as a persona's skill
+import "./pool-size.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { ensureToken, loadConfig, tokenPath } from "./config.ts";
+import { browserCommand } from "./browser-cli.ts";
+import { configCommand } from "./config-cli.ts";
+import { connectionCommand } from "./connection-cli.ts";
+import { initCommand } from "./init.ts";
+import { House, PERSONA, TOKEN, ulid } from "./house.ts";
+import { pluginCommand } from "./plugin-cli.ts";
+import { migrateReflect } from "./reflect.ts";
+import { skillCommand } from "./skill-import.ts";
+import { realServiceEnv, serviceCommand } from "./service.ts";
+import { onCrash, startUp, type Started } from "./up.ts";
+import { openCommand, updateCommand, versionCommand } from "./update-cli.ts";
+
+const houseDir = process.env.BOTS_HOUSE ?? path.join(process.env.HOME ?? "/", "Bots");
+const [cmd, ...args] = process.argv.slice(2);
+
+async function api(method: string, route: string, body?: unknown): Promise<unknown> {
+	const cfg = loadConfig(houseDir);
+	const token = ensureToken(tokenPath());
+	const host = `127.0.0.1:${cfg.port}`;
+	const res = await fetch(`http://${host}${route}`, {
+		method,
+		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+		body: body === undefined ? undefined : JSON.stringify(body),
+	});
+	const out = await res.json();
+	if (!res.ok) throw new Error(`${res.status}: ${(out as { error?: string }).error ?? JSON.stringify(out)}`);
+	return out;
+}
+
+/** The port the house's bots listens on, or the default when bots.yaml cannot be read. */
+function portOf(): number {
+	try {
+		return loadConfig(houseDir).port;
+	} catch {
+		return Number(process.env.BOTS_PORT) || 7766;
+	}
+}
+
+async function up(): Promise<void> {
+	// One handler for a start that fails: reading bots.yaml, the lock and the port, and opening the runtime all throw to here (src/up.ts).
+	let started: Started;
+	onCrash();
+	try {
+		started = await startUp(houseDir);
+	} catch (err) {
+		console.error(`bots did not start: ${(err as Error).message}`);
+		process.exit(1);
+	}
+	process.on("SIGTERM", () => void started.stop("SIGTERM"));
+	process.on("SIGINT", () => void started.stop("SIGINT"));
+}
+
+function send(to: string | undefined, words: string[]): void {
+	const house = new House(houseDir);
+	if (!to || to === house.owner.id || !PERSONA.test(to) || !fs.existsSync(house.personaDir(to)) || !words.length) throw new Error("usage: send <persona> <text...>");
+	const thread = process.env.BOTS_THREAD;
+	if (thread !== undefined && !TOKEN.test(thread)) throw new Error(`bad thread ${JSON.stringify(thread)}`);
+	const id = ulid();
+	house.write({ id, from: house.owner.id, to, thread: thread ?? id, hop: 0, created: new Date().toISOString(), kind: "message" }, `${words.join(" ")}\n`);
+	console.log(id);
+}
+
+switch (cmd) {
+	case "init":
+		process.exitCode = await initCommand(args, houseDir);
+		break;
+	case "up":
+		await up();
+		break;
+	case "status":
+		console.log(JSON.stringify(await api("GET", "/api/status"), null, 2));
+		break;
+	case "send":
+		send(args[0], args.slice(1));
+		break;
+	case "run":
+		console.log(JSON.stringify(await api("POST", "/api/runs", { persona: args[0] })));
+		break;
+	case "migrate-reflect": {
+		const lines = migrateReflect(new House(houseDir));
+		console.log(lines.length ? lines.join("\n") : "Nothing to remove: no persona has a tidy-memory schedule.");
+		break;
+	}
+	case "config":
+		process.exitCode = await configCommand(houseDir, args);
+		break;
+	case "connection":
+		process.exitCode = await connectionCommand(args);
+		break;
+	case "skill":
+		process.exitCode = skillCommand(houseDir, args);
+		break;
+	case "browser":
+		process.exitCode = await browserCommand(houseDir, args);
+		break;
+	case "plugins":
+		process.exitCode = await pluginCommand(houseDir, args);
+		break;
+	case "version":
+	case "--version":
+		process.exitCode = versionCommand({ out: (l) => console.log(l) });
+		break;
+	case "update":
+		process.exitCode = await updateCommand(args, { api, out: (l) => console.log(l), err: (l) => console.error(l), port: portOf() });
+		break;
+	case "open":
+		process.exitCode = await openCommand({ api, out: (l) => console.log(l), err: (l) => console.error(l), port: portOf() });
+		break;
+	case "service":
+		process.exitCode = await serviceCommand(args, realServiceEnv(portOf()));
+		break;
+	default:
+		console.error("usage: cli.ts init [path] | up | status | version | update [--check] [--to <tag>] | open | service install|uninstall|status | send <to> <text...> | run <persona> | migrate-reflect | config check | connection list|set|delete | skill import <persona> <path> | browser setup | plugins [folder]");
+		process.exit(2);
+}

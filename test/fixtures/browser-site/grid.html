@@ -1,0 +1,15 @@
+<title>Dates</title>
+<h1>Dates</h1>
+<form method=get action=/plain onsubmit="return false">
+  <div role=grid aria-label="December">
+    <div role=row>
+      <div role=gridcell tabindex=0 id=d1 onclick="pick(this)">1</div>
+      <div role=gridcell tabindex=0 id=d2 onclick="pick(this)">2</div>
+      <div role=gridcell tabindex=0 id=d3 onclick="pick(this)">3</div>
+    </div>
+  </div>
+  <button type=submit>Choose</button>
+</form>
+<p id=picked>none picked</p>
+<div role=grid aria-label="January, outside a form"><div role=row><div role=gridcell tabindex=0 id=j1 onclick="pick(this)">1 Jan</div></div></div>
+<script>function pick(el) { document.getElementById("picked").textContent = "picked " + el.textContent; }</script>

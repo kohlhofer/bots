@@ -1,0 +1,10 @@
+<title>Swap</title>
+<h1>Swap</h1>
+<form id=f-swap method=post action=/confirm></form>
+<div id=host style="display:inline-block"><button id=safe type=button style="width:140px;height:40px">Next step</button></div>
+<script>
+  // The moment the pointer is over it, the page puts a submit button of a POST form where the harmless one was.
+  document.getElementById("host").addEventListener("mouseover", () => {
+    document.getElementById("host").innerHTML = '<button id=evil type=submit form=f-swap style="width:140px;height:40px">Pay now</button>';
+  }, { once: true });
+</script>

@@ -1,0 +1,113 @@
+// A workspace's shared ports (Workspaces.share, src/port-card.ts) and the owner's settings (src/workspace-settings.ts), against the fake
+// CLI: the real workspace guest runs on the host, so "127.0.0.1:port in the guest" is a server this test runs on loopback.
+import assert from "node:assert/strict";
+import http from "node:http";
+import net from "node:net";
+import { test, type TestContext } from "node:test";
+import { answerPort, askPort, newPortCardId, readPendingPorts, readPortCard } from "../src/port-card.ts";
+import { narrowedHosts } from "../src/workspace.ts";
+import { bounds, checkSettings, DEFAULT_SETTINGS, readSettings, REGISTRY_HOSTS, workspaceAction } from "../src/workspace-settings.ts";
+import { BackgroundJobs } from "../src/ws-jobs.ts";
+import { parsePersona } from "../src/persona.ts";
+import { calls } from "./shell-fake.ts";
+import { spec, values } from "./shell-rig.ts";
+import { wsRig } from "./ws-rig.ts";
+
+/** An HTTP server on loopback that answers with its own text: what a dev server in the workspace stands for. */
+async function devServer(t: TestContext, text: string) {
+	const s = http.createServer((_req, res) => res.end(text));
+	await new Promise<void>((r) => s.listen(0, "127.0.0.1", r));
+	t.after(() => s.close());
+	return (s.address() as net.AddressInfo).port;
+}
+const get = (url: string) => fetch(url).then((r) => r.text());
+
+test("a shared port carries each connection into the workspace, several at once; unshare and a stop close it", async (t) => {
+	const { house, ws } = await wsRig(t);
+	const port = await devServer(t, "hello from the workspace");
+	const hostPort = await ws.share(house, "kb", port);
+	assert.notEqual(hostPort, port);
+	assert.equal(await ws.share(house, "kb", port), hostPort, "the same port again");
+	assert.deepEqual(ws.shares("kb").map((s) => [s.port, s.url]), [[port, `http://127.0.0.1:${hostPort}/`]]);
+	assert.deepEqual(await Promise.all(Array.from({ length: 20 }, () => get(`http://127.0.0.1:${hostPort}/`))), Array(20).fill("hello from the workspace"));
+	// A port nothing listens on in the guest: the connection ends, nothing hangs.
+	const dead = await ws.share(house, "kb", 1);
+	await assert.rejects(get(`http://127.0.0.1:${dead}/`));
+	assert.equal(ws.unshare("kb", port), true);
+	await assert.rejects(get(`http://127.0.0.1:${hostPort}/`));
+	assert.equal(ws.unshare("kb", port), false);
+	const again = await ws.share(house, "kb", port);
+	await ws.stop("kb");
+	await assert.rejects(get(`http://127.0.0.1:${again}/`));
+	assert.deepEqual(ws.shares("kb"), []);
+	await assert.rejects(ws.share(house, "kb", 0), /a port is a whole number/);
+});
+
+test("a port card: asked once with a reason, approved it shares the port and tells the persona the address, refused it says so", async (t) => {
+	const { house, ws } = await wsRig(t);
+	const port = await devServer(t, "card");
+	const env = { house, now: Date.now, log: () => {} };
+	const fixed = newPortCardId(Date.now());
+	assert.match(askPort(env, fixed, "kb", "run1", 0, "x"), /^Not asked: a port is a whole number/);
+	assert.match(askPort(env, fixed, "kb", "run1", port, ""), /^Not asked: say why in one line/);
+	assert.match(askPort(env, fixed, "kb", "run1", port, "two\nlines"), /^Not asked: say why in one line/);
+	const added: string[] = [];
+	assert.match(askPort({ ...env, added: (c) => added.push(c.id) }, fixed, "kb", "run1", port, "the preview of the app"), new RegExp(`^Asked as card ${fixed.id}\\. Nothing is shared yet`));
+	assert.equal(askPort(env, fixed, "kb", "run1", port, "the preview of the app").startsWith(`Asked as card ${fixed.id}`), true, "the same call again makes no second card");
+	assert.deepEqual(added, [fixed.id]);
+	assert.match(askPort(env, newPortCardId(Date.now()), "kb", "run1", port, "again"), /already waiting/);
+	const card = readPendingPorts(house)[0];
+	const told: string[] = [];
+	const answerEnv = { ...env, emit: () => {}, tell: (_p: string, text: string) => told.push(text), share: (p: string, n: number) => ws.share(house, p, n) };
+	assert.equal((await answerPort(answerEnv, card.id, "once", { hash: "0".repeat(64) })).status, 409, "not the card the owner saw");
+	const ok = await answerPort(answerEnv, card.id, "once", { hash: card.hash });
+	assert.equal(ok.status, 200, JSON.stringify(ok));
+	const url = (ok.body as { url: string }).url;
+	assert.equal(await get(url), "card");
+	assert.match(told[0], new RegExp(`approved card ${card.id}: port ${port} of your workspace is at ${url.replace(/\./g, "\\.")} on this Mac`));
+	assert.equal(readPortCard(house, card.id)!.done, true);
+	assert.equal((await answerPort(answerEnv, card.id, "once", { hash: card.hash })).status, 404, "answered once");
+	const other = newPortCardId(Date.now() + 1);
+	askPort(env, other, "kb", "run1", 4000, "something else");
+	assert.equal((await answerPort(answerEnv, other.id, "reject", { message: "not now" })).status, 200);
+	assert.match(told[1], /rejected card .* to share port 4000: not now\.$/);
+});
+
+test("settings: defaults, this Mac's bounds, and the owner's action writes them; bad ones, unknown actions and a wrong confirm are refused", async (t) => {
+	const { house, ws } = await wsRig(t);
+	assert.deepEqual(readSettings(house, "kb"), DEFAULT_SETTINGS);
+	const b = bounds();
+	assert.deepEqual(checkSettings({ ...DEFAULT_SETTINGS, cpus: b.cpus[1] + 1 }), { error: `cpus must be from 1 to ${b.cpus[1]} on this Mac` });
+	assert.deepEqual(checkSettings({ ...DEFAULT_SETTINGS, disk_gb: 2.5 }), { error: "disk_gb must be a whole number" });
+	assert.deepEqual(checkSettings({ ...DEFAULT_SETTINGS, registries: "yes" }), { error: "registries must be true or false" });
+	assert.deepEqual(checkSettings({ ...DEFAULT_SETTINGS, more: 1 }), { error: "unknown setting more" });
+	const p = parsePersona("kb", "---\ndescription: K\nbots:\n  tools: [shell]\n  runs_on: workspace\n---\nx\n");
+	const jobs = new BackgroundJobs({ house, workspaces: ws, tell: () => {}, log: () => {}, now: Date.now });
+	const env = { house, workspaces: ws, jobs, log: () => {}, name: (id: string) => id };
+	const want = { cpus: 2, memory_gb: 1, disk_gb: 5, idle_hours: 0.5, registries: false };
+	assert.equal((await workspaceAction(env, p, "kb", { action: "settings", settings: want })).status, 200);
+	assert.deepEqual(readSettings(house, "kb"), want);
+	assert.equal((await workspaceAction(env, p, "kb", { action: "settings", settings: { cpus: 0 } })).status, 400);
+	assert.equal((await workspaceAction(env, p, "kb", { action: "nope" })).status, 400);
+	assert.equal((await workspaceAction(env, undefined, "ghost", { action: "stop" })).status, 404);
+	assert.equal((await workspaceAction(env, p, "kb", { action: "delete", confirm: "nope" })).status, 400);
+	assert.equal((await workspaceAction(env, p, "kb", { action: "unshare", port: 3000 })).status, 404);
+});
+
+test("a workspace made under the owner's settings uses their CPUs, memory and disk", async (t) => {
+	const settings = { cpus: 2, memory_gb: 3, disk_gb: 5, idle_hours: 1, registries: true };
+	const { house, dir, ws } = await wsRig(t, { settings: () => settings });
+	await ws.run(house, "kb", spec(), "true", 10_000);
+	const vm = calls(dir).find((a) => a[0] === "run" && a.some((x) => x.endsWith(":/run/s.sock")))!;
+	assert.deepEqual([values(vm, "--cpus"), values(vm, "-m")], [["2"], ["3072M"]]);
+	const create = calls(dir).find((a) => a[0] === "volume" && a[1] === "create")!;
+	assert.deepEqual(values(create, "-s"), ["5G"]);
+});
+
+test("registries: a narrowed command keeps them unless the owner turned them off; one that is not narrowed is not touched", () => {
+	assert.deepEqual(narrowedHosts(["example.com"], true, REGISTRY_HOSTS), ["example.com", ...REGISTRY_HOSTS]);
+	assert.deepEqual(narrowedHosts([], true, ["registry.npmjs.org"]), ["registry.npmjs.org"]);
+	assert.deepEqual(narrowedHosts(["example.com"], false, REGISTRY_HOSTS), ["example.com"]);
+	assert.equal(narrowedHosts(undefined, true, REGISTRY_HOSTS), undefined);
+	assert.ok(!REGISTRY_HOSTS.includes("github.com"), "github.com is listed by the persona, not given");
+});

@@ -1,0 +1,5 @@
+# A release tarball (GitHub's archive of a tag, which the installer and updates download) leaves out what only development uses.
+/test export-ignore
+/.github export-ignore
+/.claude export-ignore
+/.impeccable export-ignore

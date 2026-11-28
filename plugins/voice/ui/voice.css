@@ -1,0 +1,43 @@
+/* The Voice page's styles, loaded with the page (docs/plugins.md, Pages and Services). It uses the core's tokens: --h is the persona's hue, --av-* the avatar's colours, --tint, --muted, --faint and --rule. */
+/* Voice: one big round button in the persona's colour, what was said, and the answers that wait */
+.voice { max-width: 560px; margin: 0 auto; padding: 22px 24px 64px; display: flex; flex-direction: column; gap: 16px; }
+.voice-stage { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 20px 0 8px; text-align: center; }
+.voice-talk {
+  width: 156px; height: 156px; border-radius: 50%; background: hsl(var(--h) var(--av-s) var(--av-l)); color: var(--av-fg);
+  font-size: 17px; font-weight: 600; letter-spacing: -.01em; padding: 0 16px; line-height: 1.25;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  transition: transform .12s ease, opacity .2s ease;
+}
+.voice-talk:hover:not(:disabled) { transform: scale(1.02); }
+.voice-talk:active:not(:disabled) { transform: scale(.97); }
+.voice-talk:disabled { opacity: .45; cursor: default; }
+.voice-talk.thinking { opacity: .7; }
+/* The ring is the microphone's level (--lvl, 0 to 1, set by the page): it shows that the room is heard, and how loud. Listening for you breathes slowly. */
+.voice-talk.ready, .voice-talk.listening, .voice-talk.thinking, .voice-talk.speaking { box-shadow: 0 0 0 calc(4px + var(--lvl, 0) * 26px) hsl(var(--h) var(--av-s) var(--av-l) / .28); transition: transform .12s ease, opacity .2s ease, box-shadow .08s linear; }
+.voice-talk.ready { animation: voice-breathe 4s ease-in-out infinite; }
+@keyframes voice-breathe {
+  0%, 100% { scale: 1; }
+  50% { scale: 1.025; }
+}
+.voice-end { font-size: 14px; }
+.voice-state { font-size: 15px; color: var(--muted); min-height: 1.5em; max-width: 420px; overflow-wrap: anywhere; }
+.voice-hint { font-size: 13px; color: var(--faint); max-width: 360px; }
+.voice-off { padding: 28px 0; max-width: 460px; }
+.voice-off p { margin: 0 0 8px; }
+.voice-note { padding: 10px 14px; border-radius: 14px; background: var(--tint); font-size: 14px; }
+.voice-answers { padding: 14px 16px; border-radius: 16px; background: var(--tint); display: flex; flex-direction: column; gap: 8px; }
+.voice-answers-head { font-weight: 600; font-size: 14px; }
+.voice-answer, .voice-line { display: grid; grid-template-columns: 76px 1fr; gap: 0 10px; align-items: baseline; }
+.voice-answer .who, .voice-line .who { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.voice-answer .text, .voice-line .text { overflow-wrap: anywhere; }
+.voice-answers .btn { align-self: flex-start; }
+.voice-log { display: flex; flex-direction: column; gap: 8px; padding-top: 8px; border-top: 1px solid var(--rule); }
+.voice-line.you .text { color: var(--muted); }
+.voice-line.note .text { color: var(--muted); font-size: 14px; }
+.voice-line .status { grid-column: 2; color: var(--muted); font-size: 14px; }
+.voice-reply { font-size: 14px; overflow-wrap: anywhere; }
+.voice-open { font-size: 13px; text-align: center; }
+@media (prefers-reduced-motion: reduce) {
+  .voice-talk.ready { animation: none; }
+  .voice-talk { transition: none; }
+}

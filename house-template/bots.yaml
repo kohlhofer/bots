@@ -1,0 +1,40 @@
+# bots settings. Every key is optional; these are the defaults.
+# Who the house belongs to, as prompts and the page call them. The page greets you by this name. The owner's id is
+# `owner` and is not a setting. Without a name, personas say "the owner".
+# owner:
+#   name: Sam
+bind: 127.0.0.1
+port: 7766
+# Runs at once. Every persona shares the one loaded model.
+concurrency: 1
+# A message whose hop is above this goes to the owner instead, who can pass it on.
+hop_limit: 4
+# Inbox messages handed to one run; the rest wait for the next.
+max_messages_per_run: 20
+# memory.md is cut to its last this-many characters in the prompt.
+memory_chars: 16000
+# Extra Host headers the API accepts, for Tailscale Serve.
+allowed_hosts: []
+# Builds (the build tool): how many a day, how long the coding agent may run, and the repo to clone and push to
+# (default: the live checkout's origin; a local path is pushed to without a pull request).
+builds_daily: 3
+build_timeout: 90m
+# Tasks a persona may create in a day (the tasks tool).
+tasks_daily: 20
+# The model every persona runs on, one OpenAI-compatible server (Ollama, LM Studio, vLLM, oMLX, OpenRouter). Uncomment and edit,
+# then restart bots; `node src/cli.ts config check` validates this file first. The key, when the server needs one, is a file in
+# ~/.config/bots/ named by key_file. See docs/model.md in the bots repository.
+# Needs a model and a server context length of at least 98304 tokens (131072 with thinking on). context_window only DESCRIBES the
+# server: set the server's own context length to the same number (Ollama: OLLAMA_CONTEXT_LENGTH; LM Studio: the load setting).
+# model:
+#   base_url: http://127.0.0.1:11434/v1
+#   id: your-model-id      # the id GET <base_url>/models lists, for a model your server runs with a context of at least 131072
+#   context_window: 131072
+#   # key_file: model_key
+#   # thinking: off        # off, minimal, low, medium, high, xhigh or max
+#   # max_tokens: 16384
+#   # images: false
+# Trusted code that adds tools, one folder each: an absolute path, ~/path, or ./path or ../path from this house (inside the house only ./plugins/).
+# A plugin runs as you: install only code you have read. Check with `node src/cli.ts plugins [folder]`, then restart. See docs/plugins.md.
+# plugins:
+#   - ~/code/my-plugin

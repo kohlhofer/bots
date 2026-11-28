@@ -1,0 +1,21 @@
+/* Composio's section of the Apps tab (plugins/composio/ui/composio.js): the catalogue as a list of friendly cards with logos. */
+.cx { display: grid; gap: 10px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--rule); }
+.cx-key .actions, .cx .actions { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.cx-search { flex: 1 1 260px; min-width: 0; }
+.cx-mine { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.cx-mine li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.cx-pending { padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.cx-kits { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px; }
+.cx-kit { display: grid; grid-template-columns: 36px 1fr auto; gap: 10px; align-items: start; padding: 10px 12px; border-radius: 12px; background: var(--tint); }
+.cx-logo { width: 36px; height: 36px; border-radius: 9px; object-fit: contain; background: #fff; }
+.cx-letter { display: grid; place-items: center; font-weight: 600; color: var(--fg); background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.cx-kit-name { font-weight: 600; }
+.cx-kit-desc { font-size: 13px; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.cx-kit-act { align-self: center; }
+.cx-tag { font-size: 13px; }
+.cx-keyin { flex: 1 1 280px; min-width: 0; font-family: var(--mono); }
+.cx .actions .app-in { margin: 0; }
+.cx-more { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+.cx-another { grid-column: 1 / -1; display: grid; gap: 4px; }
+.cx-another .cx-more { justify-content: flex-start; }
+.cx-label { flex: 1 1 140px; min-width: 0; margin: 0; }

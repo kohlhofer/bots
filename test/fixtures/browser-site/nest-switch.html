@@ -1,0 +1,10 @@
+<title>Switch in a submit button</title>
+<h1>Switch in a submit button</h1>
+<!-- A control inside a submit button: the runtime reads the control, the DOM may activate the button. -->
+<form method=post action=/confirm><button id=outer type=submit aria-label="Outer submit"></button></form>
+<script>
+const outer = document.getElementById("outer");
+const inner = (() => { const b = document.createElement("button"); b.type = "button"; b.setAttribute("role", "switch"); b.setAttribute("aria-checked", "false"); b.textContent = "Inner switch"; return b; })();
+inner.id = "inner";
+outer.appendChild(inner);
+</script>

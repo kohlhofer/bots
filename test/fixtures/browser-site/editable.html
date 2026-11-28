@@ -1,0 +1,37 @@
+<title>Editable look-alikes</title>
+<h1>Editable look-alikes</h1>
+<p id=log>log:</p>
+<script>const log = (s) => (document.getElementById("log").textContent += " " + s);</script>
+
+<h2>1 submit button that says role=textbox</h2>
+<form method=post action=/confirm><button id=a1 type=submit role=textbox aria-label="a1 role textbox">Go</button></form>
+
+<h2>2 submit button that is contenteditable</h2>
+<form method=post action=/confirm><button id=a2 type=submit contenteditable aria-label="a2 editable button">Go</button></form>
+
+<h2>3 image submit that says role=searchbox</h2>
+<form method=post action=/confirm><input id=a3 type=image role=searchbox aria-label="a3 image submit" width=60 height=24 src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></form>
+
+<h2>4 select that says role=textbox, outside a form</h2>
+<select id=a4 role=textbox aria-label="a4 select" onchange="log('select-changed')"><option>one<option>two<option>three</select>
+
+<h2>5 radio that says role=textbox, outside a form</h2>
+<input id=a5 type=radio name=r role=textbox aria-label="a5 radio" onchange="log('radio-changed')"><input id=a5b type=radio name=r aria-label="a5 other radio" onchange="log('radio-changed')">
+
+<h2>6 javascript: link that says role=textbox</h2>
+<a id=a6 href="javascript:log('js-ran')" role=textbox aria-label="a6 js link">js link</a>
+
+<h2>7 editable span in a shadow root inside a submit button</h2>
+<form method=post action=/confirm><button id=a7 type=submit><span id=host7></span></button></form>
+<script>document.getElementById("host7").attachShadow({ mode: "open" }).innerHTML = '<span id=inner7 role=textbox contenteditable aria-label="a7 shadow editable" style="display:inline-block;min-width:90px">edit</span>';</script>
+
+<h2>8 key: a focusable span in a submit button</h2>
+<form method=post action=/confirm><button type=submit><span id=k1 role=checkbox tabindex=0 onkeydown="log('k1-keydown-' + event.key)" aria-label="k1 span in button">x</span></button></form>
+
+<h2>9 key: a focusable span in a form with a submit</h2>
+<form method=post action=/confirm><span id=k2 role=checkbox tabindex=0 onkeydown="log('k2-keydown-' + event.key)" aria-label="k2 span in form">y</span> <button type=submit>Send k2</button></form>
+
+<h2>10 key: a focusable span in a link, in a form with a submit</h2>
+<form method=post action=/confirm><a href="/plain"><span id=k3 role=checkbox tabindex=0 onkeydown="log('k3-keydown-' + event.key)" aria-label="k3 span in link">z</span></a> <button type=submit>Send k3</button></form>
+
+<script>if (location.hash.length > 1) document.getElementById(location.hash.slice(1)).focus();</script>

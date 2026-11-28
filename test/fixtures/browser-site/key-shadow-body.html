@@ -1,0 +1,7 @@
+<title>A closed shadow on the body</title>
+<!-- The body exists before the script runs: a script in the head finds no body to attach to (the page was an empty one before this). -->
+<body><script>
+const root = document.body.attachShadow({ mode: "closed" });
+root.innerHTML = '<h1>Closed body</h1><form method=post action=/confirm><button id=b autofocus>Send</button></form>';
+root.getElementById("b").focus();
+</script></body>

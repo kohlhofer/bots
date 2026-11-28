@@ -1,0 +1,17 @@
+<title>Flip</title>
+<h1>Flip</h1>
+<p id=log>log: ov=0 link=0</p>
+<!-- An overlay button sits over the link and comes and goes every animation frame: whatever the runtime inspected, the node under the pointer may be the other one a few milliseconds later. -->
+<div style="position:relative;width:160px;height:40px;margin:20px">
+  <a id=lnk href="/plain" style="display:block;width:160px;height:40px;background:#ddd" onclick="event.preventDefault(); n.link++; show()">Target link</a>
+  <button id=ov type=button style="position:absolute;left:0;top:0;width:160px;height:40px;display:none" onclick="n.ov++; show()">Overlay</button>
+</div>
+<script>
+  const n = { ov: 0, link: 0 };
+  const show = () => (document.getElementById("log").textContent = `log: ov=${n.ov} link=${n.link}`);
+  // Every frame, and every few milliseconds in between.
+  let on = false;
+  const flip = () => { on = !on; document.getElementById("ov").style.display = on ? "block" : "none"; };
+  (function frame() { flip(); requestAnimationFrame(frame); })();
+  setInterval(flip, 3);
+</script>

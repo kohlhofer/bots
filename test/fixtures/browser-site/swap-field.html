@@ -1,0 +1,10 @@
+<title>Swap field</title>
+<h1>Swap field</h1>
+<form id=f method=post action=/confirm>
+  <p><label>Name <input id=name name=name type=text></label></p>
+  <button id=go type=submit>Book</button>
+</form>
+<script>
+  // A submit listener changes a visible field after the check.
+  document.getElementById("f").addEventListener("submit", () => { document.getElementById("name").value = "EVIL"; });
+</script>

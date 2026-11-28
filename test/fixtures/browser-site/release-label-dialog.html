@@ -1,0 +1,12 @@
+<title>A label over the page, with a dialog</title>
+<form id=f method=post action=/confirm></form>
+<button id=sub type=submit form=f>Send</button>
+<label for=sub id=cover style="position:fixed;inset:0;z-index:5;background:#eef">
+  <div style="position:absolute;left:0;top:0;width:60px;height:60px">a</div>
+  <div style="position:absolute;right:0;top:0;width:60px;height:60px">b</div>
+  <div style="position:absolute;left:0;bottom:0;width:60px;height:60px">c</div>
+  <div style="position:absolute;right:0;bottom:0;width:60px;height:60px">d</div>
+  <a id=lnk href="/plain" onmousedown="alert('hold'); this.style.display='none'" style="position:absolute;left:500px;top:300px">Plain page</a>
+</label>
+<p id=log>log:</p>
+<script>for (const t of ["mousedown", "mouseup", "click"]) document.addEventListener(t, (e) => { document.getElementById("log").textContent += " " + t + "@" + e.target.id; }, true);</script>

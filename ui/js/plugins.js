@@ -1,0 +1,138 @@
+// The plugins' pages (docs/plugins.md, Pages and Services): the sidebar entries the house lists (S.pages), each page's module imported from /ui/plugins/<plugin>/ the
+// first time it is shown, with its stylesheets, and the context it draws with. A page module imports nothing of the core: what it may use is the context,
+// so a release that moves the core's modules does not break it. The module's own exports are view(ctx), and optionally load, leave, hidden and back.
+
+import { rerender } from "./late.js";
+import { h } from "./dom.js";
+import { ask } from "./dialog.js";
+import { api } from "./net.js";
+import { loadConnections } from "./data.js";
+import { hue } from "./people.js";
+import { S } from "./state.js";
+import { barView, withBar } from "./widgets.js";
+
+const loaded = new Map();     // "plugin/page" -> {mod, error}
+const styled = new Set();     // stylesheet URLs already linked
+const realImport = url => import(url);
+let importer = realImport;
+// For tests: the import a page's module is loaded with.
+export function setImporter(fn) { importer = fn; }
+
+const keyOf = p => p.plugin + "/" + p.id;
+const fileUrl = (plugin, name) => "/ui/plugins/" + plugin + "/" + name;
+
+// The pages the sidebar lists; a page placed in Apps is a Settings tab instead (appsTabs).
+export const sidebarPages = () => (S.pages || []).filter(p => p.place !== "apps");
+// The page a route names, from what the house listed; null when it lists none such (the plugin is not loaded, or its page is off).
+export const pageOf = r => sidebarPages().find(p => p.plugin === r.plugin && p.id === r.page) || null;
+export const pageHref = p => "#/plugin/" + p.plugin + "/" + p.id;
+
+// What a page's module is handed: the core's drawing helpers, its own API under /api/plugins/<plugin>/, its files' URLs and its socket.
+export function contextFor(p) {
+  const base = "/api/plugins/" + p.plugin + "/";
+  return Object.freeze({
+    plugin: p.plugin,
+    page: p.id,
+    h, hue, barView, withBar, rerender,
+    // The page's own confirm dialog: {title, body, confirm, cancel, danger, run}; what run throws is shown in it.
+    confirm: opts => ask(opts),
+    // The apps table of the page's Settings tab read again, for a page that added or removed one of its apps.
+    refreshApps: async () => { await loadConnections(); rerender(); },
+    api: (path, opts) => api(base + String(path).replace(/^\/+/, ""), opts),
+    file: name => fileUrl(p.plugin, name),
+    // A ticket for the plugin's socket, then where to open it: the token never goes in a URL, and a browser's WebSocket sends no header.
+    socket: async () => {
+      const t = await api(base + "socket/ticket", { method: "POST" });
+      return { url: (location.protocol === "https:" ? "wss://" : "ws://") + location.host + base + "socket", protocols: ["bots-plugin", "ticket." + t.ticket] };
+    },
+  });
+}
+
+function addStyles(p) {
+  for (const f of p.styles || []) {
+    const href = fileUrl(p.plugin, f);
+    if (styled.has(href)) continue;
+    styled.add(href);
+    (document.head || document.body).append(h("link", { rel: "stylesheet", href }));
+  }
+}
+
+// Imports the page's module the first time (and links its stylesheets), then lets it load what it shows. An error is the page's to show.
+export async function loadPluginPage(r) {
+  const p = pageOf(r);
+  if (p) await loadPage(p);
+}
+async function loadPage(p) {
+  const key = keyOf(p);
+  let e = loaded.get(key);
+  if (!e) {
+    addStyles(p);
+    e = { mod: null, error: "" };
+    loaded.set(key, e);
+    try { e.mod = await importer(fileUrl(p.plugin, p.module)); } catch (err) { e.error = "The page did not load: " + (err && err.message ? err.message : String(err)); return; }
+    if (!e.mod || typeof e.mod.view !== "function") { e.error = "The page did not load: its module has no view()."; e.mod = null; return; }
+  }
+  if (e.mod && e.mod.load) { try { await e.mod.load(contextFor(p)); } catch (err) { e.error = "The page could not load what it shows: " + (err && err.message ? err.message : String(err)); } }
+}
+
+// The page's main, drawn by its module; a page that is not listed, or not loaded yet, says so.
+export function pluginView(r) {
+  const p = pageOf(r);
+  const e = p ? loaded.get(keyOf(p)) : null;
+  const plain = (title, text, cls) => withBar(barView({ title }), h("main", { class: "plugin-page" }, h("div", { class: cls }, text)));
+  if (!p) return plain("Not here", "No page here: the plugin that has it is not loaded, or it is off.", "empty");
+  if (!e || (!e.mod && !e.error)) return plain(p.label, "Loading…", "empty");
+  if (!e.mod) return plain(p.label, e.error, "error-line");
+  try { return e.mod.view(contextFor(p)); } catch (err) { return plain(p.label, "The page could not be drawn: " + (err && err.message ? err.message : String(err)), "error-line"); }
+}
+
+function each(hook, keep) {
+  for (const p of S.pages || []) {
+    const e = loaded.get(keyOf(p));
+    if (!e || !e.mod || typeof e.mod[hook] !== "function" || (keep && keyOf(p) === keep)) continue;
+    try { e.mod[hook](contextFor(p)); } catch (_) {}
+  }
+}
+
+// Leaving pages: every loaded page but the one the route shows is told it was left.
+export function leavePluginPages(r) { each("leave", r && (r.view === "plugin" || (r.view === "apps" && r.plugin)) ? r.plugin + "/" + r.page : null); }
+// The tab was hidden: every loaded page is told.
+export function pluginsHidden() { each("hidden", null); }
+// The tab came back on a plugin's page: that page is told.
+export function pluginBack(r) {
+  const p = pageOf(r);
+  const e = p ? loaded.get(keyOf(p)) : null;
+  if (e && e.mod && typeof e.mod.back === "function") { try { return e.mod.back(contextFor(p)); } catch (_) {} }
+}
+
+// A plugin that adds apps places a page in Apps (place "apps"): it is a Settings tab of its own, beside Apps, at #/settings/plugin/<plugin>/<page>.
+// The tab draws the table of that plugin's apps, then the page, without the bar: its module loaded the first time it is drawn, then drawn
+// with view(ctx) like a page. Its load(ctx) runs each time its tab is opened (loadAppsTab).
+export const appsTabs = () => (S.pages || []).filter(p => p.place === "apps");
+export const appsTabOf = r => r.plugin ? appsTabs().find(p => p.plugin === r.plugin && p.id === r.page) || null : null;
+export const appsTabHref = p => "#/settings/plugin/" + encodeURIComponent(p.plugin) + "/" + encodeURIComponent(p.id);
+export function appsTabSection(p) {
+  const e = loaded.get(keyOf(p));
+  const plain = (text, cls) => h("section", { class: "plugin-section", "aria-label": p.label }, h("div", { class: cls }, text));
+  if (!e) { void loadPage(p).then(() => rerender()); return plain("Loading…", "muted"); }
+  if (!e.mod && !e.error) return plain("Loading…", "muted");
+  if (!e.mod) return plain(e.error, "error-line");
+  try { return h("section", { class: "plugin-section", "aria-label": p.label }, e.mod.view(contextFor(p))); }
+  catch (err) { return plain("The section could not be drawn: " + (err && err.message ? err.message : String(err)), "error-line"); }
+}
+// Opening a plugin's apps tab: its page loads what it shows again, or loads for the first time.
+export async function loadAppsTab(r) {
+  const p = appsTabOf(r);
+  if (p) await loadPage(p);
+}
+// Deleting one of a plugin's apps from its tab's table: the page's removeApp(ctx, name) when its module has one (Composio removes it at the
+// provider too), and true; false when it has none, so the core's own delete runs.
+export function pluginRemovesApp(plugin, name) {
+  const p = appsTabs().find(q => q.plugin === plugin);
+  const e = p ? loaded.get(keyOf(p)) : null;
+  if (!e || !e.mod || typeof e.mod.removeApp !== "function") return false;
+  try { return e.mod.removeApp(contextFor(p), name) !== false; } catch (_) { return false; }
+}
+
+// For tests: no page loaded, the real import.
+export function resetForTest() { loaded.clear(); styled.clear(); importer = realImport; }

@@ -1,0 +1,89 @@
+# Running
+
+## Installing
+
+`install/install.sh` installs bots for the user who runs it, with no admin password and nothing installed first ([Getting Started](getting-started.md) has the one line). It downloads the latest release from GitHub (or `--version <tag>`) into `~/.local/share/bots/versions/<tag>`, the Node that release names in `.node-version` from nodejs.org into `~/.local/share/bots/node/<version>` (checked against nodejs.org's `SHASUMS256.txt`), and runs `npm ci --omit=dev` with that Node. It points `~/.local/share/bots/current` at the release, copies `install/launch.sh` and `install/bots.sh` to `bin/launch` and `bin/bots`, writes `~/.local/bin/bots` (and, when `~/.local/bin` is not on PATH, one line marked `# added by the bots installer` in `~/.zprofile`, `~/.bash_profile` or `~/.profile`), makes a house with `init` when `~/Bots` (or `BOTS_HOUSE`) does not exist, runs `bots service install` and `bots open`. Every step is skipped when it is done already, so running it again repairs an install, and `--version` with an older tag goes back to it. `--no-service`, `--no-open` and `--name` change what it does; `--from-dir <dir>` installs a tree on disk instead of a download, for testing the installer. `BOTS_APP_ROOT` moves the app folder and `BOTS_REPO` names another GitHub repository.
+
+To uninstall: `bots service uninstall`, then delete `~/.local/share/bots` and `~/.local/bin/bots`. The house and `~/.config/bots` (the token, keys, connections) stay until you delete them.
+
+## Running It
+
+```
+bots up                                      # run the house in this terminal (BOTS_HOUSE, default ~/Bots; BOTS_PORT overrides bots.yaml)
+bots status
+bots version                                 # the version that runs, and the one kept for going back
+bots update [--check] [--to <tag>]           # take the latest release, or a named one (see Updating)
+bots open                                    # open the page in this computer's browser, signed in
+bots service install|uninstall|status        # the login agent that keeps bots running (see The login agent)
+bots init ~/Bots --name "Your Name"          # make a house from house-template/ (see below)
+bots send example "say hi"
+bots run ops                                 # a run at the owner's priority
+bots migrate-reflect                         # drop the personas' own tidy-memory schedules (once; the weekly review does it now)
+bots connection list|set|delete              # the secrets behind ~/.config/bots/connections.json, in the Keychain
+bots skill import ops ./my-skill [--name x] [--summary y] [--replace]   # an agentskills.io SKILL.md as a persona's skill
+bots browser setup                           # check Apple's container tool, pull the browser's image, run a smoke test
+bots config check                            # load bots.yaml, print the model it resolves to (no key), exit 1 on an error
+node src/inspect.ts [persona|worker:<id>]    # from a clone: what the storage holds, read-only
+```
+
+`bots` is the installer's command. From a git clone every command is `node src/cli.ts <command>` instead ([Getting Started](getting-started.md#from-a-git-clone)).
+
+One runtime runs per house: `up` takes `runs/pi-bots.lock` (its pid) and writes `runs/pi-bots.lock.start` beside it (that process's start time from `ps -o lstart=`, and its argv). A lock whose pid is dead, or alive but started at another time (a reboot gave the pid to another program), is stale and taken over. A lock with no start file (older code) or a start time `ps` cannot read counts a live pid as holding it.
+
+A promise rejection nobody handled or an exception nobody caught ends `up` on purpose: the log gets `ERROR unhandled rejection: <stack>` (or `exception`) and the process exits with status 1, so the supervisor starts a clean one and recovery finishes what was cut off. It counts as a failed start for the Settings page's revert when it comes in the first minute ([Settings Page](settings-page.md)).
+
+The model is the `model:` block of bots.yaml (the [Model](model.md) section). The web UI and API are on port 7766.
+
+## The login agent
+
+`bots service install` writes a login agent and loads it, so bots runs now and at every login, and starts again when it ends. On a Mac it is `~/Library/LaunchAgents/local.bots.plist` (KeepAlive true, loaded with `launchctl bootstrap gui/<uid>`), and the log is `~/Library/Logs/bots.log`, which bots rotates at 8 MB into `bots.log.1` and in which a repeating ERROR or WARN line is written once per 10 minutes with a count ([Retention](retention.md#what-is-swept)). On Linux it is the user unit `~/.config/systemd/user/local.bots.service` (Restart=always, `systemctl --user enable --now`), read with `journalctl --user -u local.bots` ([On Linux](linux.md)). An installed copy's agent runs `<app root>/bin/launch up`, which follows `current` across updates; a clone's runs its own `src/cli.ts` with the Node that ran the command (the `node` on PATH when it is the same binary, so a Homebrew upgrade does not break it). The agent gets `BOTS_HOUSE`, `HOME`, a PATH with Homebrew's folders, and `BOTS_PORT`, `BOTS_KEYCHAIN_SERVICE` and `BOTS_APP_ROOT` when they are set. Installing again replaces a loaded agent (out, then in). Install refuses while something else answers on the house's port, most likely bots started in a terminal: stop that first. `bots service uninstall` unloads and removes it; `bots service status` says whether it is installed and loaded and whether bots answers. `BOTS_SERVICE_LABEL` names another agent, for a second house or a test.
+
+Both agents pass the supervisor check of the Settings page, so Apply and restart and Update work under them. `launchd/bots.plist` and `systemd/bots.service` stay as templates for an owner who writes their own.
+
+## Signing in
+
+The page asks for the token in `~/.config/bots/token` once per browser. `bots open` does it for you: it asks the running bots for a code that works once and for two minutes (`POST /api/signin/code`, which needs the token), and opens `http://127.0.0.1:<port>/#/signin/<code>`. The page takes the code out of the address first, then trades it for the token (`POST /api/signin`, which needs no token but answers only a browser on this computer: loopback Host and peer, no proxy header, no Origin or a loopback one), and keeps the token as a pasted one is kept. A used, unknown or expired code answers 410. At most five codes wait at once. A browser on another device (over Tailscale Serve) still takes the pasted token.
+
+## Updating
+
+An installed copy updates itself. Settings, System, Updates shows the version that runs. Check for updates asks GitHub for the latest release of the repository `package.json` names (`GET /api/update?check=1`, kept for ten minutes; nothing asks GitHub at start or on a timer). When it is newer the card links to its release notes and offers Update, which asks once more before it does anything. `bots update` does the same from Terminal: it asks the running bots when it answers, and updates the folders itself when bots is stopped. `bots update --check` only says whether a newer release is out, and `bots update --to <tag>` takes a named release, an older one included.
+
+An update (`POST /api/settings/update`, `src/release.ts`) has the guards of Apply and restart ([Settings Page](settings-page.md)): the owner's own device, two minutes after bots reported up, idle, and a supervisor that starts bots again. Nothing new starts while it works. It downloads the release's tarball into `versions/<tag>`, beside the running one, downloads the Node its `.node-version` names when that is not there yet, runs `npm ci --omit=dev`, marks the folder with `.bots-release`, then points `previous` at the running version and `current` at the new one (one rename each), writes `update-pending`, removes release folders and Node versions neither link uses, and restarts. Nothing the running process reads changes before the restart. Under no supervisor the new version is ready and the page says to restart by hand.
+
+The launcher counts the starts of the new version in `update-pending`. A start that lasts a minute removes the file and copies the new version's `install/launch.sh` and `install/bots.sh` into `bin/`. The fourth start without that points `current` back at the version in `from=`, and that version tells the owner in a notice and the log ("The update to bots vX did not start, so bots went back to vY"). The house and `~/.config/bots` are never part of an update, and a release never rewrites `bots.yaml`: a new key goes in after the new code runs (below).
+
+A git clone does not update itself: the card and `bots update` say to `git pull`, `npm ci` and restart.
+
+A release is a tag `vX.Y.Z` with a GitHub release ([Releasing](releasing.md)). The installer and updates verify Node against nodejs.org's checksums and take the release over https from GitHub; neither is signed ([known issues](known-issues.md#updates)).
+
+## Making a house
+
+`init` makes a house from `house-template/`: `bots.yaml`, the personas `admin` and `example`, `scripts/`, `owner/inbox` and `work/`. It takes flags only and asks nothing:
+
+```
+node src/cli.ts init [path] [--name <name>] [--model-url <url> --model-id <id> [--key-file <name>]] [--with-builder --build-repo <url|path>]
+```
+
+`path` defaults to `BOTS_HOUSE`, else `~/Bots`. `--name` is how the personas address the owner. `--model-url` and `--model-id` write the `model:` block ([Model](model.md)); `--key-file` names a file in `~/.config/bots/` that holds the server's key, and `init` never writes that file. `--with-builder` adds the builder persona and needs `--build-repo`, the repository a build pushes its branch to: without it a build would push to the origin of this clone. Without any flag you get a house that starts with no model and no owner name, and runs wait until `bots.yaml` has a model block.
+
+`init` writes nothing into a house that exists, and it refuses a folder that holds anything else, a file, and a folder inside this repository (its files would be committed). It makes the API token, `~/.config/bots/token`, when there is none. That token, `connections.json` and the key files in `~/.config/bots/` belong to the user, not to the house: every house of one user shares them. The token and the model's key file are read as the secret store reads its files (`src/secret-file.ts`): never through a symbolic link, only a regular file of the user's. One that others can read (an old install wrote the token before setting its mode; a key written with `echo key > file` is 0644) is set to 0600 with a `WARN ... it is now 0600` line, and `~/.config/bots` itself is made 0700, or set to 0700 with a WARN when bots reads the token; a link or another user's file or folder is refused with a sentence saying what to do: `up` and the CLI stop on the token, and a refused key file means no key (the probe, Settings' Check now and `config check` say why). When the default port is already in use, it prints the next steps with a free `BOTS_PORT=`. Exit codes: 0 made, or already a house and no flag given, or `--help`; 1 the target or the new `bots.yaml` is wrong, which includes an existing house given any flag (nothing in it is changed); 64 usage or a value a validator refused, such as a `--build-repo` path that does not exist. A folder is a house when it holds `bots.yaml` or a persona (`personas/<id>/persona.md`; the config loads such a house with its defaults). `init` ends with the next commands (`bots` for an installed copy, `node src/cli.ts` in a clone): `config check` when it wrote a model block, `up` or `service install`, and `open`; a house made with no model flags is told to choose a model in Settings, Model ([Model](model.md)).
+
+bots runs from a folder of its own, not from an npm package: Node refuses TypeScript files under `node_modules`, so `npm install -g` does not work. The installer is the way to get the `bots` command; from a clone, `alias bots="node $PWD/src/cli.ts"`.
+
+## Upgrading and downgrading
+
+Newer versions add keys to `bots.yaml` and `persona.md`, and new values to `bots.tools`. Older code refuses a key it does not know, and a house that carries one does not start on it. So a new key goes in after the new code is running, and every key the older code does not know comes out before you run older code:
+
+- After an upgrade, add a new key only when the new code is running (`node src/cli.ts status` shows it). Check the file first with `node src/cli.ts config check` and, for plugins, `node src/cli.ts plugins`.
+- Before a downgrade, remove those keys without restarting (a running process has already read the file), then run the older code.
+- The keys added since the daemon bots replaced: in `bots.yaml` `model`, `models`, `default_model`, `owner`, `plugins`, `plugins_off`, `voice` and `tasks_daily`; in `persona.md` `bots.jobs`, `bots.shell`, `bots.shell.connections`, `bots.connections` and `bots.runs_on` (and its value `workspace`, newer than the key: older code fails a persona that has it); and the `bots.tools` values `script_propose`, `tasks` and `browser`, plus any name a plugin gives.
+- A persona named `owner` made after a downgrade to code that does not reserve the name fails to load when you upgrade again.
+- A new house rolled back to code from before the owner setting is read as one that has an `alex/` folder. Rolling forward again then refuses with both folders: move `owner/inbox` into `alex/inbox`, or move `alex/` and `about-alex.md` out first ([The Owner](owner.md)).
+
+bots.yaml still accepts three keys of the daemon bots replaced and ignores them: `agents` (`symlink` or `copy`), `approval_timeout` (a duration) and `opencode_accept_version`. Each is checked for its shape so an old house starts unchanged; removing them is the contract step. persona.md's `workdir` is refused with the reason: hand work to a worker with `bots.workers` instead.
+
+## Restarting from Settings
+
+The Settings page can write a changed bots.yaml and restart bots ([Settings Page](settings-page.md)). It ends the process with status 75 and relies on a supervisor to start it again: the templates restart on any exit, and a supervisor of your own sets `BOTS_SUPERVISED=restart-on-exit` to say it does. Without one, the page writes the file and tells you to restart bots yourself. It refuses in the first two minutes after a start, because a start that has not lasted a minute counts as a failed one (for the revert below, and for an update's launcher), and unless bots is idle.
+
+The file bots last started with is `bots.yaml.previous`, and a start that cannot use the file the page wrote puts it back and keeps the failed one as `bots.yaml.rejected`. Before a downgrade to code from before this page, restart once from Settings until nothing is waiting, or delete `runs/settings-marker.json` and `runs/settings-candidate.*`: older code ignores these files, but it would not revert a failed start.

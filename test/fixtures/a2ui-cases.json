@@ -1,0 +1,3630 @@
+{
+ "about": "Written by hand after the A2UI v1.0 specification (Apache-2.0, github.com/google/A2UI), not copied from it: each case is a createSurface message, whether the bots:house@1 catalog accepts it, and for a refusal the first error's code and path where it is pinned. SID is the same in every case.",
+ "cases": [
+  {
+   "name": "a column with one text",
+   "valid": true,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a button with a child text and an event",
+   "valid": true,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "b"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hi"
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "default",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go"
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Yes"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "a text field with a required check, a primary button and an event context bound to it",
+   "valid": true,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "f1",
+        "b"
+       ]
+      },
+      {
+       "id": "f1",
+       "component": "TextField",
+       "label": "Name",
+       "value": {
+        "@path": "/f1"
+       },
+       "variant": "shortText",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "f1": {
+           "@path": "/f1"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Send"
+      }
+     ],
+     "dataModel": {
+      "f1": ""
+     }
+    }
+   }
+  },
+  {
+   "name": "a choice picker with options, a list binding and a required check",
+   "valid": true,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "c"
+       ]
+      },
+      {
+       "id": "c",
+       "component": "ChoicePicker",
+       "label": "Where",
+       "variant": "mutuallyExclusive",
+       "options": [
+        {
+         "label": "A",
+         "value": "1"
+        },
+        {
+         "label": "B",
+         "value": "2"
+        }
+       ],
+       "value": {
+        "@path": "/c"
+       },
+       "@checks": [
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/c"
+           }
+          }
+         },
+         "message": "Pick one."
+        }
+       ]
+      }
+     ],
+     "dataModel": {
+      "c": []
+     }
+    }
+   }
+  },
+  {
+   "name": "a date input",
+   "valid": true,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "d"
+       ]
+      },
+      {
+       "id": "d",
+       "component": "DateTimeInput",
+       "label": "When",
+       "value": {
+        "@path": "/d"
+       },
+       "enableDate": true,
+       "enableTime": false
+      }
+     ],
+     "dataModel": {
+      "d": ""
+     }
+    }
+   }
+  },
+  {
+   "name": "a number field with a regex check from the catalog",
+   "valid": true,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "n"
+       ]
+      },
+      {
+       "id": "n",
+       "component": "TextField",
+       "label": "How many",
+       "value": {
+        "@path": "/n"
+       },
+       "variant": "number",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "regex",
+          "args": {
+           "value": {
+            "@path": "/n"
+           },
+           "pattern": "^-?\\d{1,15}(\\.\\d{1,6})?$"
+          }
+         },
+         "message": "A number."
+        }
+       ]
+      }
+     ],
+     "dataModel": {
+      "n": ""
+     }
+    }
+   }
+  },
+  {
+   "name": "no root",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "top",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components"
+  },
+  {
+   "name": "a child that does not exist",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "ghost"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a duplicate id",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "again"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/id"
+  },
+  {
+   "name": "a cycle: root is a child",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "Row",
+       "children": [
+        "root"
+       ]
+      }
+     ]
+    }
+   },
+   "code": "UNALLOWED_PARENT"
+  },
+  {
+   "name": "a child shared by two parents",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "r2",
+        "t"
+       ]
+      },
+      {
+       "id": "r2",
+       "component": "Row",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "x"
+      }
+     ]
+    }
+   },
+   "code": "UNALLOWED_PARENT"
+  },
+  {
+   "name": "an orphan component",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "lost",
+       "component": "Text",
+       "text": "never shown"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2"
+  },
+  {
+   "name": "a component outside the catalog: Image",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "Image"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "a component outside the catalog: Modal",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "Modal"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "a component outside the catalog: Card",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "Card"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "a component outside the catalog: List",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "List"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "a component outside the catalog: Tabs",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "Tabs"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "a component outside the catalog: Slider",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "Slider"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "a component outside the catalog: CheckBox",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "CheckBox"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "a component outside the catalog: Divider",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "Divider"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "a component outside the catalog: Icon",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "Icon"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "a component outside the catalog: Video",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "Video"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "a component outside the catalog: AudioPlayer",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "x"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      },
+      {
+       "id": "x",
+       "component": "AudioPlayer"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/2/component"
+  },
+  {
+   "name": "an unknown property on a text",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello",
+       "color": "red"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/1/color"
+  },
+  {
+   "name": "theme is not allowed",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      }
+     ],
+     "theme": {
+      "primaryColor": "#fff"
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "sendDataModel true",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      }
+     ],
+     "sendDataModel": true
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/sendDataModel"
+  },
+  {
+   "name": "another catalog",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "https://example.com/cat.json",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/catalogId"
+  },
+  {
+   "name": "a message that is not createSurface",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "updateComponents": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "components": []
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "callRendererFunction",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "callRendererFunction": {
+     "name": "x"
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "templated children",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": {
+        "componentId": "t",
+        "path": "/list"
+       }
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components/0/children"
+  },
+  {
+   "name": "a binding without a leading slash",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "f1",
+        "b"
+       ]
+      },
+      {
+       "id": "f1",
+       "component": "TextField",
+       "label": "Name",
+       "value": {
+        "@path": "f1"
+       },
+       "variant": "shortText",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "f1": {
+           "@path": "/f1"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Send"
+      }
+     ],
+     "dataModel": {
+      "f1": ""
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a binding whose data model value has the wrong type",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "f1",
+        "b"
+       ]
+      },
+      {
+       "id": "f1",
+       "component": "TextField",
+       "label": "Name",
+       "value": {
+        "@path": "/f1"
+       },
+       "variant": "shortText",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "f1": {
+           "@path": "/f1"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Send"
+      }
+     ],
+     "dataModel": {
+      "f1": [
+       "x"
+      ]
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/dataModel/f1"
+  },
+  {
+   "name": "a call outside checks: a text bound to a function",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": {
+        "@call": "formatString",
+        "args": {
+         "value": "x"
+        }
+       }
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a check that names a function the catalog lacks",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "f1",
+        "b"
+       ]
+      },
+      {
+       "id": "f1",
+       "component": "TextField",
+       "label": "Name",
+       "value": {
+        "@path": "/f1"
+       },
+       "variant": "shortText",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "email",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "f1": {
+           "@path": "/f1"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Send"
+      }
+     ],
+     "dataModel": {
+      "f1": ""
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a check that reads another path",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "f1",
+        "b"
+       ]
+      },
+      {
+       "id": "f1",
+       "component": "TextField",
+       "label": "Name",
+       "value": {
+        "@path": "/f1"
+       },
+       "variant": "shortText",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/other"
+           }
+          }
+         },
+         "message": "Fill this in."
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "f1": {
+           "@path": "/f1"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Send"
+      }
+     ],
+     "dataModel": {
+      "f1": ""
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a regex pattern that is not on the catalog's list",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "n"
+       ]
+      },
+      {
+       "id": "n",
+       "component": "TextField",
+       "label": "x",
+       "value": {
+        "@path": "/n"
+       },
+       "variant": "number",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "regex",
+          "args": {
+           "value": {
+            "@path": "/n"
+           },
+           "pattern": "(a+)+$"
+          }
+         }
+        }
+       ]
+      }
+     ],
+     "dataModel": {
+      "n": ""
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a length check with no bound",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "f1",
+        "b"
+       ]
+      },
+      {
+       "id": "f1",
+       "component": "TextField",
+       "label": "Name",
+       "value": {
+        "@path": "/f1"
+       },
+       "variant": "shortText",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "length",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         }
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "f1": {
+           "@path": "/f1"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Send"
+      }
+     ],
+     "dataModel": {
+      "f1": ""
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "five checks",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "f1",
+        "b"
+       ]
+      },
+      {
+       "id": "f1",
+       "component": "TextField",
+       "label": "Name",
+       "value": {
+        "@path": "/f1"
+       },
+       "variant": "shortText",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        },
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        },
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        },
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        },
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "f1": {
+           "@path": "/f1"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Send"
+      }
+     ],
+     "dataModel": {
+      "f1": ""
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "two primary buttons",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "b",
+        "c"
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go"
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "A"
+      },
+      {
+       "id": "c",
+       "component": "Button",
+       "variant": "primary",
+       "child": "ct",
+       "action": {
+        "event": {
+         "name": "go"
+        }
+       }
+      },
+      {
+       "id": "ct",
+       "component": "Text",
+       "text": "B"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a button whose child is not a text",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "b"
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "default",
+       "child": "r",
+       "action": {
+        "event": {
+         "name": "go"
+        }
+       }
+      },
+      {
+       "id": "r",
+       "component": "Row",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "x"
+      }
+     ]
+    }
+   },
+   "code": "UNALLOWED_CHILD"
+  },
+  {
+   "name": "a literal in an event context",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "b"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hi"
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "default",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "k": "hello"
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Yes"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "an event context that binds a path no input holds",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "b"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hi"
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "default",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "k": {
+           "@path": "/nothing"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Yes"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "userMessage on an action",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "b"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hi"
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "default",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "userMessage": "hello"
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Yes"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a function call as an action",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t",
+        "b"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hi"
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "default",
+       "child": "bt",
+       "action": {
+        "functionCall": {
+         "call": "openUrl",
+         "args": {
+          "url": "x"
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Yes"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "an obscured text field",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "f1",
+        "b"
+       ]
+      },
+      {
+       "id": "f1",
+       "component": "TextField",
+       "label": "Name",
+       "value": {
+        "@path": "/f1"
+       },
+       "variant": "obscured",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "f1": {
+           "@path": "/f1"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Send"
+      }
+     ],
+     "dataModel": {
+      "f1": ""
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "an input without a label",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "f1",
+        "b"
+       ]
+      },
+      {
+       "id": "f1",
+       "component": "TextField",
+       "label": "  ",
+       "value": {
+        "@path": "/f1"
+       },
+       "variant": "shortText",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "f1": {
+           "@path": "/f1"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Send"
+      }
+     ],
+     "dataModel": {
+      "f1": ""
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a web address in a text",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "see https://example.com now"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a hidden character in a text",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "a‮b"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a string over 2000 characters",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "201 components",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8",
+        "t9",
+        "t10",
+        "t11",
+        "t12",
+        "t13",
+        "t14",
+        "t15",
+        "t16",
+        "t17",
+        "t18",
+        "t19",
+        "t20",
+        "t21",
+        "t22",
+        "t23",
+        "t24",
+        "t25",
+        "t26",
+        "t27",
+        "t28",
+        "t29",
+        "t30",
+        "t31",
+        "t32",
+        "t33",
+        "t34",
+        "t35",
+        "t36",
+        "t37",
+        "t38",
+        "t39",
+        "t40",
+        "t41",
+        "t42",
+        "t43",
+        "t44",
+        "t45",
+        "t46",
+        "t47",
+        "t48",
+        "t49",
+        "t50",
+        "t51",
+        "t52",
+        "t53",
+        "t54",
+        "t55",
+        "t56",
+        "t57",
+        "t58",
+        "t59",
+        "t60",
+        "t61",
+        "t62",
+        "t63",
+        "t64",
+        "t65",
+        "t66",
+        "t67",
+        "t68",
+        "t69",
+        "t70",
+        "t71",
+        "t72",
+        "t73",
+        "t74",
+        "t75",
+        "t76",
+        "t77",
+        "t78",
+        "t79",
+        "t80",
+        "t81",
+        "t82",
+        "t83",
+        "t84",
+        "t85",
+        "t86",
+        "t87",
+        "t88",
+        "t89",
+        "t90",
+        "t91",
+        "t92",
+        "t93",
+        "t94",
+        "t95",
+        "t96",
+        "t97",
+        "t98",
+        "t99",
+        "t100",
+        "t101",
+        "t102",
+        "t103",
+        "t104",
+        "t105",
+        "t106",
+        "t107",
+        "t108",
+        "t109",
+        "t110",
+        "t111",
+        "t112",
+        "t113",
+        "t114",
+        "t115",
+        "t116",
+        "t117",
+        "t118",
+        "t119",
+        "t120",
+        "t121",
+        "t122",
+        "t123",
+        "t124",
+        "t125",
+        "t126",
+        "t127",
+        "t128",
+        "t129",
+        "t130",
+        "t131",
+        "t132",
+        "t133",
+        "t134",
+        "t135",
+        "t136",
+        "t137",
+        "t138",
+        "t139",
+        "t140",
+        "t141",
+        "t142",
+        "t143",
+        "t144",
+        "t145",
+        "t146",
+        "t147",
+        "t148",
+        "t149",
+        "t150",
+        "t151",
+        "t152",
+        "t153",
+        "t154",
+        "t155",
+        "t156",
+        "t157",
+        "t158",
+        "t159",
+        "t160",
+        "t161",
+        "t162",
+        "t163",
+        "t164",
+        "t165",
+        "t166",
+        "t167",
+        "t168",
+        "t169",
+        "t170",
+        "t171",
+        "t172",
+        "t173",
+        "t174",
+        "t175",
+        "t176",
+        "t177",
+        "t178",
+        "t179",
+        "t180",
+        "t181",
+        "t182",
+        "t183",
+        "t184",
+        "t185",
+        "t186",
+        "t187",
+        "t188",
+        "t189",
+        "t190",
+        "t191",
+        "t192",
+        "t193",
+        "t194",
+        "t195",
+        "t196",
+        "t197",
+        "t198",
+        "t199"
+       ]
+      },
+      {
+       "id": "t0",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t1",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t2",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t3",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t4",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t5",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t6",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t7",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t8",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t9",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t10",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t11",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t12",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t13",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t14",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t15",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t16",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t17",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t18",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t19",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t20",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t21",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t22",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t23",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t24",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t25",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t26",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t27",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t28",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t29",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t30",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t31",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t32",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t33",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t34",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t35",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t36",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t37",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t38",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t39",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t40",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t41",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t42",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t43",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t44",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t45",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t46",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t47",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t48",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t49",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t50",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t51",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t52",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t53",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t54",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t55",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t56",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t57",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t58",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t59",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t60",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t61",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t62",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t63",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t64",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t65",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t66",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t67",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t68",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t69",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t70",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t71",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t72",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t73",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t74",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t75",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t76",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t77",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t78",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t79",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t80",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t81",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t82",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t83",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t84",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t85",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t86",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t87",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t88",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t89",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t90",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t91",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t92",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t93",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t94",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t95",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t96",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t97",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t98",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t99",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t100",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t101",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t102",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t103",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t104",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t105",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t106",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t107",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t108",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t109",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t110",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t111",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t112",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t113",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t114",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t115",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t116",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t117",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t118",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t119",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t120",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t121",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t122",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t123",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t124",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t125",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t126",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t127",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t128",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t129",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t130",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t131",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t132",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t133",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t134",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t135",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t136",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t137",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t138",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t139",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t140",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t141",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t142",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t143",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t144",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t145",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t146",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t147",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t148",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t149",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t150",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t151",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t152",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t153",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t154",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t155",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t156",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t157",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t158",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t159",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t160",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t161",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t162",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t163",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t164",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t165",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t166",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t167",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t168",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t169",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t170",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t171",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t172",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t173",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t174",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t175",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t176",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t177",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t178",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t179",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t180",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t181",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t182",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t183",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t184",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t185",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t186",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t187",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t188",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t189",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t190",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t191",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t192",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t193",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t194",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t195",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t196",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t197",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t198",
+       "component": "Text",
+       "text": "x"
+      },
+      {
+       "id": "t199",
+       "component": "Text",
+       "text": "x"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/components"
+  },
+  {
+   "name": "nested twelve deep is fine",
+   "valid": true,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "c1"
+       ]
+      },
+      {
+       "id": "c1",
+       "component": "Column",
+       "children": [
+        "c2"
+       ]
+      },
+      {
+       "id": "c2",
+       "component": "Column",
+       "children": [
+        "c3"
+       ]
+      },
+      {
+       "id": "c3",
+       "component": "Column",
+       "children": [
+        "c4"
+       ]
+      },
+      {
+       "id": "c4",
+       "component": "Column",
+       "children": [
+        "c5"
+       ]
+      },
+      {
+       "id": "c5",
+       "component": "Column",
+       "children": [
+        "c6"
+       ]
+      },
+      {
+       "id": "c6",
+       "component": "Column",
+       "children": [
+        "c7"
+       ]
+      },
+      {
+       "id": "c7",
+       "component": "Column",
+       "children": [
+        "c8"
+       ]
+      },
+      {
+       "id": "c8",
+       "component": "Column",
+       "children": [
+        "c9"
+       ]
+      },
+      {
+       "id": "c9",
+       "component": "Column",
+       "children": [
+        "c10"
+       ]
+      },
+      {
+       "id": "c10",
+       "component": "Column",
+       "children": [
+        "c11"
+       ]
+      },
+      {
+       "id": "c11",
+       "component": "Text",
+       "text": "leaf"
+      }
+     ]
+    }
+   }
+  },
+  {
+   "name": "nested thirteen deep",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "c1"
+       ]
+      },
+      {
+       "id": "c1",
+       "component": "Column",
+       "children": [
+        "c2"
+       ]
+      },
+      {
+       "id": "c2",
+       "component": "Column",
+       "children": [
+        "c3"
+       ]
+      },
+      {
+       "id": "c3",
+       "component": "Column",
+       "children": [
+        "c4"
+       ]
+      },
+      {
+       "id": "c4",
+       "component": "Column",
+       "children": [
+        "c5"
+       ]
+      },
+      {
+       "id": "c5",
+       "component": "Column",
+       "children": [
+        "c6"
+       ]
+      },
+      {
+       "id": "c6",
+       "component": "Column",
+       "children": [
+        "c7"
+       ]
+      },
+      {
+       "id": "c7",
+       "component": "Column",
+       "children": [
+        "c8"
+       ]
+      },
+      {
+       "id": "c8",
+       "component": "Column",
+       "children": [
+        "c9"
+       ]
+      },
+      {
+       "id": "c9",
+       "component": "Column",
+       "children": [
+        "c10"
+       ]
+      },
+      {
+       "id": "c10",
+       "component": "Column",
+       "children": [
+        "c11"
+       ]
+      },
+      {
+       "id": "c11",
+       "component": "Column",
+       "children": [
+        "c12"
+       ]
+      },
+      {
+       "id": "c12",
+       "component": "Column",
+       "children": [
+        "c13"
+       ]
+      },
+      {
+       "id": "c13",
+       "component": "Text",
+       "text": "leaf"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a surfaceId that is not an s_ ULID",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_short",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "t"
+       ]
+      },
+      {
+       "id": "t",
+       "component": "Text",
+       "text": "Hello"
+      }
+     ]
+    }
+   },
+   "code": "VALIDATION_FAILED",
+   "path": "/createSurface/surfaceId"
+  },
+  {
+   "name": "more than eight options",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "c"
+       ]
+      },
+      {
+       "id": "c",
+       "component": "ChoicePicker",
+       "label": "x",
+       "options": [
+        {
+         "label": "0",
+         "value": "0"
+        },
+        {
+         "label": "1",
+         "value": "1"
+        },
+        {
+         "label": "2",
+         "value": "2"
+        },
+        {
+         "label": "3",
+         "value": "3"
+        },
+        {
+         "label": "4",
+         "value": "4"
+        },
+        {
+         "label": "5",
+         "value": "5"
+        },
+        {
+         "label": "6",
+         "value": "6"
+        },
+        {
+         "label": "7",
+         "value": "7"
+        },
+        {
+         "label": "8",
+         "value": "8"
+        }
+       ],
+       "value": {
+        "@path": "/c"
+       }
+      }
+     ],
+     "dataModel": {
+      "c": []
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "an option with an extra key",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "c"
+       ]
+      },
+      {
+       "id": "c",
+       "component": "ChoicePicker",
+       "label": "x",
+       "options": [
+        {
+         "label": "a",
+         "value": "1",
+         "icon": "x"
+        }
+       ],
+       "value": {
+        "@path": "/c"
+       }
+      }
+     ],
+     "dataModel": {
+      "c": []
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  },
+  {
+   "name": "a pre-ticked or prefilled value is a data model default only, and a non-string one is refused",
+   "valid": false,
+   "message": {
+    "version": "1.0",
+    "createSurface": {
+     "surfaceId": "s_01JDZK8Q2M0000000000000000",
+     "catalogId": "bots:house@1",
+     "components": [
+      {
+       "id": "root",
+       "component": "Column",
+       "children": [
+        "f1",
+        "b"
+       ]
+      },
+      {
+       "id": "f1",
+       "component": "TextField",
+       "label": "Name",
+       "value": {
+        "@path": "/f1"
+       },
+       "variant": "shortText",
+       "@checks": [
+        {
+         "condition": {
+          "@call": "required",
+          "args": {
+           "value": {
+            "@path": "/f1"
+           }
+          }
+         },
+         "message": "Fill this in."
+        }
+       ]
+      },
+      {
+       "id": "b",
+       "component": "Button",
+       "variant": "primary",
+       "child": "bt",
+       "action": {
+        "event": {
+         "name": "go",
+         "context": {
+          "f1": {
+           "@path": "/f1"
+          }
+         }
+        }
+       }
+      },
+      {
+       "id": "bt",
+       "component": "Text",
+       "text": "Send"
+      }
+     ],
+     "dataModel": {
+      "f1": 5
+     }
+    }
+   },
+   "code": "VALIDATION_FAILED"
+  }
+ ]
+}

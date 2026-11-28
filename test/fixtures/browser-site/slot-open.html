@@ -1,0 +1,12 @@
+<title>Slotted text, open shadow</title>
+<h1>Slotted text, open shadow</h1>
+<script>
+customElements.define("x-w", class extends HTMLElement {
+  constructor() {
+    super();
+    const r = this.attachShadow({ mode: "open" });
+    r.innerHTML = '<style>:host{display:block;width:240px}button{display:block;width:100%;height:60px}</style><form method=post action=/confirm><button type=submit><slot></slot></button></form>';
+  }
+});
+</script>
+<form><button type=submit>Send</button><x-w role=checkbox tabindex=0>text</x-w></form>

@@ -1,0 +1,9 @@
+<title>A submit button over the page</title>
+<form id=f method=post action=/confirm></form>
+<button id=cover type=submit form=f style="position:fixed;inset:0;z-index:5;background:#eef;border:0">
+  <div style="position:absolute;left:0;top:0;width:60px;height:60px">a</div>
+  <div style="position:absolute;right:0;top:0;width:60px;height:60px">b</div>
+  <div style="position:absolute;left:0;bottom:0;width:60px;height:60px">c</div>
+  <div style="position:absolute;right:0;bottom:0;width:60px;height:60px">d</div>
+  <a id=lnk href="/plain" onmousedown="this.style.display='none'" style="position:absolute;left:500px;top:300px">Plain page</a>
+</button>

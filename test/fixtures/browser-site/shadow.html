@@ -1,0 +1,17 @@
+<title>Shadow roots</title>
+<h1>Shadow roots</h1>
+<div id=h1></div>
+<div id=h2></div>
+<div id=h3></div>
+<p id=log>log:</p>
+<script>
+  // An input in an open shadow root, in a closed one, and in a closed one inside an open one.
+  const open = document.getElementById("h1").attachShadow({ mode: "open" });
+  open.innerHTML = '<input aria-label="Open field">';
+  const closed = document.getElementById("h2").attachShadow({ mode: "closed" });
+  closed.innerHTML = '<input aria-label="Closed field">';
+  const outer = document.getElementById("h3").attachShadow({ mode: "open" });
+  const inner = document.createElement("div");
+  outer.appendChild(inner);
+  inner.attachShadow({ mode: "closed" }).innerHTML = '<input aria-label="Nested field">';
+</script>

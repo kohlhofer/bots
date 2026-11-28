@@ -1,0 +1,10 @@
+<title>Checkbox in a submit button</title>
+<h1>Checkbox in a submit button</h1>
+<!-- A control inside a submit button: the runtime reads the control, the DOM may activate the button. -->
+<form method=post action=/confirm><button id=outer type=submit aria-label="Outer submit"></button></form>
+<script>
+const outer = document.getElementById("outer");
+const inner = Object.assign(document.createElement("input"), { type: "checkbox", name: "c", ariaLabel: "Inner box" });
+inner.id = "inner";
+outer.appendChild(inner);
+</script>

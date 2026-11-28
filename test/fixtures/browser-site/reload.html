@@ -1,0 +1,9 @@
+<title>Reloads itself</title>
+<h1>Reloads itself</h1>
+<p>Still here</p>
+<a href="/plain" id=plain>Plain link</a>
+<input aria-label="Field" id=field>
+<script>
+  // The document is replaced every 50 ms (or the number of milliseconds in the fragment; measured: 50 ms never caught a step between a world and its call in 80 steps, 1 ms did within 10): whatever a step asked of the old one finds it gone.
+  setTimeout(() => location.reload(), Number(location.hash.slice(1)) || 50);
+</script>

@@ -1,0 +1,5 @@
+<title>Service worker</title>
+<h1>Service worker</h1>
+<!-- Registers a worker that forwards every request, then says so in the title. The drop-down submits its form when it changes. -->
+<form id=f method=post action=/confirm><input name=q value=typed><select id=pick aria-label="Pick" name=pick onchange="this.form.requestSubmit()"><option>a<option>b</select><button type=submit>Send</button></form>
+<script>navigator.serviceWorker.register("/sw-forward.js", { scope: "/" }).then(() => navigator.serviceWorker.ready).then(() => { document.title = "sw-ready"; }).catch((e) => { document.title = "sw-failed " + e.message; });</script>

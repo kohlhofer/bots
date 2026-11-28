@@ -1,0 +1,130 @@
+// `bots service`: the login agent written and loaded for the owner. launchctl and systemctl are stand-ins that record what they were asked.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import { agentEnv, plist, programOf, serviceCommand, unit, type ServiceEnv } from "../src/service.ts";
+import { detectSupervisor } from "../src/supervisor.ts";
+
+function env(t: { after(f: () => void): void }, { loaded: wasLoaded, busy, bootFails, ...o }: Partial<ServiceEnv> & { loaded?: boolean; busy?: boolean; bootFails?: boolean } = {}) {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "bots-service-"));
+	t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+	const ran: string[][] = [];
+	const out: string[] = [];
+	const err: string[] = [];
+	let loaded = wasLoaded ?? false;
+	const e: ServiceEnv = {
+		home,
+		uid: 501,
+		platform: "darwin",
+		env: { HOME: home },
+		port: 7801,
+		copy: { kind: "installed", root: path.join(home, ".local/share/bots"), tag: "v1.0.0", dir: path.join(home, ".local/share/bots/versions/v1.0.0") },
+		node: "/opt/homebrew/bin/node",
+		run: async (cmd, args) => {
+			ran.push([path.basename(cmd), ...args]);
+			if (args[0] === "print" || args[0] === "is-active" || args.includes("is-active")) return { code: loaded ? 0 : 1, out: "" };
+			if (args[0] === "bootstrap") {
+				if (bootFails) return { code: 5, out: "Bootstrap failed: 5: Input/output error" };
+				loaded = true;
+			}
+			if (args[0] === "bootout") loaded = false;
+			return { code: 0, out: "" };
+		},
+		out: (l) => out.push(l),
+		err: (l) => err.push(l),
+		listening: async () => loaded || (busy ?? false),
+		sleep: async () => {},
+		...o,
+	};
+	return { e, ran, out, err, home };
+}
+
+test("install on a Mac writes the agent with KeepAlive and the launcher, loads it, and says where bots answers", async (t) => {
+	const { e, ran, out, home } = env(t);
+	assert.equal(await serviceCommand(["install"], e), 0);
+	const file = path.join(home, "Library/LaunchAgents/local.bots.plist");
+	const text = fs.readFileSync(file, "utf8");
+	assert.match(text, /<key>KeepAlive<\/key>\n\t<true\/>/);
+	assert.match(text, /<string>\/bin\/sh<\/string>\n\t\t<string>[^<]*\.local\/share\/bots\/bin\/launch<\/string>\n\t\t<string>up<\/string>/);
+	assert.match(text, new RegExp(`<key>BOTS_HOUSE</key>\\n\\t\\t<string>${home}/Bots</string>`));
+	assert.deepEqual(ran.filter((r) => r[1] !== "print"), [["launchctl", "bootstrap", "gui/501", file]]);
+	assert.match(out.join("\n"), /bots answers on http:\/\/127\.0\.0\.1:7801\/\. Run bots open to sign in\./);
+});
+
+test("install again replaces a loaded agent: out, then in", async (t) => {
+	const { e, ran } = env(t, { loaded: true });
+	assert.equal(await serviceCommand(["install"], e), 0);
+	assert.deepEqual(ran.filter((r) => r[1] !== "print").map((r) => r[1]), ["bootout", "bootstrap"]);
+});
+
+test("install refuses while something else answers on the port, so the agent does not fight a bots in a terminal", async (t) => {
+	const { e, ran, err } = env(t, { busy: true });
+	assert.equal(await serviceCommand(["install"], e), 1);
+	assert.match(err.join(""), /Something already answers on port 7801: most likely bots started from a terminal/);
+	assert.equal(ran.some((r) => r[1] === "bootstrap"), false);
+});
+
+test("install says why launchctl failed; uninstall unloads and removes the file and leaves the house", async (t) => {
+	const failing = env(t, { bootFails: true });
+	assert.equal(await serviceCommand(["install"], failing.e), 1);
+	assert.match(failing.err.join(""), /launchctl could not load the agent: Bootstrap failed/);
+	const { e, out, home } = env(t);
+	fs.mkdirSync(path.join(home, "Bots"));
+	await serviceCommand(["install"], e);
+	assert.equal(await serviceCommand(["uninstall"], e), 0);
+	assert.equal(fs.existsSync(path.join(home, "Library/LaunchAgents/local.bots.plist")), false);
+	assert.ok(fs.existsSync(path.join(home, "Bots")));
+	assert.match(out.at(-1)!, /Removed the login agent.*Your house is untouched/);
+});
+
+test("a clone's agent runs its own cli.ts with the Node given; BOTS_SERVICE_LABEL names another agent, and a bad one is refused", async (t) => {
+	assert.deepEqual(programOf({ kind: "git", dir: "/src/bots" }, "/opt/homebrew/bin/node"), ["/opt/homebrew/bin/node", "/src/bots/src/cli.ts", "up"]);
+	const { e, home } = env(t, { env: { BOTS_SERVICE_LABEL: "local.bots-test", BOTS_PORT: "7801" } });
+	assert.equal(await serviceCommand(["install"], e), 0);
+	assert.match(fs.readFileSync(path.join(home, "Library/LaunchAgents/local.bots-test.plist"), "utf8"), /<key>BOTS_PORT<\/key>\n\t\t<string>7801<\/string>/);
+	const bad = env(t, { env: { BOTS_SERVICE_LABEL: "../x" } });
+	assert.equal(await serviceCommand(["install"], bad.e), 64);
+	assert.equal(await serviceCommand(["start"], bad.e), 64);
+});
+
+test("on Linux it writes a user unit with Restart=always and enables it", async (t) => {
+	const { e, ran, home } = env(t, { platform: "linux" });
+	assert.equal(await serviceCommand(["install"], e), 0);
+	const text = fs.readFileSync(path.join(home, ".config/systemd/user/local.bots.service"), "utf8");
+	assert.match(text, /^Restart=always$/m);
+	assert.match(text, /^ExecStart=\/bin\/sh \S+\/bin\/launch up$/m);
+	assert.deepEqual(ran.filter((r) => !r.includes("is-active")), [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", "local.bots"]]);
+});
+
+test("the agent it writes passes the supervisor check, so Apply and restart and Update work under it", () => {
+	const text = plist("local.bots", ["/bin/sh", "/x/bin/launch", "up"], agentEnv({ home: "/Users/a", env: {}, platform: "darwin" }), "/Users/a/Library/Logs/bots.log", "/x");
+	assert.match(text, /<key>KeepAlive<\/key>\n\t<true\/>/);
+	const printed = "\tpid = 4242\n\tproperties = runatload | keepalive | inferred program\n";
+	assert.deepEqual(detectSupervisor({ env: { XPC_SERVICE_NAME: "local.bots" }, pid: 4242, ppid: 1, os: "darwin", launchctlPrint: () => printed }), { state: "supervised", sup: { kind: "launchd", label: "local.bots" } });
+	assert.match(unit(["/bin/sh", "/x y/launch", "up"], { HOME: "/h", BOTS_HOUSE: "/h/Bots", PATH: "/usr/bin" }, "/x"), /^ExecStart=\/bin\/sh "\/x y\/launch" up$/m);
+});
+
+test("install again waits for the old job to go before loading the new one, and tries bootstrap again on launchd's I/O error", async (t) => {
+	let fails = 1;
+	const x = env(t, { loaded: true });
+	const run = x.e.run;
+	let gone = 0;
+	x.e.run = async (cmd, args, o) => {
+		if (args[0] === "print" && gone < 2 && x.ran.some((r) => r[1] === "bootout")) {
+			gone++;
+			x.ran.push(["launchctl", "print"]);
+			return { code: 0, out: "" };
+		}
+		if (args[0] === "bootstrap" && fails-- > 0) {
+			x.ran.push(["launchctl", "bootstrap-failed"]);
+			return { code: 5, out: "Bootstrap failed: 5: Input/output error" };
+		}
+		return run(cmd, args, o);
+	};
+	assert.equal(await serviceCommand(["install"], x.e), 0);
+	const order = x.ran.map((r) => r[1]);
+	assert.ok(order.indexOf("bootout") < order.lastIndexOf("print"), "it asked whether the old job was gone after bootout");
+	assert.deepEqual(order.filter((o) => o.startsWith("bootstrap")), ["bootstrap-failed", "bootstrap"]);
+});

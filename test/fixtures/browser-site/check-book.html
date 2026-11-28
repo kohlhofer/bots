@@ -1,0 +1,9 @@
+<meta charset=utf-8>
+<title>Check book</title>
+<h1>Check book</h1>
+<form id=f method=post action=/confirm>
+  <p><label>Name <input id=name name=name type=text></label></p>
+  <p><label>Party <select id=party name=party><option value=1>1 guest</option><option value=2>2 guests</option><option value=3>3 guests</option></select></label></p>
+  <input type=hidden name=csrf value=t0k>
+  <button id=go type=submit>Book</button>
+</form>

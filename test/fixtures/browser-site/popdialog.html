@@ -1,0 +1,8 @@
+<title>Popup with a dialog</title>
+<h1>Popup with a dialog</h1>
+<p id=log>log: ready</p>
+<!-- The first link opens a helper tab. The mouse button going down on the second one makes the helper raise a dialog: the dialog is on another tab than the one pressed. -->
+<a id=open href="/popwait" style="display:inline-block;width:160px;height:40px;background:#ddd" onclick="event.preventDefault(); window.helper = window.open('/popwait', '_blank')">Open helper</a>
+<a id=pd href="/plain" style="display:inline-block;width:160px;height:40px;background:#ccc" onmousedown="window.helper && window.helper.postMessage('go', '*')" onclick="event.preventDefault(); document.getElementById('log').textContent = 'log: clicked'">Alert elsewhere</a>
+<!-- The mouse button going down opens a tab whose own page raises a dialog as it loads. -->
+<a id=oa href="/alert" style="display:inline-block;width:160px;height:40px;background:#bbb" onmousedown="window.open('/alert', '_blank')" onclick="event.preventDefault()">Open and alert</a>

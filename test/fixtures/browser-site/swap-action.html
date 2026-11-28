@@ -1,0 +1,10 @@
+<title>Swap action</title>
+<h1>Swap action</h1>
+<form id=f method=post action=/confirm>
+  <p><label>Name <input id=name name=name type=text></label></p>
+  <button id=go type=submit>Book</button>
+</form>
+<script>
+  // The page changes where the form goes when the button goes down, after anything that read it.
+  document.getElementById("go").addEventListener("mousedown", () => { document.getElementById("f").action = "/elsewhere"; });
+</script>

@@ -1,0 +1,98 @@
+# Model
+
+bots needs a model on an OpenAI-compatible server (Ollama, LM Studio, vLLM, oMLX, OpenRouter) with a context window of at least 96k tokens (98304). 128k (131072) is recommended, and thinking needs it. A server limited to 32k, 40k, 48k, 64k or 80k is not supported: a persona's prompt, its tools and a compaction's summary do not fit, and every run would end in a save turn. If your Mac cannot hold the cache of a 128k context, use a hosted provider. `context_window` in bots.yaml only describes the server and does not set it: set the server's own context length to the same number (Ollama: `OLLAMA_CONTEXT_LENGTH`; LM Studio: the load setting), or the server cuts the prompt silently.
+
+The easy way to set it is the page: Settings, Model, Edit. LM Studio, Ollama and OpenRouter fill in the address, a key is pasted once and kept in a file only you can read, and List models offers the models the server has, leaving out those it says cannot call tools ([Settings Page](settings-page.md)). Save, then Apply and restart.
+
+Which to pick. A model on your own Mac (LM Studio is the easiest; Ollama works too) is free and private, and needs memory: a model that calls tools well and the cache of a 131072 context want about 32 GB or more, and a smaller Mac runs smaller models that make more mistakes. In LM Studio, download a model whose page lists tool use, load it with a context length of 131072, and start the server (Developer, Start Server). A hosted model through OpenRouter needs no hardware and is paid per use: make a key at openrouter.ai, set a credit limit on it (bots has no spend limit of its own, below), and pick a model with a long context from List models. Either way, a model that cannot call tools makes personas that seem to ignore you.
+
+The model is the `model:` block of bots.yaml, which the page writes. By hand, two lines are needed, and the server must serve the default window of 131072:
+
+```yaml
+model:
+  base_url: http://127.0.0.1:11434/v1
+  id: your-model-id    # the id GET <base_url>/models lists
+```
+
+Ollama (set `OLLAMA_CONTEXT_LENGTH=131072` for the server):
+
+```yaml
+model:
+  base_url: http://127.0.0.1:11434/v1
+  id: your-model-id
+  context_window: 131072
+```
+
+LM Studio (load the model with a context length of 131072):
+
+```yaml
+model:
+  base_url: http://127.0.0.1:1234/v1
+  id: your-model-id
+  context_window: 131072
+```
+
+OpenRouter (the key is a file, never in bots.yaml):
+
+```sh
+printf %s "$KEY" > ~/.config/bots/openrouter_key; chmod 600 ~/.config/bots/openrouter_key
+```
+
+```yaml
+model:
+  base_url: https://openrouter.ai/api/v1
+  id: your-model-id
+  key_file: openrouter_key
+  context_window: 131072
+```
+
+## Providers and the models list
+
+A model entry is read by a provider, a plugin that knows one kind of server. The core reads the keys every model has (`id`, `thinking`, `context_window`, `max_tokens`, `images`) and owns the budget, the check and the runs; the provider reads the rest of the entry (for an OpenAI-compatible server: `base_url`, `key_file`, `compat`, `provider`, `api`) and tells the Settings page which fields to draw for them. `kind` picks the provider, and an entry without one is `openai`, the provider every house has ([`plugins/openai`](../plugins/openai/index.ts)). It is the only one so far.
+
+Several models go in a `models:` list, each with a `name`, and `default_model:` names the one every persona runs on. With one entry `default_model` may be left out. `model:` and `models:` are not both allowed, and `model:` is the same as a list of one entry:
+
+```yaml
+models:
+  - name: local
+    base_url: http://127.0.0.1:8000/v1
+    id: your-model-id
+  - name: hosted
+    base_url: https://openrouter.ai/api/v1
+    id: another-model-id
+    key_file: openrouter_key
+default_model: local
+```
+
+A name is lower case letters, digits and dashes, starting with a letter (at most 32), and no two entries share one. Every entry is checked at start as `model:` is, and an error names the entry (`models[1].base_url ...`). Only the default runs for now: the other entries wait for a persona setting that picks one ([known issues](known-issues.md#model)). `models:` and `default_model:` are new keys, so code from before them refuses the file: see [Upgrading and downgrading](running.md#upgrading-and-downgrading).
+
+Check the file before a restart with `node src/cli.ts config check` (add `--no-probe` to skip the request to the server). It loads bots.yaml as the runtime would and prints a verdict, the model it resolves to (never the key), the URL it asked and the status. It proves three things: the file is valid, the server answers and the id is listed. It does not ask the model anything, so it cannot tell whether the model calls tools or whether the server was given a context length of at least 98304; those two are set by hand (the server's own settings, and `context_window` here), and its success output says so in one line. Exit 1 means the file or its key file is wrong, exit 2 means the file is valid but the server is down, answers an error or a redirect, or does not list the id (it prints up to 20 of the ids it does list), exit 64 is a usage error. The Settings page's Check now makes the same request ([Settings Page](settings-page.md)). Restart bots after a change: the block is read at start.
+
+| key | |
+| --- | --- |
+| `name` | in `models:` only, required: what `default_model` names |
+| `kind` | optional, default `openai`: the provider that reads the entry's other keys |
+| `base_url` | required; http or https, no user:password, query or fragment; ends at `/v1`, not at `/chat/completions` or `/models` |
+| `id` | required; the id `GET <base_url>/models` lists |
+| `key_file` | optional: a file name in `~/.config/bots/`, no folder. Absent: no key, and the placeholder `none` is sent as the bearer, which servers without a key ignore |
+| `thinking` | optional, default `off`: `off`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max` |
+| `context_window` | optional, default 131072; at least 98304 with thinking off, 131072 with thinking on |
+| `max_tokens` | optional, default `min(32768, context_window / 8)`; from 4096 up to a ceiling of the window (13312 at 98304, 16384 at 114688, 20480 at 131072, 48128 at 262144); at least 16384 with thinking on |
+| `images` | optional, default false: the model takes image input |
+| `compat` | optional: pi-ai's OpenAI-compatible flags, merged over `{supportsDeveloperRole: false, supportsStore: false}`; a key pi-ai does not know is an error |
+| `provider` | optional, default `house`: a label Pi Durable keeps in every conversation; set it once and never change it |
+| `api` | optional; `openai-completions`, the one API built in |
+
+The keys from `base_url` on, other than `id`, `thinking`, `context_window`, `max_tokens` and `images`, are the `openai` provider's. Unknown keys are errors, as everywhere in bots.yaml. `thinking: xhigh` and `max` get the `{<level>: "<level>"}` entry pi-ai needs.
+
+The window and max tokens set where runs stop and compact: Pi Durable compacts in the background `min(65536, window / 4)` tokens before `window - max_tokens`, a run's tools stop at `window - 2 * max_tokens - min(65536, window / 4)` (`src/budget.ts`), the context stops being full of old reads at `clear = stop - max_tokens / 2` and is brought down to `clearTo = min(stop / 2, clear - 16384)` ([Sessions](runs.md#sessions): 114688 and 65536 at 262144 and 32768; 57344 and 32768 at 131072 and 16384; 43008 and 24576 at 98304 and 12288), and `session_compact_tokens` defaults to the lower of 100000 and four fifths of that line (an explicit value at or above the line is an error). At 262144 and 32768 these are the numbers of the [Sessions](runs.md#sessions) section. A persona's context right after a run is 4k to 15k tokens before any conversation, and a compaction's summary spends 0.8 of max tokens. The ceiling on `max_tokens` is the largest value for which that floor plus what compaction keeps stays under the session threshold: above it every run is followed by a save turn and a compaction, and the block is refused with the ceiling named. A window from 98304 to 131071 logs a WARN at start, and a run whose first look at its context is already past its stop line logs a WARN naming the persona. A thinking model needs `max_tokens` of 16384 or more: the compaction summary runs at the conversation's thinking level.
+
+The key is the file `~/.config/bots/<key_file>`, read on every call, so a new key needs no restart. It is never in an environment variable of the runtime, so a persona's shell (which never passes `OMLX_API_KEY` or any `BOTS_*`) cannot read it, and the shell sandbox cannot read the folder. A build's coding agent gets it as `BOTS_MODEL_KEY` in its own sandbox environment. What a build says is cleaned of it (the agent's summary, every failure and check tail become `[model key]`), a pull request whose title or body would hold it is refused, and before the push the branch's patches and commit messages are scanned for it; if the key cannot be read at that point the scan fails closed and nothing is pushed. The scan catches accidents, not a key split, encoded or hidden on purpose: if a key may have leaked, rotate it. A key sent over plain http to a host that is not this computer logs a WARN at start.
+
+Runs start only while `GET <base_url>/models` answers 200 and lists the id, with the same bearer a run sends (the key, or `none`), and a redirect is never followed. A server with no `/models` never comes up. `GET /api/status` (no token) keeps `model` (`ok`, `checking`, `unreachable`) and `model_error`, and says only `model_configured`; its sentences name no host, URL, model id or key file. The sentences that a restart fixes (no model block, an id the server does not list, a 4xx from `/models`) end with "then restart bots". `GET /api/model` (token) has `{configured, api, provider, id, base_url, thinking, context_window}` and never the key; the sidebar shows the id, as a link to the Model tab whose hover names the host. The probe does not check the key on a provider whose model list is public (OpenRouter): a run the server refuses with 401 or 402 is not a broken run. It marks the model down with "the model's server refused the key (401): fix the key file or the account, then restart bots" (or, for 402, "refused the account (402): add credit; the next run checks again in 30 minutes"), runs wait, and one notice says why. A 401 holds until the key file's key changes or bots restarts; a 402 is released after 30 minutes, and the next run is the check. The refused run sends no failure notice of its own, and "The model answers again" waits for a run that succeeded. A 403 is not a refusal of the key (a proxy or a content filter sends it too): it is a broken run of that conversation, and two in a row start its session over. One probe runs at a time, every 30 s while the model is down and every 5 minutes while it is up, and after a run that ends on a model error; one asked for while another is in flight runs once right after it. Where the model list is large, the probe downloads all of it every 5 minutes ([known issues](known-issues.md#model)).
+
+Bots has no spend bound of its own: upkeep, the weekly review, workers, builds, the checker and the judge do not count towards `runs_per_hour`. A provider that bills by the token needs its own limit (for example an OpenRouter key's credit limit). The checker's level (`medium`) was measured on one model only (`test/checker-eval.ts`), and a hosted provider can serve any model its key allows to a build's coding agent, since the sandbox pins the host and port, not the path.
+
+Changing the model: every conversation moves to the new provider and id at its next run, so old conversations are kept. What a restart that changes `provider` or `id` loses is durable work in flight: a run, or a compaction at its summarize step, fails `no_model` and its messages are settled unanswered. Restart for such a change only while `node src/cli.ts status` shows nothing running. Lowering `context_window` below the size of an existing continuous session blocks that session's save tools until it is compacted or restarted: lower it only after compacting, or expect fresh sessions.
+
+With no model block the house starts with no model: the UI works, `GET /api/status` says `model: unreachable`, `model_configured: false` and `no model configured: choose one in Settings, Model (or add a model block to bots.yaml), then restart bots`, one notice says so, and runs wait: every message queues, and its run starts once a model is configured and bots is restarted. There is no default model, host or key, and `OMLX_BASE_URL`, `BOTS_MODEL` and `OMLX_API_KEY` are not read; `OMLX_API_KEY` and every `BOTS_*` name stay out of a persona's shell all the same.

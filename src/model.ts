@@ -1,0 +1,386 @@
+// The house's models: each a bots.yaml model entry that a provider plugin turns into an endpoint (plugins/openai, the one bundled: an
+// OpenAI-compatible server through pi-ai's openai-completions API). The core parses the keys every model has and owns the budget, the check
+// and the runs. Its settings are one object (ModelSettings) that feeds the runs, compaction, the checker, the judge, the probe and the builds.
+import fs from "node:fs";
+import { isIP } from "node:net";
+import path from "node:path";
+import { createModels, createProvider, type ApiKeyAuth, type Model, type ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
+import { maxTokensCeiling } from "./budget.ts";
+import type { BuildModel } from "./build.ts";
+import type { Config } from "./config.ts";
+import type { PluginProvider } from "./plugin-api.ts";
+import { DEFAULT_KIND, providerFor } from "./providers.ts";
+import { readOwnSecret } from "./secret-file.ts";
+
+/** The thinking level of a runtime given no model settings (a test, with its faux model). */
+export const THINKING_LEVEL = "xhigh" as const;
+
+type Compat = NonNullable<Model<"openai-completions">["compat"]>;
+
+export type ModelSettings = {
+	/** The entry's name in `models:`; `default` for a lone `model:` block. */
+	name: string;
+	/** The provider plugin's kind that parsed the entry's own keys. */
+	kind: string;
+	api: "openai-completions";
+	/** The provider name Pi Durable keeps in every conversation. */
+	provider: string;
+	baseUrl: string;
+	id: string;
+	thinking: ModelThinkingLevel;
+	contextWindow: number;
+	maxTokens: number;
+	images: boolean;
+	compat: Compat;
+	/** What the model is told for a level, where pi-ai needs an entry (xhigh and max). */
+	thinkingMap?: Record<string, string | null>;
+	/** A file name in ~/.config/bots/ that holds the key; absent: no key is sent. */
+	keyFile?: string;
+	/** The environment variable a build's coding agent gets the key in. */
+	keyEnv: "BOTS_MODEL_KEY";
+};
+
+/** The model of this process, or why there is none. The only source is the model entries of bots.yaml. */
+export type ModelChoice = { settings: ModelSettings; warn?: string } | { settings?: undefined; why: string; warn?: undefined };
+
+/** Said by the probe, the status route and the log when bots.yaml has no model. Names no host. */
+export const NO_MODEL = "no model configured: choose one in Settings, Model (or add a model block to bots.yaml), then restart bots";
+
+export const LEVELS: readonly ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+/** The keys of a model entry the core reads, whatever its provider; every other key is the provider's. */
+export const CORE_MODEL_KEYS: ReadonlySet<string> = new Set(["name", "kind", "id", "thinking", "context_window", "max_tokens", "images"]);
+export const MODEL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+/** Below this window a tool-rich persona's context after a run can be past the session threshold: it compacts after most runs. */
+export const COMFORTABLE_WINDOW = 131_072;
+/** The smallest window, with thinking off and with thinking on: below them a tool-rich persona's session has no room to save before it compacts (src/budget.ts, maxTokensCeiling). */
+const MIN_WINDOW = 98_304;
+const MIN_THINKING_WINDOW = 131_072;
+/** With thinking on, a compaction's summary runs at the conversation's level and spends 0.8 of max tokens: below this it has no room to think and answer. */
+const MIN_THINKING_MAX_TOKENS = 16_384;
+
+function isMapping(v: unknown): v is Record<string, unknown> {
+	return typeof v === "object" && v !== null && !Array.isArray(v);
+}
+
+/**
+ * The settings of one bots.yaml model entry, or an error that names the file and the key (`parsing <file>: <at>.<key> ...`). `at` is `model` for
+ * the lone `model:` block (which has no `name`) and `models[<i>]` for an entry of the list. Its `kind` (default openai) picks the provider plugin
+ * that reads the entry's own keys; the core reads the rest.
+ */
+export function parseModelEntry(raw: unknown, file: string, at = "model", find: (kind: string) => PluginProvider | undefined = providerFor): ModelSettings {
+	const bad = (key: string, why: string): never => {
+		throw new Error(`parsing ${file}: ${at}.${key} ${why}`);
+	};
+	if (!isMapping(raw)) throw new Error(`parsing ${file}: ${at} must be a mapping`);
+	const own = (k: string) => raw[k] !== undefined && raw[k] !== null;
+	const str = (k: string): string => (typeof raw[k] === "string" ? (raw[k] as string).trim() : bad(k, "must be text"));
+	let name = "default";
+	if (at === "model") {
+		if (raw.name !== undefined) throw new Error(`parsing ${file}: unknown field \`model.name\`: a name is for an entry of models:`);
+	} else {
+		if (!own("name")) bad("name", "is required: a short name such as local, lower case letters, digits and dashes");
+		name = str("name");
+		if (!MODEL_NAME.test(name)) bad("name", "must be lower case letters, digits and dashes, starting with a letter (at most 32)");
+	}
+	const kind = own("kind") ? str("kind") : DEFAULT_KIND;
+	const provider = find(kind);
+	if (!provider) bad("kind", `names no provider: ${JSON.stringify(kind.slice(0, 40))} is not one bots has (${DEFAULT_KIND} is)`);
+	const rest: Record<string, unknown> = {};
+	for (const [k, v] of Object.entries(raw)) if (!CORE_MODEL_KEYS.has(k)) rest[k] = v;
+	const endpoint = provider!.parse(rest, { file, at });
+	if (!own("id")) bad("id", "is required: the model id the server lists at GET <base_url>/models");
+	const id = str("id");
+	if (!/^[^\s\p{C}]{1,200}$/u.test(id)) bad("id", "must be one word of up to 200 characters, as the server lists it");
+	const thinking = own("thinking") ? ((typeof raw.thinking === "string" ? raw.thinking.trim() : "") as ModelThinkingLevel) : "off";
+	if (!LEVELS.includes(thinking)) bad("thinking", `must be one of ${LEVELS.join(", ")}`);
+	const int = (k: string, fallback: number): number => {
+		if (!own(k)) return fallback;
+		return Number.isInteger(raw[k]) ? (raw[k] as number) : bad(k, "must be a whole number");
+	};
+	const contextWindow = int("context_window", COMFORTABLE_WINDOW);
+	const minWindow = thinking === "off" ? MIN_WINDOW : MIN_THINKING_WINDOW;
+	if (contextWindow < minWindow)
+		bad(
+			"context_window",
+			`must be at least ${minWindow}${thinking === "off" ? "" : ` when ${at}.thinking is not off`}: a persona's prompt, tools and summary do not fit a smaller window; use a model and a server context length of at least ${minWindow}`,
+		);
+	const maxTokens = int("max_tokens", Math.min(32_768, Math.floor(contextWindow / 8)));
+	if (maxTokens < 4_096) bad("max_tokens", "must be at least 4096");
+	const ceiling = Math.min(Math.floor(contextWindow / 4), maxTokensCeiling(contextWindow));
+	if (maxTokens > ceiling) bad("max_tokens", `must be at most ${ceiling} for a context_window of ${contextWindow}: a larger value leaves a persona's session no room to save before it compacts`);
+	if (thinking !== "off" && maxTokens < MIN_THINKING_MAX_TOKENS)
+		bad("max_tokens", `must be at least ${MIN_THINKING_MAX_TOKENS} when ${at}.thinking is not off: a compaction's summary runs at the same thinking level and spends 0.8 of it`);
+	if (own("images") && typeof raw.images !== "boolean") bad("images", "must be true or false");
+	return {
+		name,
+		kind,
+		api: endpoint.api,
+		provider: endpoint.label,
+		baseUrl: endpoint.baseUrl,
+		id,
+		thinking,
+		contextWindow,
+		maxTokens,
+		images: raw.images === true,
+		compat: { ...(endpoint.compat as Compat | undefined) },
+		// pi-ai offers xhigh and max only with a non-null entry.
+		...(thinking === "xhigh" || thinking === "max" ? { thinkingMap: { [thinking]: thinking } } : {}),
+		...(endpoint.keyFile ? { keyFile: endpoint.keyFile } : {}),
+		keyEnv: "BOTS_MODEL_KEY",
+	};
+}
+
+/** The lone `model:` block of bots.yaml: `parseModelEntry` at `model`. */
+export const parseModelBlock = (raw: unknown, file: string): ModelSettings => parseModelEntry(raw, file, "model");
+
+/** The house's models from bots.yaml's `model:` block or its `models:` list and `default_model:`, and which is the default (the one every persona runs on for now). */
+export function parseModels(raw: Readonly<Record<string, unknown>>, file: string): { models: ModelSettings[]; model?: ModelSettings; shape?: "block" | "list" } {
+	const has = (k: string) => raw[k] !== undefined && raw[k] !== null;
+	if (has("model") && has("models")) throw new Error(`parsing ${file}: model and models are both set: keep one (models: is the list, model: the one block it replaces)`);
+	if (has("default_model") && !has("models")) throw new Error(`parsing ${file}: default_model names an entry of models:, and there is no models: list`);
+	if (has("model")) {
+		const m = parseModelEntry(raw.model, file, "model");
+		return { models: [m], model: m, shape: "block" };
+	}
+	if (!has("models")) return { models: [] };
+	if (!Array.isArray(raw.models)) throw new Error(`parsing ${file}: models must be a list of model entries`);
+	const models = raw.models.map((e, i) => parseModelEntry(e, file, `models[${i}]`));
+	const seen = new Set<string>();
+	for (const m of models) {
+		if (seen.has(m.name)) throw new Error(`parsing ${file}: models has two entries named ${m.name}`);
+		seen.add(m.name);
+	}
+	let model: ModelSettings | undefined;
+	if (has("default_model")) {
+		const d = typeof raw.default_model === "string" ? raw.default_model.trim() : "";
+		model = models.find((m) => m.name === d);
+		if (!model) throw new Error(`parsing ${file}: default_model must name an entry of models: (${models.map((m) => m.name).join(", ") || "there are none"})`);
+	} else if (models.length === 1) model = models[0];
+	else if (models.length > 1) throw new Error(`parsing ${file}: default_model is required when models has more than one entry: name the one every persona runs on`);
+	return { models, ...(model ? { model } : {}), shape: "list" };
+}
+
+/** This computer: `localhost`, `::1`, or an IP literal in 127.0.0.0/8. A name that merely starts with `127.` is another computer's. */
+const loopback = (host: string) => {
+	const h = host.replace(/^\[|\]$/g, "");
+	return h === "localhost" || (isIP(h) === 4 && h.startsWith("127.")) || (isIP(h) === 6 && h === "::1");
+};
+
+export const KEY_OVER_HTTP = "the model's key is sent over plain http to a host that is not this computer";
+
+/** The model's key would travel over plain http to a host that is not this computer: a start only says so, and the Settings page refuses to save it. */
+export function keyOverPlainHttp(s: Pick<ModelSettings, "baseUrl" | "keyFile">): boolean {
+	const url = new URL(s.baseUrl);
+	return !!s.keyFile && url.protocol === "http:" && !loopback(url.hostname);
+}
+
+/** The model this process runs, and what the log should say about it; with no model block, why there is none. */
+export function resolveModel(config: Pick<Config, "model">): ModelChoice {
+	const s = config.model;
+	if (!s) return { why: NO_MODEL };
+	const warns: string[] = [];
+	if (s.contextWindow < COMFORTABLE_WINDOW) warns.push(`model.context_window is below ${COMFORTABLE_WINDOW}: a persona with many tools may compact after most runs`);
+	const url = new URL(s.baseUrl);
+	if (keyOverPlainHttp(s)) warns.push(KEY_OVER_HTTP);
+	return { settings: s, ...(warns.length ? { warn: warns.join("; ") } : {}) };
+}
+
+/** Each line said once per process: the key is read on every run, and a refused file would otherwise fill the log. */
+const said = new Set<string>();
+const sayOnce = (line: string) => {
+	if (said.has(line)) return;
+	said.add(line);
+	console.error(line);
+};
+
+/**
+ * The model's key as read now, or `problem`, the sentence for a key file bots will not read (a link, another user's, not a file): read
+ * through src/secret-file.ts's checks, a file others may read set to 0600 with a WARN. A missing or empty file has no key and no problem.
+ */
+export function readModelKey(s: Pick<ModelSettings, "keyFile">, env: NodeJS.ProcessEnv = process.env, warn: (line: string) => void = sayOnce): { key?: string; problem?: string } {
+	if (!s.keyFile) return {};
+	try {
+		const key = readOwnSecret(path.join(env.HOME ?? "/", ".config", "bots", s.keyFile), warn)?.trim();
+		return key ? { key } : {};
+	} catch (err) {
+		const problem = (err as Error).message;
+		warn(`WARN the model's key is not read: ${problem}`);
+		return { problem };
+	}
+}
+
+/** The model's key, read when asked so a new key needs no restart; undefined when there is none or its file is refused. */
+export function modelKey(s: Pick<ModelSettings, "keyFile">, env: NodeJS.ProcessEnv = process.env): string | undefined {
+	return readModelKey(s, env).key;
+}
+
+/** What a run and the probe send as the key: the key file's key; with no key_file the placeholder `none` (the one a build's models.json holds), which Ollama and LM Studio ignore and pi-ai needs to send a request; undefined for a key_file that is missing or empty. */
+export function modelApiKey(s: Pick<ModelSettings, "keyFile">, env: NodeJS.ProcessEnv = process.env): string | undefined {
+	return s.keyFile ? modelKey(s, env) : "none";
+}
+
+/** The model as pi-ai takes it. */
+export function modelObject(s: ModelSettings): Model<"openai-completions"> {
+	return {
+		id: s.id,
+		name: s.id,
+		api: s.api,
+		provider: s.provider,
+		baseUrl: s.baseUrl,
+		reasoning: s.thinking !== "off",
+		input: s.images ? ["text", "image"] : ["text"],
+		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+		contextWindow: s.contextWindow,
+		maxTokens: s.maxTokens,
+		compat: s.compat,
+		...(s.thinkingMap ? { thinkingLevelMap: s.thinkingMap } : {}),
+	};
+}
+
+/** The models Pi Durable and the runtime's own closures look the house's model up in. */
+export function houseModels(s: ModelSettings | undefined, env: NodeJS.ProcessEnv = process.env) {
+	const models = createModels();
+	if (!s) return models;
+	const auth: ApiKeyAuth = {
+		name: "model key",
+		resolve: async () => {
+			const key = modelApiKey(s, env);
+			return key ? { auth: { apiKey: key }, source: s.keyFile ? `~/.config/bots/${s.keyFile}` : "no key_file" } : undefined;
+		},
+	};
+	models.setProvider(
+		createProvider({
+			id: s.provider,
+			name: s.provider,
+			baseUrl: s.baseUrl,
+			auth: { apiKey: auth },
+			models: [modelObject(s)],
+			api: openAICompletionsApi(),
+		}),
+	);
+	return models;
+}
+
+/** The model as the token-gated GET /api/model shows it. Never the key; the base URL without any user, query or fragment. */
+export function modelView(s: ModelSettings) {
+	const u = new URL(s.baseUrl);
+	return { api: s.api, provider: s.provider, id: s.id, base_url: `${u.origin}${u.pathname}`, thinking: s.thinking, context_window: s.contextWindow };
+}
+
+/** What Pi Durable stores in a conversation: the provider and the model id. With no model, a pair that no conversation is ever given a run under. */
+export const modelRef = (s: ModelSettings | undefined) => (s ? { provider: s.provider, modelId: s.id } : { provider: "none", modelId: "none" });
+
+/** The sentences of a model whose server answered but that is not ready (a missing key, an unlisted id, an error status, a refusal), as opposed to one that does not answer. */
+export const notReady = (why: string) => /^(no model key|the model's server (does not list|answered|refused))/.test(why);
+
+/** What asking the model's server found: ok, or why not, with the URL asked and what came back. `why` names no host, URL or model id: it reaches GET /api/status, which needs no token. */
+export type ProbeResult =
+	| { ok: true; url: string; status: 200; listed: string[] }
+	| { ok: false; kind: "key" | "status" | "refused" | "redirect" | "format" | "unlisted" | "down"; why: string; url: string; status?: number; listed?: string[]; code?: string };
+
+/** The words for a probe that did not find the model ready, as `config check` prints them: what the server did, with where the key is read from (as the caller names it) when it refused the key. The page says the same, naming the key file only. */
+export function probeSaid(found: Exclude<ProbeResult, { ok: true }>, id: string, keyWhere?: string): string {
+	return {
+		down: `no answer (${found.code})`,
+		status: `answered ${found.status}`,
+		refused: `answered ${found.status}: the server refused the key in ${keyWhere ?? "(no key_file)"}`,
+		redirect: "answered with a redirect, which is not followed: base_url must be the final URL",
+		format: "answered 200 but not with a model list: check model.base_url",
+		unlisted: `answered ${found.status} and does not list ${id}`,
+		key: "no key",
+	}[found.kind];
+}
+
+/** One GET <base>/models with the key a run sends (the same helper) and no redirect followed: 200 and lists the model. */
+export async function probeModel(s: Pick<ModelSettings, "baseUrl" | "id" | "keyFile">, env: NodeJS.ProcessEnv = process.env): Promise<ProbeResult> {
+	const url = `${s.baseUrl}/models`;
+	const key = modelApiKey(s, env);
+	if (!key) return { ok: false, kind: "key", why: (s.keyFile && readModelKey(s, env).problem) || "no model key: the model's key file is missing or empty", url };
+	try {
+		const res = await fetch(url, { headers: { authorization: `Bearer ${key}` }, redirect: "error", signal: AbortSignal.timeout(10_000) });
+		if (res.status !== 200) {
+			// The key file's key was refused: the key is read on every call, so no restart is needed for a new key.
+			if (res.status === 401 || res.status === 403) return { ok: false, kind: "refused", why: `the model's server refused the key (${res.status} to GET /models)`, url, status: res.status };
+			// A 4xx is a wrong base_url or path: bots.yaml is read at start. A pace limit or a payment is not.
+			const config = res.status >= 400 && res.status < 500 && ![402, 408, 429].includes(res.status);
+			return { ok: false, kind: "status", why: `the model's server answered ${res.status} to GET /models${config ? ": check model.base_url in bots.yaml, then restart bots" : ""}`, url, status: res.status };
+		}
+		let body: { data?: { id?: unknown }[] };
+		try {
+			body = (await res.json()) as { data?: { id?: unknown }[] };
+		} catch {
+			return { ok: false, kind: "format", why: "the model's server answered 200 but not with a model list: check model.base_url, then restart bots", url, status: 200 };
+		}
+		const listed = (body.data ?? []).map((m) => m.id).filter((id): id is string => typeof id === "string");
+		if (!listed.includes(s.id)) return { ok: false, kind: "unlisted", why: "the model's server does not list the configured model: check model.id in bots.yaml, then restart bots", url, status: 200, listed };
+		return { ok: true, url, status: 200, listed };
+	} catch (err) {
+		const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } };
+		const redirected = /redirect/i.test(e.cause?.message ?? e.message ?? "");
+		if (redirected) return { ok: false, kind: "redirect", why: "the model's server answered with a redirect, which is not followed: model.base_url must be the final URL, then restart bots", url };
+		const code = e.cause?.code ?? (e.name === "TimeoutError" ? "no answer in 10 seconds" : "no answer");
+		return { ok: false, kind: "down", why: `the model's server is unreachable: ${code}`, url, code };
+	}
+}
+
+/** One model a server lists, for the Model form's picker: its id, and what the server says of its context and tools when it says (OpenRouter does). */
+export type ListedModel = { id: string; context: number | null; tools: boolean | null };
+
+/**
+ * GET <base_url>/models for the Model form, before anything is saved: the ids the server lists, sorted, at most 1000, or why not. The key is
+ * the key file's (or none). A redirect is not followed. A model the server says cannot call tools is listed with tools false, not left out.
+ */
+export async function listModels(baseUrl: string, keyFile: string | undefined, env: NodeJS.ProcessEnv = process.env, fetcher: typeof fetch = fetch): Promise<{ ok: true; models: ListedModel[] } | { ok: false; why: string }> {
+	const key = modelApiKey({ keyFile }, env);
+	if (!key) return { ok: false, why: (keyFile && readModelKey({ keyFile }, env).problem) || `the key file ${keyFile} is missing or empty: paste the key first` };
+	try {
+		const res = await fetcher(`${baseUrl.replace(/\/+$/, "")}/models`, { headers: { authorization: `Bearer ${key}` }, redirect: "error", signal: AbortSignal.timeout(10_000) });
+		if (res.status === 401 || res.status === 403) return { ok: false, why: `the server refused the key (${res.status})` };
+		if (res.status !== 200) return { ok: false, why: `the server answered ${res.status}: is the address right? It ends at /v1` };
+		const body = (await res.json().catch(() => null)) as { data?: unknown } | null;
+		if (!body || !Array.isArray(body.data)) return { ok: false, why: "the server answered, but not with a list of models: is the address right? It ends at /v1" };
+		const models = body.data
+			.map((m: unknown): ListedModel | undefined => {
+				const e = m as { id?: unknown; context_length?: unknown; max_context_length?: unknown; supported_parameters?: unknown };
+				if (typeof e?.id !== "string" || !e.id || e.id.length > 200 || /[\0-\x1f\x7f]/.test(e.id)) return undefined;
+				const ctx = typeof e.context_length === "number" ? e.context_length : typeof e.max_context_length === "number" ? e.max_context_length : null;
+				const tools = Array.isArray(e.supported_parameters) ? e.supported_parameters.includes("tools") : null;
+				return { id: e.id, context: ctx, tools };
+			})
+			.filter((m): m is ListedModel => !!m)
+			.sort((a, b) => a.id.localeCompare(b.id))
+			.slice(0, 1000);
+		return models.length ? { ok: true, models } : { ok: false, why: "the server lists no models: load or download one there first" };
+	} catch (err) {
+		const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } };
+		if (/redirect/i.test(e.cause?.message ?? e.message ?? "")) return { ok: false, why: "the server answered with a redirect: give its final address" };
+		return { ok: false, why: e.name === "TimeoutError" ? "the server did not answer in 10 seconds" : `the server is not reachable (${e.cause?.code ?? "no answer"}): is it running?` };
+	}
+}
+
+/** Whether the model's server answers (with no model: why there is none, with no request). Resolves undefined when it does, else why not. */
+export function probeFor(choice: ModelChoice, env: NodeJS.ProcessEnv = process.env): () => Promise<string | undefined> {
+	const s = choice.settings;
+	return async () => {
+		if (!s) return choice.why;
+		const r = await probeModel(s, env);
+		return r.ok ? undefined : r.why;
+	};
+}
+
+/** The model as a build's coding agent gets it, in its own models.json. */
+export function buildModel(s: ModelSettings | undefined): BuildModel | undefined {
+	if (!s) return undefined;
+	return {
+		provider: s.provider,
+		id: s.id,
+		baseUrl: s.baseUrl,
+		keyEnv: s.keyEnv,
+		keyless: !s.keyFile,
+		reasoning: s.thinking !== "off",
+		contextWindow: s.contextWindow,
+		maxTokens: s.maxTokens,
+		compat: s.compat,
+	};
+}

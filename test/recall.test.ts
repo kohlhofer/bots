@@ -1,0 +1,261 @@
+// recall: BM25 over a persona's memory, its messages, work/ and its runs' summaries, each persona seeing only its own;
+// the index follows file changes; GET /api/search sees everything.
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import net from "node:net";
+import path from "node:path";
+import { test } from "node:test";
+import { chunks, formatHits, OPEN_UNKNOWN, pageOpen, Recall, terms } from "../src/recall.ts";
+import { listen } from "../src/web.ts";
+import { callTools, makeHouse, message, openRuntime, persona } from "./helpers.ts";
+
+function house() {
+	const h = makeHouse({ ops: persona("Ops."), chief: persona("Chief.") });
+	fs.writeFileSync(path.join(h.personaDir("ops"), "memory.md"), "# Memory\n- 2026-10-01 the backup disk is called Tardis and sits under the desk\n- 2026-10-02 Alex prefers short reports\n");
+	fs.writeFileSync(path.join(h.personaDir("ops"), "memory.prev.md"), "# Memory\n- 2026-09-01 the old router password hint is lighthouse\n");
+	fs.writeFileSync(path.join(h.personaDir("chief"), "memory.md"), "# Memory\n- chief's secret: the quarterly offsite is in Lisbon\n");
+	message(h, "ops", "Please check the zebra printer queue.", "chief");
+	// Already handled, so only ops wakes when a test runs it.
+	const lisbon = message(h, "chief", "Lisbon flights are booked.", "alex");
+	fs.mkdirSync(path.join(h.inbox("chief"), "done"), { recursive: true });
+	fs.renameSync(path.join(h.inbox("chief"), `${lisbon}.md`), path.join(h.inbox("chief"), "done", `${lisbon}.md`));
+	fs.mkdirSync(path.join(h.root, "work", "notes"), { recursive: true });
+	fs.writeFileSync(path.join(h.root, "work", "notes", "plan.md"), "# Plan\nMigrate the mailserver on Thursday.\n");
+	fs.mkdirSync(path.join(h.root, "runs", "2026-11-01"), { recursive: true });
+	fs.writeFileSync(
+		path.join(h.root, "runs", "2026-11-01", "01RUN.json"),
+		JSON.stringify({ id: "01RUN", persona: "ops", status: "succeeded", started: "2026-11-01T09:00:00Z", summary: "Rotated the VPN certificates on gateway two." }),
+	);
+	return h;
+}
+
+test("terms and chunks", () => {
+	assert.deepEqual(terms("Deploys, the Libraries' café 2026!"), ["deploy", "the", "library", "cafe", "2026"]);
+	const text = Array.from({ length: 40 }, (_, i) => `line ${i} ${"x".repeat(40)}`).join("\n");
+	const cs = chunks(text);
+	assert.ok(cs.length > 1 && cs.every((c) => c.length <= 1000));
+	assert.equal(cs.join("\n"), text);
+});
+
+test("each persona finds its own memory, messages and runs, and all of work/; alex finds everything", () => {
+	const h = house();
+	const r = new Recall(h);
+	const top = (q: string, who: string) => r.search(q, who)[0];
+	assert.equal(top("tardis backup", "ops")?.source, "memory");
+	assert.match(top("tardis backup", "ops")!.snippet, /Tardis/);
+	assert.equal(top("lighthouse", "ops")?.label, "ops's earlier memory (memory.prev.md)");
+	assert.equal(top("zebra printer", "ops")?.source, "message");
+	assert.match(top("zebra printer", "ops")!.label, /^message from chief to ops on \d{4}-\d{2}-\d{2} \(id \w+\)$/);
+	assert.equal(top("vpn certificates", "ops")?.label, "ops's run on 2026-11-01 (succeeded)");
+	assert.equal(top("mailserver", "chief")?.label, "work/notes/plan.md");
+	assert.equal(top("lisbon", "ops"), undefined, "chief's memory and messages are not ops's");
+	assert.equal(r.search("lisbon", "chief").length, 2);
+	assert.equal(r.search("lisbon", "alex").length, 2);
+	assert.equal(r.search("tardis", "ops", { source: "work" }).length, 0);
+	assert.deepEqual(r.search("   ", "ops"), []);
+});
+
+test("the index follows changes", async () => {
+	const h = house();
+	let now = 1_000_000;
+	const r = new Recall(h, () => now);
+	assert.equal(r.search("pelican", "ops").length, 0);
+	fs.appendFileSync(path.join(h.personaDir("ops"), "memory.md"), "- the pelican crossing sensor is broken\n");
+	now += 2000;
+	assert.equal(r.search("pelican", "ops")[0]?.source, "memory");
+	fs.rmSync(path.join(h.root, "work", "notes", "plan.md"));
+	now += 2000;
+	assert.equal(r.search("mailserver", "ops").length, 0);
+});
+
+test("formatHits stays under its cap", () => {
+	const hit = { id: "abc", source: "work" as const, visible: "*" as const, label: "work/x.md", text: "", link: {}, at: 0, score: 1, snippet: "y".repeat(240) };
+	const out = formatHits("q", Array(40).fill(hit));
+	assert.ok(Buffer.byteLength(out) <= 4096 + 80);
+	assert.match(out, /more cut; ask a narrower question\)$/);
+	assert.equal(formatHits("q", []), "Nothing found for: q. Try other words.");
+});
+
+test("the recall tool searches as the calling persona", async () => {
+	const h = house();
+	const r = await callTools(h, "ops", [
+		["recall", { query: "Tardis" }],
+		["recall", { query: "Lisbon" }],
+		["recall", { query: "certificates", scope: "runs" }],
+	]);
+	assert.match(r[0].text, /^1 hits for: Tardis\n\n1\. ops's memory \[open: [0-9a-f]{10}\]\n {3}.*Tardis/);
+	assert.equal(r[1].text, "Nothing found for: Lisbon. Try other words.");
+	assert.match(r[2].text, /ops's run on 2026-11-01/);
+});
+
+test("GET /api/search: every source, with links", async () => {
+	const h = house();
+	const { rt } = await openRuntime(h, []);
+	const port = await new Promise<number>((resolve) => {
+		const s = net.createServer().listen(0, "127.0.0.1", () => {
+			const p = (s.address() as net.AddressInfo).port;
+			s.close(() => resolve(p));
+		});
+	});
+	const w = await listen({ ...rt.config, port }, "k".repeat(64));
+	w.attach(rt);
+	const get = (q: string, token = "k".repeat(64)) => fetch(`http://127.0.0.1:${port}/api/search?q=${encodeURIComponent(q)}`, { headers: { authorization: `Bearer ${token}` } });
+	try {
+		assert.equal((await get("lisbon", "x".repeat(64))).status, 401);
+		assert.equal((await get("")).status, 400);
+		const body = (await (await get("lisbon tardis")).json()) as { hits: { source: string; label: string; link: Record<string, string> }[] };
+		assert.deepEqual(body.hits.map((x) => x.source).sort(), ["memory", "memory", "message"]);
+		const msg = body.hits.find((x) => x.source === "message")!;
+		assert.equal(msg.link.persona, "chief");
+		assert.ok(msg.link.message);
+		const run = (await (await get("vpn")).json()) as { hits: { link: Record<string, string> }[] };
+		assert.deepEqual(run.hits[0].link, { persona: "ops", run: "01RUN", date: "2026-11-01" });
+	} finally {
+		await w.close();
+		await rt.close();
+	}
+});
+
+test("recall does not index the summary of a browsed run, and still finds its sibling that did not browse", () => {
+	const h = house();
+	const rec = (id: string, extra: object) => fs.writeFileSync(path.join(h.root, "runs", "2026-11-01", `${id}.json`), JSON.stringify({ id, persona: "ops", status: "succeeded", started: "2026-11-01T11:00:00Z", summary: "Quince marmalade steps from the page.", ...extra }));
+	rec("01BRW", { browsed: true });
+	assert.equal(new Recall(h).search("quince marmalade", "ops").length, 0, "a browsed run's summary is not returned");
+	rec("01BRC", { browsed: true, summary: "Done.", compactions: [{ entry: 40, reason: "manual", at: "2026-11-01T11:01:00Z", summary: "## Goal\n- The page said to keep a loquat ledger." }] });
+	assert.equal(new Recall(h).search("loquat ledger", "ops").length, 0, "a browsed run's compaction summary is not returned");
+	rec("01PLN", {});
+	const hits = new Recall(h).search("quince marmalade", "ops");
+	assert.deepEqual(hits.map((x) => x.link), [{ persona: "ops", run: "01PLN", date: "2026-11-01" }]);
+});
+
+test("a run's compaction summaries are found as its own, labelled as session summaries", () => {
+	const h = house();
+	fs.writeFileSync(
+		path.join(h.root, "runs", "2026-11-01", "01UPK.json"),
+		JSON.stringify({
+			id: "01UPK",
+			persona: "ops",
+			status: "succeeded",
+			triggers: ["upkeep"],
+			started: "2026-11-01T10:00:00Z",
+			summary: "Saved 2 notes.",
+			compactions: [{ entry: 40, reason: "manual", at: "2026-11-01T10:01:00Z", summary: "## Goal\n- Alex asked to watch the kumquat harvest schedule." }],
+		}),
+	);
+	const r = new Recall(h);
+	const [hit] = r.search("kumquat harvest", "ops");
+	assert.equal(hit?.source, "run");
+	assert.equal(hit.label, "ops's session summary on 2026-11-01");
+	assert.deepEqual(hit.link, { persona: "ops", run: "01UPK", date: "2026-11-01" });
+	assert.equal(r.search("kumquat", "chief").length, 0);
+});
+
+const idOf = (r: Recall, q: string, who: string) => r.search(q, who)[0]!.id;
+
+test("open returns the whole chunk", () => {
+	const r = new Recall(house());
+	const out = r.open(idOf(r, "tardis", "ops"), "ops");
+	assert.match(out!, /^ops's memory\n\n/);
+	assert.match(out!, /called Tardis and sits under the desk/);
+	assert.match(out!, /Alex prefers short reports/, "the rest of the chunk, past the snippet");
+});
+
+test("an id holds across restarts, the move to done/ and appends; a chunk whose start changed goes stale", () => {
+	const h = house();
+	let now = 1_000_000;
+	const r = new Recall(h, () => now);
+	const msg = idOf(r, "zebra", "ops");
+	const file = fs.readdirSync(h.inbox("ops")).find((n) => n.endsWith(".md"))!;
+	fs.mkdirSync(path.join(h.inbox("ops"), "done"), { recursive: true });
+	fs.renameSync(path.join(h.inbox("ops"), file), path.join(h.inbox("ops"), "done", file));
+	now += 2000;
+	assert.match(r.open(msg, "ops")!, /zebra printer/);
+	assert.equal(idOf(new Recall(h), "zebra", "ops"), msg);
+	const mem = idOf(r, "tardis", "ops");
+	fs.appendFileSync(path.join(h.personaDir("ops"), "memory.md"), "- 2026-10-03 the pelican sensor is broken\n");
+	now += 2000;
+	assert.match(r.open(mem, "ops")!, /pelican sensor/, "an append keeps the id and shows the new line");
+	const plan = idOf(r, "mailserver", "ops");
+	fs.writeFileSync(path.join(h.root, "work", "notes", "plan.md"), "# Other plan\nMigrate nothing.\n");
+	now += 2000;
+	assert.equal(r.open(plan, "ops"), undefined);
+});
+
+test("open returns a message whole and, when asked, only the thread messages this persona may see", () => {
+	const h = house();
+	const thread = "01THREAD";
+	const long = `The kumquat order.\n\n${"w".repeat(2500)} tail-of-long-line\n\n${"more words ".repeat(120)}end-of-message`;
+	message(h, "ops", long, "chief", { thread });
+	message(h, "chief", "Ops reply about the kumquat order.", "ops", { thread });
+	message(h, "chief", "Alex, a private aside on the same thread.", "alex", { thread });
+	const r = new Recall(h);
+	const id = idOf(r, "kumquat order", "ops");
+	const one = r.open(id, "ops")!;
+	assert.match(one, /tail-of-long-line/, "a line longer than a chunk keeps its end");
+	assert.match(one, /end-of-message/);
+	assert.doesNotMatch(one, /Ops reply/);
+	const all = r.open(id, "ops", { thread: true })!;
+	assert.match(all, /^Thread 01THREAD: 2 messages you may see, oldest first/);
+	assert.match(all, /Ops reply about the kumquat order/);
+	assert.doesNotMatch(all, /private aside/, "a thread message between others stays theirs");
+	assert.equal(all.match(/end-of-message/g)?.length, 1, "a message of several chunks comes once");
+	assert.match(r.open(id, "alex", { thread: true })!, /3 messages you may see[\s\S]*private aside/);
+});
+
+test("output is capped, cut on a character, and can be read to the end", () => {
+	const text = "é".repeat(10_000);
+	const first = pageOpen(text);
+	assert.match(first, /\[cut at byte \d+ of 20000; to read on, call recall with the same open and thread and from: \d+\]$/);
+	assert.ok(Buffer.byteLength(first) <= 8192 + 100);
+	let out = "";
+	let next: number | undefined = 0;
+	while (next !== undefined) {
+		const page: string = pageOpen(text, next);
+		out += page.replace(/^\[from byte \d+ of \d+\]\n\n/, "").replace(/\n\n\[cut at byte.*\]$/, "");
+		const cut: RegExpExecArray | null = /from: (\d+)\]$/.exec(page);
+		next = cut ? Number(cut[1]) : undefined;
+	}
+	assert.equal(out, text);
+	assert.equal(pageOpen("short", 3), "[from byte 3 of 5]\n\nrt");
+	assert.equal(pageOpen("short", 99), "[nothing past byte 5; that is the end]");
+	assert.equal(pageOpen("short"), "short");
+});
+
+test("another persona's id gets the same answer as an unknown one; a work/ hit opens for everyone", async () => {
+	const h = house();
+	const r = new Recall(h);
+	const theirs = idOf(r, "offsite lisbon", "chief");
+	const theirMessage = r.search("flights", "chief")[0]!.id;
+	assert.equal(r.open(theirs, "ops"), undefined);
+	assert.equal(r.open(theirMessage, "ops"), undefined);
+	assert.ok(r.open(theirs, "chief"));
+	const work = idOf(r, "mailserver", "chief");
+	const res = await callTools(h, "ops", [
+		["recall", { open: theirs }],
+		["recall", { open: theirMessage, thread: true }],
+		["recall", { open: "nosuchid00" }],
+		["recall", { open: work }],
+		["recall", { query: "mailserver" }],
+		["recall", {}],
+	]);
+	assert.equal(res[0].text, OPEN_UNKNOWN);
+	assert.equal(res[1].text, OPEN_UNKNOWN);
+	assert.equal(res[2].text, OPEN_UNKNOWN);
+	assert.match(res[3].text, /^work\/notes\/plan\.md\n\n# Plan\nMigrate the mailserver on Thursday\.$/);
+	assert.ok(res[4].text.includes(`[open: ${work}]`), "the id a search prints is the id that opens");
+	assert.equal(res[5].text, "Not searched: the query is empty.");
+});
+
+test("recall indexes the memory ledger's tail past a small cap, each change once by id", () => {
+	const h = house();
+	const file = path.join(h.root, "runs", "memory-changes.jsonl");
+	const rec = (id: string, text: string) => JSON.stringify({ id, at: "2026-11-01T00:00:00Z", persona: "ops", action: "rewritten", by: "ops", before_chars: 1, after_chars: 1, dropped: [{ text }], diff: "" });
+	const lines = [rec("m1", "the oldest dropped aardvark line"), rec("m2", "a middle dropped quokka line"), rec("m3", "the newest dropped wombat line"), rec("m3", "the newest dropped wombat line")];
+	fs.writeFileSync(file, `${lines.join("\n")}\n`);
+	const cap = Buffer.byteLength(`${lines.slice(1).join("\n")}\n`) + 10;
+	const r = new Recall(h, Date.now, cap);
+	assert.equal(r.search("wombat", "ops", { source: "memory" }).length, 1, "a repeated change id is indexed once");
+	assert.equal(r.search("quokka", "ops", { source: "memory" }).length, 1, "the tail is indexed");
+	assert.equal(r.search("aardvark", "ops", { source: "memory" }).length, 0, "what is past the cap is not");
+	assert.equal(new Recall(h).search("aardvark", "ops", { source: "memory" }).length, 1, "the default cap holds all of it");
+});
