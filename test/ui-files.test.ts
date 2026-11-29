@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { loadConfig } from "../src/config.ts";
-import { findAsset, newRelist, sendFile, uiAssets } from "../src/ui-files.ts";
+import { findAsset, newRelist, sendFile, uiAssets, uiBuild } from "../src/ui-files.ts";
 import { pluginFiles } from "../src/plugin.ts";
 import { listen } from "../src/web.ts";
 import { makeHouse, openRuntime, replier } from "./helpers.ts";
@@ -221,4 +221,31 @@ test("a plugin's ui folder lists only regular files directly in it with a plain 
 	assert.equal(files.get("/ui/plugins/voice/tap.js")?.type, "text/javascript; charset=utf-8");
 	assert.equal(files.get("/ui/plugins/voice/page.css")?.type, "text/css; charset=utf-8");
 	assert.equal(pluginFiles(path.join(scratch, "nowhere"), "voice").size, 0, "a folder that is not there lists nothing");
+});
+
+test("uiBuild names the page's code: the same files give the same build in any order, a changed byte or a missing file another", () => {
+	const dir = path.join(scratch, "build");
+	fs.mkdirSync(dir, { recursive: true });
+	const a = path.join(dir, "a.js"), b = path.join(dir, "b.css");
+	fs.writeFileSync(a, "one");
+	fs.writeFileSync(b, "two");
+	const first = uiBuild([a, b]);
+	assert.match(first, /^[A-Za-z0-9_-]{16}$/);
+	assert.equal(uiBuild([b, a]), first, "the order the files are listed in does not matter");
+	fs.writeFileSync(a, "One");
+	const edited = uiBuild([a, b]);
+	assert.notEqual(edited, first, "an edit is a new build");
+	assert.notEqual(uiBuild([a, b, path.join(dir, "gone.js")]), edited, "a file that cannot be read still counts, as empty");
+});
+
+test("GET /api/status carries the page's build, the same on every call of one process", async () => {
+	const { web, call } = await started(true);
+	try {
+		const one = (await (await call("/api/status")).json()) as { build: string };
+		const two = (await (await call("/api/status")).json()) as { build: string };
+		assert.match(one.build, /^[A-Za-z0-9_-]{16}$/);
+		assert.equal(two.build, one.build);
+	} finally {
+		await web.close();
+	}
 });

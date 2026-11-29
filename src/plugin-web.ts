@@ -75,6 +75,11 @@ export class PluginWeb {
 	}
 
 	/** A plugin's file by its exact URL; never a path built from the request. */
+	/** Every file the plugins' pages are served from, for the page's build (`uiBuild`). */
+	assets(): Asset[] {
+		return [...this.files.values()];
+	}
+
 	asset(route: string): Asset | undefined {
 		return this.files.get(route);
 	}

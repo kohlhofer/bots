@@ -34,6 +34,25 @@ export function uiAssets(dir: string, only?: keyof typeof KINDS): Map<string, As
 	return found;
 }
 
+/**
+ * The page's build: a short hash of the bytes of the shell, its stylesheets and modules and the plugins' page files, in a fixed order.
+ * GET /api/status carries it, and an open page that sees it change after a restart knows its own code is old (docs/ui.md).
+ * A file that cannot be read counts as empty.
+ */
+export function uiBuild(files: readonly string[]): string {
+	const hash = createHash("sha256");
+	for (const file of [...files].sort()) {
+		let bytes: Buffer;
+		try {
+			bytes = fs.readFileSync(file);
+		} catch {
+			bytes = Buffer.alloc(0);
+		}
+		hash.update(file).update("\0").update(createHash("sha256").update(bytes).digest()).update("\0");
+	}
+	return hash.digest("base64url").slice(0, 16);
+}
+
 /** name -> file for every regular file directly in `dir` with a plain lower-case .css or .js name: a plugin's ui folder. A folder that is not there is an empty list. */
 export function flatAssets(dir: string): Map<string, Asset> {
 	const found = new Map<string, Asset>();

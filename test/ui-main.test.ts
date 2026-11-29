@@ -503,3 +503,42 @@ test("at desktop width the page scrolls in its sheet, not the window", async (t)
 	scrollPage(0);
 	assert.equal(pageY(), 0);
 });
+
+test("after an update the page knows its code is old: a page on screen offers Reload, one in the background with nothing typed reloads by itself", async (t) => {
+	const s = await shell(t);
+	const { noteBuild } = await mod("data");
+	const { draft } = await mod("state");
+	const { picked } = await mod("composer");
+	let reloads = 0;
+	(s.page.location as Any).reload = () => { reloads++; };
+	const doc = s.page.document as Any;
+	s.page.location.hash = "#/";
+	noteBuild("aaaa");
+	noteBuild("aaaa");
+	s.draw();
+	assert.equal(s.S.stale, false, "the same build after a restart is the same page code");
+	assert.equal(s.root.querySelector(".health.update"), null);
+	noteBuild(undefined);
+	assert.equal(s.S.stale, false, "a status with no build (an older bots) changes nothing");
+	noteBuild("bbbb");
+	assert.equal(s.S.stale, true);
+	s.draw();
+	const banner = s.root.querySelector(".health.update")!;
+	assert.ok(banner, "a page on screen says it was updated");
+	assert.match(pageText(banner), /bots was updated/);
+	assert.equal(reloads, 0, "and does not reload under the owner's eyes");
+	fire(findAll(banner, (n) => n.tag === "button")[0], "click");
+	assert.equal(reloads, 1, "Reload reloads");
+	// In the background: text in a draft, or a file picked for a composer, keeps the page as it is.
+	draft["ops"] = "half a message";
+	doc.hidden = true;
+	doc.dispatchEvent(event("visibilitychange", doc));
+	assert.equal(reloads, 1, "typed text is never lost to a reload");
+	draft["ops"] = "";
+	picked["ops"] = [{ name: "a.png" }];
+	doc.dispatchEvent(event("visibilitychange", doc));
+	assert.equal(reloads, 1, "nor a picked file");
+	picked["ops"] = [];
+	doc.dispatchEvent(event("visibilitychange", doc));
+	assert.equal(reloads, 2, "a page in the background with nothing to lose reloads itself");
+});

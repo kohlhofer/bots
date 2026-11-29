@@ -133,7 +133,7 @@ test("guards: Host, token, open routes", async () => {
 		assert.match(await page.text(), /<title>/);
 		const st = await (await call("/api/status", { token: null })).json();
 		assert.equal(st.model, "ok");
-		assert.deepEqual(Object.keys(st).sort(), ["approvals", "house", "model", "model_configured", "model_error", "pending", "running", "runtime", "sha", "version"].sort());
+		assert.deepEqual(Object.keys(st).sort(), ["approvals", "house", "model", "model_configured", "model_error", "pending", "running", "runtime", "sha", "version", "build"].sort());
 		assert.equal(st.sha, execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8" }).trim(), "the commit this process runs");
 		assert.equal((await call("/api/nope")).status, 404);
 	} finally {

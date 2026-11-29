@@ -29,6 +29,8 @@ const fresh = () => ({
   outcomes: {},      // persona -> its scorecard lines, for the weekly-review line in its chat
   pages: [],         // the plugins' pages the sidebar shows: {plugin, id, label, module, styles} (ui/js/plugins.js)
   surfaces: [],      // the questions and forms still waiting for him, from the files, for the home page
+  build: "",         // the page's build as the first /api/status gave it (noteBuild in data.js)
+  stale: false,      // bots has restarted on other page code since: this page's modules are old
 });
 export const S = fresh();
 

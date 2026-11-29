@@ -20,11 +20,19 @@ export async function markPersonaRead(id) {
 }
 
 // ---- data ----
+// The page's build: the first status names the code this page was loaded from, and a later one that names another means bots
+// restarted on new page code (an update, or a checkout that moved) while this page kept running the old modules (docs/ui.md).
+export function noteBuild(build) {
+  if (!build) return;
+  if (!S.build) S.build = build;
+  else if (build !== S.build) S.stale = true;
+}
+
 export async function load(what) {
   const all = !what;
   const jobs = [];
   const rr = route();
-  if (all || what.has("status")) jobs.push(api("/api/status").then(d => { S.status = d; }));
+  if (all || what.has("status")) jobs.push(api("/api/status").then(d => { S.status = d; noteBuild(d.build); }));
   // The model is configured at start, so it is read again only when everything is (a page that outlived a restart).
   if (all) jobs.push(api("/api/model").then(d => { S.model = d; }, () => {}));
   if (all || what.has("personas")) jobs.push(api("/api/personas").then(d => {

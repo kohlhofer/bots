@@ -2,9 +2,14 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.2.2
+
+- An open bots page notices when bots was updated under it. On screen it says so and offers Reload; in the background, with nothing typed or attached, it reloads by itself. Pages opened before this version still need one reload by hand.
+
 ## 0.2.1
 
-- bots is now copyright Field Bureau and Werkstatt LLC, still under the MIT license. Nothing else changed.
+- bots is now copyright Field Bureau and Werkstatt LLC, still under the MIT license.
+- Bots.app is signed and notarized by Apple, so it opens on any Mac without the Open Anyway step.
 
 ## 0.2.0
 

@@ -1,10 +1,10 @@
 // The shell: the sidebar, the top bar, the token gate and render(), and the only module with effects of its own (the listeners, the timer and the start).
 
 import { takeFocusNext, wire } from "./late.js";
-import { S } from "./state.js";
+import { draft, S } from "./state.js";
 import { clearSecretFields } from "./conn.js";
 import { h, icon } from "./dom.js";
-import { ask, closeDialog, dialogView } from "./dialog.js";
+import { ask, closeDialog, dialogOpen, dialogView } from "./dialog.js";
 import { inSettings, keepBottom, pageY, route, scrollPage, toBottom } from "./router.js";
 import { api, setToken, signInFromLink, token, TOKEN_KEY } from "./net.js";
 import { avatar, who } from "./people.js";
@@ -24,6 +24,7 @@ import { leavePluginPages, loadAppsTab, loadPluginPage, loadPluginSections, page
 import { focusComposer, keepReplyFor, personaView, reply, takeScrollTarget } from "./chat.js";
 import { botsView, homeView } from "./home.js";
 import { sfFlush } from "./surface.js";
+import { picked } from "./composer.js";
 
 // The one place the late binding is filled in: everything below draws and forgets through these.
 wire(render, forget);
@@ -178,6 +179,25 @@ function healthView(r) {
       h("span", { class: "go" }, "Model settings")));
 }
 
+// After an update: bots restarted on new page code while this page kept the old modules (S.stale, noteBuild in data.js). A page no
+// one is looking at, with nothing typed, nothing attached and no dialog up, reloads by itself; one on screen says so and offers Reload.
+function updateView(r) {
+  if (!S.stale) return null;
+  const col = r.view === "home" ? " at-home" : pluginWide(r) ? " at-wide" : "";
+  return h("div", { class: "health update" + col, role: "status" },
+    h("button", { class: "health-in", type: "button", onclick: () => location.reload() },
+      h("span", { class: "line" }, "bots was updated"),
+      h("span", { class: "why" }, "This page still runs the version from before."),
+      h("span", { class: "go" }, "Reload")));
+}
+
+const typed = v => typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.some(typed) : v && typeof v === "object" ? Object.values(v).some(typed) : false;
+// Nothing the owner would lose to a reload: no text in a draft, no file picked for a composer, no dialog up.
+const idle = () => !typed(draft) && !Object.values(picked).some(f => f.length) && !dialogOpen();
+function reloadIfAway() {
+  if (S.stale && document.hidden && idle()) location.reload();
+}
+
 function topView(r) {
   let title = { home: "Home", approvals: "Approvals", bots: "Bots", feed: "Activity", runs: "Runs", run: "Run", search: "Search", settings: "Settings" }[r.view] || "";
   if (inSettings(r)) title = "Settings";
@@ -255,7 +275,7 @@ function render(stick, msg) {
   root.replaceChildren(h("div", { id: "app", class: "v-" + r.view + (paneOf(r) ? " has-pane" : "") + (drawer ? " menu-open" : "") },
     sideView(r),
     drawer ? h("button", { class: "scrim", "aria-label": "Close the menu", onclick: () => setMenu(false) }) : null,
-    h("div", { class: "col" }, topView(r), main.bar || null, healthView(r), main),
+    h("div", { class: "col" }, topView(r), main.bar || null, updateView(r), healthView(r), main),
     dialogView()));
   if (stick === true) toBottom(); else scrollPage(scrollY);
   const modal = document.querySelector("[data-keep-scroll]");
@@ -272,10 +292,11 @@ function render(stick, msg) {
   else if (activeId) { const el = document.getElementById(activeId); if (el && el !== document.activeElement) el.focus(); }
   const n = S.approvals.filter(needsApproval).length;
   document.title = n ? "(" + n + ") Bots" : "Bots";
+  reloadIfAway();
 }
 
 document.addEventListener("visibilitychange", () => {
-  if (document.hidden) pluginsHidden();
+  if (document.hidden) { pluginsHidden(); reloadIfAway(); }
   else if (token && route().view === "plugin") pluginBack(route());
 });
 document.addEventListener("visibilitychange", () => {

@@ -47,7 +47,7 @@ import { sseWrite } from "./sse.ts";
 import { listSurfaces, readSurface, shownBy, surfaceView } from "./surface.ts";
 import { settingsWrites, type SettingsHooks } from "./settings-write.ts";
 import { holdsPiece, PluginWeb, type PageView, type PluginWebOpts } from "./plugin-web.ts";
-import { findAsset, newRelist, sendFile, uiAssets } from "./ui-files.ts";
+import { findAsset, newRelist, sendFile, uiAssets, uiBuild } from "./ui-files.ts";
 
 export type Web = { server: http.Server; attach(rt: Runtime): void; close(): Promise<void> };
 type Res = http.ServerResponse;
@@ -647,6 +647,10 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 	// a later deploy adds is served without a restart; an edit to a file shows on reload.
 	const assets = uiAssets(UI_DIR);
 	const relist = newRelist();
+	// The page's build, read once the plugins' files are known: the files this process serves the page from. A file a deploy adds
+	// to a running process (the relist above) does not change it; a restart does.
+	let build: string | undefined;
+	const pageBuild = () => (build ??= uiBuild([UI, ...[...assets.values()].map((a) => a.file), ...(plugins?.assets() ?? []).map((a) => a.file)]));
 	const pushEnv = { ...process.env, HOME: opts.home ?? process.env.HOME };
 	let approvalPush: ApprovalPush | undefined;
 	let listing: Promise<{ connections: unknown[]; version: string }> | undefined;
@@ -1162,7 +1166,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		const r = rt;
 		let m: RegExpExecArray | null;
 
-		if (method === "GET" && route === "/api/status") return json(res, 200, status(r));
+		if (method === "GET" && route === "/api/status") return json(res, 200, { ...status(r), build: pageBuild() });
 
 		// POST /api/signin/code {}: a code for `bots open`'s link, good once for SIGNIN_MS. Only the CLI on this computer has the token to ask.
 		if (method === "POST" && route === "/api/signin/code") {

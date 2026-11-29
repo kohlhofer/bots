@@ -52,4 +52,7 @@ export function dialogView() {
 }
 
 // For tests: no dialog open.
+// Whether a confirm dialog is up: the page does not reload itself under one.
+export const dialogOpen = () => open !== null;
+
 export function resetForTest() { open = null; }
