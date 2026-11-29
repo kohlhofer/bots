@@ -2,6 +2,10 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.2.1
+
+- bots is now copyright Field Bureau and Werkstatt LLC, still under the MIT license. Nothing else changed.
+
 ## 0.2.0
 
 - Bots.app for the Mac: a window onto bots and a menu bar with approvals waiting, Start and Stop, Keep this Mac awake and the log. It also installs bots for you. It is not yet notarized by Apple, so the first time macOS refuses it: open System Settings, Privacy & Security, and press Open Anyway.

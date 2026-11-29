@@ -1,7 +1,8 @@
 {
   "name": "bots",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "license": "MIT",
+  "author": "Field Bureau and Werkstatt LLC (https://fieldbw.com)",
   "private": true,
   "type": "module",
   "description": "bots on Pi Durable: every persona of the house in one Node process.",

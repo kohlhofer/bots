@@ -37,7 +37,7 @@ cat >"$APP/Contents/Info.plist" <<EOF
 	<key>LSApplicationCategoryType</key><string>public.app-category.productivity</string>
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-	<key>NSHumanReadableCopyright</key><string>bots runs on this Mac; this app is its window.</string>
+	<key>NSHumanReadableCopyright</key><string>Copyright © 2026 Field Bureau and Werkstatt LLC</string>
 </dict>
 </plist>
 EOF
