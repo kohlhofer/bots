@@ -13,7 +13,8 @@ import { houseModels, modelRef, probeFor, resolveModel } from "./model.ts";
 import { acquireLock, Runtime, type RuntimeOptions } from "./runtime.ts";
 import { detectSupervisor, supervisorName, thisProcess, type Detected } from "./supervisor.ts";
 import { listen, type ListenOpts, type Web } from "./web.ts";
-import { copyOf, settleUpdate, takeRollback, type Copy } from "./release.ts";
+import { copyOf, packageVersion, settleUpdate, takeRollback, type Copy } from "./release.ts";
+import { claimFormat } from "./data-format.ts";
 
 /** The exit status of a restart that Settings asked for: not 0 and not a failed start's 1, so a log tells them apart, and non-zero so a supervisor that restarts only on failure restarts it too. */
 export const RESTART_STATUS = 75;
@@ -116,6 +117,8 @@ async function startOnce(houseDir: string, house: string, opts: UpOpts, env: Nod
 	const copy = opts.copy ?? copyOf();
 	// Held by startUp, which releases it when the start fails for good: a retry after a revert keeps it.
 	const release = lock();
+	// Before anything reads the house: a house a newer bots wrote in a form this one cannot read is refused, untouched (src/data-format.ts).
+	claimFormat(config.house, copy.kind === "installed" ? `bots ${copy.tag}` : `bots ${packageVersion()}`, (opts.now ?? (() => new Date()))());
 	let stopRef: Started["stop"] | undefined;
 	const web = await listen(config, opts.token ?? ensureToken(tokenPath(env.HOME)), { startSha: currentSha(house), ...opts.web, restart: opts.web?.restart ?? (() => void stopRef?.("settings restart", RESTART_STATUS)) });
 	// The lock and the port are held: from here this is a start of the file, and counted as one. A start that failed before could not have run it.

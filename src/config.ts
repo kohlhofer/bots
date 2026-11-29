@@ -47,8 +47,6 @@ export type Config = {
 	reflectAt: string;
 	/** Builds (the `build` tool) a day, house-wide. */
 	buildsDaily: number;
-	/** Tasks a persona may create in a day (`tasks_daily`). */
-	tasksDaily: number;
 	/** How long a build's coding agent may run. */
 	buildTimeoutMs: number;
 	/** The repository builds clone and push to: a URL or a local path. Unset: the live checkout's origin. */
@@ -88,7 +86,6 @@ export const CORE_KEYS: ReadonlySet<string> = new Set([
 	"builds_daily",
 	"build_timeout",
 	"build_repo",
-	"tasks_daily",
 	"runs_per_hour",
 	"turns",
 	"timeout",
@@ -202,7 +199,6 @@ function parseConfigText(text: string, house: string, env: NodeJS.ProcessEnv): C
 		mcpConfig: DEFAULT_MCP_CONFIG,
 		reflectAt: "0 19 * * 0",
 		buildsDaily: uint(raw, "builds_daily", 3),
-		tasksDaily: uint(raw, "tasks_daily", 20),
 		buildTimeoutMs: raw.build_timeout === undefined || raw.build_timeout === null ? 90 * 60_000 : parseDuration(String(raw.build_timeout)),
 		runsPerHour: atLeastOne(raw, "runs_per_hour", DEFAULT_LIMITS.runsPerHour),
 		turns: atLeastOne(raw, "turns", DEFAULT_LIMITS.turns),

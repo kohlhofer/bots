@@ -110,12 +110,11 @@ export type Origin = {
 	inherited?: boolean;
 };
 
-/** A task's message comes from bots but carries persona words: it counts as its authors', never as the house's. */
-const isTask = (x: Message) => x.meta.from === "bots" && !!x.meta.task && (x.meta.kind === "task" || x.meta.kind === "task-review");
-/** Who wrote a message's words: a dispatch its creator and commenters, a review request its creator and assignee, bots no one. */
+/** A plugin's message comes from bots but may carry others' words (a task's creator and commenters): it counts as its authors', never as the house's. */
+const carriesWords = (x: Message) => x.meta.from === "bots" && !!x.meta.plugin && !!x.meta.authors?.length;
+/** Who wrote a message's words: a plugin's message the authors it names, bots no one. */
 function authorsOf(x: Message): string[] {
-	const t = x.meta.task;
-	if (isTask(x)) return [...new Set([t!.creator, ...(x.meta.kind === "task-review" ? [t!.assignee ?? "bots"] : (t!.commenters ?? []))])];
+	if (carriesWords(x)) return [...new Set(x.meta.authors)];
 	return x.meta.from === "bots" ? [] : [x.meta.from];
 }
 const words = (x: Message) => x.body.trim();
@@ -133,7 +132,7 @@ const surfaceMarks = (ui: NonNullable<Message["meta"]["ui"]>): Pick<Origin, "by"
 });
 
 export function runOrigin(batch: readonly Message[], triggers: readonly string[], owner: Owner): Origin {
-	const m = batch.findLast((x) => x.meta.from !== "bots" || isTask(x)) ?? batch.at(-1);
+	const m = batch.findLast((x) => x.meta.from !== "bots" || carriesWords(x)) ?? batch.at(-1);
 	if (!m) {
 		if (triggers.length === 1 && triggers[0] === "manual") return { from: owner.id, hop: 0, quote: `${cap(owner.name)} started this run by hand.`, via: "hand" };
 		return { from: "bots", hop: 0, quote: "No message started this run.", via: triggers.includes("cron") ? "schedule" : "none" };
@@ -148,7 +147,7 @@ export function runOrigin(batch: readonly Message[], triggers: readonly string[]
 	// A script's output may repeat what a persona wrote in work/, so a card never lets it pass as the house's own words.
 	const job = batch.findLast(isJobOutput);
 	const after = outcome ? { after: outcome.tool.split("/")[0] } : job ? { after: job.meta.note ?? "a script" } : {};
-	if (isTask(m) && authorsOf(m).length === 1 && senderList(batch).length === 1)
+	if (carriesWords(m) && authorsOf(m).length === 1 && senderList(batch).length === 1)
 		return { from: authorsOf(m)[0], thread: m.meta.thread, hop: m.meta.hop, quote: truncateBytes(words(m), 1024) };
 	// A card's outcome carries on the request it answered, so a follow-up call still names who asked.
 	// No `thread` key when the request had none (a schedule, Run now): a run's state commits as strict JSON, and an undefined there jams the dispatch.

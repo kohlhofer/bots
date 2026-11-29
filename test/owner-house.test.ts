@@ -19,7 +19,8 @@ import { buildPrompt } from "../src/prompt.ts";
 import { Recall } from "../src/recall.ts";
 import { listen } from "../src/web.ts";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { ALEX, callTools, delivered, makeHouse, message, NEW_OWNER, openRuntime, persona, until } from "./helpers.ts";
+import { taskFrame } from "../plugins/tasks/index.ts";
+import { ALEX, boardIn, callTools, delivered, makeHouse, message, NEW_OWNER, openRuntime, persona, until } from "./helpers.ts";
 
 const NEW = (personas: Record<string, string> = { ops: persona("Ops.", "  tools: [tasks]\n"), admin: persona("Admin.") }) => makeHouse(personas, "owner:\n  name: Sam\n", { legacy: false });
 const TOKEN = "t".repeat(40);
@@ -98,9 +99,10 @@ test("feedback and goal framing apply to the owner's messages and not to alex's 
 	assert.match(p(ALEX, "alex", "goal"), /standing goal/);
 	assert.doesNotMatch(p(ALEX, "owner", "goal"), /standing goal/);
 	// A task the owner made is named for the owner, one a persona made by its id.
-	const task = (creator: string) => ({ meta: { ...msg("bots", "task").meta, task: { id: "t1", attempt: 1, creator } }, body: "b", path: "" });
-	assert.match(buildPrompt({ ...base, owner: NEW_OWNER, messages: [task("owner")] }), /made by the owner\./);
-	assert.match(buildPrompt({ ...base, owner: NEW_OWNER, messages: [task("chief")] }), /made by chief\./);
+	const task = (creator: string) => ({ meta: { ...msg("bots", "task").meta, plugin: "tasks", data: { id: "t1", attempt: 1, creator } }, body: "b", path: "" });
+	const frame = (m: { meta: { kind?: string; data?: Record<string, unknown> } }) => taskFrame({ kind: m.meta.kind, data: m.meta.data }, NEW_OWNER);
+	assert.match(buildPrompt({ ...base, owner: NEW_OWNER, messages: [task("owner")], frame }), /made by the owner\./);
+	assert.match(buildPrompt({ ...base, owner: NEW_OWNER, messages: [task("chief")], frame }), /made by chief\./);
 });
 
 test("the judge reads a goal's reply sent to the owner's id", () => {
@@ -275,17 +277,17 @@ test("tasks in a new house: one made on the page is the owner's, and the owner r
 	const h = NEW();
 	const { rt, w, call } = await web(h, [], false);
 	try {
-		const t = await call("/api/tasks", { method: "POST", body: JSON.stringify({ title: "r", body: "b", assignee: "ops", reviewer: "owner" }) });
+		const t = await call("/api/plugins/tasks/tasks", { method: "POST", body: JSON.stringify({ title: "r", body: "b", assignee: "ops", reviewer: "owner" }) });
 		assert.equal(t.status, 201, await t.clone().text());
 		const made = (await t.json()) as { id: string; creator: string };
 		assert.equal(made.creator, "owner");
-		rt.board.pass();
-		assert.ok(rt.board.complete(made.id, "ops", "result", "o", [rt.board.read(made.id)!.message!]).ok);
-		assert.equal(rt.board.read(made.id)!.state, "review");
-		assert.equal(rt.board.review(made.id, "alex", "approve", "").ok, false, "alex is no reviewer in a new house");
-		const done = await call(`/api/tasks/${made.id}/review`, { method: "POST", body: JSON.stringify({ verdict: "approve" }) });
+		boardIn(rt).pass();
+		assert.ok(boardIn(rt).complete(made.id, "ops", "result", "o", [boardIn(rt).read(made.id)!.message!]).ok);
+		assert.equal(boardIn(rt).read(made.id)!.state, "review");
+		assert.equal(boardIn(rt).review(made.id, "alex", "approve", "").ok, false, "alex is no reviewer in a new house");
+		const done = await call(`/api/plugins/tasks/tasks/${made.id}/review`, { method: "POST", body: JSON.stringify({ verdict: "approve" }) });
 		assert.equal(done.status, 200, await done.clone().text());
-		assert.equal(rt.board.read(made.id)!.state, "done");
+		assert.equal(boardIn(rt).read(made.id)!.state, "done");
 	} finally {
 		await w.close();
 		await rt.close();

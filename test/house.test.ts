@@ -84,13 +84,13 @@ const UI = {
 /** The `TOKEN` of the house before surfaces, as it was written. */
 const OLD_TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 /** The `parse` of the house before surfaces (origin/main's src/house.ts, copied verbatim apart from its name and the `OLD_TOKEN` it reads): it copies only the keys it lists, so a key it does not know is dropped, and it throws on what it always threw on. */
-function parseBefore(text: string, stem: string, owner: string): { meta: Meta; body: string } {
+function parseBefore(text: string, stem: string, owner: string): { meta: Meta & { task?: unknown }; body: string } {
 	const { yaml, body } = split(text);
 	const raw = (yaml.trim() ? YAML.parse(yaml) : {}) ?? {};
 	const id = String(raw.id ?? stem);
 	if (!OLD_TOKEN.test(id)) throw new Error(`bad message id ${JSON.stringify(id)}`);
 	if (typeof raw.from !== "string") throw new Error("message has no from");
-	const meta: Meta = {
+	const meta: Meta & { task?: unknown } = {
 		id,
 		from: raw.from,
 		to: String(raw.to ?? owner),

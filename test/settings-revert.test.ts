@@ -411,3 +411,14 @@ test("a SIGTERM during init is a stop on purpose: the start it had counted is ta
 		await s.stop("test");
 	}
 });
+
+test("a house a newer bots marked with a higher data format does not start, keeps its mark and reverts nothing", async () => {
+	const h = makeHouse({}, F0);
+	written(h.root, F0, F1);
+	const mark = JSON.stringify({ format: 999, by: "bots v9.0.0", at: AT.toISOString() });
+	fs.writeFileSync(path.join(h.root, "runs", "data-format.json"), mark);
+	await assert.rejects(startUp(h.root, { env: { HOME: fs.mkdtempSync(path.join(os.tmpdir(), "pibots-up-home-")), BOTS_PORT: String(await freePort()) }, token: "t".repeat(64) }, () => {}), /last opened by bots v9\.0\.0, which keeps its data in a newer form \(data format 999\)/);
+	assert.equal(fs.readFileSync(path.join(h.root, "runs", "data-format.json"), "utf8"), mark);
+	assert.equal(yamlOf(h.root), F1, "not a config error: the file the page wrote stays");
+	assert.equal(fs.existsSync(path.join(h.root, "runs", "lock")) && fs.readFileSync(path.join(h.root, "runs", "lock"), "utf8").includes(String(process.pid)), false, "the lock is released");
+});

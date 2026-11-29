@@ -292,6 +292,7 @@ export function failureNotice(key: string, runId: string, end: Settled, timeoutM
 	else if (end.status === "interrupted") what = `${key}'s run was interrupted.`;
 	else if (end.outcome === "turn_limit") what = `${key} used all ${/\d+/.exec(d)?.[0] ?? "its"} tool rounds and stopped.`;
 	else if (end.outcome === CONTEXT_FULL) what = `${key}'s run filled its context and stopped before it saved or sent anything. Retrying will likely stop the same way. Tell ${key} in chat to write its findings to a file as it goes, or split the work into smaller scheduled runs.`;
+	else if (end.outcome === REPORTED) what = `${key} could not do the work: ${d || "no reason given"}.`;
 	else if (end.outcome === "model_error") what = `${key}'s run failed: the model returned an error: ${d || "no detail"}.`;
 	else if (end.outcome === "no_model") what = `${key}'s run failed: the model is not available${d ? ` (${d})` : ""}.`;
 	else what = `${key}'s run failed (${end.outcome}${d ? `: ${d}` : ""}).`;
@@ -382,6 +383,24 @@ export function contextStopped(entries: readonly EntryRecord[]): boolean {
  * How many calls of the run did something that stays: a result that is no error, no refusal ("Not saved: ...", "Not sent: ...") and no read.
  * What a read is comes from `isRead` (readClass in src/clear.ts, with the gate): MCP and connection reads are reads, and so are the core read tools.
  */
+/** The reason of the run's last successful bots_report_failure call, or undefined when the persona did not report a failure. */
+export function reportedFailure(entries: readonly EntryRecord[]): string | undefined {
+	const calls = new Map<string, unknown>();
+	for (const e of entries) for (const m of e.model ?? []) if (m.role === "assistant") for (const p of m.content) if (p.type === "toolCall") calls.set(p.id, p.arguments);
+	let out: string | undefined;
+	for (const e of entries)
+		for (const m of e.model ?? []) {
+			if (m.role !== "toolResult" || m.toolName !== "bots_report_failure" || m.isError === true) continue;
+			if (!m.content.some((c) => c.type === "text" && c.text.startsWith("Recorded."))) continue;
+			const reason = (calls.get(m.toolCallId) as { reason?: unknown } | undefined)?.reason;
+			if (typeof reason === "string" && reason.trim()) out = reason.replace(/\s+/g, " ").trim().slice(0, 500);
+		}
+	return out;
+}
+
+/** The outcome of a run whose persona reported, with bots_report_failure, that it could not do the work. */
+export const REPORTED = "reported";
+
 export function keptWork(entries: readonly EntryRecord[], isRead: (tool: string, args: unknown) => boolean): number {
 	const calls = new Map<string, unknown>();
 	for (const e of entries) for (const m of e.model ?? []) if (m.role === "assistant") for (const p of m.content) if (p.type === "toolCall") calls.set(p.id, p.arguments);

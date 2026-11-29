@@ -6,6 +6,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { Op } from "./config-edit.ts";
 import { providers } from "./providers.ts";
+import type { PluginSetting } from "./plugin-api.ts";
 
 export type LimitField = { key: string; label: string; kind: "int" | "duration"; min: number; help: string };
 
@@ -17,15 +18,55 @@ export const LIMITS: readonly LimitField[] = [
 	{ key: "timeout", label: "Longest run", kind: "duration", min: 1, help: "How long one run may take, like 15m or 1h (a persona's own setting wins)." },
 	{ key: "max_messages_per_run", label: "Messages in a run", kind: "int", min: 1, help: "Inbox messages one run is given; the rest wait." },
 	{ key: "memory_chars", label: "Memory shown to a persona", kind: "int", min: 0, help: "A persona sees only the last this-many characters of its memory." },
-	{ key: "tasks_daily", label: "Tasks a day", kind: "int", min: 0, help: "Tasks a persona may create in a day." },
 	{ key: "builds_daily", label: "Builds a day", kind: "int", min: 0, help: "Code changes personas may ask for in a day, together." },
 	{ key: "build_timeout", label: "Longest build", kind: "duration", min: 1, help: "How long a build may run, like 90m or 2h." },
 ];
 
+/** A plugin's setting where the page writes it: `id` is its dotted path in bots.yaml (`tasks_daily`, `voice.persona`), the name `set` takes. */
+export type PluginField = PluginSetting & { readonly plugin: string; readonly key: string; readonly path: readonly string[]; readonly id: string };
+
+/** The settings the loaded plugins declare (PluginConfig.settings), in load order. A plugin that is off or not added has none here. */
+export function pluginFields(active: readonly { name: string; plugin: { config?: { key: string; settings?: readonly PluginSetting[] } } }[]): PluginField[] {
+	return active.flatMap((a) => {
+		const c = a.plugin.config;
+		return (c?.settings ?? []).map((f) => {
+			const path = f.at ? [c!.key, f.at] : [c!.key];
+			return { ...f, plugin: a.name, key: c!.key, path, id: path.join(".") };
+		});
+	});
+}
+
+/** Plain words for a value that cannot be a plugin's setting; `personas` are the house's persona ids, for a "persona" field. */
+export function settingProblem(f: PluginSetting, v: unknown, personas: readonly string[] = []): string | undefined {
+	if (f.kind === "int" || f.kind === "duration") return limitProblem({ key: "", label: f.label, kind: f.kind, min: f.min ?? 0, help: "" }, v);
+	if (f.kind === "yesno") return typeof v === "boolean" ? undefined : `${f.label} must be yes or no.`;
+	if (typeof v !== "string" || !v.trim() || /[\r\n]/.test(v) || v.length > 500) return `${f.label} must be one line of text.`;
+	if (f.kind === "choice" && !f.choices?.some(([c]) => c === v.trim())) return `${f.label} must be one of ${f.choices?.map(([c]) => c).join(", ")}.`;
+	if (f.kind === "persona" && !personas.includes(v.trim())) return `${f.label} must be one of the house's personas.`;
+	return undefined;
+}
+
 /** The keys of a model entry the page writes whatever its provider; a provider's own are its `fields`. */
 export const CORE_PAGE_MODEL_KEYS = ["id", "thinking", "context_window", "max_tokens", "images"] as const;
 /** Every key of a model entry the page may write, in the order it lists them: the server's keys of every provider, then the core's. */
-export const MODEL_KEYS: readonly string[] = [...new Set([...providers().flatMap((p) => p.fields.map((f) => f.key)).filter((k) => k === "base_url"), "id", ...providers().flatMap((p) => p.fields.map((f) => f.key)), ...CORE_PAGE_MODEL_KEYS])];
+export const MODEL_KEYS: readonly string[] = [...new Set(["kind", ...providers().flatMap((p) => p.fields.map((f) => f.key)).filter((k) => k === "base_url"), "id", ...providers().flatMap((p) => p.fields.map((f) => f.key)), ...CORE_PAGE_MODEL_KEYS])];
+/** The keys of an OpenAI-compatible entry that only a hand edit writes, and that a change of provider on the page removes with the rest. */
+export const SWITCH_DROPS: ReadonlySet<string> = new Set(["compat", "provider", "api"]);
+
+/**
+ * The edits that move the default model's entry to another provider (`to`, a kind): every key of the old provider's goes (its fields, and
+ * SWITCH_DROPS), the core's stay, and `kind` names the new one (or goes, for the default kind). The new provider's fields follow as modelOps.
+ */
+export function switchOps(explicit: ReadonlySet<string>, to: string, at: ModelAt, defaultKind: string): Op[] {
+	const keep = new Set<string>(["name", ...CORE_PAGE_MODEL_KEYS]);
+	const ops: Op[] = [];
+	for (const k of explicit) if (!keep.has(k) && k !== "kind") ops.push({ kind: "remove", path: [...at.path, k] });
+	if (to === defaultKind) {
+		if (explicit.has("kind")) ops.push({ kind: "remove", path: [...at.path, "kind"] });
+	} else ops.push({ kind: "set", path: [...at.path, "kind"], value: to });
+	return ops;
+}
+
 /** Core keys a model entry may lose by sending null: the rest are required or have a value the parser would otherwise default. */
 const MODEL_REMOVABLE = new Set<string>(["max_tokens", "context_window", "thinking", "images"]);
 
@@ -35,10 +76,22 @@ export function limitProblem(f: LimitField, v: unknown): string | undefined {
 	return typeof v === "number" && Number.isInteger(v) && v >= f.min && v <= 1_000_000_000 ? undefined : `${f.label} must be a whole number${f.min ? `, at least ${f.min}` : ""}.`;
 }
 
-/** Edits for `{key: value | null}` of the owner's name and the limits; a string is the sentence for the first value that cannot be one. */
-export function changeOps(set: Record<string, unknown>): Op[] | string {
+/** Edits for `{key: value | null}` of the owner's name, the limits and the plugins' settings; a string is the sentence for the first value that cannot be one. */
+export function changeOps(set: Record<string, unknown>, plugged: readonly PluginField[] = [], personas: readonly string[] = []): Op[] | string {
 	const ops: Op[] = [];
 	for (const [key, v] of Object.entries(set)) {
+		const pf = plugged.find((f) => f.id === key);
+		if (pf) {
+			if (v === null || (pf.kind !== "yesno" && typeof v === "string" && !v.trim())) {
+				if (pf.required) return `${pf.label} cannot be left out.`;
+				ops.push({ kind: "remove", path: [...pf.path] });
+				continue;
+			}
+			const bad = settingProblem(pf, v, personas);
+			if (bad) return bad;
+			ops.push({ kind: "set", path: [...pf.path], value: typeof v === "string" ? v.trim() : (v as number | boolean) });
+			continue;
+		}
 		if (key === "owner.name") {
 			if (v === null) ops.push({ kind: "remove", path: ["owner", "name"] });
 			else if (typeof v === "string") ops.push({ kind: "set", path: ["owner", "name"], value: v.trim() });
@@ -96,13 +149,16 @@ export function modelOps(block: Record<string, unknown>, explicit: ReadonlySet<s
 /** The keys the page writes, as dotted paths: everything else in bots.yaml (bind, port, allowed_hosts, mcp_config, build_repo, model.compat ...) it never changes. */
 export const PAGE_KEYS: ReadonlySet<string> = new Set(["owner.name", ...LIMITS.map((l) => l.key), ...MODEL_KEYS.map((k) => `model.${k}`), "plugins", "plugins_off"]);
 
-/** Whether a dotted key from changedKeys is one the page writes: PAGE_KEYS, or a model key of an entry of `models:` (`models.<i>.<key>`). */
-export const pageKey = (k: string): boolean => PAGE_KEYS.has(k) || (/^models\.\d+\./.test(k) && MODEL_KEYS.includes(k.replace(/^models\.\d+\./, "")));
+/** Whether a dotted key from changedKeys is one the page writes: PAGE_KEYS, a model key of an entry of `models:` (`models.<i>.<key>`), or a loaded plugin's setting. */
+export const pageKey = (k: string, plugged: readonly PluginField[] = []): boolean => PAGE_KEYS.has(k) || plugged.some((f) => f.id === k) || (/^models\.\d+\./.test(k) && MODEL_KEYS.includes(k.replace(/^models\.\d+\./, "")));
+
+/** The plugin keys changedKeys compares one level down: those whose settings are inside their mapping. */
+export const deepKeys = (plugged: readonly PluginField[]): Set<string> => new Set(plugged.filter((f) => f.path.length > 1).map((f) => f.key));
 
 const isMap = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The dotted keys whose values differ between two parsed bots.yaml: top-level keys, and one level down inside `owner` and `model`, which the page writes key by key. */
-export function changedKeys(was: unknown, now: unknown): string[] {
+export function changedKeys(was: unknown, now: unknown, deep: ReadonlySet<string> = new Set()): string[] {
 	const a = isMap(was) ? was : {};
 	const b = isMap(now) ? now : {};
 	const out: string[] = [];
@@ -121,7 +177,8 @@ export function changedKeys(was: unknown, now: unknown): string[] {
 				continue;
 			}
 		}
-		if (k === "owner" || k === "model") {
+		// A plugin's key whose settings sit inside its mapping is compared key by key too, so a field the page writes is told from the rest.
+		if (k === "owner" || k === "model" || deep.has(k)) {
 			const x = a[k] ?? {};
 			const y = b[k] ?? {};
 			// Not a mapping on one side (a scalar, a list): the whole key changed, and the page does not write that.
@@ -136,11 +193,12 @@ export function changedKeys(was: unknown, now: unknown): string[] {
 }
 
 /** The words for what a staged file changes, in the order the page lists them: the name, the limits, the model's keys, the plugins. Read from the two files. */
-export function changeLabels(was: unknown, now: unknown): string[] {
-	const keys = changedKeys(was, now);
+export function changeLabels(was: unknown, now: unknown, plugged: readonly PluginField[] = []): string[] {
+	const keys = changedKeys(was, now, deepKeys(plugged));
+	const pf = (k: string) => plugged.findIndex((f) => f.id === k);
 	const entryKey = (k: string) => (k.startsWith("model.") ? k.slice(6) : /^models\.\d+\./.test(k) ? k.replace(/^models\.\d+\./, "") : undefined);
-	const label = (k: string): string => (k === "owner.name" ? "Your name" : entryKey(k) !== undefined ? `Model ${entryKey(k)}` : (LIMITS.find((l) => l.key === k)?.label ?? k));
-	const rank = (k: string): number => (k === "owner.name" ? 0 : LIMITS.findIndex((l) => l.key === k) >= 0 ? 1 + LIMITS.findIndex((l) => l.key === k) : entryKey(k) !== undefined && MODEL_KEYS.includes(entryKey(k)!) ? 100 + MODEL_KEYS.indexOf(entryKey(k)!) : k === "plugins" ? 200 : 300);
+	const label = (k: string): string => (k === "owner.name" ? "Your name" : pf(k) >= 0 ? plugged[pf(k)].label : entryKey(k) !== undefined ? `Model ${entryKey(k)}` : (LIMITS.find((l) => l.key === k)?.label ?? k));
+	const rank = (k: string): number => (k === "owner.name" ? 0 : LIMITS.findIndex((l) => l.key === k) >= 0 ? 1 + LIMITS.findIndex((l) => l.key === k) : pf(k) >= 0 ? 50 + pf(k) : entryKey(k) !== undefined && MODEL_KEYS.includes(entryKey(k)!) ? 100 + MODEL_KEYS.indexOf(entryKey(k)!) : k === "plugins" ? 200 : 300);
 	const out = keys.filter((k) => k !== "plugins" && k !== "plugins_off").sort((x, y) => rank(x) - rank(y)).map(label);
 	if (keys.includes("plugins")) {
 		const list = (v: unknown) => (isMap(v) ? [] : Array.isArray(v) ? v.map(String) : []);

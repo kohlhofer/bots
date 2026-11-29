@@ -23,7 +23,7 @@ const PROTOCOL = "bots-plugin";
 export type PluginWebOpts = { ticketMs?: number; pingMs?: number };
 
 /** What the sidebar is told about each page: shown at #/p/<plugin>/<id>, loaded from /ui/plugins/<plugin>/<module>. */
-export type PageView = { plugin: string; id: string; label: string; module: string; styles: string[]; /** Where the page shows: the sidebar, or a section of the Apps tab. */ place: "sidebar" | "apps" };
+export type PageView = { plugin: string; id: string; label: string; module: string; styles: string[]; /** Where the page shows: the sidebar, or a section of the Apps tab. */ place: "sidebar" | "apps" | "home" | "chat"; /** Its short address, #/<alias>. */ alias?: string; /** The sidebar's icon. */ icon?: string; /** What waits for the owner there (HouseHooks.badge). */ badge?: number };
 
 type Running = { active: Active; service?: PluginService; tickets: Map<string, number>; wss?: WebSocketServer };
 
@@ -80,7 +80,7 @@ export class PluginWeb {
 	}
 
 	/** The pages the sidebar shows now: each plugin's, when its service's nav() is not false. */
-	pages(): PageView[] {
+	pages(badge: (plugin: string, page: string) => number = () => 0): PageView[] {
 		const out: PageView[] = [];
 		for (const { active, service } of this.running.values()) {
 			let shown = true;
@@ -89,7 +89,11 @@ export class PluginWeb {
 			} catch {
 				shown = false;
 			}
-			if (shown) for (const p of active.pages as PluginPage[]) out.push({ plugin: active.name, id: p.id, label: p.label, module: p.module, styles: [...(p.styles ?? [])], place: p.place ?? "sidebar" });
+			if (shown)
+				for (const p of active.pages as PluginPage[]) {
+					const n = badge(active.name, p.id);
+					out.push({ plugin: active.name, id: p.id, label: p.label, module: p.module, styles: [...(p.styles ?? [])], place: p.place ?? "sidebar", ...(p.alias ? { alias: p.alias } : {}), ...(p.icon ? { icon: p.icon } : {}), ...(n > 0 ? { badge: n } : {}) });
+				}
 		}
 		return out;
 	}

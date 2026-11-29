@@ -14,11 +14,11 @@ const HOUSE = "/house";
 const cfg = (text: string) => parseConfig(text, HOUSE, { HOME: "/home" });
 const LIST = "models:\n  - name: local\n    base_url: http://127.0.0.1:8000/v1\n    id: qwen3\n  - name: big\n    base_url: https://openrouter.ai/api/v1/\n    id: x\n    key_file: openrouter_key\n    thinking: low\n    context_window: 262144\ndefault_model: big\n";
 
-test("the openai provider is the one bundled: an entry with no kind is its, and it is the plugin the core imports", () => {
-	assert.deepEqual(providers().map((p) => p.kind), ["openai"]);
+test("three providers are bundled, openai first: an entry with no kind is its, and they are the plugins the core imports", () => {
+	assert.deepEqual(providers().map((p) => p.kind), ["openai", "chatgpt", "anthropic"]);
 	assert.equal(providerFor("openai"), openai.provider);
 	assert.ok(PROVIDER_PLUGINS.includes(openai));
-	assert.equal(providerFor("anthropic"), undefined);
+	assert.equal(providerFor("gemini"), undefined);
 	assert.equal(cfg("model:\n  base_url: http://127.0.0.1:11434/v1\n  id: m\n").model?.kind, "openai");
 });
 
@@ -46,7 +46,7 @@ test("a models: list that does not hold together is refused with the key named",
 		["default_model: local\n", /there is no models: list/],
 		["models:\n  - base_url: http://x/v1\n    id: m\n", /models\[0\]\.name is required/],
 		["models:\n  - name: Local\n    base_url: http://x/v1\n    id: m\n", /models\[0\]\.name must be lower case/],
-		["models:\n  - name: a\n    kind: anthropic\n    id: m\n", /models\[0\]\.kind names no provider: "anthropic"/],
+		["models:\n  - name: a\n    kind: gemini\n    id: m\n", /models\[0\]\.kind names no provider: "gemini"/],
 		["models:\n  - name: a\n    base_url: http://x/v1\n    id: m\n    colour: red\n", /unknown field `models\[0\]\.colour`/],
 		["models:\n  - name: a\n    base_url: http://x/v1/models\n    id: m\n", /models\[0\]\.base_url must be the server's root/],
 		["models:\n  - name: a\n    base_url: http://x/v1\n    id: m\n    thinking: high\n    context_window: 98304\n", /models\[0\]\.context_window must be at least 131072 when models\[0\]\.thinking is not off/],
@@ -100,5 +100,6 @@ test("a change inside an entry of models: is a page key; the list's shape, a nam
 	assert.deepEqual(changedKeys(was, { models: [{ name: "local", id: "a" }] }), ["models"]);
 	assert.deepEqual(changedKeys(was, { models: [{ name: "other", id: "a" }, { name: "big", id: "x", compat: { a: 1 } }] }), ["models"]);
 	assert.ok(pageKey("models.0.id") && pageKey("models.3.key_file") && pageKey("model.base_url"));
-	assert.ok(!pageKey("models.1.compat") && !pageKey("models.0.name") && !pageKey("models.0.kind") && !pageKey("models") && !pageKey("default_model"));
+	assert.ok(pageKey("models.0.kind"), "the page moves the default entry to another provider");
+	assert.ok(!pageKey("models.1.compat") && !pageKey("models.0.name") && !pageKey("models") && !pageKey("default_model"));
 });

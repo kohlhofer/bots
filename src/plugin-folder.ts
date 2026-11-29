@@ -130,8 +130,22 @@ export function fingerprint(dir: string): Fingerprint {
 	return { hash: createHash("sha256").update(rows.join("\n")).digest("hex"), files: rows.length, bytes, names };
 }
 
-/** How bots.yaml should name a folder the page adds: ./plugins/x for the house's, ~/… under the home folder, else absolute. */
+/**
+ * A folder of an installed copy named through `current` instead of its version (<root>/versions/<tag>/x becomes <root>/current/x), when
+ * `current` points at that version: an update moves `current` and removes the old version, and a path through it follows. Else as given.
+ */
+export function stableDir(dir: string): string {
+	const m = /^(.*)\/versions\/(v[0-9][^/]*)(\/.*)?$/.exec(dir);
+	if (!m) return dir;
+	try {
+		if (fs.realpathSync(path.join(m[1], "current")) === fs.realpathSync(path.join(m[1], "versions", m[2]))) return path.join(m[1], "current", m[3] ?? "");
+	} catch {}
+	return dir;
+}
+
+/** How bots.yaml should name a folder the page adds: ./plugins/x for the house's, ~/… under the home folder, else absolute; an installed copy's through `current`. */
 export function specFor(source: Source, name: string, dir: string, home: string): string {
 	if (source === "house") return `./plugins/${name}`;
-	return home.length > 1 && within(dir, home) ? `~/${path.relative(home, dir)}` : dir;
+	const d = stableDir(dir);
+	return home.length > 1 && within(d, home) ? `~/${path.relative(home, d)}` : d;
 }

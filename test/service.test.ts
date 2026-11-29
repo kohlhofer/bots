@@ -128,3 +128,47 @@ test("install again waits for the old job to go before loading the new one, and 
 	assert.ok(order.indexOf("bootout") < order.lastIndexOf("print"), "it asked whether the old job was gone after bootout");
 	assert.deepEqual(order.filter((o) => o.startsWith("bootstrap")), ["bootstrap-failed", "bootstrap"]);
 });
+
+test("stop unloads the agent and keeps its file; start loads it again; neither runs without an installed agent", async (t) => {
+	const { e, ran, out, err, home } = env(t);
+	assert.equal(await serviceCommand(["stop"], e), 1);
+	assert.match(err.join("\n"), /No login agent is installed/);
+	assert.equal(await serviceCommand(["start"], e), 1);
+	assert.equal(await serviceCommand(["install"], e), 0);
+	ran.length = 0;
+	assert.equal(await serviceCommand(["stop"], e), 0);
+	assert.ok(fs.existsSync(path.join(home, "Library/LaunchAgents/local.bots.plist")), "the file stays, so the next login starts bots");
+	assert.deepEqual(ran.filter((r) => r[1] !== "print"), [["launchctl", "bootout", "gui/501/local.bots"]]);
+	assert.match(out.at(-1)!, /Stopped bots\. It starts again when you log in/);
+	ran.length = 0;
+	assert.equal(await serviceCommand(["start"], e), 0);
+	assert.deepEqual(ran.filter((r) => r[1] !== "print").map((r) => r[1]), ["bootstrap"]);
+	assert.match(out.at(-1)!, /Started bots: it answers on http:\/\/127\.0\.0\.1:7801\//);
+	ran.length = 0;
+	assert.equal(await serviceCommand(["start"], e), 0);
+	assert.equal(out.at(-1), "bots is already running.");
+	assert.deepEqual(ran.filter((r) => r[1] !== "print"), [], "a running agent is left alone");
+});
+
+test("start refuses while a bots from a terminal holds the port; on Linux stop and start are systemctl's", async (t) => {
+	const busy = env(t, { busy: true });
+	fs.mkdirSync(path.join(busy.home, "Library/LaunchAgents"), { recursive: true });
+	fs.writeFileSync(path.join(busy.home, "Library/LaunchAgents/local.bots.plist"), "x");
+	assert.equal(await serviceCommand(["start"], busy.e), 1);
+	assert.match(busy.err.join("\n"), /Something already answers on port 7801/);
+	const { e, ran, home } = env(t, { platform: "linux", loaded: true });
+	fs.mkdirSync(path.join(home, ".config/systemd/user"), { recursive: true });
+	fs.writeFileSync(path.join(home, ".config/systemd/user/local.bots.service"), "x");
+	let up = true;
+	e.run = async (cmd, args) => {
+		ran.push([path.basename(cmd), ...args]);
+		if (args.includes("is-active")) return { code: up ? 0 : 3, out: "" };
+		if (args[1] === "stop") up = false;
+		if (args[1] === "start") up = true;
+		return { code: 0, out: "" };
+	};
+	e.listening = async () => up;
+	assert.equal(await serviceCommand(["stop"], e), 0);
+	assert.equal(await serviceCommand(["start"], e), 0);
+	assert.deepEqual(ran.filter((r) => !r.includes("is-active")), [["systemctl", "--user", "stop", "local.bots"], ["systemctl", "--user", "start", "local.bots"]]);
+});

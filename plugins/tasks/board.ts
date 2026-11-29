@@ -1,16 +1,40 @@
-// The task board: runs/tasks/<id>.json, written atomically, the truth about each task. Every transition is one
+// The task board: <dataDir>/<id>.json (runs/tasks/ of the house), written atomically, the truth about each task. Every transition is one
 // synchronous read-modify-write, so the one process serializes them, and whatever a transition must tell someone goes
 // into the task's `outbox` in the same write as the new state. The sweep flushes outboxes by message id, so a kill at
 // any point leaves the task in one state and each message written once. A task's run is an ordinary message of kind
 // `task` from bots, through the inbox and the queue: there is no second way to run anything.
+//
+// Boards: the owner sorts tasks onto boards (one per project, say), listed in runs/boards.json. A task names its board in
+// `board`; a task without one, or whose board was deleted, is on the main board, which always exists and is never in the
+// file unless renamed. A board only groups: dispatch, dependencies and reviews work across boards as they did on one.
 import fs from "node:fs";
 import path from "node:path";
-import type { Config } from "./config.ts";
-import { PERSONA, TOKEN, ulid, writeAtomic, type House, type Message, type Meta } from "./house.ts";
-import { ADMIN, type Loaded } from "./persona.ts";
-import { localDate } from "./records.ts";
-import { chars, escapeControls, hasHidden, quote, truncateBytes } from "./text.ts";
-import { MAX_TEXT } from "./tools/common.ts";
+import type { PluginMail, PluginOwnMessage, PluginPersona } from "../../src/plugin-api.ts";
+import { PERSONA, TOKEN, ulid, writeAtomic } from "../../src/house.ts";
+import { localDate } from "../../src/records.ts";
+import { chars, escapeControls, hasHidden, quote, truncateBytes } from "../../src/text.ts";
+
+/** The most a task's text may hold: a message's limit. */
+const MAX_TEXT = 32 * 1024;
+
+/** What the board needs of the house: the plugin's HouseEnv, narrowed. */
+export type BoardHost = {
+	readonly owner: { readonly id: string; readonly name: string };
+	/** Where the task files are: runs/tasks/ of the house. */
+	readonly dataDir: string;
+	readonly hopLimit: number;
+	/** Tasks a persona may create in a day (`tasks_daily`). */
+	daily(): number;
+	now(): number;
+	log(line: string): void;
+	personas(): readonly PluginPersona[];
+	readonly mail: PluginMail;
+	changed(id: string): void;
+};
+/** A message the board wrote, as it reads back. */
+type Meta = { id: string; to: string; kind: string; thread: string; hop: number; task?: TaskRef };
+/** What a task's message carries in `data`: which task, which attempt, and whose it is. */
+export type TaskRef = { id: string; attempt: number; creator: string; assignee?: string; commenters?: string[] };
 
 export const TASK_STATES = ["todo", "ready", "running", "blocked", "review", "done", "cancelled"] as const;
 export type TaskState = (typeof TASK_STATES)[number];
@@ -65,7 +89,15 @@ export type Task = {
 	outbox: { meta: Meta; body: string }[];
 	/** Tool calls already applied, memoized by each call before its write: what makes a rerun a no-op. */
 	ops: string[];
+	/** The board it is on; absent for the main board. Old code ignores it and shows every task on its one board. */
+	board?: string;
 };
+
+/** The board every house has: where a task without a `board` is. */
+export const MAIN_BOARD = "main";
+export const MAX_BOARDS = 100;
+const MAX_BOARD_NAME = 60;
+export type Board = { id: string; name: string; created: string };
 
 export type Refusal = { ok: false; status: 400 | 403 | 404 | 409; error: string };
 export type Outcome = { ok: true; task: Task; again?: boolean } | Refusal;
@@ -126,28 +158,41 @@ function reviewBody(t: Task): string {
 	return `${t.title}\n\nThe task:\n\n${truncateBytes(t.body.trimEnd(), 16 * 1024)}\n\nThe result:\n\n${(t.result ?? "").trimEnd()}\n`;
 }
 
+/** Whose words a task's message carries: a dispatch its creator and commenters, a review request its creator and assignee. Never bots. */
+export function authorsOf(kind: string, ref: TaskRef): string[] {
+	return [...new Set([ref.creator, ...(kind === "task-review" ? (ref.assignee ? [ref.assignee] : []) : (ref.commenters ?? []))])];
+}
+
 export class TaskBoard {
-	private readonly house: House;
-	private readonly config: Pick<Config, "hopLimit" | "tasksDaily">;
-	private readonly now: () => number;
-	private readonly log: (line: string) => void;
-	private readonly loaded: () => Loaded;
-	private readonly changed: (id: string) => void;
+	private readonly host: BoardHost;
 	/** Files of tasks in a terminal state: they never change again, so a sweep need not read them. */
 	private closed = new Set<string>();
 	private warned = new Set<string>();
 
-	constructor(house: House, config: Pick<Config, "hopLimit" | "tasksDaily">, now: () => number, log: (line: string) => void, loaded: () => Loaded, changed: (id: string) => void = () => {}) {
-		this.house = house;
-		this.config = config;
-		this.now = now;
-		this.log = log;
-		this.loaded = loaded;
-		this.changed = changed;
+	constructor(host: BoardHost) {
+		this.host = host;
+	}
+
+	private now(): number {
+		return this.host.now();
+	}
+
+	private log(line: string): void {
+		this.host.log(line);
+	}
+
+	private changed(id: string): void {
+		this.host.changed(id);
+	}
+
+	/** The personas by id, and the ids of those whose persona.md has an error (still there; their messages wait). */
+	private loaded(): { personas: Map<string, PluginPersona>; errors: Set<string> } {
+		const all = this.host.personas();
+		return { personas: new Map(all.filter((p) => !p.broken).map((p) => [p.id, p])), errors: new Set(all.filter((p) => p.broken).map((p) => p.id)) };
 	}
 
 	private dir(): string {
-		return path.join(this.house.runsDir(), "tasks");
+		return this.host.dataDir;
 	}
 
 	read(id: string): Task | undefined {
@@ -173,7 +218,7 @@ export class TaskBoard {
 
 	private names(): string[] {
 		try {
-			return fs.readdirSync(this.dir()).filter((n) => !n.startsWith(".") && n.endsWith(".json")).sort();
+			return fs.readdirSync(this.dir()).filter((n) => /^[A-Za-z0-9]/.test(n) && n.endsWith(".json")).sort();
 		} catch {
 			return [];
 		}
@@ -182,6 +227,102 @@ export class TaskBoard {
 	/** Every task, oldest first. */
 	readAll(): Task[] {
 		return this.names().flatMap((n) => this.parseFile(n) ?? []);
+	}
+
+	private boardsFile(): string {
+		return path.join(this.dir(), "_boards.json");
+	}
+
+	/** The boards, main first, then in the order they were made. */
+	boards(): Board[] {
+		let listed: Board[] = [];
+		try {
+			const raw = JSON.parse(fs.readFileSync(this.boardsFile(), "utf8")) as { boards?: unknown };
+			if (Array.isArray(raw.boards)) listed = raw.boards.filter((b): b is Board => !!b && typeof b.id === "string" && TOKEN.test(b.id) && typeof b.name === "string");
+		} catch {}
+		const main = listed.find((b) => b.id === MAIN_BOARD) ?? { id: MAIN_BOARD, name: "Main", created: "" };
+		return [main, ...listed.filter((b) => b.id !== MAIN_BOARD)];
+	}
+
+	private writeBoards(boards: Board[]): void {
+		writeAtomic(this.boardsFile(), `${JSON.stringify({ boards }, null, 2)}\n`);
+		this.changed("");
+	}
+
+	/** The board a task is on: its own when that still exists, else main. */
+	boardOf(t: Task, boards: readonly Board[] = this.boards()): string {
+		return t.board && boards.some((b) => b.id === t.board) ? t.board : MAIN_BOARD;
+	}
+
+	/** A board by its id or, ignoring case, its name. */
+	findBoard(ref: unknown, boards: readonly Board[] = this.boards()): Board | undefined {
+		if (typeof ref !== "string" || !ref.trim()) return undefined;
+		const r = ref.trim();
+		return boards.find((b) => b.id === r) ?? boards.find((b) => b.name.toLowerCase() === r.toLowerCase());
+	}
+
+	private badBoardName(name: unknown, boards: readonly Board[], self?: string): string | undefined {
+		const n = typeof name === "string" ? name.trim() : "";
+		if (!n) return "the board's name is empty";
+		if (chars(n) > MAX_BOARD_NAME) return `the board's name is over ${MAX_BOARD_NAME} characters`;
+		if (/[\r\n\t]/.test(n) || hasHidden(n)) return "the board's name must be one line without control or bidi characters";
+		if (boards.some((b) => b.id !== self && b.name.toLowerCase() === n.toLowerCase())) return `there is a board called ${n} already`;
+		return undefined;
+	}
+
+	createBoard(name: unknown): { ok: true; board: Board } | Refusal {
+		const boards = this.boards();
+		if (boards.length >= MAX_BOARDS) return no(409, `there are ${MAX_BOARDS} boards already`);
+		const bad = this.badBoardName(name, boards);
+		if (bad) return no(400, bad);
+		const board: Board = { id: ulid(this.now()).toLowerCase(), name: String(name).trim(), created: this.iso() };
+		this.writeBoards([...boards.filter((b) => b.id !== MAIN_BOARD || b.created), board]);
+		this.log(`EVENT board ${board.id} made`);
+		return { ok: true, board };
+	}
+
+	renameBoard(id: string, name: unknown): { ok: true; board: Board } | Refusal {
+		const boards = this.boards();
+		const b = boards.find((x) => x.id === id);
+		if (!b) return no(404, "no such board");
+		const bad = this.badBoardName(name, boards, id);
+		if (bad) return no(400, bad);
+		const renamed: Board = { ...b, name: String(name).trim(), created: b.created || this.iso() };
+		this.writeBoards(boards.map((x) => (x.id === id ? renamed : x)));
+		return { ok: true, board: renamed };
+	}
+
+	/** Deletes a board with no open task on it; its done and cancelled tasks show on the main board after. */
+	deleteBoard(id: string): { ok: true } | Refusal {
+		if (id === MAIN_BOARD) return no(409, "the main board cannot be deleted");
+		const boards = this.boards();
+		if (!boards.some((b) => b.id === id)) return no(404, "no such board");
+		const open = this.readAll().filter((t) => t.board === id && !TERMINAL.includes(t.state)).length;
+		if (open) return no(409, `${open} open task${open === 1 ? " is" : "s are"} on this board; finish, cancel or move ${open === 1 ? "it" : "them"} first`);
+		this.writeBoards(boards.filter((b) => b.id !== id && (b.id !== MAIN_BOARD || b.created)));
+		this.log(`EVENT board ${id} deleted`);
+		return { ok: true };
+	}
+
+	/** The board of the task a run is working on (a dispatch or review request among its messages), if any: where a task it makes goes. */
+	boardOfRun(messages: readonly string[]): string | undefined {
+		for (const m of messages) {
+			const hit = DISPATCH.exec(m);
+			const t = hit ? this.read(hit[1]) : undefined;
+			if (t?.board) return this.boardOf(t);
+		}
+		return undefined;
+	}
+
+	/** The owner moves a task to another board, in any state. */
+	moveTask(id: string, board: unknown): Outcome {
+		const boards = this.boards();
+		const to = this.findBoard(board, boards);
+		return this.act(id, undefined, () => true, (t) => {
+			if (!to) return no(404, "no such board");
+			if (to.id === MAIN_BOARD) delete t.board;
+			else t.board = to.id;
+		});
 	}
 
 	/** The tasks not done or cancelled, oldest first; what a sweep looks at. */
@@ -213,11 +354,23 @@ export class TaskBoard {
 		if (!t.outbox.length) return;
 		for (const m of t.outbox) {
 			const to = m.meta.to;
-			if (to !== this.house.owner.id && !this.house.isPersona(to)) {
+			if (to !== this.host.owner.id && !this.host.personas().some((p) => p.id === to)) {
 				this.log(`WARN task ${t.id}: ${to} is gone, ${m.meta.kind} message dropped`);
 				continue;
 			}
-			if (!this.house.exists(to, m.meta.id)) this.house.write(m.meta, m.body);
+			if (!this.host.mail.exists(to, m.meta.id)) {
+				const ref = m.meta.task;
+				this.host.mail.send({
+					id: m.meta.id,
+					to,
+					kind: m.meta.kind,
+					thread: m.meta.thread,
+					hop: m.meta.hop,
+					body: m.body,
+					// What the chat shows of the run it starts: "working on the task “<title>”", linked to the Board.
+					...(ref ? { data: { ...ref, title: t.title, what: "task", verb: m.meta.kind === "task-review" ? "reviewing" : "working on" }, authors: authorsOf(m.meta.kind, ref), owner: m.meta.kind === "task" && ref.creator === this.host.owner.id } : {}),
+				});
+			}
 		}
 		t.outbox = [];
 		writeAtomic(path.join(this.dir(), `${t.id}.json`), `${JSON.stringify(t, null, 2)}\n`);
@@ -229,14 +382,14 @@ export class TaskBoard {
 	}
 
 	private enqueue(t: Task, to: string, id: string, kind: string, body: string, task?: Meta["task"]): void {
-		const meta: Meta = { id, from: "bots", to, thread: taskThread(t.id), hop: Math.min(t.depth, this.config.hopLimit), created: this.iso(), kind };
+		const meta: Meta = { id, to, thread: taskThread(t.id), hop: Math.min(t.depth, this.host.hopLimit), kind };
 		if (task) meta.task = task;
 		t.outbox.push({ meta, body });
 	}
 
 	private notify(t: Task, text: string): void {
 		const id = `tasknote-${ulid(this.now())}`;
-		this.enqueue(t, this.house.owner.id, id, "notice", text);
+		this.enqueue(t, this.host.owner.id, id, "notice", text);
 	}
 
 	private setBlocked(t: Task, why: BlockReason, question: string | undefined, notice: string | undefined): void {
@@ -274,8 +427,12 @@ export class TaskBoard {
 	}
 
 	/** Validates and writes a new task. `id` is memoized by the caller, so a rerun finds its own file and never reaches this. */
-	create(input: { id: string; creator: string; depth: number; title: unknown; body: unknown; assignee: unknown; reviewer?: unknown; depends_on?: unknown }): Outcome {
+	create(input: { id: string; creator: string; depth: number; title: unknown; body: unknown; assignee: unknown; reviewer?: unknown; depends_on?: unknown; board?: unknown }): Outcome {
 		const { personas } = this.loaded();
+		const boards = this.boards();
+		const wanted = input.board === undefined || input.board === null || input.board === "" ? undefined : input.board;
+		const board = wanted === undefined ? undefined : this.findBoard(wanted, boards);
+		if (wanted !== undefined && !board) return no(404, `no board ${escapeControls(String(wanted).slice(0, 64))}; the boards are ${boards.map((b) => b.name).join(", ")}`);
 		const title = typeof input.title === "string" ? input.title.trim() : "";
 		if (!title) return no(400, "the title is empty");
 		if (chars(title) > MAX_TITLE) return no(400, `the title is over ${MAX_TITLE} characters`);
@@ -287,13 +444,13 @@ export class TaskBoard {
 		if (refuseAssignee) return no(400, `the assignee ${refuseAssignee}`);
 		const reviewer = input.reviewer === undefined || input.reviewer === null || input.reviewer === "" ? undefined : String(input.reviewer);
 		if (reviewer !== undefined) {
-			if (reviewer !== this.house.owner.id) {
+			if (reviewer !== this.host.owner.id) {
 				const refuseReviewer = this.cannotTakeTasks(reviewer, personas);
 				if (refuseReviewer) return no(400, `the reviewer ${refuseReviewer}`);
 			}
 			if (reviewer === assignee) return no(400, "the reviewer cannot be the assignee");
 		}
-		if (input.depth > this.config.hopLimit) return no(409, `depth ${input.depth} is over the hop limit of ${this.config.hopLimit}; finish this yourself or tell ${this.house.owner.id}`);
+		if (input.depth > this.host.hopLimit) return no(409, `depth ${input.depth} is over the hop limit of ${this.host.hopLimit}; finish this yourself or tell ${this.host.owner.id}`);
 		const given = input.depends_on === undefined || input.depends_on === null ? [] : input.depends_on;
 		if (!Array.isArray(given) || given.some((d) => typeof d !== "string")) return no(400, "depends_on must be a list of task ids");
 		const depends_on = [...new Set(given as string[])];
@@ -302,13 +459,13 @@ export class TaskBoard {
 		for (const d of depends_on) {
 			const dep = all.get(d);
 			// The owner sees every task; a persona only its own, and a dependency on a stranger's task reads as one that does not exist.
-			if (!dep || (input.creator !== this.house.owner.id && !related(dep, input.creator))) return no(404, `no task ${escapeControls(d.slice(0, 64))} of yours`);
+			if (!dep || (input.creator !== this.host.owner.id && !related(dep, input.creator))) return no(404, `no task ${escapeControls(d.slice(0, 64))} of yours`);
 		}
 		if (this.reachesCycle(input.id, depends_on, all)) return no(409, "this would make a dependency cycle");
-		if (input.creator !== this.house.owner.id) {
+		if (input.creator !== this.host.owner.id) {
 			const today = localDate(this.now());
 			const made = [...all.values()].filter((t) => t.creator === input.creator && localDate(Date.parse(t.created)) === today).length;
-			if (made >= this.config.tasksDaily) return no(409, `you have made all ${this.config.tasksDaily} of today's tasks`);
+			if (made >= this.host.daily()) return no(409, `you have made all ${this.host.daily()} of today's tasks`);
 		}
 		const at = this.iso();
 		const task: Task = {
@@ -331,6 +488,7 @@ export class TaskBoard {
 			review_sends: 0,
 			outbox: [],
 			ops: [],
+			...(board && board.id !== MAIN_BOARD ? { board: board.id } : {}),
 		};
 		this.commit(task);
 		this.log(`EVENT task ${task.id} ${task.state} for ${assignee} by ${input.creator}`);
@@ -354,9 +512,9 @@ export class TaskBoard {
 	}
 
 	/** Why this persona cannot be given a task: not there, the admin, or without the opt-in. */
-	private cannotTakeTasks(id: string, personas: Loaded["personas"]): string | undefined {
+	private cannotTakeTasks(id: string, personas: Map<string, PluginPersona>): string | undefined {
 		if (!PERSONA.test(id)) return `${JSON.stringify(id)} is not a persona id`;
-		if (id === ADMIN) return "must not be the admin";
+		if (personas.get(id)?.admin) return "must not be the admin";
 		const p = personas.get(id);
 		if (!p) return `${id} is not a persona`;
 		if (!p.tools.includes("tasks")) return `${id} does not have the tasks tool`;
@@ -395,7 +553,7 @@ export class TaskBoard {
 			t.tries = 0;
 			if (t.reviewer) {
 				t.state = "review";
-				if (t.reviewer !== this.house.owner.id) this.sendReview(t);
+				if (t.reviewer !== this.host.owner.id) this.sendReview(t);
 			} else {
 				t.state = "done";
 				t.finished = at;
@@ -426,12 +584,12 @@ export class TaskBoard {
 	}
 
 	review(id: string, by: string, verdict: unknown, note: unknown, op?: string, runMessages?: readonly string[]): Outcome {
-		const allowed = by === this.house.owner.id ? () => true : (t: Task) => t.reviewer === by;
+		const allowed = by === this.host.owner.id ? () => true : (t: Task) => t.reviewer === by;
 		return this.act(id, op, allowed, (t, at) => {
 			// Out of review rounds, the task is blocked and the owner decides on the result himself.
-			const alexDecides = by === this.house.owner.id && t.state === "blocked" && t.block === "reviews";
+			const alexDecides = by === this.host.owner.id && t.state === "blocked" && t.block === "reviews";
 			if (t.state !== "review" && !alexDecides) return no(409, `task ${t.id} is ${t.state}, not waiting for review`);
-			if (by !== this.house.owner.id && (!t.message || !runMessages?.includes(t.message))) return no(409, `this run is not reviewing task ${t.id}`);
+			if (by !== this.host.owner.id && (!t.message || !runMessages?.includes(t.message))) return no(409, `this run is not reviewing task ${t.id}`);
 			if (verdict !== "approve" && verdict !== "changes") return no(400, "the verdict must be approve or changes");
 			const given = typeof note === "string" ? note.trim() : "";
 			if (verdict === "changes" || given) {
@@ -453,7 +611,7 @@ export class TaskBoard {
 				this.setBlocked(t, "reviews", undefined, `Task ${t.id} ${JSON.stringify(t.title)} has had ${t.reviews} rounds of changes from ${by} and is blocked. Decide on the Board.`);
 				return;
 			}
-			this.reopen(t, by === this.house.owner.id);
+			this.reopen(t, by === this.host.owner.id);
 		});
 	}
 
@@ -465,7 +623,7 @@ export class TaskBoard {
 			if (given || t.block === "question") {
 				const bad = badText("answer", text);
 				if (bad) return no(400, bad);
-				this.comment(t, this.house.owner.id, String(text), at);
+				this.comment(t, this.host.owner.id, String(text), at);
 			}
 			this.reopen(t, true);
 		});
@@ -488,12 +646,13 @@ export class TaskBoard {
 	 * A task's message that is no longer the task's current one: cancelled, reassigned, answered or moved on since it
 	 * was written. start1 drops it before a run takes it; the board is the truth and the inbox copy only follows it.
 	 */
-	stale(m: Message): boolean {
-		if (m.meta.from !== "bots" || !m.meta.task || (m.meta.kind !== "task" && m.meta.kind !== "task-review")) return false;
-		const t = this.read(m.meta.task.id);
+	stale(m: Pick<PluginOwnMessage, "id" | "kind" | "data">): boolean {
+		const ref = m.data as Partial<TaskRef> | undefined;
+		if ((m.kind !== "task" && m.kind !== "task-review") || !ref || typeof ref.id !== "string") return false;
+		const t = this.read(ref.id);
 		// An unreadable file is not a moved-on task: leave the message until it reads again.
-		if (!t) return !TOKEN.test(m.meta.task.id) || !fs.existsSync(path.join(this.dir(), `${m.meta.task.id}.json`));
-		return t.message !== m.meta.id;
+		if (!t) return !TOKEN.test(ref.id) || !fs.existsSync(path.join(this.dir(), `${ref.id}.json`));
+		return t.message !== m.id;
 	}
 
 	cancel(id: string): Outcome {
@@ -572,7 +731,7 @@ export class TaskBoard {
 			if (t.state !== "ready" && t.state !== "running" && t.state !== "review") return;
 			const who = t.state === "review" ? t.reviewer : t.assignee;
 			// A review by the owner needs no persona; a persona with an error in persona.md is still there and its messages wait.
-			if (!who || who === this.house.owner.id || (!personas.has(who) && errors.has(who))) return;
+			if (!who || who === this.host.owner.id || (!personas.has(who) && errors.has(who))) return;
 			const refused = this.cannotTakeTasks(who, personas);
 			if (refused) {
 				if (t.state === "review") {
@@ -599,11 +758,11 @@ export class TaskBoard {
 			}
 			// A task's message reconciled against the files, whatever happened to it: gone (redeliver); consumed and no run
 			// live, so the finalizer's hook was somehow missed (end the attempt, or the task would run forever).
-			if (!this.house.exists(who, t.message)) {
+			if (!this.host.mail.exists(who, t.message)) {
 				this.log(`WARN task ${t.id}: message ${t.message} is gone, redelivering`);
 				this.enqueue(t, who, t.message, t.state === "review" ? "task-review" : "task", t.state === "review" ? reviewBody(t) : dispatchBody(t), { id: t.id, attempt: t.state === "review" ? t.review_sends : t.attempts, creator: t.creator, assignee: t.assignee });
 				this.commit(t);
-			} else if (!fs.existsSync(path.join(this.house.inbox(who), `${t.message}.md`)) && !isRunning(who)) {
+			} else if (!this.host.mail.waiting(who, t.message) && !isRunning(who)) {
 				this.log(`WARN task ${t.id}: ${t.message} was consumed and no run is live; ending the attempt`);
 				this.runEnded([t.message], "failed");
 				const again = this.read(t.id);
@@ -612,7 +771,7 @@ export class TaskBoard {
 		});
 		const busy = new Set(open.filter((t) => t.state === "running").map((t) => t.assignee));
 		// The owner's tasks first, as his messages come first; then oldest.
-		const ready = open.filter((t) => t.state === "ready").sort((a, b) => Number(b.creator === this.house.owner.id) - Number(a.creator === this.house.owner.id) || (a.id < b.id ? -1 : 1));
+		const ready = open.filter((t) => t.state === "ready").sort((a, b) => Number(b.creator === this.host.owner.id) - Number(a.creator === this.host.owner.id) || (a.id < b.id ? -1 : 1));
 		for (const t of ready) {
 			if (busy.has(t.assignee) || !personas.has(t.assignee)) continue;
 			busy.add(t.assignee);
@@ -637,6 +796,8 @@ export class TaskBoard {
 	listFor(who: string): string {
 		const mine = this.readAll().filter((t) => related(t, who));
 		if (!mine.length) return "You have no tasks.";
+		const boards = this.boards();
+		const onBoard = (t: Task) => (this.boardOf(t, boards) === MAIN_BOARD ? "" : `, board ${JSON.stringify(boards.find((b) => b.id === t.board)!.name)}`);
 		const byId = new Map(mine.map((t) => [t.id, t]));
 		const rank = (t: Task) => (TERMINAL.includes(t.state) ? 1 : 0);
 		mine.sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? 1 : -1));
@@ -644,7 +805,7 @@ export class TaskBoard {
 		const blocks = shown.map((t) => {
 			// Only dependencies this persona could see itself: the rest are someone else's business.
 			const deps = t.depends_on.filter((d) => byId.has(d));
-			const lines = [`${t.id} [${t.state}] assignee ${t.assignee}, creator ${t.creator}${t.reviewer ? `, reviewer ${t.reviewer}` : ""}, attempts ${t.attempts}${deps.length ? `, depends on ${deps.join(", ")}` : ""}`];
+			const lines = [`${t.id} [${t.state}] assignee ${t.assignee}, creator ${t.creator}${t.reviewer ? `, reviewer ${t.reviewer}` : ""}, attempts ${t.attempts}${onBoard(t)}${deps.length ? `, depends on ${deps.join(", ")}` : ""}`];
 			lines.push(quote(t.title));
 			if (t.state === "blocked" && t.question) lines.push("Question:", quote(truncateBytes(t.question, 512)));
 			if (t.result) lines.push("Result:", quote(truncateBytes(t.result, 512)));
@@ -657,9 +818,10 @@ export class TaskBoard {
 }
 
 /** A task for the API: without the outbox and op log. `waiting`: its dispatch is in the inbox, not yet taken up by a run. */
-export function taskJson(house: House, t: Task): Omit<Task, "outbox" | "ops"> & { waiting: boolean } {
+export function taskJson(host: Pick<BoardHost, "owner" | "mail">, t: Task, boards?: readonly Board[]): Omit<Task, "outbox" | "ops"> & { waiting: boolean } {
 	const { outbox: _o, ops: _p, ...shown } = t;
+	if (boards) shown.board = t.board && boards.some((b) => b.id === t.board) ? t.board : MAIN_BOARD;
 	const who = t.state === "review" ? t.reviewer : t.assignee;
-	const waiting = !!t.message && !!who && who !== house.owner.id && fs.existsSync(path.join(house.inbox(who), `${t.message}.md`));
+	const waiting = !!t.message && !!who && who !== host.owner.id && host.mail.waiting(who, t.message);
 	return { ...shown, waiting };
 }

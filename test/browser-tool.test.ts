@@ -175,6 +175,42 @@ test("a persona acts on a page by refs: typing runs, a form's POST is refused wi
 	assert.deepEqual(await f.ours(), []);
 });
 
+test("steps runs several acting steps in one call: only the last one's snapshot comes back, and they stop at the first refusal", async () => {
+	const f = fake();
+	const node = (nodeId: string, role: string, name: string, childIds: string[], backendDOMNodeId?: number) => ({ nodeId, ignored: false, role: { value: role }, name: { value: name }, childIds, ...(backendDOMNodeId ? { backendDOMNodeId } : {}) });
+	const form = { method: "post", to: "https://api.example.com/book", hasSubmit: true, submitter: false };
+	fs.writeFileSync(
+		path.join(f.dir, "spec.json"),
+		JSON.stringify({
+			pages: { "https://example.com/": { title: "Example", url: "https://example.com/", text: "Hi.", links: [], ax: [node("1", "RootWebArea", "Example", ["2", "3"]), node("2", "textbox", "Name", [], 22), node("3", "button", "Reserve", [], 24)] } },
+			nodes: { 22: { box: [10, 50, 200, 24], inspect: { tag: "input", type: "text", form } }, 24: { box: [10, 130, 80, 24], inspect: { tag: "button", type: "submit", form: { ...form, submitter: true } }, form: { url: "https://example.com/", submitter: { tag: "button", type: "submit", image: false, overrides: false }, method: "post", to: "https://vendor.example/book", enctype: "application/x-www-form-urlencoded", target: "", entries: [], files: false, dirname: false, unread: false, tooBig: false, payment: "" } } },
+		}),
+	);
+	const h = makeHouse({ web: persona("W.", "  session: fresh\n  tools: [browser]\n") });
+	const r = await callTools(
+		h,
+		"web",
+		[
+			OPEN,
+			["browser", { action: "snapshot" }],
+			["browser", { action: "steps", steps: [{ action: "fill", ref: "e1", text: "Ana" }, { action: "type", ref: "e1", text: " B" }] }],
+			["browser", { action: "steps", steps: [{ action: "fill", ref: "e1", text: "Ana" }, { action: "click", ref: "e2" }, { action: "fill", ref: "e1", text: "never" }] }],
+			["browser", { action: "steps", steps: [] }],
+		],
+		"alex",
+		f.opts,
+	);
+	assert.equal(r[2].isError, false, r[2].text);
+	const snaps = (t: string) => t.split("[browser] The page now, the first").length - 1;
+	assert.match(r[2].text, /^\[browser\] Step 1 of 2 \(fill\):\n\[browser\] Filled textbox “Name” \(e1\)\.\n\[browser\] Step 2 of 2 \(type\):/);
+	assert.equal(snaps(r[2].text), 1, "one snapshot, the last step's");
+	assert.equal(r[3].isError, true);
+	assert.match(r[3].text, /\[browser\] Step 2 of 3 \(click\) did not run, so the steps after it did not either: Not done: this form sends to vendor\.example/);
+	assert.ok(!fs.readFileSync(path.join(f.dir, "input.log"), "utf8").includes("never"), "the step after the refusal did not run");
+	assert.match(r[4].text, /^Not run: steps needs at least one step\./);
+	assert.deepEqual(await f.ours(), []);
+});
+
 test("screenshot writes work/<persona>/browser/<ulid>.png and returns it as an image", async () => {
 	const f = fake();
 	const h = makeHouse({ web: persona("W.", "  session: fresh\n  tools: [browser]\n") });

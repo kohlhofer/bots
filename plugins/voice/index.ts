@@ -11,7 +11,16 @@ export function voicePlugin(opts: VoiceOpts = {}): Plugin {
 	return {
 		name: "voice",
 		description: "Talk to a persona by voice from the web page, through a realtime voice model.",
-		config: { key: "voice", parse: (raw, ctx) => parseVoiceBlock(raw, ctx.file, ctx.model) },
+		api: 3,
+		config: {
+			key: "voice",
+			// The page changes who answers and which voice model; the server, its key and the rest of the block stay by hand (docs/voice.md).
+			settings: [
+				{ at: "persona", label: "Persona that answers", kind: "persona", required: true, help: "Spoken requests go to this persona." },
+				{ at: "id", label: "Voice model", kind: "text", required: true, help: "The realtime model's id, as its server lists it." },
+			],
+			parse: (raw, ctx) => parseVoiceBlock(raw, ctx.file, ctx.model),
+		},
 		start: (env) => (env.config ? new VoiceService(env, env.config as VoiceSettings, opts) : offService()),
 		ui: "ui",
 		pages: [{ id: "talk", label: "Voice", module: "voice.js", styles: ["voice.css"] }],

@@ -52,6 +52,7 @@ test("the migration block gives the model object, ref, thinking level and budget
 test("the migration block's build: pi's agent dir and arguments", () => {
 	const m = buildModel(resolveModel(migrated()).settings)!;
 	assert.deepEqual(m, {
+		api: "openai-completions",
 		provider: "omlx",
 		id: "Thinklite-27B-oQ6-mtp",
 		baseUrl: "https://studio.example:8443/v1",

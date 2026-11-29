@@ -1,10 +1,37 @@
-# Plugins
+# Plugins: Extending bots
 
-**Experimental: any release may change this API.**
+**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 3. A plugin says which version it needs (`api: 3`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
 
-A plugin is trusted code you install. It adds tools to your house and declares what each one does, and it may also own a bots.yaml key, run a service with routes and a socket, add pages to the web page, and (in this repo) provide models. Bots decides which persona gets a tool and enforces what the plugin declared. A plugin runs in the bots process as you, with your files and your Keychain; nothing here is a sandbox. Install only code you have read.
+A plugin is how bots grows without the core growing: trusted code you install that adds tools, and may own a bots.yaml key, add a house feature that runs on the house's own loop, run a service with routes and a socket, add pages to the web page, and (in this repo) provide models. Bots decides which persona gets a tool and enforces what the plugin declared. A plugin runs in the bots process as you, with your files and your Keychain; nothing here is a sandbox. Install only code you have read.
 
-The types are in `src/plugin-api.ts`, which has nothing but types and one identity function; the loader in `src/plugin.ts` is not API. `plugins/moon/index.ts` is a complete example you can copy (one tool, no program, no network), `plugins/local-tools` is the owner's own six tools, `plugins/voice` is [Voice](voice.md), a plugin with no tools: a bots.yaml key, a service, a socket and a page, and `plugins/openai` is the model provider every house has. Both import core helpers, so neither is a template. While the API is experimental, Pi Durable's tool types (`ToolRegistration`, `ToolExecutionApi`) and chord's `Context` are part of it: a change to them in a Pi Durable release is a change to this API.
+## What a plugin can add
+
+| To add | Declare | Example |
+| --- | --- | --- |
+| A tool a persona can hold | `tools(env)` | `plugins/moon`, `plugins/local-tools` |
+| Several tools behind one switch | `optIns` | `plugins/tasks` (`tasks` gives six) |
+| A setting in bots.yaml | `config: {key, parse}` | `voice:`, `tasks_daily` |
+| Fields of that setting on the Settings page | `config.settings` | `tasks_daily`, `voice.persona` |
+| A feature that runs on the house's loop: its own messages, a check before each run, a step when each run ends | `kinds`, `house(env)` | `plugins/tasks` |
+| Routes, a socket, a background service | `start(env)` | `plugins/voice` |
+| A sidebar page (with a short address, an icon and a count) | `ui`, `pages` | the Board, Voice |
+| A section on Home or in a persona's chat | `pages` with `place: "home"` or `"chat"` | the tasks waiting on you, a persona's open tasks |
+| Apps in connections.json | `apps: true` | `plugins/composio` |
+| A source of models | `provider` (this repo only) | `plugins/openai`, `plugins/anthropic` |
+
+`plugins/tasks` is the reference for a feature-sized plugin: it uses every row but apps and models, and it was the core's own code before it moved out, so everything it needed is now API.
+
+## The life of a plugin
+
+1. **Load.** At start bots imports each folder bots.yaml asks for (`plugins:`, a bundled plugin's key, or a plugin a house keeps on), checks its shape and its `api`, and refuses the start with the reason when one does not load.
+2. **Install.** `tools(env)` is called once; each tool and each opt-in is checked and joins the catalog. `config.parse` reads its key.
+3. **House.** When the house opens, before crash recovery and the first sweep, `house(env)` is called once; what it returns is called at fixed points of the house's loop for as long as it runs ([Extend the house](#extend-the-house)).
+4. **Serve.** When the web server attaches, `start(env)` is called; its service answers `/api/plugins/<plugin>/...` and its socket. Its pages are listed in the sidebar.
+5. **Stop.** At shutdown its service's `close()` is called.
+
+A tool, a hook and a route of one plugin are one module: state they share lives in the module, kept per house (a process can open several houses; the tests do), keyed by `env.work`.
+
+The types are in `src/plugin-api.ts`, which has nothing but types, `PLUGIN_API` and one identity function; the loader in `src/plugin.ts` and the hooks' host in `src/plugin-house.ts` are not API. `plugins/moon/index.ts` is a complete example you can copy (one tool, no program, no network), `plugins/local-tools` is the owner's own six tools, `plugins/voice` is [Voice](voice.md), a plugin with no tools: a bots.yaml key, a service, a socket and a page, and `plugins/openai` is the model provider every house has. Both import core helpers, so neither is a template. While the API is experimental, Pi Durable's tool types (`ToolRegistration`, `ToolExecutionApi`) and chord's `Context` are part of it: a change to them in a Pi Durable release is a change to this API.
 
 ## Install one
 
@@ -111,13 +138,55 @@ A tool whose program is gone is installed but unavailable: its switch is off and
 
 A tool whose name a core tool, an MCP server's prefix (`<server>_`, a connection that is an MCP server included), another plugin or an earlier tool of the plugin has is left out alone; the plugin's other tools stay, and the owner gets one notice. The first plugin listed keeps a name. A plugin whose own name is taken is refused. New core tools take only `bots_`-prefixed names or names already reserved (`reservedNames` in `src/tools/index.ts`), so a plugin that works today does not lose a name to a core release.
 
-A plugin may not register a hook, a prompt section or a wrap, take a core tool's name or be a package. A persona cannot name a core tool that is not an opt-in either: `mcp_call`, `bots_persona_read` and the rest fail the load of its persona.md, so a hand edit cannot hand one over. An mcp.json server name with a dot reaches the model with the dot as `_`, and that prefix is reserved too.
+A plugin may not register a hook other than the house hooks below, a prompt section or a wrap, take a core tool's name or be a package. A persona cannot name a core tool that is not an opt-in either: `mcp_call`, `bots_persona_read` and the rest fail the load of its persona.md, so a hand edit cannot hand one over. An mcp.json server name with a dot reaches the model with the dot as `_`, and that prefix is reserved too.
+
+## Opt-ins: several tools as one name
+
+`optIns: [{name, label, line, guide, tools, warning?}]` puts one name in `bots.tools` for several of the plugin's tools, as `tasks` gives `task_create`, `task_complete`, `task_block`, `task_comment`, `task_review` and `task_list`. The Setup page shows one switch for it, with its `label` and `line`; its `guide` is a line of the house guide above its tools' own. `tools` names tools the plugin gives (from `tools(env)`), and the plugin is refused when one is missing or the name is taken. Each tool keeps its own declarations; the opt-in's effect is the widest of them (a `write` among them makes the opt-in `write`), and an opt-in is never a worker's.
+
+A tool an opt-in gives cannot be named alone: persona.md that names `task_list` is refused with `task_list comes with tasks; name tasks instead`, so no persona gets part of a feature without its switch. Before the Setup switch turns an opt-in off for a persona, the plugin's `release(optIn, persona)` hook is asked ([Extend the house](#extend-the-house)): the Board refuses while the persona holds open tasks.
 
 ## Claim a bots.yaml key
 
 A key bots.yaml has that the core does not read is a plugin's. `config: {key, parse}` claims it: `key` is a-z, 0-9 and `_`, never a core key, and the first plugin listed keeps it. `parse(raw, {file, model})` is called at start with the key's value (not for an empty one) and when the Settings page checks a change; a throw stops the start with its message, as a bad core key does, so write the message as `parsing <file>: <key>.<field> ...`. `model` is the house's model block, for a setting that defaults to the model's server. What `parse` returns is `config` in the service's env. A key that no loaded plugin claims refuses the start with `unknown field`, as it always did; `config check` names such a key and leaves it to `node src/cli.ts plugins`, which loads the plugins and parses it.
 
-A plugin in this repo may be bundled (`BUNDLED` in `src/plugin.ts`): its key loads it whether or not `plugins:` lists it, so a block that was the core's keeps working across the deploy that made it a plugin, and a plugin in this repo is turned on by its block alone. `voice:` and `composio:` are the two.
+A plugin in this repo may be bundled (`BUNDLED` in `src/plugin.ts`): its key loads it whether or not `plugins:` lists it, so a block that was the core's keeps working across the deploy that made it a plugin, and a plugin in this repo is turned on by its block alone. `voice:` and `composio:` are the two. A key a plugin shipped with bots claims without being loaded by it (`SHIPPED_KEYS`: `tasks_daily`) is let be while that plugin is off or not added, and a name in `bots.tools` it gives (`SHIPPED_TOOLS`: `tasks`) is a warning on the persona, not a refused start. The tasks plugin ([Tasks](tasks.md)) is added like any plugin that comes with bots, from Settings, Plugins, and a house that already has tasks keeps it on with no line in bots.yaml.
+
+A plugin's key is edited in bots.yaml, and the Settings page shows on the plugin's card that it owns it. `config.settings` puts fields of it on the Settings page's General tab, a card per plugin after Limits, there only while the plugin is loaded. Each is `{at?, label, kind, help?, min?, choices?, default?, required?}`:
+
+- `at` names a key inside the key's mapping (`voice: {persona: ops}` is `at: "persona"`); without `at` the field is the key's own value (`tasks_daily: 30`), and then it is the only field.
+- `kind` is `int` (a whole number, at least `min`), `duration` (15m, 2h), `text` (one line), `yesno`, `choice` (one of `choices`, each `[value, words]`) or `persona` (one of the house's personas, picked by name; the page refuses an id that is not one).
+- `default` is what the page shows while bots.yaml leaves the field out; it does not change what `parse` does with a missing field, so give it the same value `parse` uses.
+- `required` takes away the way to empty it. Emptying any other field removes its line.
+
+The page checks the kind, then stages the change with the checks a start makes, the plugin's own `parse` among them, so a value `parse` refuses is refused on the page with its sentence. The key's other fields are never written from the page: a staged file that changes one is refused at Apply. The change waits at the top of the page and takes effect on restart, like a limit. A plugin that uses `settings` declares `api: 3`.
+
+## Extend the house
+
+A feature that does its work as runs (a task is a message to its assignee, a review a message to its reviewer) needs more than tools: its own messages, a say over whether one of them still starts a run, and a step when a run ends. `kinds` and `house(env)` are that.
+
+`kinds: ["task", "task-review"]` are the message kinds the plugin writes: a-z, 0-9 and `-`, never the core's (`message`, `notice`, `goal`, `mcp-result`, `reflect`, `schedule`, `ui-action`, `voice`, `worker-report`, `upkeep`) and never another plugin's; a second plugin that declares one is logged and gets no hooks.
+
+`house(env)` is called once when the house opens, before crash recovery and the first sweep. `env` is the tools' env and:
+
+- `config`: what its `config.parse` returned. `hopLimit`: the house's `hop_limit`.
+- `dataDir`: `<house>/runs/<plugin>`, its own files, made when missing (the tasks plugin keeps `runs/tasks/<id>.json` and `_boards.json` there).
+- `personas()`: each persona as `{id, name, tools, broken, admin}`; `broken` is one whose persona.md has an error (it is there, and its messages wait).
+- `mail`: `send({id, to, kind, thread, hop, body, data?, authors?, owner?})` writes a message from bots into a persona's inbox or the owner's, of one of its kinds, or a `notice` to the owner. It writes each id once, so a send repeated after a crash writes nothing. `data` is its own JSON (at most 4 KB) and comes back on the message; `authors` are whose words the body carries, which a card the run makes names instead of bots; `owner: true` marks work the owner asked for, which runs at the owner's priority and outside the hourly rate and is no more trusted. `exists(box, id)` and `waiting(box, id)` say whether a message is there, and whether it still waits for a run.
+- `emit(type, data)`: an event `<plugin>.<type>` on the page's stream; the plugin's pages get it (`event(ctx, e)`), and the sidebar's counts are read again.
+
+It returns hooks, each optional and synchronous, each called inside the core's own order; a throw is logged and the house goes on:
+
+- `sweep({isRunning})`: each sweep, before the inboxes are read, so a message sent now is seen in this sweep. The Board dispatches ready tasks here.
+- `current(m)`: before a message of its kinds starts a run, and when the sweep looks at the inbox. False: the plugin has moved on from it (a task cancelled or answered since), and it goes to done/ without a run.
+- `runEnded({persona, messages, status})`: every run that ends, with the ids of the messages it held, before the run's record is final. It is called again for the same run after a crash between the two, so it must find its own earlier write and do nothing twice (the Board keeps the id of each task's current message and ends an attempt only while it is current).
+- `retries(messages)`: a run of its own that it retries itself. The sentence it returns is why: the run gets no Continue card, a context that filled up sends no notice, and Retry answers with the sentence (`this run was working on a task; try the task again on the Board`).
+- `frame(m)`: the words bots puts above one of its messages in a run's input, what the message is and how to end it; the body follows quoted, as another author's words.
+- `badge(page)`: the number its sidebar page shows, what waits for the owner there.
+- `holds(id)`: whether an id names open work it holds. A memory rewrite that drops a line naming one keeps the line.
+- `release(optIn, persona)`: why a persona may not lose one of its opt-ins now, or nothing.
+
+A message of a plugin carries `plugin`, `data`, `authors` and `owned` in its header. The chat shows a run woken by one as working on it: `data.title` names it, `data.what` says what it is (`task`) and `data.verb` what the run does (`working on`, `reviewing`), and `data.id` links it to the plugin's sidebar page at that id.
 
 ## Provide models
 
@@ -141,14 +210,17 @@ A `start` that throws is logged, and the plugin's files are still served with no
 
 A page's `place` is `"sidebar"` (the default) or `"apps"`: for a plugin that adds apps, a Settings tab of its own after MCP & APIs, named by the page's label, at `#/settings/plugin/<plugin>/<page>`, there only while the plugin is loaded. The tab lists the plugin's apps (the listing's `plugin` field names the plugin that keeps each name) in the same table as MCP & APIs, with the same switches per bot, and draws the page under it with the same context and `view(ctx)`, without the bar; its `load(ctx)` runs each time the tab opens. MCP & APIs no longer lists those apps and says how many are on the plugin's tab. The table's Remove on one of them calls the page module's `removeApp(ctx, name)` when it exports one (Composio's removes the app at Composio too), and the core's delete dialog when it does not or the function answers `false`. `ctx.refreshApps()` reads the table again, for a page that added or removed an app.
 
-`ui: "ui"` names a folder inside the plugin's own whose plain lower-case `.js` and `.css` files are served with no token at `/ui/plugins/<plugin>/<file>`, by exact URL, listed at start. `pages: [{id, label, module, styles?}]` puts each page in the sidebar at `#/plugin/<plugin>/<id>`; the module and stylesheets must be files in that folder, checked when the plugin loads. The page's own script policy holds: scripts and styles only from this origin, so a page is built from its files and never from markup or a `blob:`.
+A page placed `"home"` or `"chat"` is a section, not a page: no sidebar entry, address, `alias` or `icon` (the loader refuses those). A Home section is one more group of Needs you, after the core's (and Home no longer says nothing needs you while one is drawn), a chat section in every persona's chat above the thread, each under the page's label and only when the module's `view(ctx)` returns something, so a section that has nothing to say takes no room. In the chat `ctx.persona` is that persona's id (null elsewhere). The module's `load(ctx)` runs when Home or the chat opens, and its `event(ctx, e)` gets the plugin's events as a page's does. Several pages may name one module: it is imported once, and `ctx.page` says which is being drawn. The tasks plugin's `ui/sections.js` is the example: the tasks waiting on you on Home, a persona's open tasks in its chat. Sections are API 3.
+
+`ui: "ui"` names a folder inside the plugin's own whose plain lower-case `.js` and `.css` files are served with no token at `/ui/plugins/<plugin>/<file>`, by exact URL, listed at start. `pages: [{id, label, module, styles?, alias?, icon?}]` puts each page in the sidebar at `#/plugin/<plugin>/<id>`, or at `#/<alias>` when it has an alias (`board`: a page that was the core's keeps its address; never one of the page's own views), with the icon it names (one of the page's own, `board`, `page` and the rest of `ui/js/dom.js`) and the count its `badge` hook gives. The rest of the address after the page is the page's own (`#/board/<task id>`); the module and stylesheets must be files in that folder, checked when the plugin loads. The page's own script policy holds: scripts and styles only from this origin, so a page is built from its files and never from markup or a `blob:`.
 
 A page's module is a plain ES module that imports nothing of the core. The page imports it the first time the page is shown, links its stylesheets, and calls what it exports, each with a context:
 
 - `view(ctx)` returns the page's `main` element, drawn with `ctx.h` (`ctx.withBar(ctx.barView({title}), main)` gives it the page's bar). Required.
-- `load(ctx)` before the first draw and each time the page is opened, `leave(ctx)` when the owner goes to another page, `hidden(ctx)` when the tab is hidden, `back(ctx)` when it comes back on this page. All optional.
+- `load(ctx)` before the first draw and each time the page is opened (a move inside the page, to another of its addresses, loads nothing and keeps the scroll), `leave(ctx)` when the owner goes to another page, `hidden(ctx)` when the tab is hidden, `back(ctx)` when it comes back on this page. All optional.
+- `event(ctx, {type, data})` for each of the plugin's own events (`HouseEnv.emit`), the type without the plugin's name; `escape(ctx)` for the Escape key, after the page's dialog, menu and Setup have had it, returning true when it took it (the Board closes an open task); `wide = true` (an export, not a function) for a page that wants the whole width of the column. All optional.
 
-The context holds `h`, `hue(id)`, `barView`, `withBar`, `rerender()`, `api(path, opts)` (its own routes: `ctx.api("status")` is `/api/plugins/<plugin>/status` with the token), `file(name)` (a URL in its ui folder, for a worklet), `confirm({title, body, confirm, cancel, danger, run})` (the page's own confirm dialog: `run` is what Confirm does, and what it throws is shown in the dialog), `socket()` (a fresh ticket, then `{url, protocols}` to open), `plugin` and `page`. A plugin page that keeps to the context does not break when the core's own modules move. `plugins/voice/ui/voice.js` is the example.
+The context holds `path` (the rest of the address, decoded: `["t1"]` on `#/board/t1`), `href(...parts)` (the page's address with more of the path), `owner()`, `personas()` (each `{id, name, tools}`), the page's drawing helpers `h`, `icon(name, size)`, `hue(id)`, `who(id)` (how the page names a persona or the owner), `avatar(id, size)`, `time(iso)`, `md(text)` (markdown as the page draws it), `plural(n, one, many?)`, `barView`, `withBar`, `rerender()`, `api(path, opts)` (its own routes: `ctx.api("status")` is `/api/plugins/<plugin>/status` with the token), `file(name)` (a URL in its ui folder, for a worklet), `confirm({title, body, confirm, cancel, danger, run})` (the page's own confirm dialog: `run` is what Confirm does, and what it throws is shown in the dialog), `socket()` (a fresh ticket, then `{url, protocols}` to open), `plugin` and `page`. A plugin page that keeps to the context does not break when the core's own modules move. It may use the page's shared classes, which stay: `btn` (`primary`, `danger`), `link`, `actions`, `empty`, `error-line`, `muted`, `faint`, `picker` with `chev`, `set-tabs` with `set-tab`, `about-h` and `count`; a panel over the page that scrolls on its own marks itself `data-keep-scroll` and keeps its place across renders. `plugins/voice/ui/voice.js` is the example.
 
 ## Add apps
 
@@ -158,6 +230,16 @@ A plugin that declares `apps: true` (and has a `start`) adds apps to connections
 - `secret.get()`, `set(value)` and `delete()` keep one secret of its own (an API key) in the house's store under the plugin's name.
 - While it is loaded, the page adds no app named the plugin's name or starting with it and a `-`; it may still delete one.
 - Giving an app to a persona stays the owner's, on the Apps page. A plugin cannot read an app's secret back, and adds no tool by adding an app: the bots reach it as a connection.
+
+## API versions
+
+`PLUGIN_API` is the version of this API, a number that goes up when it gains something a plugin may need. A plugin declares the version it needs as `api`; absent, it is 1. A bots whose `PLUGIN_API` is lower refuses the plugin at load with `it needs plugin API <n>, and this bots has <m>: update bots`, which stops the start like any refused plugin, so an update rolls back instead of a feature quietly half-working.
+
+- 1: tools, a bots.yaml key, a service with routes and a socket, pages, apps, providers.
+- 2: opt-ins, house hooks and kinds, plugin messages (`mail`, `data`, `authors`, `owner`), the run's `messages` and `hop` in a tool's caller, a page's `alias`, `icon` and badge, the page context's `path`, `href`, house helpers, `event`, `escape` and `wide`.
+- 3: `config.settings`, a setting's fields on the Settings page (the `persona` kind among them); sections on Home and in the chat (`place: "home"` and `"chat"`, `ctx.persona`).
+
+A change that would break a plugin written for an earlier version (a field removed or changed in meaning) is named in the release's notes and in [Known Issues](known-issues.md) before it ships; the version only ever adds.
 
 ## Security
 
@@ -175,4 +257,4 @@ What a persona cannot do: install, change or load a plugin. bots.yaml is the own
 
 ## Seams that do not exist yet
 
-Tools, a bots.yaml key, a service with routes and a socket, pages, and apps a plugin adds (a catalog of ready-made definitions, as Composio's) are built. Model providers are built for plugins of this repo ([Provide models](#provide-models)); one from outside it is not. These are named so a later change has somewhere to go, with no code behind them: secret stores (somewhere other than the Keychain), sandbox backends (something other than Seatbelt and the container tool) and channels (a way to reach the owner other than the web page), and surfaces (a plugin tool that returns a question or form through the core's validator, or a server macro that expands into `bots:house@1`; new components stay core-only, since the page draws only what the catalog lists).
+Tools, opt-ins, a bots.yaml key, house hooks with their own messages, a service with routes and a socket, pages, and apps a plugin adds (a catalog of ready-made definitions, as Composio's) are built. A plugin's setting is edited on the Settings page only through the fields it declares (`config.settings`): a list or a nested block stays in bots.yaml. Model providers are built for plugins of this repo ([Provide models](#provide-models)); one from outside it is not. These are named so a later change has somewhere to go, with no code behind them: secret stores (somewhere other than the Keychain), sandbox backends (something other than Seatbelt and the container tool) and channels (a way to reach the owner other than the web page), and surfaces (a plugin tool that returns a question or form through the core's validator, or a server macro that expands into `bots:house@1`; new components stay core-only, since the page draws only what the catalog lists).

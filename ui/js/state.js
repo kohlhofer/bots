@@ -27,7 +27,6 @@ const fresh = () => ({
   cast: null,        // the cast report: one row per persona but the admin, for the Review page
   castError: "",
   outcomes: {},      // persona -> its scorecard lines, for the weekly-review line in its chat
-  tasks: [], tasksError: "",  // the task board
   pages: [],         // the plugins' pages the sidebar shows: {plugin, id, label, module, styles} (ui/js/plugins.js)
   surfaces: [],      // the questions and forms still waiting for him, from the files, for the home page
 });

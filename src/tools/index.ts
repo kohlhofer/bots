@@ -32,10 +32,10 @@ import { scriptTools } from "./script.ts";
 import { houseTools, moreHouseTools } from "./house.ts";
 import { skillTools } from "./skills.ts";
 import { problemTools } from "./problems.ts";
+import { reportTool } from "./report.ts";
 import { surfaceTools } from "./surface.ts";
 import { aboutTool } from "./about.ts";
 import { aboutSection, readAbout } from "../about.ts";
-import { taskTools } from "./tasks.ts";
 import { docsTool } from "./manual.ts";
 
 // Test hook for the crash tests, off unless set: BOTS_TEST_TOOL_DELAY=bots_remember=30 holds that tool 30 s before it runs.
@@ -86,18 +86,16 @@ function governed(env: ToolEnv, declared: Declared, tool: ToolRegistration): Too
 	} as ToolRegistration;
 }
 
-const TASK_TOOLS = ["task_create", "task_complete", "task_block", "task_comment", "task_review", "task_list"];
-
 /** What every persona holds, the admin too: messages, memory, recall, its own schedules and skills, and a card for About you. */
-export const HOUSE_TOOLS = ["bots_send", "bots_remember", "bots_ask", "bots_rewrite_memory", "bots_schedule_set", "bots_schedule_remove", "recall", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_about_propose", "bots_problem_outcome", "bots_docs"] as const;
+export const HOUSE_TOOLS = ["bots_send", "bots_remember", "bots_ask", "bots_rewrite_memory", "bots_schedule_set", "bots_schedule_remove", "recall", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_about_propose", "bots_problem_outcome", "bots_report_failure", "bots_docs"] as const;
 /** The two tools that show the owner a question with buttons or a form in the chat (src/surface.ts): every persona holds them, the admin too, a worker never. */
 export const SURFACE_TOOLS = ["bots_ui_choice", "bots_ui_form"] as const;
 /** The file tools, on a persona's work folder and a worker's own; the admin gets only the reading two. */
 export const FILE_TOOLS = ["read_file", "write_file", "edit_file", "list_files"] as const;
 /** What only the admin holds. */
 export const ADMIN_TOOLS = ["bots_persona_read", "bots_persona_options", "bots_persona_propose", "bots_persona_delete", "bots_app_propose", "bots_git_propose"] as const;
-/** The tools an opt-in in `bots.tools` gives besides its own name (build and tasks and script_propose are not tools themselves), in the order toolNames lists them. */
-export const OPT_IN_GIVES = { build: ["build_status"], tasks: TASK_TOOLS, script_propose: ["bots_script_propose"] } as const;
+/** The tools a core opt-in in `bots.tools` gives besides its own name (build and script_propose are not tools themselves), in the order toolNames lists them. A plugin's opt-in gives its own (PluginOptIn). */
+export const OPT_IN_GIVES = { build: ["build_status"], script_propose: ["bots_script_propose"] } as const;
 
 /**
  * What a plugin's tool may not be called: every name the core registers (a test checks that this covers them) and the prefixes the core and the MCP
@@ -154,9 +152,8 @@ export function botsExtension(env: AdminEnv) {
 	const bt = buildTools(env);
 	const mt = mcpTools(env);
 	const scr = scriptTools(env);
-	const tt = taskTools(env);
 	const ui = surfaceTools(env);
-	const list: ToolRegistration[] = [h.send, h.remember, h.recall, m.ask, m.rewrite, m.scheduleSet, m.scheduleRemove, sk.save, sk.read, sk.del, pr.outcome, f.readFile, f.writeFile, f.editFile, f.listFiles, shellTool(env), browserTool(env), a.read, a.options, a.propose, a.del, a.app, a.git, spawnTool(env), bt.build, bt.status, mt.search, mt.call, connectionTool(env), tt.create, tt.complete, tt.block, tt.comment, tt.review, tt.list, scr.propose, ui.choice, ui.form] as ToolRegistration[];
+	const list: ToolRegistration[] = [h.send, h.remember, h.recall, m.ask, m.rewrite, m.scheduleSet, m.scheduleRemove, sk.save, sk.read, sk.del, pr.outcome, reportTool(env), f.readFile, f.writeFile, f.editFile, f.listFiles, shellTool(env), browserTool(env), a.read, a.options, a.propose, a.del, a.app, a.git, spawnTool(env), bt.build, bt.status, mt.search, mt.call, connectionTool(env), scr.propose, ui.choice, ui.form] as ToolRegistration[];
 	list.push(aboutTool(env) as ToolRegistration, docsTool(env) as ToolRegistration);
 	const all = Object.fromEntries(list.map((t) => [t.name, traced(env, t)])) as Record<string, ToolRegistration>;
 	/** What the core registers itself, before any plugin: a test holds reservedNames() to cover it. */
@@ -175,8 +172,16 @@ export function botsExtension(env: AdminEnv) {
 	function toolNames(conv: ConvInfo, persona: Persona | undefined): string[] {
 		if (!persona) return [];
 		const optIn = (names: string[]) => names.filter((n) => all[n]);
-		// What persona.md names is offered only when it is a core opt-in or a plugin's tool, never because a core tool of that name exists.
-		const named = (names: string[]) => optIn(names.filter((n) => (CORE_OPT_INS as readonly string[]).includes(n) || env.plugins?.catalog.has(n)));
+		// What persona.md names is offered only when it is a core opt-in or a plugin's tool, never because a core tool of that name exists. A plugin's
+		// opt-in is not a tool itself, and a tool an opt-in gives is never offered by its own name: the opt-in's tools come with the others an opt-in gives.
+		const named = (names: string[]) => optIn(names.filter((n) => (CORE_OPT_INS as readonly string[]).includes(n) || (env.plugins?.catalog.has(n) && !env.plugins.catalog.get(n)!.member && !env.plugins.catalog.get(n)!.gives)));
+		// What the opt-ins give, in one place after the named tools: build's, then each plugin opt-in's (in persona.md's order), then script_propose's.
+		// The order is what tasks had when they were the core's, so a persona's tool list did not move when they became a plugin.
+		const gives = (persona: Persona) => [
+			...(persona.tools.includes("build") ? OPT_IN_GIVES.build : []),
+			...persona.tools.flatMap((n) => [...(env.plugins?.catalog.get(n)?.gives ?? [])]),
+			...(persona.tools.includes("script_propose") ? OPT_IN_GIVES.script_propose : []),
+		];
 		if (conv.kind === "worker") return [...FILE_TOOLS, ...named(persona.workers?.tools ?? []).filter(workerMay)];
 		if (conv.kind !== "persona") return [];
 		if (persona.id === ADMIN) return [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...optIn([...ADMIN_TOOLS]), "read_file", "list_files"];
@@ -186,9 +191,9 @@ export function botsExtension(env: AdminEnv) {
 			...FILE_TOOLS,
 			...optIn(persona.workers ? ["bots_spawn"] : []),
 			...named(persona.tools),
-			// build comes with build_status; the opt-in tasks gives the six task tools and script_propose the tool bots_script_propose. The admin
+			// build comes with build_status, script_propose with the tool bots_script_propose. The admin
 			// (returned above) and workers get none of these.
-			...optIn(Object.entries(OPT_IN_GIVES).flatMap(([t, gives]) => (persona.tools.includes(t) ? gives : []))),
+			...optIn(gives(persona)),
 			// MCP tools of the servers that are up, or the fixed pair for a persona with many; workers and the admin get none.
 			// A persona with grants in bots.connections gets the one fixed tool; the admin (returned above) and workers none.
 			...optIn(Object.keys(persona.connections).length ? [CONNECTION_CALL] : []),

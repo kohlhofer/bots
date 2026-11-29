@@ -68,6 +68,10 @@ test("Updates: the newest says so, a refusal shows its sentence, a clone shows h
 	const c = await shell(t, view({ kind: "git", tag: null, why_not: "This copy of bots is a git clone. Update it with git: git pull, then npm ci, then restart bots." }));
 	assert.match(c.text(), /Updates\s*This copy of bots is a git clone\./);
 	assert.equal(c.button("Check for updates"), undefined);
+	// A version before that cannot read the house (src/data-format.ts) is named, not offered.
+	const b = await shell(t, view({ previous: "v1.1.0", previous_blocked: "bots v1.1.0 cannot read this house" }));
+	assert.equal(b.button("Go back to v1.1.0"), undefined);
+	assert.match(b.text(), /Going back to v1\.1\.0 is not offered: v1\.2\.0 changed how your house keeps its data, and v1\.1\.0 cannot read it\./);
 });
 
 test("the sign-in link trades its code for the token, takes the code out of the address first, and says why when it fails", async (t) => {
@@ -85,4 +89,15 @@ test("the sign-in link trades its code for the token, takes the code out of the 
 	page.on("POST", "/api/signin", () => ({ status: 410, json: { error: "This sign-in link was used already or is too old. Run bots open again." } }));
 	const used = await net.signInFromLink("#/signin/" + "b".repeat(32), () => {});
 	assert.match(used.error, /used already/);
+});
+
+test("Notifications: a browser that cannot get pushes is told why and how, and offers no button", async (t) => {
+	const s = await shell(t, view());
+	(await mod("settings")).resetPushForTest();
+	const st = await mod("settings");
+	assert.equal(typeof st.pushSection, "function");
+	await s.settle();
+	await s.settle();
+	assert.match(s.text(), /Notifications\s*This browser opened bots over plain http from another computer, so it cannot get notifications\./);
+	assert.equal(s.button("Turn on notifications"), undefined);
 });

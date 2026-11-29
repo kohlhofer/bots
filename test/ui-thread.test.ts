@@ -224,54 +224,30 @@ test("a pass made from home stays there as Passed on until he leaves; the feed s
 });
 
 // A run started by a task's message says so, with the task's title, instead of "working on a message".
-test("a run on a task says which task, and a review says reviewing", async (t) => {
+test("a run on a plugin's work says what it is, and links to the plugin's page: a task, and a review says reviewing", async (t) => {
 	await startPage(t);
 	const { S } = await mod("state");
 	const { workingOn } = await mod("status");
 	const { personaView } = await mod("chat");
 	S.owner = { id: "alex", name: "Alex" };
+	S.pages = [{ plugin: "tasks", id: "board", label: "Board", module: "board.js", styles: [], place: "sidebar", alias: "board" }];
 	S.messages = [
-		{ id: "m1", from: "bots", kind: "task", task: { id: "t 1" } },
-		{ id: "m2", from: "bots", kind: "task-review", task: { id: "t 1" } },
+		{ id: "m1", from: "bots", kind: "task", plugin: "tasks", data: { id: "t 1", title: "Weekly GA4 check", what: "task", verb: "working on" } },
+		{ id: "m2", from: "bots", kind: "task-review", plugin: "tasks", data: { id: "t 1", title: "Weekly GA4 check", what: "task", verb: "reviewing" } },
 		{ id: "m3", from: "ops", kind: "message" },
+		{ id: "m4", from: "bots", kind: "task", plugin: "tasks", data: { id: "t 2" } },
 	];
-	S.tasks = [{ id: "t 1", title: "Weekly GA4 check" }];
 	assert.equal(workingOn({ triggers: ["message"], consumed: ["m1"] }), "working on the task “Weekly GA4 check”");
 	assert.equal(workingOn({ triggers: ["message"], consumed: ["m2"] }), "reviewing the task “Weekly GA4 check”");
 	assert.equal(workingOn({ triggers: ["message"], consumed: ["m3"] }), "working on ops’s message");
-	// The chat of the persona that runs it links to the task.
+	assert.equal(workingOn({ triggers: ["message"], consumed: ["m4"] }), "working on an item", "a message whose plugin names nothing more");
+	// The chat of the persona that runs it links to the plugin's page at the task, by the page's alias.
 	S.personas = [persona({ running: true })];
 	S.status = { running: [{ persona: "ops", run: "r1" }], pending: [], model: "ok" };
 	S.runs = [{ id: "r1", persona: "ops", status: "running", started: "2026-11-13T10:00:00", triggers: ["message"], consumed: ["m1"] }];
 	const links = findAll(personaView("ops"), (n) => n.tag === "a" && n.attrs.href === "#/board/t%201");
 	assert.equal(links.length, 1, "the chat links to the task, its id encoded");
 	assert.equal(pageText(links[0]), "the task “Weekly GA4 check”");
-	S.tasks = [];
-	assert.equal(workingOn({ triggers: ["message"], consumed: ["m1"] }), "working on a task", "a task the board no longer lists");
-});
-
-test("the board is kanban columns by state, and a card opens its task in a full-view modal on the same route", async (t) => {
-	await startPage(t);
-	const { S } = await mod("state");
-	const { boardView } = await mod("board");
-	S.owner = { id: "alex", name: "Alex" };
-	S.personas = [persona()];
-	S.tasksLoaded = true;
-	const states = ["todo", "ready", "running", "review", "blocked", "done", "cancelled"];
-	S.tasks = states.map((state, i) => ({ id: "t " + i, title: "Task " + state, state, assignee: "ops", creator: "alex", reviewer: null, depends_on: [], comments: [], body: "b", attempts: 0, created: "2026-11-13T10:00:00", message: null }));
-	const view = boardView({ view: "board", id: null });
-	const columns = findAll(view, (n) => n.tag === "section" && String(n.attrs.class).startsWith("kb-col"));
-	assert.deepEqual(columns.map((c) => pageText(byTag(c, "h2")[0]).replace(/\s*\d+$/, "")), ["Waiting on another task", "Ready", "Under way", "In review", "Blocked", "Done", "Cancelled"], "one column per state");
-	const cards = findAll(view, (n) => n.tag === "a" && String(n.attrs.class).startsWith("tk-card"));
-	assert.equal(cards[0].attrs.href, "#/board/t%200", "a card links to #/board/<id>, encoded, so chat links open the same view");
-	assert.equal(findAll(view, (n) => n.attrs.class === "tk-modal").length, 0, "no modal until a task is named by the route");
-	const open = boardView({ view: "board", id: "t 2" });
-	const modal = findAll(open, (n) => n.attrs.class === "tk-modal")[0];
-	assert.equal(modal.attrs.role, "dialog");
-	assert.equal(modal.attrs["aria-label"], "Task running");
-	const { uiCss } = await import("./ui-source.ts");
-	assert.match(uiCss(), /\.tk-modal \{[^}]*position: fixed; inset: 0/, "the task fills the window");
-	assert.match(uiCss(), /\.kb \{[^}]*overflow-x: auto/, "the columns scroll sideways when they do not fit");
 });
 
 // ---- the owner the page learns from /api/personas ----

@@ -211,8 +211,10 @@ test("a persona.md that names a core tool that is not an opt-in does not load, a
 	}, "plugins: []\n");
 	const { rt } = await openRuntime(house, [], { plugins: await loads(house, MOON) });
 	try {
-		for (const id of ["a", "b", "c", "d", "e", "f", "g"]) assert.equal(rt.personas.personas.has(id), false, id);
-		assert.match(rt.personas.errors.get("a")!, /^bots\.tools: mcp_call is not a tool a persona can name \(shell, build, tasks, script_propose, browser, moon_phase\)/);
+		for (const id of ["a", "b", "c", "d", "e", "g"]) assert.equal(rt.personas.personas.has(id), false, id);
+		// task_create is the tasks plugin's now, not the core's: with that plugin not loaded it is a name nothing gives.
+		assert.ok(rt.personas.personas.get("f")!.warnings.includes("bots.tools: task_create is not installed: no plugin in bots.yaml gives it, so it is not offered"));
+		assert.match(rt.personas.errors.get("a")!, /^bots\.tools: mcp_call is not a tool a persona can name \(shell, build, script_propose, browser, moon_phase\)/);
 		assert.match(rt.personas.errors.get("d")!, /bots\.tools: bots_persona_read is not a tool a persona can name/);
 		assert.match(rt.personas.errors.get("h")!, /^bots\.workers\.tools: bots_send is not a worker tool \(moon_phase\)/);
 		assert.match(rt.personas.errors.get("i")!, /bots\.tools: bots_send is not a tool a persona can name/);
@@ -414,7 +416,7 @@ test("Admin's proposals may keep a tool nothing gives but not add one, and say w
 	const base = "---\ndescription: Ops.\nbots:\n  session: fresh\n  tools: [gone_tool]\n---\nYou.\n";
 	// Keeping it while changing something else passes; adding another is refused, workers included.
 	assert.ok(check("ops", base.replace("You.", "You, kindly."), "r", base, mcpCheck).some((w) => /gone_tool is not installed/.test(w)));
-	assert.throws(() => check("ops", base.replace("[gone_tool]", "[gone_tool, other_gone]"), "r", base, mcpCheck), /other_gone is not a tool here: no plugin gives it \(shell, build, tasks, script_propose, browser, oc, kb_search/);
+	assert.throws(() => check("ops", base.replace("[gone_tool]", "[gone_tool, other_gone]"), "r", base, mcpCheck), /other_gone is not a tool here: no plugin gives it \(shell, build, script_propose, browser, oc, kb_search/);
 	const held = base.replace("[gone_tool]", "[gone_tool, nope]");
 	assert.throws(() => check("ops", held.replace("tools: [gone_tool, nope]", "tools: [gone_tool, nope]\n  workers: {tools: [nope]}"), "r", held, mcpCheck), /bots\.workers\.tools: nope is not a tool here/);
 	const added = check("ops", base.replace("[gone_tool]", "[gone_tool, moon_phase, reader_tool]"), "r", base, mcpCheck);
@@ -520,7 +522,7 @@ test("a house with no plugins: key whose personas name only core tools starts; s
 		]);
 		const setup = (await rt.toolsSetup(rt.personas.personas.get("news")!)) as { rows: { tool: string; missing?: boolean; on: boolean }[] };
 		assert.deepEqual(setup.rows.filter((r) => r.missing).map((r) => [r.tool, r.on]), [["oc", true], ["kb_search", true]]);
-		assert.deepEqual(setup.rows.map((r) => r.tool).slice(0, 5), ["shell", "build", "tasks", "script_propose", "browser"]);
+		assert.deepEqual(setup.rows.map((r) => r.tool).slice(0, 4), ["shell", "build", "script_propose", "browser"]);
 	} finally {
 		await rt.close();
 	}

@@ -38,7 +38,6 @@ export async function load(what) {
   if (all || what.has("approvals")) jobs.push(api("/api/approvals").then(d => { S.approvals = d.approvals; }));
   if (rr.view === "approvals" && (all || what.has("approvals") || what.has("grants"))) jobs.push(api("/api/grants").then(d => { S.grants = Array.isArray(d.grants) ? d.grants : []; }, () => {}));
   if (all || what.has("surfaces")) jobs.push(api("/api/surfaces").then(d => { S.surfaces = Array.isArray(d.surfaces) ? d.surfaces : []; }, () => {}));
-  if (all || what.has("tasks")) jobs.push(api("/api/tasks").then(d => { S.tasks = d.tasks; S.tasksError = ""; S.tasksLoaded = true; }, e => { S.tasksError = e.message; }));
   // The feed reads every inbox in the house: only while it is open.
   if ((all && route().view === "feed") || (what && what.has("feed"))) jobs.push(api("/api/feed").then(
     d => { S.feed = d.messages; S.feedError = ""; },

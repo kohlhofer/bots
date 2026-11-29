@@ -72,7 +72,7 @@ test("a result that would cross the stop line is cut to what is left, with detai
 	const house = makeHouse({ p: persona("P.") });
 	fs.writeFileSync(path.join(house.root, "work", "big.txt"), "y".repeat(64 * 1024));
 	// Far enough under the line that the file (a 64K-character read, about 16k tokens) does not fit either.
-	const { results, rec, logs } = await run(house, (RUN_STOP_TOKENS - 4400) * 4, [["read_file", { path: "big.txt" }]]);
+	const { results, rec, logs } = await run(house, (RUN_STOP_TOKENS - 4600) * 4, [["read_file", { path: "big.txt" }]]);
 	assert.ok(!logs.some((l) => /stop line/.test(l)), "no warning for a run that starts under the line");
 	assert.ok(results[0].text.length < 64_000, `kept ${results[0].text.length}`);
 	assert.match(results[0].text, /\[cut: this run's context is nearly full; read less at a time\]/);

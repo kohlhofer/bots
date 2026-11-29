@@ -8,7 +8,21 @@ Each release is one commit on the public `main` whose tree is the private releas
 
 Before each release, `git diff public/main <private sha>` must show only the changes you intend. A change made only on the public side would otherwise be reverted silently, because the new commit replaces the tree.
 
-The private repository is never force-pushed. A deploy watcher follows its `main`.
+The private repository is never force-pushed.
+
+## The maintainer's own install
+
+The maintainer runs bots the way a user does: the installer's copy in `~/.local/share/bots`, the `local.bots` login agent, and Bots.app in /Applications. A push to `main` changes nothing that runs. Once releases are published, Settings, System, Updates (or `bots update`) takes each one, as it does for everyone.
+
+Before a release exists, or to try `main` ahead of one, install a commit by hand while no run is going (`GET /api/status` shows `running` and `pending` empty):
+
+```sh
+dir=$(mktemp -d)
+git archive main | tar -xf - -C "$dir"
+bash "$dir/install/install.sh" --from-dir "$dir" --no-open
+```
+
+The installer takes the version from `package.json`, replaces that version's folder, keeps the house and `~/.config/bots` as they are, and reinstalls the login agent, which restarts bots. Use `git archive` rather than the checkout itself, so no `node_modules` or untracked file is copied. Bots.app is installed the same way a user installs it: `mac/build.sh`, then drag `Bots.app` from `mac/dist/Bots.dmg` into /Applications.
 
 ## What the first publish drops
 
@@ -30,6 +44,10 @@ Users install and update from GitHub releases, not from `main` ([Running](runnin
 - a tag `v<version>` on the public commit, and a published GitHub release of that tag (not a draft or a pre-release) whose notes are the CHANGELOG section. The installer and Check for updates read `releases/latest`, so a tag with no release is invisible to them.
 
 The repository the installer and updates use is the one `package.json` names (`repository.url`) and, in the installer, `BOTS_REPO` (default `kohlhofer/bots`): the public repository is `kohlhofer/bots`, and the private one it is filled from is `kohlhofer/bots-pi`. A fork that publishes its own releases changes both.
+
+## The data format
+
+A release that writes something an older release cannot read raises `DATA_FORMAT` in `src/data-format.ts` by one, in the same commit as the change, and says so in the CHANGELOG: older versions then refuse the house, and Go back to them is not offered ([Running](running.md#the-data-format)). Keep the line's shape, `export const DATA_FORMAT = <n>;`: the launcher and the installer read it with sed. A change that older code can live with (a key it ignores, a file it never opens) leaves the number alone.
 
 ## Checks on the release tree
 
@@ -60,6 +78,8 @@ Run these on the tree you are about to publish, not on the history.
    - stand-in tailnet names ending in `ts.net` in tests;
    - the tests that assert the word Studio is absent from a text (`doesNotMatch` and `!/Studio` lines in `test/owner-*.test.ts`, `test/settings.test.ts`, `test/oauth.test.ts`, `test/ui-*.test.ts`), and the comments there that say so;
    - `someone@gmail.com` in `test/browser-trust.test.ts`, a mail address used as input to the site-name rule, and the `gmail` in the forbidden-words list of `test/docs.test.ts`.
+   - the app's bundle identifier `io.github.kohlhofer.bots` in `mac/build.sh`, and the repository URL as Web Push's subject in `src/push.ts`;
+   - Gmail as a Composio app (`composio-gmail`, `GMAIL_...`) in `docs/composio.md`, `plugins/composio`, `src/undo.ts` and their tests.
 
    Anything else is a finding. `OWNER DECISION` in `SECURITY.md` and `OWNER adds` in `README.md` must be gone, because those are the placeholders.
 5. The installer on the release tree, into a scratch home, with a scratch agent label and port so it does not meet a running bots:
@@ -100,9 +120,11 @@ new=$(git commit-tree <release sha>^{tree} -p public/main -m "<subject>")
 git push public "$new:main"
 git tag v<version> "$new" && git push public v<version>
 gh release create v<version> --repo <public repo> --title "bots <version>" --notes-file <the CHANGELOG section>
+SIGN_ID="Developer ID Application: <name> (<team>)" NOTARY_PROFILE=bots mac/build.sh
+gh release upload v<version> mac/dist/Bots.dmg --repo <public repo>
 ```
 
-Then on a computer with the previous release installed: Settings, System, Check for updates must offer the new one, and Update must come back on it.
+The DMG is built from the release tree and signed and notarized on the maintainer's Mac ([The Mac App](mac-app.md)); CI holds no signing key. Then on a computer with the previous release installed: Settings, System, Check for updates must offer the new one, and Update must come back on it.
 
 ## A clean-machine check
 

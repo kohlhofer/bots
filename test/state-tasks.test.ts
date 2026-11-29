@@ -5,12 +5,12 @@ import path from "node:path";
 import { test } from "node:test";
 import type { House } from "../src/house.ts";
 import { loadAll } from "../src/persona.ts";
-import { MAX_ATTEMPTS, TaskBoard } from "../src/tasks.ts";
-import { delivered, makeHouse, persona } from "./helpers.ts";
+import { MAX_ATTEMPTS, TaskBoard } from "../plugins/tasks/board.ts";
+import { boardHost, delivered, makeHouse, persona } from "./helpers.ts";
 
 const TASKER = persona("Tasker.", "  tools: [tasks]\n");
 const house = () => makeHouse({ ops: TASKER, chief: TASKER, audit: TASKER, plain: persona("No tasks.") });
-const boardOn = (h: House) => new TaskBoard(h, { hopLimit: 4, tasksDaily: 20 }, Date.now, () => {}, () => loadAll(h.root));
+const boardOn = (h: House) => new TaskBoard(boardHost(h));
 const setAudit = (h: House, on: boolean) => fs.writeFileSync(path.join(h.personaDir("audit"), "persona.md"), on ? TASKER : persona("No tasks now."));
 const reviews = (h: House) => delivered(h, "audit").filter((m) => m.meta.kind === "task-review");
 const notices = (h: House) => delivered(h, "alex").filter((m) => /waits for a review/.test(m.body));

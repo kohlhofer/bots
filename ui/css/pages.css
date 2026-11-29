@@ -122,7 +122,7 @@ a.pane-h:hover { text-decoration: underline; text-underline-offset: 3px; }
 /* The model banner: a soft panel that is one link to the Model tab, in the column of the page under it (home's needs, the board's full width). */
 .health { padding: 12px 24px 0; max-width: 820px; width: 100%; margin: 0 auto; font-size: 14px; }
 .health.at-home { max-width: 728px; }
-.health.at-board { max-width: none; }
+.health.at-wide { max-width: none; }
 .health-in {
   display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; padding: 10px 16px; border-radius: 14px;
   background: var(--warn-tint); text-decoration: none;
@@ -242,24 +242,8 @@ a.item:hover .head .name { text-decoration: underline; text-underline-offset: 3p
 .chip button { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; color: var(--muted); }
 .chip button:hover { color: var(--fg); }
 
-/* ---- the board: columns by state, flat cards, a full-view modal ---- */
-main.board { max-width: none; padding-bottom: 40px; }
-.kb { display: flex; gap: 20px; align-items: flex-start; overflow-x: auto; padding-bottom: 16px; scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
-.kb-col { flex: 0 0 272px; min-width: 0; scroll-snap-align: start; }
-.kb-col h2 { display: flex; justify-content: space-between; margin: 0 2px 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
-.kb-col h2 .n { font-variant-numeric: tabular-nums; color: var(--faint); font-weight: 400; }
-.kb-col.hot h2 { color: var(--accent); }
-.kb-stack { display: flex; flex-direction: column; gap: 8px; }
-.kb-empty { color: var(--faint); font-size: 13px; padding: 2px; }
-.kb-more { color: var(--faint); font-size: 13px; padding: 4px 2px; }
-.tk-card { display: block; background: var(--tint); border-radius: 14px; padding: 12px 14px 11px; text-decoration: none; }
-.tk-card:hover { background: var(--tint-2); }
-.tk-card.on { box-shadow: 0 0 0 2px var(--fg) inset; }
-.tk-card .tt { display: block; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.tk-card .foot { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); min-width: 0; }
-.tk-card .foot .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tk-card .foot .meta.hot { color: var(--accent); }
-.tk-card.cold .tt { color: var(--muted); font-weight: 500; }
+/* ---- a plugin page that wants the whole column (plugins.js pluginWide: the Board) ---- */
+main.wide { max-width: none; padding-bottom: 40px; }
 /* ---- the confirm dialog (dialog.js) ---- */
 .dlg-scrim { position: fixed; inset: 0; z-index: 60; display: flex; align-items: center; justify-content: center; padding: 20px; background: rgb(40 28 16 / .32); backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px); }
 .dlg { width: min(440px, 100%); max-height: calc(100dvh - 40px); overflow-y: auto; background: var(--bg); border-radius: 18px; box-shadow: var(--sheet-shadow); padding: 22px 22px 18px; }
@@ -267,21 +251,6 @@ main.board { max-width: none; padding-bottom: 40px; }
 .dlg p { margin: 6px 0 0; font-size: 15px; line-height: 1.45; }
 .dlg .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
 @media (prefers-color-scheme: dark) { .dlg-scrim { background: rgb(0 0 0 / .55); } }
-.tk-modal { position: fixed; inset: 0; z-index: 40; background: var(--bg); overflow-y: auto; overscroll-behavior: contain; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
-.tk-modal .in { max-width: 720px; margin: 0 auto; padding: 20px 24px 80px; }
-.tk-modal .top-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 13px; color: var(--muted); margin-bottom: 18px; }
-.tk-modal .top-row .hot { color: var(--accent); }
-.tk-modal h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; letter-spacing: -.015em; overflow-wrap: anywhere; }
-.tk-detail { padding: 8px 0 8px; }
-.tk-detail .tk-facts, .tk-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--muted); margin-top: 8px; }
-.tk-comment { margin: 6px 0; font-size: 14px; }
-.tk-detail textarea, .tk-form textarea, .tk-form input[type=text] {
-  width: 100%; border: 0; outline: none; background: var(--tint); border-radius: 12px; padding: 9px 12px; margin-top: 12px; resize: vertical;
-}
-.tk-form { padding: 0 0 18px; }
-.tk-deps { margin-top: 12px; font-size: 14px; }
-.tk-deps label { display: block; margin: 3px 0; }
-
 /* ---- attachments in messages ---- */
 .files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .msg.me .files { justify-content: flex-end; }
@@ -315,7 +284,7 @@ main.board { max-width: none; padding-bottom: 40px; }
   -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
 }
 .bar .row { display: flex; align-items: center; gap: 12px; max-width: 772px; margin: 0 auto; }
-.bar:has(~ main.board) .row { max-width: none; }
+.bar:has(~ main.wide) .row { max-width: none; }
 .bar .t { min-width: 0; flex: 1; }
 .bar h1 { font-size: 20px; font-weight: 700; line-height: 1.25; margin: 0; letter-spacing: -.018em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bar .line { display: flex; gap: 10px; font-size: 13px; line-height: 1.35; color: var(--muted); white-space: nowrap; overflow: hidden; }
@@ -336,6 +305,9 @@ main.board { max-width: none; padding-bottom: 40px; }
 /* A persona's goal: rules above and below, no box. */
 .goal { margin: 12px 0 0; padding: 10px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); font-size: 14px; }
 .goal p { margin: 0 0 4px; }
+/* a plugin's section in a persona's chat (plugins.js pluginSections), drawn like the goal */
+.plugin-chat { margin: 12px 0 0; padding: 10px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); font-size: 14px; }
+.plugin-chat > h2 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
 .goal .head { font-weight: 600; }
 .goal .head .st { font-weight: 400; color: var(--muted); }
 .goal .head .st.hot { color: var(--accent); }
@@ -754,6 +726,9 @@ button.switch:disabled { opacity: .45; cursor: default; }
 .set-diff .at { color: var(--muted); }
 .set-row .app-in + .sub, .set-row .app-in + button.link { margin-top: 4px; }
 .set-row .chk { display: inline-flex; gap: 6px; align-items: center; }
+.set-row .choice-list { display: grid; gap: 8px; }
+.set-row .choice-list .chk { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 6px; padding: 8px 10px; border-radius: 10px; background: var(--tint); }
+.set-row .choice-list .chk .sub { flex-basis: 100%; margin-left: 22px; }
 
 
 /* Which bots hold an MCP app: a switch per persona under the app's row (ui/js/apps.js grantList). */

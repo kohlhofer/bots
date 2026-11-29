@@ -1,0 +1,109 @@
+// A plugin's settings on the Settings page (PluginConfig.settings): GET /api/settings lists them by plugin, POST /api/settings/change stages them
+// with the same checks a start makes (the plugin's own parse among them), and a staged file that changes the rest of the plugin's key is refused.
+import assert from "node:assert/strict";
+import path from "node:path";
+import { test } from "node:test";
+import { readCandidate } from "../src/config-apply.ts";
+import { changeLabels, changedKeys, deepKeys, pageKey, pluginFields } from "../src/settings-fields.ts";
+import { loadPlugins } from "../src/plugin.ts";
+import { TASKS_DIR } from "../src/tasks-plugin.ts";
+import { FIXTURES, rig } from "./settings-rig.ts";
+import { makeHouse, persona } from "./helpers.ts";
+
+const DIAL = path.join(FIXTURES, "dial");
+const BASE = `# the house\nconcurrency: 1\nhop_limit: 4\nplugins: [${DIAL}, ${TASKS_DIR}]\ndial:\n  name: one  # who\n  secret: s\n`;
+const change = (r: Awaited<ReturnType<typeof rig>>, set: Record<string, unknown>) => r.call("POST", "/api/settings/change", { set });
+
+test("the General tab gets each loaded plugin's settings: the value in the file, the running one and the default", async () => {
+	const r = await rig({ yaml: BASE + "tasks_daily: 30\n", plugins: [DIAL, TASKS_DIR] });
+	try {
+		const ps = (await r.get()).body.edit.fields.plugins;
+		assert.deepEqual(ps.map((p: { plugin: string }) => p.plugin), ["dial", "tasks"]);
+		const dial = ps[0].fields;
+		assert.deepEqual(dial.map((f: { id: string }) => f.id), ["dial.level", "dial.loud", "dial.tone", "dial.name", "dial.who"]);
+		assert.deepEqual([dial[0].file, dial[0].default, dial[3].file, dial[3].required], [null, 3, "one", true]);
+		assert.deepEqual([ps[1].fields[0].id, ps[1].fields[0].file, ps[1].fields[0].running, ps[1].fields[0].default], ["tasks_daily", 30, 30, 20]);
+	} finally {
+		await r.close();
+	}
+});
+
+test("a plugin's settings are staged into its key, comments kept; empty removes a field, and the rest of the block is never touched", async () => {
+	const r = await rig({ yaml: BASE, plugins: [DIAL, TASKS_DIR] });
+	try {
+		const a = await change(r, { "dial.level": 5, "dial.loud": true, "dial.tone": "warm", tasks_daily: 7 });
+		assert.equal(a.status, 200, JSON.stringify(a.body));
+		assert.deepEqual(a.body.changes, ["Level", "Loud", "Tone", "Tasks a day"]);
+		let text = readCandidate(r.root)!.text;
+		assert.match(text, /dial:\n  name: one  # who\n  secret: s\n  level: 5\n  loud: true\n  tone: "?warm"?\n/);
+		assert.match(text, /tasks_daily: 7/);
+		assert.equal(r.yaml(), BASE, "bots.yaml waits for Apply");
+		assert.equal((await change(r, { "dial.tone": null })).status, 200);
+		text = readCandidate(r.root)!.text;
+		assert.doesNotMatch(text, /tone/);
+		assert.match(text, /secret: s/);
+	} finally {
+		await r.close();
+	}
+});
+
+test("a value of the wrong kind, one the plugin's parse refuses, or a required field left out is refused with its sentence and not staged", async () => {
+	const r = await rig({ yaml: BASE, plugins: [DIAL, TASKS_DIR] });
+	try {
+		const cases: [Record<string, unknown>, RegExp][] = [
+			[{ "dial.level": 0 }, /Level must be a whole number, at least 1/],
+			[{ "dial.level": 12 }, /dial\.level must be 9 or less/],
+			[{ "dial.loud": "yes" }, /Loud must be yes or no/],
+			[{ "dial.tone": "hot" }, /Tone must be one of warm, cool/],
+			[{ "dial.name": null }, /Name cannot be left out/],
+			[{ "dial.secret": "x" }, /not a setting this page changes/],
+			[{ tasks_daily: -1 }, /Tasks a day must be a whole number/],
+			[{ "dial.who": "nobody" }, /Who must be one of the house's personas/],
+		];
+		for (const [set, why] of cases) {
+			const a = await change(r, set);
+			assert.equal(a.status, 400, JSON.stringify(set));
+			assert.match(a.body.error, why, JSON.stringify(set));
+		}
+		assert.equal(readCandidate(r.root), undefined);
+	} finally {
+		await r.close();
+	}
+});
+
+test("a plugin that is not loaded has no settings on the page and its key cannot be set from it", async () => {
+	const r = await rig({ yaml: "# the house\nconcurrency: 1\n", plugins: [] });
+	try {
+		assert.deepEqual((await r.get()).body.edit.fields.plugins, []);
+		assert.equal((await change(r, { tasks_daily: 5 })).status, 400);
+	} finally {
+		await r.close();
+	}
+});
+
+test("changedKeys looks inside a plugin's block only for a plugin whose settings live there, so a field is told from the rest", async () => {
+	const plugged = pluginFields((await loadPlugins([DIAL, TASKS_DIR], makeHouse({}).root)).flatMap((l) => (l.plugin ? [{ name: l.plugin.name, plugin: l.plugin }] : [])));
+	const was = { dial: { name: "a", secret: "s" }, tasks_daily: 1 };
+	assert.deepEqual(changedKeys(was, { dial: { name: "b", secret: "t" }, tasks_daily: 2 }, deepKeys(plugged)), ["dial.name", "dial.secret", "tasks_daily"]);
+	assert.deepEqual(changedKeys(was, { dial: { name: "b", secret: "s" }, tasks_daily: 1 }), ["dial"], "without it, the block as a whole");
+	assert.deepEqual(changeLabels(was, { dial: { name: "b", secret: "s" }, tasks_daily: 2 }, plugged), ["Name", "Tasks a day"], "in the order the plugins declare them");
+});
+
+test("a loaded plugin's fields are keys the page writes, and the rest of its block is not; a plugin whose fields do not hold together is refused", async () => {
+	const plugged = pluginFields((await loadPlugins([DIAL], makeHouse({}).root)).flatMap((l) => (l.plugin ? [{ name: l.plugin.name, plugin: l.plugin }] : [])));
+	assert.deepEqual([pageKey("dial.level", plugged), pageKey("dial.secret", plugged), pageKey("dial.level")], [true, false, false]);
+	const [bad] = await loadPlugins([path.join(FIXTURES, "badsettings")], makeHouse({}).root);
+	assert.equal(bad.state, "refused");
+	assert.match(bad.error!, /two fields have the same at/);
+});
+
+test("a persona field takes one of the house's personas", async () => {
+	const r = await rig({ yaml: BASE, plugins: [DIAL, TASKS_DIR], personas: { ops: persona("Ops.", "") } });
+	try {
+		const a = await change(r, { "dial.who": "ops" });
+		assert.equal(a.status, 200, JSON.stringify(a.body));
+		assert.match(readCandidate(r.root)!.text, /who: "?ops"?/);
+	} finally {
+		await r.close();
+	}
+});

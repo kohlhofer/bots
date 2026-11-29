@@ -16,7 +16,11 @@ export type UpdateIo = {
 	/** Opens a URL in the browser. */
 	browse?: (url: string) => Promise<void>;
 	port: number;
+	/** The house the update must still be able to read (src/data-format.ts); default: BOTS_HOUSE or ~/Bots. */
+	house?: string;
 };
+
+const houseOf = (io: Pick<UpdateIo, "house">) => io.house ?? process.env.BOTS_HOUSE ?? `${process.env.HOME ?? ""}/Bots`;
 
 /** Whether the running bots answers: an error that is not a refusal of ours means nothing listens. */
 async function reachable(api: Api): Promise<boolean> {
@@ -28,11 +32,11 @@ async function reachable(api: Api): Promise<boolean> {
 	}
 }
 
-export function versionCommand(io: Pick<UpdateIo, "out" | "copy">): number {
+export function versionCommand(io: Pick<UpdateIo, "out" | "copy" | "house">): number {
 	const copy = io.copy ?? copyOf();
-	const v = updateView(copy);
+	const v = updateView(copy, undefined, houseOf(io));
 	io.out(copy.kind === "installed" ? `bots ${copy.tag} (installed in ${copy.root})` : copy.kind === "git" ? `bots ${v.version} (a git clone at ${copy.dir})` : `bots ${v.version} (${copy.dir})`);
-	if (v.previous) io.out(`The version before, kept for going back: ${v.previous}`);
+	if (v.previous) io.out(v.previous_blocked ? `The version before, ${v.previous}, is kept but cannot be gone back to: ${v.previous_blocked}` : `The version before, kept for going back: ${v.previous}`);
 	return 0;
 }
 
@@ -65,7 +69,7 @@ export async function updateCommand(args: string[], io: UpdateIo): Promise<numbe
 	}
 	const deps: UpdateDeps = io.deps ?? { fetch: io.fetch ?? (fetch as unknown as Fetch), run, log: io.out };
 	try {
-		const done = await performUpdate(copy, deps, { to, allowOlder: !!to });
+		const done = await performUpdate(copy, deps, { to, allowOlder: !!to, house: houseOf(io) });
 		io.out(`bots ${done.to} is installed. bots is not running now; it starts with ${done.to} the next time it starts (bots service install, or log in again).`);
 		return 0;
 	} catch (err) {

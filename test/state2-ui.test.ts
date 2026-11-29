@@ -344,8 +344,8 @@ test("the chat's line for a task's run that filled its context links the Board a
 	const { personaView } = await mod("chat");
 	S.owner = { id: "alex", name: "Alex" };
 	S.personas = [persona()];
-	S.messages = [{ id: "m1", from: "bots", to: "ops", kind: "task", task: { id: "T1" }, body: "work", created: "2026-11-20T09:00:00" }];
-	S.tasks = [{ id: "T1", title: "Tidy" }];
+	S.pages = [{ plugin: "tasks", id: "board", label: "Board", module: "board.js", styles: [], place: "sidebar", alias: "board" }];
+	S.messages = [{ id: "m1", from: "bots", to: "ops", kind: "task", plugin: "tasks", data: { id: "T1", title: "Tidy", what: "task", verb: "working on" }, body: "work", created: "2026-11-20T09:00:00" }];
 	const run = { id: "A", persona: "ops", status: "failed", outcome: "context_full", started: "2026-11-20T09:00:00", triggers: ["message"], consumed: ["m1"] };
 	S.runs = [run];
 	const page = personaView("ops");

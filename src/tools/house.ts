@@ -255,10 +255,7 @@ export function moreHouseTools(env: ToolEnv) {
 				"memory",
 				(() => {
 					const id = `mem_${ulid(env.now())}`;
-					const taskOpen = (t: string) => {
-						const task = env.board.read(t);
-						return !!task && task.state !== "done" && task.state !== "cancelled";
-					};
+					const taskOpen = (t: string) => env.openWork(t);
 					const change = body === old ? null : memoryChange(env.house, { id, at: new Date(env.now()).toISOString(), persona: me, ...(c.run ? { run: c.run.runId } : {}), review: c.run?.triggers.includes("reflect") === true, old, next: body, now: env.now(), taskOpen });
 					return { id, at: new Date(env.now()).toISOString(), text: body, change };
 				})(),

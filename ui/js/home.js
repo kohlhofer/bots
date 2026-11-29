@@ -16,6 +16,7 @@ import { hopLine, passButton, passedHere, sendTo } from "./messages.js";
 import { approvalLine, needsApproval } from "./approvals.js";
 import { replyTo, scrollToMessage } from "./chat.js";
 import { barView, withBar } from "./widgets.js";
+import { pluginSections } from "./plugins.js";
 
 let homeTo = "";
 
@@ -251,6 +252,8 @@ export function homeView() {
       rows: notices.map(m => messageRow(m, null)) },
   ].filter(g => g.n > 0);
 
+  // The plugins' sections (plugins.js pluginSections): each is drawn only when it has something waiting, so it counts against "Nothing needs you".
+  const plugged = pluginSections("home");
   const now = S.personas.filter(p => p.running || p.pending).map(p => {
     const st = stateOf(p);
     return h("a", { class: "item", href: "#/p/" + encodeURIComponent(p.id) },
@@ -271,7 +274,7 @@ export function homeView() {
       h("div", { class: "hint" }, "Enter sends · Shift+Enter for a new line")),
     h("div", { class: "needs" },
       h("h2", { id: "needs-h", tabindex: "-1" }, "Needs you"),
-      groups.length ? groups.map(groupView) : h("div", { class: "needs-empty" }, icon("check", 20), h("div", {}, h("div", { class: "lead" }, "Nothing needs you right now."), firstRun ? firstRunLine(ids) : null)),
+      groups.length || plugged.length ? [groups.map(groupView), plugged] : h("div", { class: "needs-empty" }, icon("check", 20), h("div", {}, h("div", { class: "lead" }, "Nothing needs you right now."), firstRun ? firstRunLine(ids) : null)),
       now.length ? [h("h2", {}, "Working now"), h("div", { class: "list" }, now)] : null,
       next.length ? [h("h2", {}, "Coming up"), h("div", { class: "list" }, next)] : null));
 }

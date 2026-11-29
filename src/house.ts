@@ -8,6 +8,8 @@ import { loadOwner, RESERVED, type Owner } from "./owner.ts";
 
 export const PERSONA = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 export const TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+/** The most a plugin's `data` on a message may hold, as JSON. */
+export const MAX_PLUGIN_DATA = 4096;
 /** A surface's id (src/surface.ts): `s_` and a ULID. */
 export const SURFACE_ID = /^s_[0-9A-HJKMNP-TV-Z]{26}$/;
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -91,8 +93,14 @@ export type Meta = {
 	about?: string;
 	/** work/ paths that travel with the message. The Rust daemon does not know this field. */
 	attachments?: string[];
-	/** On a `task` or `task-review` from bots: which task and who made it (prompt.ts taskFrame, limits.ts isApprovalResult). */
-	task?: { id: string; attempt: number; creator: string; assignee?: string; commenters?: string[] };
+	/** On a message a plugin wrote (from bots, one of its kinds): the plugin, read by its house hooks (src/plugin-api.ts PluginMail). */
+	plugin?: string;
+	/** The plugin's own data on its message, JSON of at most 4 KB. */
+	data?: Record<string, unknown>;
+	/** Whose words a plugin's message carries: a card names them, never bots (gate.ts). */
+	authors?: string[];
+	/** A plugin's message for work the owner asked for: the owner's priority, outside the rate, no more trusted (limits.ts isApprovalResult). */
+	owned?: true;
 	/** On a `mcp-result` from bots: who a gated call was for and how it ended (prompt.ts mcpResultFrame). */
 	origin?: { from: string; thread?: string; quote: string; card: string; tool: string; outcome: string; /** Only when the run that asked was woken by an answer on a surface: that, and whose message the question was made on. */ via?: "surface" | "voice"; by?: string; /** On `via: "voice"`: what the voice session had read. */ browsed?: boolean; tainted?: boolean };
 	/** On a persona's message to the owner that shows a surface (src/surface.ts): its id. The body is the plain-text fallback older code shows. */
@@ -177,8 +185,18 @@ export function parse(text: string, stem: string, owner: string): { meta: Meta; 
 		if (!Array.isArray(raw.attachments) || raw.attachments.some((a: unknown) => typeof a !== "string")) throw new Error("attachments must be a list of paths");
 		if (raw.attachments.length) meta.attachments = raw.attachments;
 	}
+	if (typeof raw.plugin === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(raw.plugin)) meta.plugin = raw.plugin;
+	if (raw.data && typeof raw.data === "object" && !Array.isArray(raw.data) && JSON.stringify(raw.data).length <= MAX_PLUGIN_DATA) meta.data = raw.data as Record<string, unknown>;
+	if (Array.isArray(raw.authors) && raw.authors.every((a: unknown) => typeof a === "string" && TOKEN.test(a))) meta.authors = raw.authors as string[];
+	if (raw.owned === true) meta.owned = true;
+	// A task's message written before tasks were a plugin: its `task` header is the tasks plugin's data now.
 	const t = raw.task as Record<string, unknown> | undefined;
-	if (t && typeof t === "object" && typeof t.id === "string" && TOKEN.test(t.id) && Number.isInteger(t.attempt) && typeof t.creator === "string") meta.task = { id: t.id, attempt: t.attempt as number, creator: t.creator, ...(typeof t.assignee === "string" ? { assignee: t.assignee } : {}), ...(Array.isArray(t.commenters) && t.commenters.every((c) => typeof c === "string") ? { commenters: t.commenters as string[] } : {}) };
+	if (!meta.plugin && (meta.kind === "task" || meta.kind === "task-review") && t && typeof t === "object" && typeof t.id === "string" && TOKEN.test(t.id) && Number.isInteger(t.attempt) && typeof t.creator === "string") {
+		const commenters = Array.isArray(t.commenters) && t.commenters.every((c) => typeof c === "string") ? (t.commenters as string[]) : [];
+		meta.plugin = "tasks";
+		meta.data = { id: t.id, attempt: t.attempt, creator: t.creator, ...(typeof t.assignee === "string" ? { assignee: t.assignee } : {}), ...(commenters.length ? { commenters } : {}) };
+		meta.authors = [...new Set([t.creator, ...(meta.kind === "task-review" ? (typeof t.assignee === "string" ? [t.assignee] : []) : commenters)])];
+	}
 	const o = raw.origin as Record<string, unknown> | undefined;
 	if (o && typeof o === "object" && ["from", "quote", "card", "tool", "outcome"].every((k) => typeof o[k] === "string"))
 		meta.origin = { from: String(o.from), ...(typeof o.thread === "string" ? { thread: o.thread } : {}), quote: String(o.quote), card: String(o.card), tool: String(o.tool), outcome: String(o.outcome), ...(o.via === "surface" || o.via === "voice" ? { via: o.via } : {}), ...(o.via === "surface" && typeof o.by === "string" ? { by: o.by } : {}), ...(o.via === "voice" && o.browsed === true ? { browsed: true } : {}), ...(o.via === "voice" && o.tainted === true ? { tainted: true } : {}) };

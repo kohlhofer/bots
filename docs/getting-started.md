@@ -4,7 +4,9 @@ This page takes you from nothing to a first answer from a persona. You need a Ma
 
 ## 1. Install
 
-Open Terminal (in Applications, Utilities), paste this line and press Return:
+The easiest way is the app: download `Bots.dmg` from the latest [release](https://github.com/kohlhofer/bots/releases/latest), drag Bots to Applications, open it and press Install bots ([The Mac App](mac-app.md)). It runs the same installer as the line below and then opens bots in its own window.
+
+Or open Terminal (in Applications, Utilities), paste this line and press Return:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kohlhofer/bots/main/install/install.sh | bash
@@ -20,14 +22,16 @@ If the browser did not open, open a new Terminal window and type `bots open`. Th
 
 bots has no model of its own. Until it has one, the page says "No model configured" and anything you write waits; nothing is lost.
 
-Go to Settings, Model, and press Edit. There are two ways ([Model](model.md) says more about each):
+Go to Settings, Model, and press Edit, then choose a provider ([Model](model.md) says more about each):
 
-- **On this Mac, free and private.** Install [LM Studio](https://lmstudio.ai), download a model whose page lists tool use, load it with a context length of 131072, and start its server (Developer, Start Server). In bots press LM Studio, then List models, and pick it. A Mac with 32 GB of memory or more is comfortable; a smaller one needs a smaller model, which makes more mistakes.
-- **A hosted model, paid per use.** Make an account and a key at [OpenRouter](https://openrouter.ai), and give the key a credit limit. In bots press OpenRouter, paste the key (bots keeps it in a file only you can read and never shows it again), press List models and pick one.
+- **Your ChatGPT plan, no key.** If you pay for ChatGPT Plus or Pro, choose ChatGPT plan and press Sign in with ChatGPT. OpenAI's page opens; sign in there and come back. Pick a model (gpt-5 is a good start). Use counts against your plan's limits.
+- **Claude, paid per use.** Make a key at [console.anthropic.com](https://console.anthropic.com), and give the account a spending limit. Choose Anthropic, paste the key (bots keeps it in a file only you can read and never shows it again), and pick a model.
+- **On this Mac, free and private.** Install [LM Studio](https://lmstudio.ai), download a model whose page lists tool use, load it with a context length of 131072, and start its server (Developer, Start Server). In bots choose OpenAI-compatible server: when LM Studio is running, the form finds it and offers Use LM Studio, which lists its models. A Mac with 32 GB of memory or more is comfortable; a smaller one needs a smaller model, which makes more mistakes.
+- **Another hosted model.** OpenRouter, the OpenAI API and the Gemini API are buttons under OpenAI-compatible server: press one, paste its key, press List models and pick one.
 
 Press Save, then Apply and restart at the top of the page. bots is back in a few seconds, and Settings, Model then says Ready.
 
-The model must be able to call tools, and the server must give it a context length of at least 98304 tokens (131072 recommended). A model that cannot call tools answers but never uses its tools, so personas seem to ignore you. If the first answer fails with an error from the model, look at those two first.
+On your own server the model must be able to call tools, and the server must give it a context length of at least 98304 tokens (131072 recommended). A model that cannot call tools answers but never uses its tools, so personas seem to ignore you. If the first answer fails with an error from the model, look at those two first.
 
 ## 3. Say hello
 
@@ -51,6 +55,7 @@ Settings, System, Updates has Check for updates. When a new version is out it sa
 - [Running](running.md): the `bots` commands, the login agent, updating and uninstalling.
 - [Home](home.md) and [Setup Page](setup-page.md): what the page shows and how to turn a persona's tools on or off.
 - [Connections](connections.md): give a persona an outside service, with its secret kept by bots.
+- [Troubleshooting](troubleshooting.md): when something does not work.
 - [The threat model](threat-model.md) and [known issues](known-issues.md): what is protected, what is not, and what is yours to do.
 
 ## From a git clone

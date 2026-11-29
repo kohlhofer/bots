@@ -71,6 +71,10 @@ export type Build = {
 
 /** The model as a build's coding agent gets it: its own models.json entry, and the environment variable its key comes in. */
 export type BuildModel = {
+	/** The API pi's own config names for the model: an OpenAI-compatible server's, or a hosted provider's (Anthropic). */
+	api?: "openai-completions" | "anthropic-messages" | "openai-responses";
+	/** The model is a sign-in (ChatGPT plan), which is not handed to a build's coding agent. */
+	signIn?: boolean;
 	provider: string;
 	id: string;
 	baseUrl: string;
@@ -438,6 +442,7 @@ export async function runBuild(b: Build, env: BuildEnv, signal: AbortSignal): Pr
 		code: async () => {
 			const m = deps.model;
 			if (!m) throw new Failed("no model is configured (bots.yaml model)");
+			if (m.signIn) throw new Failed("builds need a model with a key: a ChatGPT sign-in is not handed to a build's coding agent. Use an API key or a server for builds");
 			const key = deps.key();
 			if (!key && !m.keyless) throw new Failed("no model key (the model's key_file in ~/.config/bots is missing or empty)");
 			// Written now, not in prepare: a build resumed here after a change of model must not run pi on the old one.
@@ -650,7 +655,7 @@ export function writeAgentDir(dir: string, model: BuildModel): void {
 		providers: {
 			[model.provider]: {
 				baseUrl: model.baseUrl,
-				api: "openai-completions",
+				api: model.api ?? "openai-completions",
 				apiKey: model.keyless ? "none" : "$" + model.keyEnv,
 				models: [
 					{

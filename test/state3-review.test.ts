@@ -36,8 +36,8 @@ test("a schedule pass that throws does not stop the sweep from reading the inbox
 		throw new Error("schedule broke");
 	};
 	let board = 0;
-	const pass = rtx.board.pass.bind(rtx.board);
-	rtx.board.pass = (f: unknown) => (board++, pass(f));
+	const sweep = rtx.houses.sweep.bind(rtx.houses);
+	rtx.houses.sweep = (f: unknown) => (board++, sweep(f));
 	rtx.sweep();
 	assert.equal(board, 1, "the sweep went on past the schedule pass");
 	assert.ok(logs.some((l) => l.includes("ERROR schedule pass") && l.includes("schedule broke")), logs.join("\n"));

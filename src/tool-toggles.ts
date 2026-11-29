@@ -19,7 +19,6 @@ export type CoreOptIn = (typeof CORE_OPT_INS)[number];
 export const TOOL_INFO: Record<CoreOptIn, { label: string; line: string }> = {
 	shell: { label: "Shell", line: "Runs commands on this Mac in a sandbox" },
 	build: { label: "Code changes", line: "Asks for a change to the bots' own code, to be reviewed before it is merged" },
-	tasks: { label: "Tasks", line: "Makes and works on tasks on the Board" },
 	script_propose: { label: "Script proposals", line: "Asks you to install scripts, each on a card you approve" },
 	browser: { label: "Browser", line: "Opens public pages in a browser kept apart from this Mac, and can take screenshots" },
 };
@@ -54,8 +53,8 @@ export type ToggleEnv = {
 	mcpCheck(): McpCheck;
 	limits: LimitDefaults;
 	name(id: string): string;
-	/** Open tasks of the persona, as assignee or reviewer. */
-	openTasks(id: string): number;
+	/** Why a persona may not lose a plugin's opt-in now (its open work), or undefined (src/plugin-house.ts release). */
+	release?(plugin: string, optIn: string, persona: string): string | undefined;
 	/** Cards that wait for the persona's persona.md to be what they were made against. */
 	waiting(id: string): number;
 	/** Why the tool cannot run in this house, or undefined: only what the code already checks. */
@@ -113,10 +112,9 @@ export function toolRows(env: ToggleEnv, id: string, text: string, before: Perso
 			if (given?.effect === "write" && before.session !== "fresh")
 				return no(`It keeps one conversation from run to run, and ${given.label} acts outside the house, which only a run of a fresh persona may do, so it would never run. Ask Admin to make it start each run fresh first.`);
 		} else {
-			if (tool === "tasks") {
-				const n = env.openTasks(id);
-				if (n) return no(`Finish, reassign or cancel its ${n} open ${plural(n, "task", "tasks")} on the Board first.`);
-			}
+			// A plugin's opt-in may hold open work for the persona (a task): its plugin says why it cannot go yet.
+			const held = given?.gives ? env.release?.(given.plugin, tool, id) : undefined;
+			if (held) return no(held);
 			if (before.workers?.tools.includes(tool)) return no("Its helpers use it. Ask Admin to take it from its helpers first.");
 		}
 		const next = on ? before.tools.filter((t) => t !== tool) : [...before.tools, tool];

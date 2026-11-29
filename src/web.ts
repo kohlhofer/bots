@@ -9,6 +9,7 @@ import { recentUses, type GrantUse } from "./grants.ts";
 import type { PluginAppAnswer, PluginApps, PluginSecret } from "./plugin-api.ts";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
+import { addSubscription, ApprovalPush, checkSubscription, pushAll, readSubscriptions, removeSubscription, vapid, type Subscription } from "./push.ts";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -36,7 +37,6 @@ import { look, mcpDefinition, refusedRedirect, register, type Look, type Registe
 import { ConnectionsFileError, CONN_NAME, isLoopback, ownItemSentence, parseConnection, readConnectionsFile, shellReach, slotsOf, uiDefinitionProblem, writeConnection, type Connection, type Slot } from "./connections.ts";
 import { gitDefinition, matchesCard, pendingGitCard } from "./git-card.ts";
 import type { KeychainError } from "./keychain.ts";
-import { taskJson, type Outcome } from "./tasks.ts";
 import { foldProblems, problemsJson, readRecord as readProblems } from "./problems.ts";
 import { losses } from "./proposal.ts";
 import { MAX_BODY as TOOLS_BODY_MAX, readToolChanges, type ToolChange, type ToolsView } from "./tool-toggles.ts";
@@ -57,7 +57,14 @@ const UI = path.join(UI_DIR, "index.html");
 // What the page may load and do: its own scripts (never inline), styles from its own files and the style attributes it sets (the
 // avatar colour and a few sizes), pictures and video from its own origin or a blob: it made from a fetched file, requests to its own
 // API, and nothing else: no frame, no form post, no <base>. A message's text only ever reaches it as text nodes; this holds if that fails.
-const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+const PAGE_CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+/** What the page installs and shows as an app on a phone's home screen, and the worker that shows its pushes (src/push.ts): served without the token, as the page itself is. */
+const APP_FILES: Record<string, { file: string; type: string; headers?: Record<string, string> }> = {
+	"/sw.js": { file: "sw.js", type: "text/javascript; charset=utf-8", headers: { "service-worker-allowed": "/", "cache-control": "no-cache" } },
+	"/manifest.webmanifest": { file: "manifest.webmanifest", type: "application/manifest+json" },
+	"/icon-192.png": { file: "icon-192.png", type: "image/png" },
+	"/icon-512.png": { file: "icon-512.png", type: "image/png" },
+};
 const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 function json(res: Res, status: number, body: unknown, headers: Record<string, string> = {}): void {
@@ -630,7 +637,7 @@ function consentFailureText(reason: string | undefined, file = false): string {
 /** How long a sign-in code of `bots open` works. */
 export const SIGNIN_MS = 120_000;
 
-export type ListenOpts = SettingsHooks & { plugins?: PluginWebOpts; /** Tests: MCP discovery and client registration without the network (src/mcp-discover.ts). */ mcp?: { discover?: (url: string) => Promise<Look>; register?: typeof register } };
+export type ListenOpts = SettingsHooks & { /** Tests: the push service and how often the approval count is read (src/push.ts). */ push?: { fetch?: typeof fetch; everyMs?: number }; plugins?: PluginWebOpts; /** Tests: MCP discovery and client registration without the network (src/mcp-discover.ts). */ mcp?: { discover?: (url: string) => Promise<Look>; register?: typeof register } };
 
 export async function listen(config: Config, token: string, opts: ListenOpts = {}): Promise<Web> {
 	let rt: Runtime | undefined;
@@ -640,6 +647,8 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 	// a later deploy adds is served without a restart; an edit to a file shows on reload.
 	const assets = uiAssets(UI_DIR);
 	const relist = newRelist();
+	const pushEnv = { ...process.env, HOME: opts.home ?? process.env.HOME };
+	let approvalPush: ApprovalPush | undefined;
 	let listing: Promise<{ connections: unknown[]; version: string }> | undefined;
 	// One Keychain write at a time, and at most SECRET_OPS in a window, counted on the runtime's clock.
 	let writing = false;
@@ -1134,6 +1143,8 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		const asset = method === "GET" ? (route.startsWith("/ui/plugins/") ? plugins?.asset(route) : findAsset(UI_DIR, assets, route, relist)) : undefined;
 		// The sign-in link of `bots open` carries a one-time code, not the token: it is traded for the token here, once, by this computer's own browser.
 		if (method === "POST" && route === "/api/signin") return signIn(req, res);
+		const appFile = method === "GET" ? APP_FILES[route] : undefined;
+		if (appFile) return sendFile(req, res, path.join(UI_DIR, appFile.file), appFile.type, { "x-content-type-options": "nosniff", ...(appFile.headers ?? {}) });
 		const open = method === "GET" && (route === "/" || route === "/api/status" || route === "/oauth/callback" || asset !== undefined || route === "/favicon.ico");
 		if (!open) {
 			const auth = req.headers.authorization ?? "";
@@ -1263,7 +1274,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		if ((m = (method === "DELETE" && /^\/api\/connections\/([^/]+)$/.exec(route)) || null)) return appChange(r, req, res, "undefine", m[1]);
 		// Set (POST {value}) or delete a slot's secret in the Keychain. Every answer is no-store and a fixed sentence.
 		if ((m = (method === "POST" || method === "DELETE") && /^\/api\/connections\/([^/]+)\/secrets\/([^/]+)$/.exec(route) || null)) return secretChange(r, req, res, method, m[1], m[2]);
-		if (method === "GET" && route === "/api/personas") return json(res, 200, await personasJson(r, plugins?.pages() ?? []));
+		if (method === "GET" && route === "/api/personas") return json(res, 200, await personasJson(r, plugins?.pages((plugin, page) => r.houses.badge(plugin, page)) ?? []));
 
 		// POST .../session {action: new|compact, save?}: a new session or a compaction, after a save turn unless save is false.
 		// GET .../sessions: every session of the persona and its compactions.
@@ -1756,6 +1767,22 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		}
 
 		if (method === "GET" && route === "/api/approvals") return json(res, 200, { approvals: await r.approvals() });
+		// Web Push (src/push.ts): the key a browser subscribes with, and its subscription kept or dropped. Any device with the token.
+		if (method === "GET" && route === "/api/push") return json(res, 200, { key: vapid(pushEnv).publicKey, devices: readSubscriptions(pushEnv).map((x) => ({ label: x.label, added: x.added })) });
+		if (method === "POST" && (route === "/api/push/subscribe" || route === "/api/push/unsubscribe" || route === "/api/push/test")) {
+			const body = (await readJson(req)) ?? {};
+			if (route === "/api/push/subscribe") {
+				const why = checkSubscription(body.subscription);
+				if (why) return json(res, 400, { error: `Notifications were not turned on: ${why}.` });
+				const label = typeof body.label === "string" && body.label.trim() ? body.label.trim() : "a browser";
+				addSubscription(body.subscription as Subscription, label, new Date(r.now()), pushEnv);
+				r.log(`INFO push: notifications turned on for ${label.slice(0, 80)}`);
+				return json(res, 200, { on: true });
+			}
+			if (route === "/api/push/unsubscribe") return json(res, 200, { removed: typeof body.endpoint === "string" && removeSubscription(body.endpoint, pushEnv) });
+			const sent = await pushAll({ title: "Notifications are on", body: "bots will tell this device when an approval is waiting.", url: "/#/approvals" }, { env: pushEnv, ...(opts.push?.fetch ? { fetch: opts.push.fetch } : {}), log: (l) => r.log(l) });
+			return json(res, 200, { sent: sent.length, ok: sent.filter((x) => typeof x.status === "number" && x.status < 300).length });
+		}
 		if (method === "GET" && route === "/api/grants") return json(res, 200, { grants: r.grants() });
 		if (method === "POST" && (m = /^\/api\/grants\/uses\/([^/]+)\/undo$/.exec(route))) {
 			const out = await r.undoUse(decodeURIComponent(m[1]));
@@ -1769,27 +1796,6 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			const body = (await readJson(req)) ?? {};
 			const out = await r.answerApproval(decodeURIComponent(m[1]), body);
 			return json(res, out.status, out.body);
-		}
-
-		// The board. Every change goes through tasks.ts, the same checks a persona's tool call gets.
-		const taskOut = (out: Outcome, ok = 200) => (out.ok ? json(res, ok, taskJson(r.house, out.task)) : error(res, out.status, out.error));
-		if (method === "GET" && route === "/api/tasks") return json(res, 200, { tasks: r.board.readAll().map((t) => taskJson(r.house, t)) });
-		if (method === "POST" && route === "/api/tasks") {
-			const body = (await readJson(req)) ?? {};
-			return taskOut(r.board.create({ id: ulid(r.now()), creator: r.house.owner.id, depth: 0, title: body.title, body: body.body, assignee: body.assignee, reviewer: body.reviewer, depends_on: body.depends_on }), 201);
-		}
-		if (method === "GET" && (m = /^\/api\/tasks\/([^/]+)$/.exec(route))) {
-			const t = r.board.read(decodeURIComponent(m[1]));
-			return t ? json(res, 200, taskJson(r.house, t)) : error(res, 404, "no such task");
-		}
-		if (method === "POST" && (m = /^\/api\/tasks\/([^/]+)\/(answer|assign|review|cancel)$/.exec(route))) {
-			const id = decodeURIComponent(m[1]);
-			if (!TOKEN.test(id)) return error(res, 400, "bad task id");
-			const body = (await readJson(req)) ?? {};
-			if (m[2] === "answer") return taskOut(r.board.answer(id, body.text));
-			if (m[2] === "assign") return taskOut(r.board.assign(id, body.assignee));
-			if (m[2] === "review") return taskOut(r.board.review(id, r.house.owner.id, body.verdict, body.note));
-			return taskOut(r.board.cancel(id));
 		}
 
 		if (method === "GET" && route === "/api/events") {
@@ -1845,12 +1851,15 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		server,
 		attach: (x) => {
 			rt = x;
+			approvalPush = new ApprovalPush(() => x.approvalCount(), (note) => pushAll(note, { env: pushEnv, ...(opts.push?.fetch ? { fetch: opts.push.fetch } : {}), log: (l) => x.log(l) }));
+			approvalPush.start(opts.push?.everyMs);
 			const holdsToken = (t: string) => holdsPiece(t, token);
 			plugins = new PluginWeb({ port: config.port, hostAllowed: (host) => hostAllowed(config, host), holdsToken, now: () => x.now(), log: (l) => x.log(l), ...(opts.plugins ? { opts: opts.plugins } : {}) });
 			plugins.start(x.plugins.active, (c, a) => Object.freeze({ ...x.serviceEnv(c), holdsToken, ...(a.plugin.apps === true ? pluginApps(x, a.name) : {}) }));
 		},
 		close: () =>
 			new Promise((resolve) => {
+				approvalPush?.stop();
 				plugins?.close();
 				for (const s of streams) s.end();
 				server.close(() => resolve());

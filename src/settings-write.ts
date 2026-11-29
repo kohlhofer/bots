@@ -11,11 +11,13 @@ import YAML from "yaml";
 import { applyCandidate, clearReverted, currentSha, dropCandidate, readCandidate, readMarker, readReverted, readYaml, writeCandidate, sha, type Candidate } from "./config-apply.ts";
 import { edit, EditRefused, type FolderList, type Op } from "./config-edit.ts";
 import { formatDuration, parseConfig, readConfigText, resolveSpec, type Config } from "./config.ts";
-import { fingerprint, foldersOf, offers, resolveChoice, specFor, type Folders } from "./plugin-folder.ts";
+import { fingerprint, foldersOf, offers, resolveChoice, specFor, stableDir, type Folders } from "./plugin-folder.ts";
 import { tilde } from "./settings.ts";
 import { escapeControls } from "./text.ts";
-import { changeLabels, changeOps, changedKeys, LIMITS, modelOps, pageKey, type ModelAt } from "./settings-fields.ts";
+import { changeLabels, changeOps, changedKeys, CORE_PAGE_MODEL_KEYS, deepKeys, LIMITS, modelOps, pageKey, pluginFields, SWITCH_DROPS, switchOps, type ModelAt, type PluginField } from "./settings-fields.ts";
 import { DEFAULT_KIND, PROVIDER_DIRS, providerFor, providers } from "./providers.ts";
+import { catalogModels } from "./catalog.ts";
+import { readSignIn, realLogin, signInFile, SignIns } from "./signin.ts";
 import type { PluginProvider, ProviderEndpoint } from "./plugin-api.ts";
 import type { ModelSettings } from "./model.ts";
 import { unified } from "./diff.ts";
@@ -66,7 +68,17 @@ export type SettingsHooks = {
 	fetch?: Fetch;
 	/** Lists a server's models for the Model form; default: listModels. */
 	listModels?: typeof listModels;
+	/** The model sign-ins (src/signin.ts); default: the real one, through pi-ai and OpenAI's page. */
+	signIns?: SignIns;
+	/** Asks the local model servers whether they run, for Settings, Model's "Found on this computer"; default: fetch. */
+	detectFetch?: typeof fetch;
 };
+
+/** The model servers an owner most often runs on the same computer, asked by POST /api/settings/model/detect. */
+export const LOCAL_SERVERS = [
+	{ label: "LM Studio", base_url: "http://127.0.0.1:1234/v1" },
+	{ label: "Ollama", base_url: "http://127.0.0.1:11434/v1" },
+] as const;
 
 /** A key file's name: a file in ~/.config/bots, no folder (as the openai provider's key_file). */
 const KEY_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -128,6 +140,15 @@ const LOOK_MS = 30 * 60_000;
 export function settingsWrites(h: Helpers) {
 	const { config, hooks } = h;
 	const home = hooks.home ?? process.env.HOME ?? "/";
+	const homeEnv = { ...process.env, HOME: home };
+	const signedIn = (kind: string) => {
+		try {
+			return !!readSignIn(kind, homeEnv);
+		} catch {
+			return false;
+		}
+	};
+	const signIns = hooks.signIns ?? new SignIns((kind) => realLogin(providerFor(kind)?.catalog ?? "openai", kind, homeEnv), signedIn);
 	const folders = hooks.folders ?? foldersOf(config.house, CHECKOUT);
 	/** What the owner looked at, by choice: the hash of the folder and the name its plugin gave, until it is added or 30 minutes pass. */
 	const looked = new Map<string, { hash: string; name: string; at: number }>();
@@ -186,8 +207,10 @@ export function settingsWrites(h: Helpers) {
 	let checked: { view: UpdateView; at: number } | undefined;
 	/** The update card: what runs, and the latest release when it was asked for (by the Check button or `bots update`), cached for ten minutes. */
 	async function updateState(r: Runtime, ask: boolean): Promise<UpdateView> {
-		if (ask && (!checked || r.now() - checked.at > UPDATE_CHECK_MS || checked.view.error)) checked = { view: await checkView(copy, hooks.fetch, () => new Date(r.now())), at: r.now() };
-		return checked?.view ?? updateView(copy);
+		if (ask && (!checked || r.now() - checked.at > UPDATE_CHECK_MS || checked.view.error)) checked = { view: await checkView(copy, hooks.fetch, () => new Date(r.now()), undefined, r.house.root), at: r.now() };
+		// The Go back check is the house's own, read each time: a start of a newer version can change it.
+		const here = updateView(copy, undefined, r.house.root);
+		return checked ? { ...checked.view, previous: here.previous, previous_blocked: here.previous_blocked } : here;
 	}
 
 	/** POST /api/settings/update {to}: downloads a release beside this one, switches to it and restarts, as Apply and restart does. */
@@ -206,7 +229,7 @@ export function settingsWrites(h: Helpers) {
 				const to = typeof b.to === "string" ? b.to : undefined;
 				let done: { from: string; to: string };
 				try {
-					done = await (hooks.update ?? ((c, t) => performUpdate(c, { fetch: hooks.fetch ?? (fetch as unknown as Fetch), run: runProgram, log: (l) => r.log(`INFO update: ${l}`) }, { to: t, allowOlder: !!t })))(copy, to);
+					done = await (hooks.update ?? ((c, t) => performUpdate(c, { fetch: hooks.fetch ?? (fetch as unknown as Fetch), run: runProgram, log: (l) => r.log(`INFO update: ${l}`) }, { to: t, allowOlder: !!t, house: r.house.root })))(copy, to);
 				} catch (err) {
 					r.log(`WARN update did not happen: ${(err as Error).message}`);
 					return { status: 409, body: { error: (err as Error).message } };
@@ -281,16 +304,32 @@ export function settingsWrites(h: Helpers) {
 	};
 
 	/** What a staged text changes against bots.yaml as it is, in words: read from the two files, never from what the candidate's record says. */
-	function labelsOf(text: string, file = readConfigText(config.house)): string[] {
+	function labelsOf(r: Runtime, text: string, file = readConfigText(config.house)): string[] {
 		const both = parsed(file, text);
-		return both ? changeLabels(both[0], both[1]) : [];
+		return both ? changeLabels(both[0], both[1], plugged(r)) : [];
 	}
 
+	/** The settings of the plugins that run now: the page writes these, and only while their plugin is loaded. */
+	const plugged = (r: Runtime): PluginField[] => pluginFields(r.plugins.active);
+
 	/** A sentence when `text` differs from `current` in a key this page does not write (bind, port, allowed_hosts, mcp_config, model.compat ...), else undefined. */
-	function outsideThePage(current: string, text: string): string | undefined {
+	function outsideThePage(r: Runtime, current: string, text: string): string | undefined {
 		const both = parsed(current, text);
 		if (!both) return "The staged file does not read as bots.yaml.";
-		const outside = changedKeys(both[0], both[1]).filter((k) => !pageKey(k));
+		// A change of provider removes the old one's hand-written keys with it: that removal is the page's too.
+		const entryOf = (v: unknown, k: string) => {
+			const m = /^(model|models\.(\d+))\.([a-z_]+)$/.exec(k);
+			if (!m || !v || typeof v !== "object") return undefined;
+			const raw = v as Record<string, unknown>;
+			const e = m[2] === undefined ? raw.model : (raw.models as unknown[] | undefined)?.[Number(m[2])];
+			return e && typeof e === "object" ? { entry: e as Record<string, unknown>, key: m[3] } : undefined;
+		};
+		const switched = (k: string) => {
+			const a = entryOf(both[0], k);
+			const z = entryOf(both[1], k);
+			return !!a && !!z && SWITCH_DROPS.has(a.key) && z.entry[a.key] === undefined && (a.entry.kind ?? DEFAULT_KIND) !== (z.entry.kind ?? DEFAULT_KIND);
+		};
+		const outside = changedKeys(both[0], both[1], deepKeys(plugged(r))).filter((k) => !pageKey(k, plugged(r)) && !switched(k));
 		return outside.length ? `The staged file changes ${outside.slice(0, 4).map((k) => k.slice(0, 40)).join(", ")}, which this page does not write.` : undefined;
 	}
 
@@ -323,8 +362,8 @@ export function settingsWrites(h: Helpers) {
 			dropCandidate(config.house);
 			return { status: 200, body: { staged: false, already: true, version: b.fileSha, candidate: null, changes: [] } };
 		}
-		if (b.cand && out.text === b.cand.text) return { status: 200, body: { staged: true, already: true, version: b.fileSha, candidate: b.cand.candidate_sha, changes: labelsOf(b.cand.text, file) } };
-		const changes = labelsOf(out.text, file);
+		if (b.cand && out.text === b.cand.text) return { status: 200, body: { staged: true, already: true, version: b.fileSha, candidate: b.cand.candidate_sha, changes: labelsOf(r, b.cand.text, file) } };
+		const changes = labelsOf(r, out.text, file);
 		writeCandidate(config.house, out.text, b.baseSha, changes, new Date(r.now()).toISOString());
 		return { status: 200, body: { staged: true, version: b.fileSha, candidate: sha(out.text), changes } };
 	}
@@ -350,7 +389,7 @@ export function settingsWrites(h: Helpers) {
 			try {
 				const before = readConfigText(config.house);
 				const out = await applyCandidate(config.house, {
-					scope: (text, current) => outsideThePage(current, text),
+					scope: (text, current) => outsideThePage(r, current, text),
 					validate: (text) => validate(r, text),
 					check: async () => judgePlugins(await (hooks.pluginsJson ?? runPluginsJson)(config.house)),
 					now: () => new Date(r.now()),
@@ -362,7 +401,7 @@ export function settingsWrites(h: Helpers) {
 					} } : {}),
 				}, { candidate: b.candidate, version: b.version });
 				if (!out.ok) return { status: out.status, body: { error: out.error, ...(out.stale ? { stale: true } : {}), ...(out.changed ? { changed: true } : {}) } };
-				const said = labelsOf(readConfigText(config.house), before);
+				const said = labelsOf(r, readConfigText(config.house), before);
 				r.log(`EVENT bots.yaml written from Settings (${said.join(", ") || "changes"}); ${sup ? `restarting through ${supervisorName(sup)}` : "nothing supervises bots, so it stays up until it is restarted by hand"}`);
 				r.bus.emitBots("settings.changed", null, null, { changes: said });
 				if (!sup) return { status: 200, body: { written: true, restarting: false, by_hand: true, error: undefined, said: "bots.yaml is written. Nothing keeps bots running on this computer, so it cannot start itself again: stop it in its terminal and start it again to use the new settings." } };
@@ -396,7 +435,6 @@ export function settingsWrites(h: Helpers) {
 				case "timeout": return formatDuration(c.timeoutMs);
 				case "max_messages_per_run": return c.maxMessagesPerRun;
 				case "memory_chars": return c.memoryChars;
-				case "tasks_daily": return c.tasksDaily;
 				case "builds_daily": return c.buildsDaily;
 				default: return formatDuration(c.buildTimeoutMs);
 			}
@@ -408,6 +446,8 @@ export function settingsWrites(h: Helpers) {
 			fields: {
 				owner: { explicit: typeof raw.owner?.name === "string" ? raw.owner.name : null, file: cfg.owner.name, running: r.config.owner.name, fallback, legacy: cfg.owner.why === "legacy" },
 				limits: LIMITS.map((l) => ({ key: l.key, label: l.label, help: l.help, kind: l.kind, min: l.min, running: value(r.config, l.key), file: value(cfg, l.key) })),
+				// Each loaded plugin's settings, raw from bots.yaml as staged (or the file) and as this process started with; null: left out, its default.
+				plugins: pluginSections(r, cfg),
 				model: s
 					? (() => {
 							const at = modelAt(cfg);
@@ -428,12 +468,27 @@ export function settingsWrites(h: Helpers) {
 								where: at.path.join("."),
 								models: cfg.models.length,
 								provider: p ? providerView(p) : null,
+								providers: providers().map(providerView),
 								values: p ? p.values(endpointOf(s)) : {},
 							};
 						})()
 					: { configured: false, running_id: r.config.model?.id ?? null, providers: providers().map(providerView) },
 			},
 		};
+	}
+
+	/** The loaded plugins' settings by plugin, for the General tab: each field's value as staged (or in the file) and as it runs now. */
+	function pluginSections(r: Runtime, cfg: Config) {
+		const at = (extra: Record<string, unknown> | undefined, f: PluginField): unknown => {
+			const v = f.path.reduce<unknown>((o, k) => (o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, unknown>)[k] : undefined), extra ?? {});
+			return v === undefined || (v !== null && typeof v === "object") ? null : v;
+		};
+		const byPlugin = new Map<string, PluginField[]>();
+		for (const f of plugged(r)) byPlugin.set(f.plugin, [...(byPlugin.get(f.plugin) ?? []), f]);
+		return [...byPlugin].map(([plugin, fs]) => ({
+			plugin,
+			fields: fs.map((f) => ({ id: f.id, label: f.label, kind: f.kind, help: f.help ?? null, min: f.min ?? null, choices: f.choices ?? null, default: f.default ?? null, required: !!f.required, file: at(cfg.extra, f), running: at(r.config.extra, f) })),
+		}));
 	}
 
 	/** The `edit` block of GET /api/settings. Reads only. */
@@ -454,7 +509,7 @@ export function settingsWrites(h: Helpers) {
 				const d = unified(readConfigText(config.house), cand.text);
 				diff = { text: d.text.replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s@]*@/gi, "$1…@"), additions: d.additions, deletions: d.deletions };
 			}
-			staged = { changes: stale ? cand.changes : labelsOf(cand.text), at: cand.at, stale, diff };
+			staged = { changes: stale ? cand.changes : labelsOf(r, cand.text), at: cand.at, stale, diff };
 		}
 		const why = refusal(r);
 		const f = fields(r);
@@ -507,6 +562,8 @@ export function settingsWrites(h: Helpers) {
 	/** The personas that would lose tools if the plugin `name` went, with the tools. */
 	function holders(r: Runtime, name: string) {
 		const mine = new Set([...r.plugins.catalog].filter(([, d]) => d.plugin === name).map(([t]) => t));
+		// The tasks plugin gives the core's `tasks` opt-in.
+		if (name === "tasks") mine.add("tasks");
 		return [...r.personas.personas.values()].flatMap((p) => {
 			const tools = [...p.tools, ...(p.workers?.tools ?? [])].filter((t, i, a) => mine.has(t) && a.indexOf(t) === i);
 			return tools.length ? [{ persona: p.id, name: r.displayName(p.id), tools }] : [];
@@ -596,7 +653,7 @@ export function settingsWrites(h: Helpers) {
 				const name = loaded?.name;
 				const lose = name ? holders(r, name) : [];
 				if (b.confirm !== true) return { status: 200, body: { error: lose.length ? `${lose.map((x) => x.name).join(" and ")} use${lose.length === 1 ? "s" : ""} its tools and would lose them.` : "Turn it off?", needs_confirm: true, name: name ?? null, holders: lose, comments_lost: [] } };
-				return stage(r, [{ kind: "plugin-add", spec: tilde(wanted, home), list: "plugins_off" }], true);
+				return stage(r, [{ kind: "plugin-add", spec: tilde(stableDir(wanted), home), list: "plugins_off" }], true);
 			}
 			return { status: 400, body: { error: 'action must be "add", "remove", "off" or "on".' } };
 		});
@@ -617,7 +674,7 @@ export function settingsWrites(h: Helpers) {
 			await guarded(r, req, res, ["set", "confirm"], async (b) => {
 				if (!b.set || typeof b.set !== "object" || Array.isArray(b.set) || !Object.keys(b.set).length) return { status: 400, body: { error: 'The body must be {"set": {"<setting>": value}}.' } };
 				if (b.confirm !== undefined && typeof b.confirm !== "boolean") return { status: 400, body: { error: "confirm must be true or false." } };
-				const ops = changeOps(b.set as Record<string, unknown>);
+				const ops = changeOps(b.set as Record<string, unknown>, plugged(r), [...r.personas.personas.keys()]);
 				if (typeof ops === "string") return { status: 400, body: { error: ops } };
 				return stage(r, ops, b.confirm === true);
 			});
@@ -642,9 +699,20 @@ export function settingsWrites(h: Helpers) {
 					const p = s && providerFor(s.kind);
 					if (s) now = { ...(p ? p.values(endpointOf(s)) : {}), id: s.id, thinking: s.thinking, context_window: s.contextWindow, max_tokens: s.maxTokens, images: s.images };
 				} catch {}
-				const ops = modelOps(b.block as Record<string, unknown>, explicit, now, at);
+				// {kind} moves the entry to another provider: the old one's keys go, and the new one's fields are written whole.
+				const block = { ...(b.block as Record<string, unknown>) };
+				const want = block.kind === undefined ? at.kind : typeof block.kind === "string" ? block.kind.trim() : "";
+				delete block.kind;
+				if (!providerFor(want)) return { status: 400, body: { error: `kind must be one of ${providers().map((p) => p.kind).join(", ")}.` } };
+				let ops: Op[] | string;
+				if (want !== at.kind) {
+					const moved = switchOps(explicit, want, at, DEFAULT_KIND);
+					const core = new Set([...explicit].filter((k) => (CORE_PAGE_MODEL_KEYS as readonly string[]).includes(k)));
+					const rest = modelOps(block, core, {}, { ...at, kind: want });
+					ops = typeof rest === "string" ? rest : [...moved, ...rest];
+				} else ops = modelOps(block, explicit, now, at);
 				if (typeof ops === "string") return { status: 400, body: { error: ops } };
-				if (!ops.length) return { status: 200, body: { staged: !!from.cand, already: true, version: from.fileSha, candidate: from.cand?.candidate_sha ?? null, changes: from.cand ? labelsOf(from.cand.text) : [] } };
+				if (!ops.length) return { status: 200, body: { staged: !!from.cand, already: true, version: from.fileSha, candidate: from.cand?.candidate_sha ?? null, changes: from.cand ? labelsOf(r, from.cand.text) : [] } };
 				return stage(r, ops, b.confirm === true);
 			});
 			return true;
@@ -675,7 +743,11 @@ export function settingsWrites(h: Helpers) {
 		}
 		// POST /api/settings/model/list {base_url, key_file}: the models that server lists, so the form offers them instead of a typed id. Reads only.
 		if (route === "/api/settings/model/list") {
-			await guarded(r, req, res, ["base_url", "key_file"], async (b) => {
+			await guarded(r, req, res, ["base_url", "key_file", "kind"], async (b) => {
+				// A hosted provider's models are its catalog's: nothing is asked of a server.
+				const p = typeof b.kind === "string" ? providerFor(b.kind) : undefined;
+				if (typeof b.kind === "string" && !p) return { status: 400, body: { error: "kind names no provider." } };
+				if (p?.catalog) return { status: 200, body: { models: catalogModels(p.catalog).map((m) => ({ id: m.id, context: m.contextWindow, tools: true, thinks: m.reasoning, pictures: m.input.includes("image") })) } };
 				let url: URL;
 				try {
 					url = new URL(typeof b.base_url === "string" ? b.base_url.trim() : "");
@@ -689,6 +761,56 @@ export function settingsWrites(h: Helpers) {
 				if (keyOverPlainHttp({ baseUrl: base, keyFile })) return { status: 400, body: { error: KEY_OVER_HTTP } };
 				const out = await (hooks.listModels ?? listModels)(base, keyFile, { ...process.env, HOME: home });
 				return out.ok ? { status: 200, body: { models: out.models } } : { status: 409, body: { error: `Could not list the models: ${out.why}.` } };
+			});
+			return true;
+		}
+		// POST /api/settings/model/signin {kind, action: "start" | "status" | "code" | "cancel" | "out", code?}: a provider's sign-in (Sign in with
+		// ChatGPT). Only from the owner's device, as every route here; the credential never leaves ~/.config/bots.
+		if (route === "/api/settings/model/signin") {
+			await guarded(r, req, res, ["kind", "action", "code"], async (b) => {
+				const kind = typeof b.kind === "string" ? b.kind : "";
+				const p = providerFor(kind);
+				if (!p?.signIn) return { status: 400, body: { error: "kind names no provider that takes a sign-in." } };
+				switch (b.action) {
+					case "start":
+						r.log(`INFO model sign-in ${kind} started from Settings`);
+						return { status: 200, body: await signIns.start(kind) };
+					case "status":
+						return { status: 200, body: signIns.view(kind) };
+					case "code":
+						if (typeof b.code !== "string" || !b.code.trim() || b.code.length > 4096) return { status: 400, body: { error: "Paste the whole address the browser ended on." } };
+						return { status: 200, body: signIns.code(kind, b.code.trim()) };
+					case "cancel":
+						signIns.cancel(kind);
+						return { status: 200, body: signIns.view(kind) };
+					case "out":
+						signIns.cancel(kind);
+						fs.rmSync(signInFile(kind, homeEnv), { force: true });
+						r.log(`INFO model sign-in ${kind} removed from Settings`);
+						return { status: 200, body: signIns.view(kind) };
+					default:
+						return { status: 400, body: { error: 'action must be "start", "status", "code", "cancel" or "out".' } };
+				}
+			});
+			return true;
+		}
+		// POST /api/settings/model/detect {}: which of the usual local model servers answer on this computer, and how many models each lists.
+		if (route === "/api/settings/model/detect") {
+			await guarded(r, req, res, [], async () => {
+				const f = hooks.detectFetch ?? fetch;
+				const found = await Promise.all(
+					LOCAL_SERVERS.map(async (srv) => {
+						try {
+							const res = await f(`${srv.base_url}/models`, { redirect: "error", signal: AbortSignal.timeout(1500) });
+							if (res.status !== 200) return undefined;
+							const body = (await res.json().catch(() => null)) as { data?: unknown[] } | null;
+							return Array.isArray(body?.data) ? { ...srv, models: body.data.length } : undefined;
+						} catch {
+							return undefined;
+						}
+					}),
+				);
+				return { status: 200, body: { found: found.filter(Boolean) } };
 			});
 			return true;
 		}
@@ -729,7 +851,7 @@ function entryRaw(raw: Record<string, unknown>, at: ModelAt): Record<string, unk
 }
 
 /** A model's endpoint, as its provider parsed it. */
-export const endpointOf = (s: ModelSettings): ProviderEndpoint => ({ api: s.api, baseUrl: s.baseUrl, ...(s.keyFile ? { keyFile: s.keyFile } : {}), compat: s.compat, label: s.provider });
+export const endpointOf = (s: ModelSettings): ProviderEndpoint => ({ api: s.api, baseUrl: s.baseUrl, ...(s.keyFile ? { keyFile: s.keyFile } : {}), compat: s.compat, label: s.provider, ...(s.catalog ? { catalog: s.catalog } : {}), ...(s.signIn ? { signIn: true } : {}) });
 
 /** A provider as the Model tab draws its form: its words and its fields. */
-export const providerView = (p: PluginProvider) => ({ kind: p.kind, label: p.label, line: p.line ?? null, fields: p.fields.map((f) => ({ key: f.key, label: f.label, kind: f.kind, help: f.help ?? null, placeholder: f.placeholder ?? null, required: f.required === true, choices: f.choices ?? null })) });
+export const providerView = (p: PluginProvider) => ({ kind: p.kind, label: p.label, line: p.line ?? null, catalog: p.catalog ?? null, sign_in: p.signIn ?? null, fields: p.fields.map((f) => ({ key: f.key, label: f.label, kind: f.kind, help: f.help ?? null, placeholder: f.placeholder ?? null, required: f.required === true, choices: f.choices ?? null })) });

@@ -22,7 +22,6 @@ import type { Mcp } from "../mcp.ts";
 import type { MemoryChange } from "../memory-log.ts";
 import type { SkillChange } from "../skills.ts";
 import type { AboutCard } from "../about.ts";
-import type { TaskBoard } from "../tasks.ts";
 import type { Installed } from "../plugin.ts";
 import type { Host } from "../platform.ts";
 
@@ -58,7 +57,8 @@ export type ToolEnv = {
 	log(line: string): void;
 	now(): number;
 	/** The board: the runtime's one instance, also behind the sweep and the API. */
-	board: TaskBoard;
+	/** Whether an id names open work a plugin holds (a task): a memory rewrite keeps a line that names it (src/plugin-house.ts holds). */
+	openWork(id: string): boolean;
 	/** The model this runtime runs, stamped on every line of a persona's problem record. */
 	model: string;
 	/** Where a run's context stops (src/budget.ts): always the model's own, never a default. */

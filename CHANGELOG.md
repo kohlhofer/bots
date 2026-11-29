@@ -2,6 +2,22 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.2.0
+
+- Bots.app for the Mac: a window onto bots and a menu bar with approvals waiting, Start and Stop, Keep this Mac awake and the log. It also installs bots for you. It is not yet notarized by Apple, so the first time macOS refuses it: open System Settings, Privacy & Security, and press Open Anyway.
+- Start and stop bots with `bots service start` and `bots service stop`, or from the app's menu.
+- Use a ChatGPT plan (Sign in with ChatGPT) or an Anthropic key as the model, chosen on Settings, Model. LM Studio and Ollama on this computer are found for you.
+- Approvals reach your phone as notifications: Settings, System, Notifications turns them on for that device.
+- Tasks and the Board are now a plugin that comes with bots. A new house has it off: add it on Settings, Plugins. A house that already has tasks keeps them, with no change.
+- Boards: as many as you like, one per project, each task on one.
+- Waiting tasks show on Home, and a persona's open tasks at the top of its chat.
+- A plugin's settings are changed on Settings, General: Tasks a day, and the Voice persona and model.
+- A persona that cannot do its work ends the run as failed and says why, instead of reporting success.
+- The browser can take several steps in one call.
+- A troubleshooting page in the docs, by what you see.
+- For plugin authors: plugin API 3, with opt-ins, house hooks, plugin messages, settings fields, and sections on Home and in the chat ([Plugins](docs/plugins.md)).
+- bots now records which data format a house is in, so an older version refuses newer house data instead of misreading it.
+
 ## 0.1.0
 
 The first public release.

@@ -17,7 +17,6 @@ const envOf = (house: House, waiting = 0): ToggleEnv => ({
 	mcpCheck: () => ({ servers: new Set(["notes", "cal"]), connections }),
 	limits: DEFAULT_LIMITS,
 	name: (id) => id,
-	openTasks: () => 0,
 	waiting: () => waiting,
 	unavailable: () => undefined,
 });

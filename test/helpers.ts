@@ -7,6 +7,7 @@ import type { JsonObject } from "@earendil-works/pi-durable";
 import { envelope, memoryStore } from "../src/keychain.ts";
 import { loadConfig } from "../src/config.ts";
 import { House, ulid } from "../src/house.ts";
+import { loadAll } from "../src/persona.ts";
 import type { Owner } from "../src/owner.ts";
 import { installPlugins, loadPlugins, pluginEnv, type ToolCatalog } from "../src/plugin.ts";
 import { Runtime, type RuntimeOptions } from "../src/runtime.ts";
@@ -37,6 +38,42 @@ export const BUILD_MAC_ONLY: string | false = process.platform !== "darwin" && "
 
 /** The plugin that gives a house the owner's six tools (plugins/local-tools). */
 export const LOCAL_TOOLS = path.join(import.meta.dirname, "..", "plugins", "local-tools");
+export { TASKS_DIR } from "../src/tasks-plugin.ts";
+import { TASKS_DIR } from "../src/tasks-plugin.ts";
+import { boardOf } from "../plugins/tasks/index.ts";
+import type { BoardHost } from "../plugins/tasks/board.ts";
+
+/**
+ * What the tasks plugin's board needs of a house, made from the house directly (no runtime): the personas as loaded, and its mail writing the message
+ * as the core's plugin mail does (src/plugin-house.ts). For the board's own tests.
+ */
+export function boardHost(house: House, o: { hopLimit?: number; daily?: number; log?: (line: string) => void; now?: () => number } = {}): BoardHost {
+	const now = o.now ?? Date.now;
+	return {
+		owner: { id: house.owner.id, name: house.owner.name },
+		dataDir: path.join(house.runsDir(), "tasks"),
+		hopLimit: o.hopLimit ?? 4,
+		daily: () => o.daily ?? 20,
+		now,
+		log: o.log ?? (() => {}),
+		personas: () => {
+			const l = loadAll(house.root);
+			return [...[...l.personas.values()].map((p) => ({ id: p.id, name: p.id, tools: [...p.tools], broken: false, admin: p.id === "admin" })), ...[...l.errors.keys()].map((id) => ({ id, name: id, tools: [], broken: true, admin: id === "admin" }))];
+		},
+		mail: {
+			send: (m) => {
+				if (house.exists(m.to, m.id)) return;
+				house.write({ id: m.id, from: "bots", to: m.to, thread: m.thread, hop: m.hop, created: new Date(now()).toISOString(), kind: m.kind, plugin: "tasks", ...(m.data ? { data: { ...m.data } } : {}), ...(m.authors?.length ? { authors: [...m.authors] } : {}), ...(m.owner ? { owned: true as const } : {}) }, m.body);
+			},
+			exists: (box, id) => house.exists(box, id),
+			waiting: (box, id) => fs.existsSync(path.join(house.inbox(box), `${id}.md`)),
+		},
+		changed: () => {},
+	};
+}
+
+/** The tasks plugin's board of a running house (plugins/tasks), for a test that drives it directly. */
+export const boardIn = (rt: { house: { root: string } }) => boardOf(path.join(rt.house.root, "work"));
 
 /** What the local-tools plugin gives, for a test that calls check(), the toggles or a prompt builder by hand. */
 export async function localCatalog(owner: Owner = ALEX): Promise<ToolCatalog> {
@@ -122,8 +159,8 @@ export async function openRuntime(house: House, steps: FauxResponseFactory[] = [
 	const model = faux.getModel();
 	const logs: string[] = [];
 	const config = loadConfig(house.root, {});
-	// A house whose bots.yaml has no plugins: key loads none; the suite's houses get the owner's six tools unless a test says otherwise.
-	const plugins = extra.plugins ?? (config.plugins === undefined ? await loadPlugins([LOCAL_TOOLS], house.root) : undefined);
+	// A house whose bots.yaml has no plugins: key loads none; the suite's houses get the owner's six tools and tasks unless a test says otherwise.
+	const plugins = extra.plugins ?? (config.plugins === undefined ? await loadPlugins([LOCAL_TOOLS, TASKS_DIR], house.root) : undefined);
 	const rt = await Runtime.open({
 		config,
 		models,

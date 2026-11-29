@@ -1,0 +1,3 @@
+/* The tasks plugin's section in a persona's chat: its open tasks, one a line. */
+.plugin-tasks { margin: 0; padding-left: 18px; }
+.plugin-tasks li { margin: 2px 0; }

@@ -62,7 +62,7 @@ test("the page keeps focus on the same id after a rebuild, and a focus asked for
 	assert.equal((s.page.document.activeElement as Any).attrs.id, "tool-q-shell", "the focus did not fall to the body");
 });
 
-test("the Escape handler of the shell asks the Setup page first, then the board", async (t) => {
+test("the Escape handler of the shell asks the Setup page first, then the plugin page on screen", async (t) => {
 	const s = await shell(t);
 	const setup = await mod("setup");
 	s.draw();
@@ -73,15 +73,8 @@ test("the Escape handler of the shell asks the Setup page first, then the board"
 	keydown();
 	assert.equal(setup.escapeSetup(), false, "Escape closed the Setup confirm");
 	assert.equal(s.page.location.hash, "#/p/ops/setup");
-	// On a task's page, Escape goes back to the board.
-	s.page.location.hash = "#/board/t1";
-	keydown();
-	assert.equal(s.page.location.hash, "#/board", "Escape closes the modal");
-	s.page.location.hash = "#/board/t1";
-	keydown({ defaultPrevented: true });
-	assert.equal(s.page.location.hash, "#/board/t1", "not when something else took the key");
 	const src = uiFile("js/main.js");
-	assert.match(src, /document\.addEventListener\("keydown", e => \{\n {2}if \(e\.key === "Escape" && closeDialog\(\)\) return;\n {2}if \(e\.key === "Escape" && menuOpen\) \{ setMenu\(false\); return; \}\n {2}if \(e\.key === "Escape" && escapeSetup\(\)\) return;\n {2}if \(e\.key === "Escape" && route\(\)\.view === "board"/, "the dialog closes first, then the menu, then the Setup line, before the board");
+	assert.match(src, /document\.addEventListener\("keydown", e => \{\n {2}if \(e\.key === "Escape" && closeDialog\(\)\) return;\n {2}if \(e\.key === "Escape" && menuOpen\) \{ setMenu\(false\); return; \}\n {2}if \(e\.key === "Escape" && escapeSetup\(\)\) return;\n {2}if \(e\.key === "Escape" && !e\.defaultPrevented && pluginEscape\(route\(\)\)\) return;/, "the dialog closes first, then the menu, then the Setup line, then the plugin page's own (the Board's open task)");
 });
 
 test("hashchange leaves the Setup page's state, then looks at the token: leaving a persona clears the delete confirmation; a delete in flight keeps it", async (t) => {
@@ -425,12 +418,11 @@ test("the model banner is one link to the Model tab, is not drawn on that tab, a
 	const links = findAll(home, (n) => n.tag === "a");
 	assert.deepEqual(links.map((a) => a.attrs.href), ["#/settings/model"], "the whole banner is the one link");
 	assert.match(pageText(links[0]), /Model unreachable · runs wait[\s\S]*ECONNREFUSED[\s\S]*Model settings/);
-	assert.equal(banner("#/board")!.attrs.class, "health at-board", "the board is as wide as the column");
 	assert.equal(banner("#/p/ops")!.attrs.class, "health");
 	assert.equal(banner("#/settings/model"), null, "the Model tab's State row says it already");
 	assert.ok(banner("#/settings"), "the other Settings tabs keep it");
 	assert.match(uiCss(), /\.health\.at-home \{ max-width: 728px; \}/, "680px of needs plus the page's 24px sides");
-	assert.match(uiCss(), /\.health\.at-board \{ max-width: none; \}/);
+	assert.match(uiCss(), /\.health\.at-wide \{ max-width: none; \}/, "a plugin page that asks for the whole column (the Board) gets it");
 });
 
 test("Run now and Retry are off while the model does not answer, and say why on hover", async (t) => {

@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import { isIP } from "node:net";
 import path from "node:path";
-import { createModels, createProvider, type ApiKeyAuth, type Model, type ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { createModels, createProvider, type Api, type ApiKeyAuth, type Model, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { maxTokensCeiling } from "./budget.ts";
 import type { BuildModel } from "./build.ts";
@@ -12,6 +12,8 @@ import type { Config } from "./config.ts";
 import type { PluginProvider } from "./plugin-api.ts";
 import { DEFAULT_KIND, providerFor } from "./providers.ts";
 import { readOwnSecret } from "./secret-file.ts";
+import { catalogModel, catalogProvider, type CatalogId } from "./catalog.ts";
+import { credentialStore, readSignIn } from "./signin.ts";
 
 /** The thinking level of a runtime given no model settings (a test, with its faux model). */
 export const THINKING_LEVEL = "xhigh" as const;
@@ -23,7 +25,11 @@ export type ModelSettings = {
 	name: string;
 	/** The provider plugin's kind that parsed the entry's own keys. */
 	kind: string;
-	api: "openai-completions";
+	api: "openai-completions" | "anthropic-messages" | "openai-responses";
+	/** A hosted provider bots knows by name (src/catalog.ts): the model is the catalog's, and pi-ai's provider sends the request. */
+	catalog?: CatalogId;
+	/** The key is a sign-in from the Settings page (~/.config/bots/signin-<kind>.json), not a key file. */
+	signIn?: boolean;
 	/** The provider name Pi Durable keeps in every conversation. */
 	provider: string;
 	baseUrl: string;
@@ -53,6 +59,8 @@ export const CORE_MODEL_KEYS: ReadonlySet<string> = new Set(["name", "kind", "id
 export const MODEL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 /** Below this window a tool-rich persona's context after a run can be past the session threshold: it compacts after most runs. */
 export const COMFORTABLE_WINDOW = 131_072;
+/** A hosted model's context window when the entry names none: its own, but no more than this. */
+export const HOSTED_WINDOW = 262_144;
 /** The smallest window, with thinking off and with thinking on: below them a tool-rich persona's session has no room to save before it compacts (src/budget.ts, maxTokensCeiling). */
 const MIN_WINDOW = 98_304;
 const MIN_THINKING_WINDOW = 131_072;
@@ -89,29 +97,37 @@ export function parseModelEntry(raw: unknown, file: string, at = "model", find: 
 	const rest: Record<string, unknown> = {};
 	for (const [k, v] of Object.entries(raw)) if (!CORE_MODEL_KEYS.has(k)) rest[k] = v;
 	const endpoint = provider!.parse(rest, { file, at });
-	if (!own("id")) bad("id", "is required: the model id the server lists at GET <base_url>/models");
+	if (!own("id")) bad("id", endpoint.catalog ? `is required: a ${provider!.label} model, as Settings, Model lists them` : "is required: the model id the server lists at GET <base_url>/models");
 	const id = str("id");
 	if (!/^[^\s\p{C}]{1,200}$/u.test(id)) bad("id", "must be one word of up to 200 characters, as the server lists it");
+	// A hosted provider's model is its catalog's: what it is, how much it holds, whether it thinks and sees.
+	const known = endpoint.catalog ? catalogModel(endpoint.catalog, id) : undefined;
+	if (endpoint.catalog && !known) bad("id", `names no ${provider!.label} model bots knows: choose one in Settings, Model`);
 	const thinking = own("thinking") ? ((typeof raw.thinking === "string" ? raw.thinking.trim() : "") as ModelThinkingLevel) : "off";
 	if (!LEVELS.includes(thinking)) bad("thinking", `must be one of ${LEVELS.join(", ")}`);
+	if (known && !known.reasoning && thinking !== "off") bad("thinking", `must be off: ${id} does not think`);
 	const int = (k: string, fallback: number): number => {
 		if (!own(k)) return fallback;
 		return Number.isInteger(raw[k]) ? (raw[k] as number) : bad(k, "must be a whole number");
 	};
-	const contextWindow = int("context_window", COMFORTABLE_WINDOW);
+	// A hosted model's default is its own window, up to HOSTED_WINDOW: a larger one costs more per run and is rarely needed.
+	const contextWindow = int("context_window", known ? Math.min(known.contextWindow, HOSTED_WINDOW) : COMFORTABLE_WINDOW);
+	if (known && contextWindow > known.contextWindow) bad("context_window", `must be at most ${known.contextWindow}, the most ${id} holds`);
 	const minWindow = thinking === "off" ? MIN_WINDOW : MIN_THINKING_WINDOW;
 	if (contextWindow < minWindow)
 		bad(
 			"context_window",
 			`must be at least ${minWindow}${thinking === "off" ? "" : ` when ${at}.thinking is not off`}: a persona's prompt, tools and summary do not fit a smaller window; use a model and a server context length of at least ${minWindow}`,
 		);
-	const maxTokens = int("max_tokens", Math.min(32_768, Math.floor(contextWindow / 8)));
+	const maxTokens = int("max_tokens", Math.min(32_768, Math.floor(contextWindow / 8), known?.maxTokens ?? Infinity));
+	if (known && maxTokens > known.maxTokens) bad("max_tokens", `must be at most ${known.maxTokens}, the longest reply ${id} writes`);
 	if (maxTokens < 4_096) bad("max_tokens", "must be at least 4096");
 	const ceiling = Math.min(Math.floor(contextWindow / 4), maxTokensCeiling(contextWindow));
 	if (maxTokens > ceiling) bad("max_tokens", `must be at most ${ceiling} for a context_window of ${contextWindow}: a larger value leaves a persona's session no room to save before it compacts`);
 	if (thinking !== "off" && maxTokens < MIN_THINKING_MAX_TOKENS)
 		bad("max_tokens", `must be at least ${MIN_THINKING_MAX_TOKENS} when ${at}.thinking is not off: a compaction's summary runs at the same thinking level and spends 0.8 of it`);
 	if (own("images") && typeof raw.images !== "boolean") bad("images", "must be true or false");
+	if (known && raw.images === true && !known.input.includes("image")) bad("images", `must be false: ${id} does not take pictures`);
 	return {
 		name,
 		kind,
@@ -122,11 +138,13 @@ export function parseModelEntry(raw: unknown, file: string, at = "model", find: 
 		thinking,
 		contextWindow,
 		maxTokens,
-		images: raw.images === true,
+		images: own("images") ? raw.images === true : !!known?.input.includes("image"),
 		compat: { ...(endpoint.compat as Compat | undefined) },
-		// pi-ai offers xhigh and max only with a non-null entry.
-		...(thinking === "xhigh" || thinking === "max" ? { thinkingMap: { [thinking]: thinking } } : {}),
+		// pi-ai offers xhigh and max only with a non-null entry; a catalog model has its own map.
+		...(!known && (thinking === "xhigh" || thinking === "max") ? { thinkingMap: { [thinking]: thinking } } : {}),
 		...(endpoint.keyFile ? { keyFile: endpoint.keyFile } : {}),
+		...(endpoint.catalog ? { catalog: endpoint.catalog } : {}),
+		...(endpoint.signIn ? { signIn: true } : {}),
 		keyEnv: "BOTS_MODEL_KEY",
 	};
 }
@@ -220,8 +238,10 @@ export function modelApiKey(s: Pick<ModelSettings, "keyFile">, env: NodeJS.Proce
 	return s.keyFile ? modelKey(s, env) : "none";
 }
 
-/** The model as pi-ai takes it. */
-export function modelObject(s: ModelSettings): Model<"openai-completions"> {
+/** The model as pi-ai takes it. A catalog model is the catalog's, with the entry's window, reply, thinking and pictures. */
+export function modelObject(s: ModelSettings): Model<Api> {
+	const known = s.catalog ? catalogModel(s.catalog, s.id) : undefined;
+	if (known) return { ...known, contextWindow: s.contextWindow, maxTokens: s.maxTokens, input: s.images ? ["text", "image"] : ["text"] };
 	return {
 		id: s.id,
 		name: s.id,
@@ -240,6 +260,15 @@ export function modelObject(s: ModelSettings): Model<"openai-completions"> {
 
 /** The models Pi Durable and the runtime's own closures look the house's model up in. */
 export function houseModels(s: ModelSettings | undefined, env: NodeJS.ProcessEnv = process.env) {
+	if (s?.catalog) {
+		// A hosted provider: pi-ai's own, with its auth read from the key file or the sign-in, and the house's one model in place of its catalog.
+		const models = createModels({ credentials: credentialStore({ catalog: s.catalog, ...(s.signIn ? { signIn: s.kind } : { key: () => modelKey(s, env) }) }, env) });
+		const p = catalogProvider(s.catalog);
+		const model = modelObject(s);
+		const only = () => [model];
+		models.setProvider(new Proxy(p, { get: (t, k) => (k === "getModels" || k === "getAllModels" ? only : typeof Reflect.get(t, k) === "function" ? (Reflect.get(t, k) as Function).bind(t) : Reflect.get(t, k)) }));
+		return models;
+	}
 	const models = createModels();
 	if (!s) return models;
 	const auth: ApiKeyAuth = {
@@ -255,7 +284,7 @@ export function houseModels(s: ModelSettings | undefined, env: NodeJS.ProcessEnv
 			name: s.provider,
 			baseUrl: s.baseUrl,
 			auth: { apiKey: auth },
-			models: [modelObject(s)],
+			models: [modelObject(s) as Model<"openai-completions">],
 			api: openAICompletionsApi(),
 		}),
 	);
@@ -293,7 +322,8 @@ export function probeSaid(found: Exclude<ProbeResult, { ok: true }>, id: string,
 }
 
 /** One GET <base>/models with the key a run sends (the same helper) and no redirect followed: 200 and lists the model. */
-export async function probeModel(s: Pick<ModelSettings, "baseUrl" | "id" | "keyFile">, env: NodeJS.ProcessEnv = process.env): Promise<ProbeResult> {
+export async function probeModel(s: Pick<ModelSettings, "baseUrl" | "id" | "keyFile"> & Partial<ModelSettings>, env: NodeJS.ProcessEnv = process.env, fetcher: typeof fetch = fetch): Promise<ProbeResult> {
+	if (s.catalog) return probeHosted(s as ModelSettings, env, fetcher);
 	const url = `${s.baseUrl}/models`;
 	const key = modelApiKey(s, env);
 	if (!key) return { ok: false, kind: "key", why: (s.keyFile && readModelKey(s, env).problem) || "no model key: the model's key file is missing or empty", url };
@@ -319,6 +349,42 @@ export async function probeModel(s: Pick<ModelSettings, "baseUrl" | "id" | "keyF
 		const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } };
 		const redirected = /redirect/i.test(e.cause?.message ?? e.message ?? "");
 		if (redirected) return { ok: false, kind: "redirect", why: "the model's server answered with a redirect, which is not followed: model.base_url must be the final URL, then restart bots", url };
+		const code = e.cause?.code ?? (e.name === "TimeoutError" ? "no answer in 10 seconds" : "no answer");
+		return { ok: false, kind: "down", why: `the model's server is unreachable: ${code}`, url, code };
+	}
+}
+
+/**
+ * The check of a hosted provider: its auth resolves (a sign-in is refreshed here when it has run out, which proves it still holds), and for a
+ * key, one GET of Anthropic's model list with it. The model is the catalog's, so it is known; listed is the one id.
+ */
+async function probeHosted(s: ModelSettings, env: NodeJS.ProcessEnv, fetcher: typeof fetch): Promise<ProbeResult> {
+	const url = s.catalog === "anthropic" ? `${s.baseUrl}/v1/models` : s.baseUrl;
+	if (s.signIn) {
+		let signed: unknown;
+		try {
+			signed = readSignIn(s.kind, env);
+		} catch (err) {
+			return { ok: false, kind: "key", why: (err as Error).message, url };
+		}
+		if (!signed) return { ok: false, kind: "key", why: "no model key: bots is not signed in to the ChatGPT plan; sign in on Settings, Model", url };
+		try {
+			const auth = await houseModels(s, env).getAuth(s.catalog!);
+			if (!auth) return { ok: false, kind: "key", why: "no model key: bots is not signed in to the ChatGPT plan; sign in on Settings, Model", url };
+		} catch (err) {
+			return { ok: false, kind: "refused", why: `the model's server refused the sign-in (${String((err as Error).message).slice(0, 120)}): sign in again on Settings, Model`, url, status: 401 };
+		}
+		return { ok: true, url, status: 200, listed: [s.id] };
+	}
+	const read = readModelKey(s, env);
+	if (!read.key) return { ok: false, kind: "key", why: read.problem || "no model key: the model's key file is missing or empty", url };
+	try {
+		const res = await fetcher(url, { headers: { "x-api-key": read.key, "anthropic-version": "2023-06-01" }, redirect: "error", signal: AbortSignal.timeout(10_000) });
+		if (res.status === 401 || res.status === 403) return { ok: false, kind: "refused", why: `the model's server refused the key (${res.status} to GET /models)`, url, status: res.status };
+		if (res.status !== 200) return { ok: false, kind: "status", why: `the model's server answered ${res.status} to GET /models`, url, status: res.status };
+		return { ok: true, url, status: 200, listed: [s.id] };
+	} catch (err) {
+		const e = err as { name?: string; cause?: { code?: string } };
 		const code = e.cause?.code ?? (e.name === "TimeoutError" ? "no answer in 10 seconds" : "no answer");
 		return { ok: false, kind: "down", why: `the model's server is unreachable: ${code}`, url, code };
 	}
@@ -373,6 +439,8 @@ export function probeFor(choice: ModelChoice, env: NodeJS.ProcessEnv = process.e
 export function buildModel(s: ModelSettings | undefined): BuildModel | undefined {
 	if (!s) return undefined;
 	return {
+		api: s.api,
+		...(s.signIn ? { signIn: true } : {}),
 		provider: s.provider,
 		id: s.id,
 		baseUrl: s.baseUrl,

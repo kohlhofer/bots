@@ -228,7 +228,8 @@ test("with a models: list the page changes the default entry in place, from its 
 		await r.call("POST", "/api/settings/discard", {});
 		assert.equal((await model(r, { base_url: null })).status, 400);
 		assert.equal((await model(r, { name: "other" })).status, 400);
-		assert.equal((await model(r, { kind: "openai" })).status, 400);
+		// kind is the page's now (a move to another provider); naming the one it has changes nothing.
+		assert.equal((await model(r, { kind: "nope" })).status, 400);
 		assert.equal(readCandidate(r.root), undefined);
 	} finally {
 		await r.close();

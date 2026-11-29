@@ -4,6 +4,8 @@ One file per area. Each says what bots does there and where it stops. New here: 
 
 - [For Personas](personas.md): written to a persona: how its house runs, what lasts, cards and trust, its tools, and how to read these docs with `bots_docs`.
 - [Getting Started](getting-started.md): install, make a house, point it at a model, send a first message, and what an approval card is.
+- [The Mac App](mac-app.md): Bots.app, the window, menu bar, notifications and installer around the bots on a Mac, and how it is built.
+- [Troubleshooting](troubleshooting.md): what to do when the page will not open, nothing answers, an update went back or a sign-in does not finish.
 - [Running](running.md): installing, the `bots` commands, `init`, the login agent, signing in, updating, and upgrading and downgrading.
 - [On Linux](linux.md): what runs on Linux and what does not, and why.
 - [Model](model.md): the model server a house needs, the `model:` block and the checks.

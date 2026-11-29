@@ -14,7 +14,7 @@ voice:
 
 `id` and `persona` are required, and no other key is accepted. `base_url` and `key_file` follow the model block's rules: a URL ending at `/v1`, no user name, query or fragment; a file name with no folder, never `token`, `connections.json` or `store.key`. Without `base_url` the voice server is the house model's and so is its key; with a `base_url` of its own the model's key is never sent there, and a `key_file` is the only key it gets. A key over plain http to a host that is not this computer is refused. The key is read when it is needed, so a new key needs no restart. The plugin claims the key and parses it at start, so a bad block stops the start as a bad core key does. `node src/cli.ts plugins` loads it and says whether the block is set and parses; `config check` names the key and leaves it to the plugin. A persona that is missing is not a start failure: the page says so.
 
-`voice` is a new `bots.yaml` key: add it only when the code that reads it is running, and take it out before running older code ([Running](running.md), Upgrading and downgrading). The Settings page shows no voice block and does not write one; edit `bots.yaml` by hand.
+`voice` is a new `bots.yaml` key: add it only when the code that reads it is running, and take it out before running older code ([Running](running.md), Upgrading and downgrading). The Settings page never adds or removes the block: write it in `bots.yaml` by hand. Once it is there, Settings, General has a Voice card that changes `persona` and `id`; the server, its key and the rest stay by hand.
 
 ## How a request goes
 

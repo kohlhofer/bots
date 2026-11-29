@@ -489,7 +489,7 @@ test("the pull request body without checks or summary", () => {
 function direct(house: House, who = "builder") {
 	const config = loadConfig(house.root, {});
 	const personas = () => ({ personas: new Map([["builder", { tools: ["build"] }], ["other", { tools: [] }]]) as never, errors: new Map() });
-	const tools = buildTools({ house, config, personas, log: () => {}, now: Date.now, model: "faux-1", recall: undefined as never, board: undefined as never, gate: gate(), budget: LEGACY_BUDGET, contextOf: undefined as never });
+	const tools = buildTools({ house, config, personas, log: () => {}, now: Date.now, model: "faux-1", recall: undefined as never, openWork: () => false, gate: gate(), budget: LEGACY_BUDGET, contextOf: undefined as never });
 	const store = new Map<string, unknown>();
 	const api = {
 		conversationId: 1,

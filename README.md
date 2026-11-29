@@ -2,7 +2,7 @@
 
 bots runs a house of AI personas on your own computer. A persona is a folder with a prompt, a memory and a set of tools: one reads your mail and tells you what matters, another keeps a task board, another writes code and opens pull requests. They work from messages, schedules and tasks, and for anything that changes the world outside their folder they stop and ask you on an approval card first. You talk to them in a web page that works on your phone too.
 
-Everything stays on your computer except what you send to the model. The model can be one that runs on your Mac (LM Studio, Ollama) or a hosted one (OpenRouter).
+Everything stays on your computer except what you send to the model. The model can be your ChatGPT plan (Sign in with ChatGPT), Claude with an Anthropic key, one that runs on your Mac (LM Studio, Ollama), or another hosted one (OpenRouter, the OpenAI or Gemini API).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
@@ -11,7 +11,7 @@ Everything stays on your computer except what you send to the model. The model c
 
 ## Install
 
-On a Mac, open Terminal and paste:
+On a Mac, download `Bots.dmg` from the latest [release](https://github.com/kohlhofer/bots/releases/latest), drag Bots to Applications and open it: it installs bots and opens it in its own window, with approvals as notifications ([The Mac App](docs/mac-app.md)). Or open Terminal and paste:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kohlhofer/bots/main/install/install.sh | bash

@@ -47,16 +47,25 @@ export function modelWords(st) {
   return { title, line: title + " · runs wait", why };
 }
 export const TRIGGER = { alex: "your message", message: "a message", cron: "its schedule", manual: "Run now", worker: "a brief", reflect: "its weekly review" };
-// The task a run works on: its batch has a task's message from bots (a dispatch, or a review request).
+// The plugin work a run is on: its batch has a plugin's message from bots (a task's dispatch, say) whose data names it: `id`, and `title`, `verb`
+// and `what` when the plugin gives them. `href` is the plugin's sidebar page at that id (its alias when it has one), when it has a page.
 export function runTask(r) {
   if (!r || (r.triggers || [])[0] !== "message") return null;
-  const m = S.messages.find(x => (r.consumed || []).includes(x.id) && x.from === "bots" && x.task);
+  const m = S.messages.find(x => (r.consumed || []).includes(x.id) && x.from === "bots" && x.plugin && x.data && typeof x.data.id === "string");
   if (!m) return null;
-  const t = S.tasks.find(x => x.id === m.task.id);
-  return { id: m.task.id, title: t ? t.title : null, review: m.kind === "task-review" };
+  const page = (S.pages || []).find(p => p.plugin === m.plugin && (!p.place || p.place === "sidebar"));
+  const d = m.data;
+  return {
+    id: d.id,
+    title: typeof d.title === "string" ? d.title : null,
+    verb: typeof d.verb === "string" ? d.verb : "working on",
+    what: typeof d.what === "string" ? d.what : "item",
+    href: page ? (page.alias ? "#/" + page.alias : "#/plugin/" + page.plugin + "/" + page.id) + "/" + encodeURIComponent(d.id) : null,
+    label: page ? page.label : null,
+  };
 }
-export const taskVerb = task => task.review ? "reviewing " : "working on ";
-export const taskName = task => task.title ? "the task “" + task.title + "”" : "a task";
+export const taskVerb = task => task.verb + " ";
+export const taskName = task => task.title ? "the " + task.what + " “" + task.title + "”" : (/^[aeiou]/i.test(task.what) ? "an " : "a ") + task.what;
 export function workingOn(r) {
   if (!r) return "working";
   if (r.goal) return "on its goal, round " + r.goal.round + " of " + r.goal.of;

@@ -21,7 +21,7 @@ Stop bots before you delete anything by hand, and keep a copy of what you remove
 | `runs/grants/<date>.jsonl` | the gate's hourly cap (the last hour) and the Approvals page's uses today | the cap and the count; nothing else | new | Yes, files older than two days. |
 | `runs/connections/<date>.jsonl` | the Apps page reads the newest 14 date files, the last 256 KB of each | the audit trail; what the page shows does not change past the newest 14 | 76 KB | Yes, files past the newest 14. |
 | `runs/opencode-orphans.done` | each start, to skip the opencode-era scan of every run record | the next start scans every record once and writes it again | under 100 bytes | Yes, at the cost of one slow start. |
-| `runs/tasks/*.json` | the sweep, the daily `task_create` count, `task_list`, `GET /api/tasks` | the Board and `task_list` | 16 KB | Not advised. |
+| `runs/tasks/*.json` | the sweep, the daily `task_create` count, `task_list`, `GET /api/plugins/tasks/tasks` | the Board and `task_list` | 16 KB | Not advised. |
 | `runs/jobs/*.json` | `fire()` looks at a claim only for fires due within 10 minutes, and `recover()` reads claims without a result | nothing, for a finished claim | none yet | A finished claim (one with a `result`) older than a day, yes. Never one without a result. A job every minute leaves 1,440 files a day. |
 | `runs/builds/<id>.log` | the build transcript in the UI | the old transcript shows only the outcome | 10 MB for 8 builds | Yes, the log of a build that is done or failed. |
 | `runs/builds/<id>.json` and `builds/repo` | build counts, `build_status`, the queue, the next build | the counts; the clone is made again | small and 3.6 MB | The `.json` never. The clone only when no build runs. |

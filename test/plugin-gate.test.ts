@@ -100,11 +100,12 @@ test("a name no plugin gives counts as gated: a persona that names one saves not
 test("the gate's rule: a core opt-in is not gated; a plugin tool is gated unless it declares a read; with no plugin a name is gated", async () => {
 	const house = makeHouse({});
 	const loads = await loadPlugins([MOON, fixture("undeclared"), fixture("writer")], house.root);
-	const effects = new Map<string, "read" | "write">([["moon_phase", "read"], ["undeclared_tool", "write"], ["writer_tool", "write"]]);
+	const effects = new Map<string, "read" | "write">([["moon_phase", "read"], ["undeclared_tool", "write"], ["writer_tool", "write"], ["tasks", "read"]]);
 	const g = gate(undefined, (t) => effects.get(t));
 	const held = (...tools: string[]) => g.holdsGated({ mcp: [], connections: {}, tools });
 	assert.equal(held(), false);
-	assert.equal(held("shell", "tasks", "browser", "build", "script_propose"), false);
+	assert.equal(held("shell", "browser", "build", "script_propose"), false);
+	assert.equal(held("tasks"), false, "a plugin's opt-in whose tools all declare read (the tasks plugin's) is not gated");
 	assert.equal(held("moon_phase"), false);
 	assert.equal(held("moon_phase", "writer_tool"), true);
 	assert.equal(held("undeclared_tool"), true);

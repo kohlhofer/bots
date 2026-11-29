@@ -179,14 +179,13 @@ test("toolNames: the lists are named, and the order every persona's prompt head 
 	const tools = (rt as unknown as { tools: { toolNames(c: object, p: unknown): string[] } }).tools;
 	const p = (id: string) => rt.personas.personas.get(id);
 	// Written from the output before the lists were named.
-	const HOUSE = ["bots_send", "bots_remember", "bots_ask", "bots_rewrite_memory", "bots_schedule_set", "bots_schedule_remove", "recall", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_about_propose", "bots_problem_outcome", "bots_docs"];
+	const HOUSE = ["bots_send", "bots_remember", "bots_ask", "bots_rewrite_memory", "bots_schedule_set", "bots_schedule_remove", "recall", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_about_propose", "bots_problem_outcome", "bots_report_failure", "bots_docs"];
 	assert.deepEqual([...HOUSE_TOOLS], HOUSE);
 	const SURFACE = ["bots_ui_choice", "bots_ui_form"];
 	assert.deepEqual([...SURFACE_TOOLS], ["bots_ui_choice", "bots_ui_form"]);
 	assert.deepEqual([...FILE_TOOLS], ["read_file", "write_file", "edit_file", "list_files"]);
 	assert.deepEqual([...ADMIN_TOOLS], ["bots_persona_read", "bots_persona_options", "bots_persona_propose", "bots_persona_delete", "bots_app_propose", "bots_git_propose"]);
 	assert.deepEqual(OPT_IN_GIVES.build, ["build_status"]);
-	assert.deepEqual(OPT_IN_GIVES.tasks, ["task_create", "task_complete", "task_block", "task_comment", "task_review", "task_list"]);
 	assert.deepEqual(OPT_IN_GIVES.script_propose, ["bots_script_propose"]);
 	assert.deepEqual(tools.toolNames({ kind: "persona", persona: "full" }, p("full")), [
 		...HOUSE,

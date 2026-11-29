@@ -58,7 +58,7 @@ test("every import is one single-line named import from a sibling module that ex
 
 // The table of modules in docs/ui.md, in its order: a layer is a row, and a module imports only from modules listed before it
 // (setup imports apps, and home imports chat and approvals: the page-to-page cases, each listed after what it imports).
-const LAYERS = ["late", "state", "conn", "dom", "dialog", "router", "net", "time", "people", "status", "markdown", "steps", "files", "data", "events", "composer", "messages", "widgets", "plugins", "apps", "setup", "approvals", "board", "review", "about", "search", "feed", "runs", "settings", "surface", "chat", "home", "main"];
+const LAYERS = ["late", "state", "conn", "dom", "dialog", "router", "net", "time", "people", "status", "markdown", "steps", "files", "data", "events", "composer", "messages", "widgets", "plugins", "apps", "setup", "approvals", "review", "about", "search", "feed", "runs", "settings", "surface", "chat", "home", "main"];
 
 test("docs/ui.md's table is the layering: every module is in it once, and imports only from modules listed before it", () => {
 	assert.deepEqual([...LAYERS].sort(), [...names].sort(), "the layer list names every module in ui/js, once");

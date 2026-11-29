@@ -15,7 +15,7 @@ import { sha256, writePending, type Proposal } from "../src/proposal.ts";
 import { readToolChanges, setTool, TOOL_INFO, type ToggleEnv } from "../src/tool-toggles.ts";
 import { listen } from "../src/web.ts";
 import { ADMIN_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, SURFACE_TOOLS } from "../src/tools/index.ts";
-import { lastRole, makeHouse, openRuntime, persona, personaOfRequest, until } from "./helpers.ts";
+import { boardIn, lastRole, makeHouse, openRuntime, persona, personaOfRequest, until } from "./helpers.ts";
 
 const TOKEN = "t".repeat(64);
 const freePort = () =>
@@ -66,18 +66,19 @@ test("GET setup: every opt-in has a row with its label, line and state, and ever
 	}, { connections: { kg: { type: "api", base_url: "http://127.0.0.1:1/kb.git", auth: { kind: "basic", username: "x" }, operations: { ping: { method: "GET", path: "/ping", read: true } } } } });
 	try {
 		const { tools } = await s.setupOf("full");
-		assert.deepEqual(tools.rows.map((r) => r.tool), [...CORE_OPT_INS, "oc", "kb_search", "vox", "check", "imagegen", "videogen"]);
+		assert.deepEqual(tools.rows.map((r) => r.tool), [...CORE_OPT_INS, "oc", "kb_search", "vox", "check", "imagegen", "videogen", "tasks"], "the core's opt-ins, then the plugins' tools and opt-ins; never a tool an opt-in gives");
 		for (const r of tools.rows) {
 			const info = r.tool in TOOL_INFO ? TOOL_INFO[r.tool as keyof typeof TOOL_INFO] : s.rt.plugins.catalog.get(r.tool)!;
 			assert.deepEqual([r.label, r.line], [info.label, info.line]);
 		}
-		assert.deepEqual(tools.rows.filter((r) => r.on).map((r) => r.tool), ["shell", "build", "tasks", "browser", "oc"]);
+		assert.deepEqual(tools.rows.filter((r) => r.on).map((r) => r.tool), ["shell", "build", "browser", "oc", "tasks"]);
 		assert.match(tools.hash ?? "", /^[0-9a-f]{64}$/);
 		assert.equal(tools.hash, sha256(text(s.house, "full")));
 		assert.equal(rowOf(tools, "browser").line, "Opens public pages in a browser kept apart from this Mac, and can take screenshots");
 		// Where every held name lands: once.
 		const held = (s.rt as unknown as { tools: { toolNames(c: object, p: unknown): string[] } }).tools.toolNames({ kind: "persona", persona: "full" }, s.rt.personas.personas.get("full"));
-		const gives = Object.values(OPT_IN_GIVES).flat() as string[];
+		// What an opt-in gives: the core's, and a plugin opt-in's (tasks).
+		const gives = [...(Object.values(OPT_IN_GIVES).flat() as string[]), ...[...s.rt.plugins.catalog.values()].flatMap((d) => d.gives ?? [])];
 		const placed = [...tools.always, ...tools.rows.filter((r) => r.on && held.includes(r.tool)).map((r) => r.tool), ...gives.filter((g) => held.includes(g)), ...tools.by_admin.flatMap((g) => g.tools).filter((n) => n !== "oc" || !tools.rows.find((r) => r.tool === "oc")?.on)];
 		assert.deepEqual([...placed].sort(), [...held].sort(), "each held tool once");
 		assert.deepEqual(tools.always, [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...FILE_TOOLS]);
@@ -194,7 +195,7 @@ test("refusals: no token, wrong content type, too large, bad bodies, an unknown 
 		for (const bad of [{}, { tool: "oc" }, { tool: "oc", on: "yes", hash }, { tool: "oc", on: true }, { tool: "oc", on: true, hash, confirm: "yes" }]) assert.equal((await s.post("ops", bad)).status, 400, JSON.stringify(bad));
 		const unknown = await answer(await s.post("ops", { tool: "n8n", on: true, hash }));
 		assert.equal(unknown.status, 400);
-		assert.match(unknown.error!, /^n8n is not a tool this page turns on and off \(shell, build, tasks, script_propose, browser, oc, kb_search,/);
+		assert.match(unknown.error!, /^n8n is not a tool this page turns on and off \(shell, build, script_propose, browser, oc, kb_search,/);
 		assert.equal((await answer(await s.post("ghost", { tool: "oc", on: true, hash }))).status, 404);
 		assert.equal((await s.post("Bad%20Id", { tool: "oc", on: true, hash })).status, 400);
 		const broken = await answer(await s.post("broken", { tool: "oc", on: true, hash: sha256(text(s.house, "broken")) }));
@@ -308,7 +309,7 @@ test("tasks: off is disabled while the persona is assignee or reviewer of an ope
 	const s = await setup({ ops: doc("  tools: [tasks]\n"), chief: doc("  tools: [tasks]\n"), audit: doc("  tools: [tasks]\n") });
 	try {
 		const make = (id: string, over: Record<string, unknown>) => {
-			const out = s.rt.board.create({ id, creator: "alex", depth: 0, title: `T ${id}`, body: "do it", assignee: "chief", ...over });
+			const out = boardIn(s.rt).create({ id, creator: "alex", depth: 0, title: `T ${id}`, body: "do it", assignee: "chief", ...over });
 			assert.ok(out.ok, out.ok ? "" : out.error);
 		};
 		make("01KTASK000000000000000000A", { assignee: "ops" });
@@ -318,7 +319,7 @@ test("tasks: off is disabled while the persona is assignee or reviewer of an ope
 		const refused = await answer(await s.post("ops", { tool: "tasks", on: false, hash: t.hash }));
 		assert.deepEqual([refused.status, refused.error], [409, "Finish, reassign or cancel its 1 open task on the Board first."]);
 		assert.equal((await s.setupOf("audit")).tools.rows.find((r) => r.tool === "tasks")!.why, "Finish, reassign or cancel its 1 open task on the Board first.", "a reviewer counts");
-		s.rt.board.cancel("01KTASK000000000000000000A");
+		boardIn(s.rt).cancel("01KTASK000000000000000000A");
 		t = (await s.setupOf("ops")).tools;
 		assert.ok(rowOf(t, "tasks").can, "a cancelled task is not open");
 		assert.equal((await s.post("ops", { tool: "tasks", on: false, hash: t.hash })).status, 200);

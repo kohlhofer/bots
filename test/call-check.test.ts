@@ -87,20 +87,24 @@ test("in Alex's own run that read through a connection, a write runs when the ch
 		await rt.close();
 		return { h, results: results!, checks };
 	};
-	const yes = await go("alex", '{"run": true, "because": "Open an issue titled Weekly report", "source": "m:$ID"}');
-	assert.equal(yes.checks, 1);
-	assert.equal(readPendingCards(yes.h).length, 0, yes.results[1]);
-	assert.ok(seen.includes("POST /api/i"), "the write went out");
-	const [use] = recentUses(yes.h, Date.now());
-	assert.deepEqual([use.grant, use.because], ["words", "Open an issue titled Weekly report"]);
-	const before = seen.length;
-	const no = await go("alex", '{"run": false, "why": "He asked about a different issue."}');
-	assert.match(no.results[1], /needs Alex's approval.*did not cover it: He asked about a different issue\./s);
-	assert.equal(readPendingCards(no.h).length, 1);
-	assert.equal(seen.length, before + 1, "only the read went out");
-	const chief = await go("chief", undefined);
-	assert.equal(chief.checks, 0, "a run chief started is never checked");
-	assert.match(chief.results[1], /needs Alex's approval/);
-	callCheck.scripted = false;
-	s.close();
+	// The server is closed whatever happens: an assertion that fails must not leave it holding the test process open.
+	try {
+		const yes = await go("alex", '{"run": true, "because": "Open an issue titled Weekly report", "source": "m:$ID"}');
+		assert.equal(yes.checks, 1);
+		assert.equal(readPendingCards(yes.h).length, 0, yes.results[1]);
+		assert.ok(seen.includes("POST /api/i"), "the write went out");
+		const [use] = recentUses(yes.h, Date.now());
+		assert.deepEqual([use.grant, use.because], ["words", "Open an issue titled Weekly report"]);
+		const before = seen.length;
+		const no = await go("alex", '{"run": false, "why": "He asked about a different issue."}');
+		assert.match(no.results[1], /needs Alex's approval.*did not cover it: He asked about a different issue\./s);
+		assert.equal(readPendingCards(no.h).length, 1);
+		assert.equal(seen.length, before + 1, "only the read went out");
+		const chief = await go("chief", undefined);
+		assert.equal(chief.checks, 0, "a run chief started is never checked");
+		assert.match(chief.results[1], /needs Alex's approval/);
+	} finally {
+		callCheck.scripted = false;
+		s.close();
+	}
 });

@@ -8,7 +8,7 @@ import { disclose, h } from "./dom.js";
 import { api } from "./net.js";
 import { route, OWN_VIEW_TABS } from "./router.js";
 import { clock } from "./time.js";
-import { hue } from "./people.js";
+import { hue, who } from "./people.js";
 import { barView, card, kTokens, row, withBar } from "./widgets.js";
 import { appsSection, pluginAppsSection } from "./apps.js";
 import { appsTabHref, appsTabOf, appsTabs } from "./plugins.js";
@@ -102,8 +102,8 @@ export function settingsView() {
   let body;
   if (tab === "model") body = [cardOf(modelSection(d.model, e), "Model")];
   else if (tab === "plugins") body = pluginsSection(d.plugins, e);
-  else if (tab === "system") body = [e ? cardOf(accessSection(e), "Who can open this page") : null, cardOf(updatesSection(d), "Updates"), cardOf(computerSection(d.computer), "This computer")];
-  else body = e && e.fields ? [cardOf(youSection(e), "You"), cardOf(limitsSection(e), "Limits")] : [h("p", { class: "setup-note" }, "These settings could not be read: " + plainReason(e && e.why_not))];
+  else if (tab === "system") body = [e ? cardOf(accessSection(e), "Who can open this page") : null, cardOf(updatesSection(d), "Updates"), cardOf(pushSection(), "Notifications"), cardOf(computerSection(d.computer), "This computer")];
+  else body = e && e.fields ? [cardOf(youSection(e), "You"), cardOf(limitsSection(e), "Limits"), ...(e.fields.plugins || []).map(p => cardOf(pluginSettingsSection(e, p), cap(p.plugin)))] : [h("p", { class: "setup-note" }, "These settings could not be read: " + plainReason(e && e.why_not))];
   return withBar(bar, h("main", { class: "set-page" },
     ...top,
     h("p", { class: "set-lede" }, "A change waits at the top of this page until you apply it. Everything else lives in bots.yaml in your house folder."),
@@ -116,16 +116,16 @@ function modelSection(m, e) {
   if (ed.open === "model" && e && e.fields) return [...out, ...modelForm(e)];
   if (!m.configured) {
     out.push(row("Model", "None yet"),
-      h("p", { class: "setup-note" }, "bots needs a model to think with. Press Edit to choose one: a model on this computer through LM Studio or Ollama, or a hosted one through OpenRouter. Until then your messages wait, and nothing is lost."));
+      h("p", { class: "setup-note" }, "bots needs a model to think with. Press Edit to choose one: your ChatGPT plan, Claude with an Anthropic key, a model on this computer through LM Studio or Ollama, or a hosted one through OpenRouter. Until then your messages wait, and nothing is lost."));
     return out;
   }
   const state = m.state === "ok" ? ["Ready", "ok"] : m.state === "checking" ? ["Checking…", ""] : ["Not answering", "accent"];
   out.push(
     row("State", h("span", { class: state[1] ? "tone-" + state[1] : "" }, state[0]), m.why ? sub(m.why) : null,
-      m.state === "ok" || m.state === "checking" ? null : sub("Is the server running at " + m.base_url + "? Press Check now to ask it.")),
+      m.state === "ok" || m.state === "checking" ? null : sub(m.hosted ? "Press Check now to ask " + (m.kind_label || "the provider") + " again." : "Is the server running at " + m.base_url + "? Press Check now to ask it.")),
     row("Model", mono(m.id), m.name && m.name !== "default" ? sub("The default model, " + m.name + ", in bots.yaml's models: list.") : null),
     row("Provider", m.kind_label || "OpenAI-compatible server"),
-    row("Server", mono(m.base_url)),
+    m.hosted ? null : row("Server", mono(m.base_url)),
     keyRow(m.key),
     row("Context window", kTokens(m.context_window) + " tokens", sub("Only describes the server; set its own context length to match.")),
     row("Longest reply", kTokens(m.max_tokens) + " tokens"),
@@ -139,6 +139,7 @@ function modelSection(m, e) {
 }
 
 function keyRow(k) {
+  if (k.source === "signin") return k.found ? row("Sign-in", "Signed in", sub("Kept in bots' config folder, readable only by you.")) : row("Sign-in", h("span", { class: "tone-accent" }, "Not signed in"), sub("Press Edit, then sign in. Runs wait until then."));
   if (k.source === "none") return row("Key", "None: this server does not ask for one");
   if (k.found) return row("Key", "Key file ", mono(k.file), sub("Found. The key itself is never shown here."));
   return row("Key", h("span", { class: "tone-accent" }, "The key file "), mono(k.file), h("span", { class: "tone-accent" }, " is missing or empty"),
@@ -193,10 +194,13 @@ function pluginCard(x, e) {
   const chips = [
     x.in_repo ? "Comes with bots" : x.path && x.path.startsWith("./plugins/") ? "In your house" : null,
     x.how === "bundled" ? "Loads because bots.yaml has its block" : null,
+    x.how === "kept" ? "On because this house already has tasks" : null,
     x.how === "always" ? "Always on" : null,
     x.provides ? "Gives models: " + x.provides.label : null,
     x.provides && x.provides.used ? "Your model runs through it" : null,
-    on && x.tools.length ? plural(x.tools.length, "tool") : null,
+    // An opt-in is one switch for several of its tools: counted as what it is, and its tools as tools.
+    on && x.tools.filter(t => !t.gives).length ? plural(x.tools.filter(t => !t.gives).length, "tool") : null,
+    on && x.tools.some(t => t.gives) ? x.tools.filter(t => t.gives).map(t => "Switch: " + t.name).join(", ") : null,
     ...pages.map(pg => "Page: " + pg.label),
     x.claims ? "Settings: " + x.claims + ": in bots.yaml" : null,
     x.service ? "Runs while bots runs" : null,
@@ -216,7 +220,8 @@ function pluginCard(x, e) {
   for (const t of x.tools) details.push(toolRow(t));
   if (x.tools.some(t => !t.used_by.length)) details.push(h("p", { class: "set-hint" }, "A tool that is not used yet is turned on from a persona's Setup page."));
   for (const k of x.skipped) details.push(row("Left out", "Not installed: " + k.name + ", because " + k.why + "."));
-  if (e && canEdit(e) && x.how !== "bundled" && !always) details.push(removeRow(x, name));
+  if (e && canEdit(e) && x.how !== "bundled" && x.how !== "kept" && !always) details.push(removeRow(x, name));
+  if (x.how === "kept") details.push(h("p", { class: "set-hint" }, "It comes with bots. This house had tasks before they became a plugin, so it stays on without a line in bots.yaml. Turn it off here; the tasks stay in the house for when it is on again."));
   if (always) details.push(h("p", { class: "set-hint" }, "It comes with bots and every house has it: a model entry in bots.yaml with no kind: is read by it, so it cannot be turned off or removed. Change the model on the Model tab."));
   if (x.how === "bundled") details.push(h("p", { class: "set-hint" }, "It comes with bots and loads because bots.yaml has its " + (x.claims || name) + ": block. Turn it off here, or take the block out of bots.yaml by hand to remove it."));
   return h("section", { class: "plug" + (will ? "" : " off"), "aria-label": name },
@@ -288,6 +293,70 @@ function computerSection(c) {
     row("Secrets", SECRETS[c.secrets.kind] || c.secrets.kind)];
 }
 
+// ---- Notifications on this device (Web Push, src/push.ts) ----
+// The service worker is /sw.js; a subscription is sent to bots, which pushes when the number of waiting approvals rises.
+const push = { state: "", busy: false, msg: "" };
+export function resetPushForTest() { Object.assign(push, { state: "", busy: false, msg: "" }); }
+
+async function pushState() {
+  if (typeof window === "undefined" || !window.isSecureContext) return "insecure";
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "unsupported";
+  if (Notification.permission === "denied") return "denied";
+  const reg = await navigator.serviceWorker.getRegistration("/");
+  const sub = reg && await reg.pushManager.getSubscription();
+  return sub ? "on" : "off";
+}
+
+const bytesOf = (b64u) => Uint8Array.from(atob(b64u.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - b64u.length % 4) % 4)), c => c.charCodeAt(0));
+const deviceLabel = () => { const u = navigator.userAgent || ""; return /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac OS X/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : "a browser"; };
+
+async function pushOn() {
+  push.busy = true; push.msg = ""; render();
+  try {
+    if ((await Notification.requestPermission()) !== "granted") { push.state = "denied"; return; }
+    const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
+    await navigator.serviceWorker.ready;
+    const { key } = await api("/api/push");
+    const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytesOf(key) });
+    await post("/api/push/subscribe", { subscription: sub.toJSON(), label: deviceLabel() });
+    push.state = "on";
+  } catch (e) { push.msg = e.message; }
+  finally { push.busy = false; render(); }
+}
+async function pushOff() {
+  push.busy = true; push.msg = ""; render();
+  try {
+    const reg = await navigator.serviceWorker.getRegistration("/");
+    const sub = reg && await reg.pushManager.getSubscription();
+    if (sub) { await post("/api/push/unsubscribe", { endpoint: sub.endpoint }); await sub.unsubscribe(); }
+    push.state = "off";
+  } catch (e) { push.msg = e.message; }
+  finally { push.busy = false; render(); }
+}
+async function pushTest() {
+  push.busy = true; push.msg = ""; render();
+  try { const r = await post("/api/push/test", {}); push.msg = r.ok ? "Sent. It arrives in a few seconds." : "bots sent it, but the push service did not take it. Turn notifications off and on again."; }
+  catch (e) { push.msg = e.message; }
+  finally { push.busy = false; render(); }
+}
+
+export function pushSection() {
+  const out = [head("Notifications")];
+  if (!push.state) { pushState().then(st => { push.state = st; render(); }, () => { push.state = "unsupported"; render(); }); return [...out, h("p", { class: "muted" }, "Checking this browser…")]; }
+  const words = {
+    insecure: "This browser opened bots over plain http from another computer, so it cannot get notifications. Open bots through Tailscale Serve (an https address), or on the computer bots runs on.",
+    unsupported: "This browser cannot get notifications from a page. On an iPhone or iPad, add this page to the Home Screen first (Share, Add to Home Screen), open it from there, and come back here.",
+    denied: "Notifications for this page are blocked in the browser's settings. Allow them there, then reload.",
+    off: "Get a notification on this device when an approval is waiting, even with the page closed. It says how many wait, never what a card holds.",
+    on: "This device gets a notification when an approval is waiting.",
+  };
+  out.push(h("p", { class: push.state === "on" ? "" : "muted" }, words[push.state] || words.unsupported));
+  if (push.state === "off") out.push(h("div", { class: "actions" }, h("button", { class: "btn primary", disabled: push.busy, onclick: pushOn }, "Turn on notifications")));
+  if (push.state === "on") out.push(h("div", { class: "actions" }, h("button", { class: "btn", disabled: push.busy, onclick: pushTest }, "Send a test"), h("button", { class: "link", disabled: push.busy, onclick: pushOff }, "Turn off on this device")));
+  if (push.msg) out.push(h("p", { class: "muted", role: "status" }, push.msg));
+  return out;
+}
+
 // ---- Updates ----
 // The check, the update and the wait for bots to come back on the new version. Kept here: a refresh rebuilds the page under it.
 const upd = { view: null, busy: false, msg: "", confirm: "", phase: "", said: "", from: "", since: 0 };
@@ -351,9 +420,10 @@ function updatesSection(d) {
   if (upd.msg) out.push(h("p", { class: "error-line" }, upd.msg));
   out.push(h("div", { class: "actions" },
     h("button", { class: "btn", disabled: upd.busy, onclick: checkUpdates }, upd.busy ? "Checking…" : "Check for updates"),
-    v.previous && v.previous !== here ? (upd.confirm === "back:" + v.previous
+    v.previous && v.previous !== here && !v.previous_blocked ? (upd.confirm === "back:" + v.previous
       ? h("span", {}, h("button", { class: "btn", disabled: upd.busy, onclick: () => updateNow(v.previous) }, "Go back to " + v.previous + " and restart"), " ", h("button", { class: "link", onclick: () => { upd.confirm = ""; render(); } }, "Not now"))
       : h("button", { class: "link", onclick: () => { upd.confirm = "back:" + v.previous; render(); } }, "Go back to " + v.previous)) : null));
+  if (v.previous && v.previous !== here && v.previous_blocked) out.push(h("p", { class: "muted" }, "Going back to " + v.previous + " is not offered: " + here + " changed how your house keeps its data, and " + v.previous + " cannot read it."));
   return out;
 }
 
@@ -375,20 +445,65 @@ function openForm(which) {
   const e = S.settings && S.settings.edit, f = e && e.fields;
   if (f && which === "owner") ed.form = { name: f.owner.explicit || "" };
   else if (f && which === "limits") ed.form = Object.fromEntries(f.limits.map(l => [l.key, String(l.file)]));
-  else if (f && which === "model") {
-    const m = f.model;
-    const prov = modelProvider(m);
-    // A provider's own fields go in the form under their keys; a key file that is not required has a None / In a file choice.
-    const own = {};
-    for (const x of prov ? prov.fields : []) {
-      const v = m.configured && m.values ? m.values[x.key] : null;
-      own[x.key] = v == null ? "" : String(v);
-      if (x.kind === "file" && !x.required) { own["pick_" + x.key] = v ? "file" : "none"; if (!v) own[x.key] = "model_key"; }
-    }
-    ed.form = m.configured
-      ? { ...own, id: m.id, thinking: m.thinking, window: [98304, 131072, 262144].includes(m.context_window) ? String(m.context_window) : "other", window_other: String(m.context_window), max_tokens: m.explicit.includes("max_tokens") ? String(m.max_tokens) : "", images: m.images, explicit_max: m.explicit.includes("max_tokens") }
-      : { ...own, id: "", thinking: "off", window: "131072", window_other: "", max_tokens: "", images: false, explicit_max: false };
+  else if (f && which === "model") fillModelForm(f.model, modelProvider(f.model));
+  else if (f && which.startsWith("plugin:")) {
+    const p = (f.plugins || []).find(x => "plugin:" + x.plugin === which);
+    ed.form = p ? Object.fromEntries(p.fields.map(x => [x.id, x.kind === "yesno" ? (x.file == null ? x.default === true : x.file === true) : x.file == null ? "" : String(x.file)])) : {};
   }
+  render();
+  if (f && which === "model") afterModelOpen(f.model);
+}
+
+// The form for one provider: its own fields under their keys (a key file that is not required has a None / In a file choice), and the
+// keys every model has. A provider that is not the entry's starts empty: its fields and the model are chosen anew.
+function fillModelForm(m, prov) {
+  const same = m.configured && prov && m.kind === prov.kind;
+  const own = { kind: prov ? prov.kind : "openai" };
+  for (const x of prov ? prov.fields : []) {
+    const v = same && m.values ? m.values[x.key] : null;
+    own[x.key] = v == null ? "" : String(v);
+    if (x.kind === "file" && !x.required) { own["pick_" + x.key] = v ? "file" : "none"; if (!v) own[x.key] = "model_key"; }
+    if (x.kind === "file" && x.required) { own["pick_" + x.key] = "file"; if (!v) own[x.key] = prov.kind + "_key"; }
+  }
+  const hosted = !!(prov && prov.catalog);
+  const win = !same ? (hosted ? "auto" : "131072") : hosted && !m.explicit.includes("context_window") ? "auto" : [98304, 131072, 262144].includes(m.context_window) ? String(m.context_window) : "other";
+  ed.form = same
+    ? { ...own, id: m.id, thinking: m.thinking, window: win, window_other: String(m.context_window), max_tokens: m.explicit.includes("max_tokens") ? String(m.max_tokens) : "", images: m.images, explicit_max: m.explicit.includes("max_tokens"), explicit_window: m.explicit.includes("context_window") }
+    : { ...own, id: "", thinking: "off", window: win, window_other: "", max_tokens: "", images: hosted, explicit_max: !!(m.configured && m.explicit.includes("max_tokens")), explicit_window: !!(m.configured && m.explicit.includes("context_window")) };
+  ed.listed = null; ed.listMsg = ""; ed.found = null; ed.signin = null;
+}
+
+// What the form asks the server for as it opens or changes provider: a hosted provider's models, its sign-in, or the servers on this computer.
+function afterModelOpen(m) {
+  const prov = formProvider(m);
+  if (!prov) return;
+  if (prov.catalog) listModels();
+  if (prov.sign_in) signIn("status");
+  if (prov.kind === "openai" && !(m.configured && m.kind === "openai")) detectServers();
+}
+function formProvider(m) { const all = m.providers || []; return all.find(p => p.kind === ed.form.kind) || modelProvider(m); }
+function switchProvider(m, kind) {
+  const prov = (m.providers || []).find(p => p.kind === kind);
+  if (!prov) return;
+  fillModelForm(m, prov);
+  render();
+  afterModelOpen(m);
+}
+async function detectServers() {
+  try { ed.found = (await post("/api/settings/model/detect", {})).found || []; } catch (_) { ed.found = []; }
+  render();
+}
+async function signIn(action, extra = {}) {
+  const kind = ed.form.kind;
+  ed.signinBusy = action !== "status";
+  if (action !== "status") render();
+  try {
+    const r = await post("/api/settings/model/signin", { kind, action, ...extra });
+    ed.signin = r;
+    // The owner opens OpenAI's page from the link the row shows (a page never opens a window itself); this page asks how it went until it is over.
+    if (r.state === "waiting" && ed.open === "model") setTimeout(() => { if (ed.open === "model" && ed.signin && ed.signin.state === "waiting") signIn("status"); }, 2000);
+  } catch (e) { ed.signin = { state: "failed", said: e.message, signed_in: false }; }
+  ed.signinBusy = false;
   render();
 }
 // The provider plugin whose fields the Model form draws: the default model's, or with none yet the first bots has.
@@ -577,44 +692,95 @@ function limitsSection(e) {
   return out;
 }
 
+// ---- A plugin's settings (config.settings in its plugin, docs/plugins.md) ----
+// One card per loaded plugin that declares some, after the limits. A field left out of bots.yaml shows its default; emptied in the form, it is left out again.
+const settingWords = (x, v) => v == null ? null : x.kind === "yesno" ? (v ? "Yes" : "No") : x.kind === "persona" ? who(v) : x.kind === "choice" ? ((x.choices || []).find(([c]) => c === v) || [v, String(v)])[1] : String(v);
+// The house's personas as a choice, and the one set now even when it is not one of them (a typo by hand): the page shows it rather than hide it.
+const labelled = (el, label) => { el.setAttribute("aria-label", label); return el; };
+const personaChoices = now => [...(now && !S.personas.some(q => q.id === now) ? [[now, now + " (no such persona)"]] : []), ...S.personas.map(q => [q.id, who(q.id)])];
+function pluginSettingsSection(e, p) {
+  const which = "plugin:" + p.plugin;
+  const out = [head(cap(p.plugin), canEdit(e) && ed.open !== which ? editLink(which) : null)];
+  if (ed.open !== which) {
+    for (const x of p.fields) {
+      const now = x.running == null ? x.default : x.running, then = x.file == null ? x.default : x.file;
+      out.push(row(x.label, now == null ? h("span", { class: "muted" }, "Not set") : settingWords(x, now), x.running == null && x.default != null ? h("span", { class: "sub" }, " (the default)") : null, String(now) === String(then) ? null : h("span", { class: "sub after" }, "→ " + (then == null ? "not set" : settingWords(x, then)) + " after restart"), x.help ? help(x.help) : null));
+    }
+    return out;
+  }
+  for (const x of p.fields) {
+    const input = x.kind === "yesno" ? h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!ed.form[x.id], "data-key": key(x.id), onchange: ev => { ed.form[x.id] = ev.target.checked; } }), " " + x.label)
+      : x.kind === "choice" || x.kind === "persona" ? labelled(pickOf(x.id, [...(x.required ? [] : [["", x.default != null ? "The default (" + settingWords(x, x.default) + ")" : "Not set"]]), ...(x.kind === "persona" ? personaChoices(ed.form[x.id]) : x.choices)]), x.label)
+      : field(x.id, { inputmode: x.kind === "int" ? "numeric" : "text", placeholder: x.default != null ? String(x.default) : "", "aria-label": x.label });
+    out.push(row(x.label, input, x.help ? help(x.help) : null, !x.required && x.kind !== "yesno" && x.kind !== "choice" && x.kind !== "persona" ? help("Empty uses " + (x.default != null ? "the default." : "nothing.")) : null));
+  }
+  out.push(...formActions(() => {
+    const set = {};
+    for (const x of p.fields) {
+      const v = ed.form[x.id];
+      if (x.kind === "yesno") { if (v !== (x.file == null ? x.default === true : x.file === true)) set[x.id] = !!v; continue; }
+      const t = String(v == null ? "" : v).trim();
+      if (t === (x.file == null ? "" : String(x.file))) continue;
+      if (!t) { if (x.required) { ed.msg = x.label + " cannot be left empty."; render(); return; } set[x.id] = null; continue; }
+      if (x.kind === "int") { if (!/^\d+$/.test(t)) { ed.msg = x.label + " must be a whole number."; render(); return; } set[x.id] = Number(t); }
+      else set[x.id] = t;
+    }
+    if (!Object.keys(set).length) { closeForm(); return; }
+    stage("/api/settings/change", { set });
+  }));
+  return out;
+}
+
 // ---- Model ----
 function modelForm(e) {
   const m = e.fields.model, f = ed.form;
   const out = [];
-  out.push(h("p", { class: "setup-note" }, m.configured ? "Change the model. A new model id or address takes effect when bots restarts." : "Add a model. Until then your messages wait, and nothing is lost."));
-  const prov = modelProvider(m);
-  if (prov) out.push(row("Provider", prov.label, prov.line ? help(prov.line) : null));
-  if (prov && prov.kind === "openai") out.push(row("Start from", h("div", { class: "actions" }, PRESETS.map(p => h("button", { class: "btn", type: "button", onclick: () => usePreset(p) }, p.label))),
-    help(PRESET_HELP)));
+  out.push(h("p", { class: "setup-note" }, m.configured ? "Change the model. A new model or provider takes effect when bots restarts." : "Add a model. Until then your messages wait, and nothing is lost."));
+  const prov = formProvider(m);
+  const all = m.providers || [];
+  if (all.length > 1) out.push(row("Provider", h("div", { class: "choice-list", role: "radiogroup", "aria-label": "Provider" }, all.map(p => h("label", { class: "chk" },
+    h("input", { type: "radio", name: "model-provider", value: p.kind, checked: prov && p.kind === prov.kind, onchange: () => switchProvider(m, p.kind) }),
+    " ", h("b", {}, p.label), p.line ? h("span", { class: "sub" }, " " + p.line) : null)))));
+  else if (prov) out.push(row("Provider", prov.label, prov.line ? help(prov.line) : null));
+  const hosted = !!(prov && prov.catalog);
+  if (prov && prov.kind === "openai") {
+    if (ed.found && ed.found.length) out.push(row("Found on this computer", h("div", { class: "actions" }, ed.found.map(x => h("button", { class: "btn primary", type: "button", onclick: () => { usePreset({ label: x.label, base_url: x.base_url, key: false }); listModels(); } }, "Use " + x.label + " (" + x.models + (x.models === 1 ? " model)" : " models)")))),
+      help("It answers on this computer now. bots will list its models for you.")));
+    out.push(row("Start from", h("div", { class: "actions" }, PRESETS.map(p => h("button", { class: "btn", type: "button", onclick: () => usePreset(p) }, p.label))), help(PRESET_HELP)));
+  }
+  if (prov && prov.sign_in) out.push(signInRow(prov));
   for (const x of prov ? prov.fields : []) out.push(providerRow(x, f));
   const listed = ed.listed;
+  const pick = listed && listed.length ? pickOf("id", [...(listed.some(x => x.id === f.id) ? [] : [[f.id || "", f.id ? f.id + " (typed)" : "Choose a model…"]]), ...listed.map(x => [x.id, x.id + (x.context ? " · " + kTokens(x.context) + " context" : "")])], () => onModelPicked(prov)) : null;
   out.push(
-    row("Model id", listed && listed.length
-      ? pickOf("id", [...(listed.some(x => x.id === f.id) ? [] : [[f.id || "", f.id ? f.id + " (typed)" : "Choose a model…"]]), ...listed.map(x => [x.id, x.id + (x.context ? " · " + kTokens(x.context) + " context" : "")])])
-      : field("id", { "aria-label": "Model id" }),
-      h("div", { class: "actions" }, h("button", { class: "btn", type: "button", disabled: ed.busy, onclick: listModels }, ed.listing ? "Asking the server…" : listed ? "List again" : "List models")),
+    row("Model", pick || (hosted ? h("span", { class: "muted" }, ed.listing ? "Loading the models…" : "No models") : field("id", { "aria-label": "Model id" })),
+      hosted ? null : h("div", { class: "actions" }, h("button", { class: "btn", type: "button", disabled: ed.busy, onclick: listModels }, ed.listing ? "Asking the server…" : listed ? "List again" : "List models")),
       ed.listMsg ? h("div", { class: "error-line", role: "status" }, ed.listMsg) : null,
-      help(listed && ed.hidden ? ed.hidden + " that the server says cannot call tools are left out: they answer, but never use their tools." : "List models asks the server which models it has. Pick one that can call tools.")),
-    row("Thinking", pickOf("thinking", ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(v => [v, cap(v)])), help("More thinking is slower. A level above off needs a context window of at least 131,072.")),
-    row("Context window", pickOf("window", [["98304", "98,304"], ["131072", "131,072 (recommended)"], ["262144", "262,144"], ["other", "Other…"]]), f.window === "other" ? field("window_other", { inputmode: "numeric", "aria-label": "Context window in tokens" }) : null,
-      help("Only describes the server; set its own context length to match.")),
+      help(hosted ? "Every model " + prov.label + " offers that can work as a persona." : listed && ed.hidden ? ed.hidden + " that the server says cannot call tools are left out: they answer, but never use their tools." : "List models asks the server which models it has. Pick one that can call tools.")),
+    row("Thinking", pickOf("thinking", ["off", "minimal", "low", "medium", "high", "xhigh", "max"].map(v => [v, cap(v)])), help("More thinking is slower" + (hosted ? " and costs more." : ". A level above off needs a context window of at least 131,072."))),
+    row("Context window", pickOf("window", [...(hosted ? [["auto", "The model's own, up to 262,144 (recommended)"]] : []), ["98304", "98,304"], ["131072", "131,072" + (hosted ? "" : " (recommended)")], ["262144", "262,144"], ["other", "Other…"]]), f.window === "other" ? field("window_other", { inputmode: "numeric", "aria-label": "Context window in tokens" }) : null,
+      help(hosted ? "How much of a conversation the model sees at once. More costs more per run." : "Only describes the server; set its own context length to match.")),
     row("Longest reply", field("max_tokens", { inputmode: "numeric", placeholder: "the default", "aria-label": "Longest reply in tokens" }), help("Leave empty for the default.")),
     row("Pictures", h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!f.images, onchange: ev => { f.images = ev.target.checked; } }), " The model can look at pictures")),
-    h("p", { class: "setup-note" }, m.models > 1 ? "This changes the default model, " + m.name + ". The other entries of models:, the provider label and the compatibility flags are changed in bots.yaml by hand." : "The provider label and the compatibility flags are changed in bots.yaml by hand."));
+    h("p", { class: "setup-note" }, m.models > 1 ? "This changes the default model, " + m.name + ". The other entries of models:, the provider label and the compatibility flags are changed in bots.yaml by hand." : hosted ? "bots keeps the key and the sign-in in its config folder, readable only by you." : "The provider label and the compatibility flags are changed in bots.yaml by hand."));
   out.push(...formActions(async () => {
     if (!(await saveKey())) return;
+    if (prov && prov.sign_in && !(ed.signin && ed.signin.signed_in)) { ed.msg = "Sign in first: bots needs it to use your plan."; render(); return; }
+    if (!f.id.trim()) { ed.msg = hosted ? "Choose a model." : "Type the model id, or press List models and choose one."; render(); return; }
     const win = f.window === "other" ? f.window_other.trim() : f.window;
-    if (!/^\d+$/.test(win)) { ed.msg = "The context window must be a whole number of tokens."; render(); return; }
+    if (win !== "auto" && !/^\d+$/.test(win)) { ed.msg = "The context window must be a whole number of tokens."; render(); return; }
     const mt = (f.max_tokens || "").trim();
     if (mt && !/^\d+$/.test(mt)) { ed.msg = "The longest reply must be a whole number of tokens, or empty."; render(); return; }
     const block = {};
+    if (prov && prov.kind !== (m.configured ? m.kind : "openai")) block.kind = prov.kind;
     for (const x of prov ? prov.fields : []) {
       const v = (f[x.key] || "").trim();
       if (x.kind === "file" && !x.required) block[x.key] = f["pick_" + x.key] === "file" ? v : null;
       else if (!v && !x.required) block[x.key] = null;
       else block[x.key] = v;
     }
-    Object.assign(block, { id: f.id.trim(), thinking: f.thinking, context_window: Number(win), images: !!f.images });
+    Object.assign(block, { id: f.id.trim(), thinking: f.thinking, images: !!f.images });
+    if (win === "auto") { if (f.explicit_window || block.kind) block.context_window = null; } else block.context_window = Number(win);
     if (mt) block.max_tokens = Number(mt); else if (f.explicit_max) block.max_tokens = null;
     ed.ask = null;
     stage("/api/settings/model", { block });
@@ -622,13 +788,47 @@ function modelForm(e) {
   return out;
 }
 
+// A hosted model chosen from the list: its own pictures and thinking, so the form does not offer what it cannot do.
+function onModelPicked(prov) {
+  const x = (ed.listed || []).find(y => y.id === ed.form.id);
+  if (!x || !prov || !prov.catalog) return;
+  if (x.pictures === false) ed.form.images = false; else if (x.pictures) ed.form.images = true;
+  if (x.thinks === false) ed.form.thinking = "off";
+}
+
+// Sign in with the provider (ChatGPT): a button that opens its page, then a box for the address the browser ends on when this computer's
+// callback is out of the browser's reach (a phone on the tailnet).
+function signInRow(prov) {
+  const st = ed.signin || { state: "idle", signed_in: false };
+  const busy = ed.signinBusy;
+  const parts = [];
+  if (st.state === "waiting") {
+    parts.push(h("p", { role: "status" }, st.said || "Waiting for the sign-in…"),
+      st.url ? h("p", {}, h("a", { class: "btn primary", href: st.url, target: "_blank", rel: "noopener" }, "Open OpenAI's sign-in page")) : null,
+      h("input", { type: "text", class: "app-in", value: ed.form.signin_code || "", autocomplete: "off", spellcheck: "false", placeholder: "http://127.0.0.1:1455/auth/callback?…", "aria-label": "The address the browser ended on", oninput: ev => { ed.form.signin_code = ev.target.value; } }),
+      h("div", { class: "actions" },
+        h("button", { class: "btn", type: "button", disabled: busy, onclick: () => signIn("code", { code: (ed.form.signin_code || "").trim() }) }, "Use this address"),
+        h("button", { class: "link", type: "button", onclick: () => signIn("cancel") }, "Cancel")));
+  } else {
+    if (st.signed_in) parts.push(h("p", { class: "tone-ok" }, "Signed in."), st.state === "done" ? help(st.said) : null);
+    else if (st.state === "failed") parts.push(h("p", { class: "error-line", role: "status" }, st.said));
+    parts.push(h("div", { class: "actions" },
+      h("button", { class: st.signed_in ? "btn" : "btn primary", type: "button", disabled: busy, onclick: () => signIn("start") }, st.signed_in ? "Sign in again" : prov.sign_in.button),
+      st.signed_in ? h("button", { class: "link", type: "button", disabled: busy, onclick: () => signIn("out") }, "Sign out") : null),
+      help(prov.sign_in.line));
+  }
+  return row("Sign-in", parts);
+}
+
 // The three servers most owners start from: each fills the address and the key choice, and the context the page recommends.
 const PRESETS = [
   { label: "LM Studio", base_url: "http://127.0.0.1:1234/v1", key: false },
   { label: "Ollama", base_url: "http://127.0.0.1:11434/v1", key: false },
   { label: "OpenRouter", base_url: "https://openrouter.ai/api/v1", key: "openrouter_key" },
+  { label: "OpenAI API", base_url: "https://api.openai.com/v1", key: "openai_key" },
+  { label: "Gemini API", base_url: "https://generativelanguage.googleapis.com/v1beta/openai", key: "gemini_key" },
 ];
-const PRESET_HELP = "Fills in the address. LM Studio and Ollama run on this computer; start the server there and give the model a context length of at least 131072. OpenRouter is hosted and needs a key from openrouter.ai.";
+const PRESET_HELP = "Fills in the address. LM Studio and Ollama run on this computer; start the server there and give the model a context length of at least 131072. OpenRouter, the OpenAI API and the Gemini API are hosted and need a key from their sites.";
 function usePreset(p) {
   const f = ed.form;
   f.base_url = p.base_url;
@@ -652,7 +852,9 @@ async function listModels() {
   ed.listing = true; ed.listMsg = ""; render();
   try {
     if (await saveKey()) {
-      const r = await post("/api/settings/model/list", { base_url: (f.base_url || "").trim(), key_file: f.pick_key_file === "file" ? (f.key_file || "").trim() : null });
+      const m = S.settings && S.settings.edit && S.settings.edit.fields && S.settings.edit.fields.model;
+      const prov = m ? formProvider(m) : null;
+      const r = await post("/api/settings/model/list", prov && prov.catalog ? { kind: prov.kind } : { base_url: (f.base_url || "").trim(), key_file: f.pick_key_file === "file" ? (f.key_file || "").trim() : null });
       // A model the server says cannot call tools would answer and never use one: it is left out, and the page says how many were.
       ed.listed = r.models.filter(x => x.tools !== false);
       ed.hidden = r.models.length - ed.listed.length;
@@ -666,8 +868,8 @@ async function listModels() {
 function providerRow(x, f) {
   const note = x.help ? help(x.help) : null;
   if (x.kind === "choice") return row(x.label, pickOf(x.key, (x.choices || []).map(c => [c[0], c[1]])), note);
-  if (x.kind === "file" && !x.required)
-    return row(x.label, pickOf("pick_" + x.key, [["none", "None: this server does not ask for one"], ["file", "A key, kept in a file only you can read"]]),
+  if (x.kind === "file")
+    return row(x.label, x.required ? null : pickOf("pick_" + x.key, [["none", "None: this server does not ask for one"], ["file", "A key, kept in a file only you can read"]]),
       f["pick_" + x.key] === "file" ? [
         h("input", { type: "password", class: "app-in", value: f.key_paste || "", autocomplete: "off", placeholder: f.key_saved ? "Saved. Paste again to replace it." : "Paste the key", "aria-label": "Paste the key", "data-key": key("key_paste"), oninput: ev => { f.key_paste = ev.target.value; } }),
         help("bots saves it in ~/.config/bots/" + ((f[x.key] || "").trim() || "…") + ", readable only by you, and never shows it again. Leave it empty to keep the file as it is."),

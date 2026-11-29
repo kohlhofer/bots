@@ -18,7 +18,7 @@ const PROPOSAL_ANSWER = /^(approved|rejected|stale)-prop_[0-9A-Z]{26}$/;
 
 /** The outcome of a gated call or of a proposal, or a task the owner made: he already acted, so it runs at his priority. It is still untrusted (gate.ts): a task's body is another author's words to any run that quotes it. */
 export const isApprovalResult = (m: Message, ownerId: string): boolean =>
-	m.meta.from === "bots" && (m.meta.kind === "mcp-result" || (m.meta.kind === "notice" && PROPOSAL_ANSWER.test(m.meta.id)) || (m.meta.kind === "task" && m.meta.task?.creator === ownerId));
+	m.meta.from === "bots" && (m.meta.kind === "mcp-result" || (m.meta.kind === "notice" && PROPOSAL_ANSWER.test(m.meta.id)) || (!!m.meta.plugin && m.meta.owned === true));
 
 /** What the owner did that a persona waits on: a card's outcome, his answer on a surface (a ui-action), or a request he spoke (a voice message). It runs at his priority, outside the rate, and is untrusted all the same. */
 export const ownerActed = (m: Message, ownerId: string): boolean => isApprovalResult(m, ownerId) || isUiAction(m) || isVoice(m);

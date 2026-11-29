@@ -15,8 +15,8 @@ import { readClass } from "../src/clear.ts";
 import type { Connector, McpConfig } from "../src/mcp.ts";
 import { loadAll } from "../src/persona.ts";
 import { contextStopped, keptWork, localDate, readDay } from "../src/records.ts";
-import { TaskBoard } from "../src/tasks.ts";
-import { delivered, makeHouse, message, openRuntime, persona, until } from "./helpers.ts";
+import { TaskBoard } from "../plugins/tasks/board.ts";
+import { boardHost, delivered, makeHouse, message, openRuntime, persona, until } from "./helpers.ts";
 
 const coreReads = readClass(undefined, "mcp_call", "connection_call");
 const results = (rs: { name: string; text: string; isError?: boolean }[]) => rs.map((r, i) => ({ kind: "pi.tool-result", model: [{ role: "toolResult", toolCallId: `c${i}`, toolName: r.name, isError: r.isError ?? false, content: [{ type: "text", text: r.text }] }] }) as unknown as EntryRecord);
@@ -128,7 +128,7 @@ test("a worker that filled its context and only read stays succeeded: its report
 
 test("a task's run that filled its context is retried by the board and not told to the owner each time: its blocked notice is the one", async () => {
 	const house = makeHouse({ ops: persona("Tasker.", "  session: fresh\n  tools: [tasks]\n", "z".repeat(RUN_STOP_TOKENS * 4)) });
-	const board = new TaskBoard(house, { hopLimit: 4, tasksDaily: 20 }, Date.now, () => {}, () => loadAll(house.root));
+	const board = new TaskBoard(boardHost(house));
 	const made = board.create({ id: "AAA", creator: "alex", depth: 0, title: "Read it", body: "do it", assignee: "ops" });
 	assert.ok(made.ok);
 	const model = async (ctx: { messages: { role: string }[] }) => (ctx.messages.some((m) => m.role === "toolResult") ? fauxAssistantMessage([fauxText("Read it.")]) : fauxAssistantMessage([fauxToolCall("list_files", {}, { id: "l" })], { stopReason: "toolUse" }));

@@ -1,4 +1,5 @@
-// `bots service install | uninstall | status`: the login agent that keeps bots running, written and loaded for the owner instead of by hand.
+// `bots service install | uninstall | start | stop | status`: the login agent that keeps bots running, written and loaded for the owner
+// instead of by hand. `stop` unloads it and leaves its file, so bots is off until `start` or the next login; Bots.app's menu runs both.
 // macOS: ~/Library/LaunchAgents/<label>.plist (label local.bots, or BOTS_SERVICE_LABEL), loaded with `launchctl bootstrap gui/<uid>`. Linux: a
 // systemd user unit, ~/.config/systemd/user/<name>.service, enabled with `systemctl --user enable --now`. The agent runs `up` with KeepAlive /
 // Restart=always, which is what lets the Settings page restart bots (src/supervisor.ts). An installed copy runs through <root>/bin/launch, so
@@ -108,7 +109,7 @@ export async function serviceCommand(args: string[], e: ServiceEnv): Promise<num
 	const [sub, ...rest] = args;
 	const label = e.env.BOTS_SERVICE_LABEL || DEFAULT_LABEL;
 	if (!/^[A-Za-z0-9.-]+$/.test(label)) return e.err(`BOTS_SERVICE_LABEL ${JSON.stringify(label)} is not a label (letters, digits, dots and dashes).`), 64;
-	if (rest.length || !["install", "uninstall", "status"].includes(sub ?? "")) return e.err("usage: bots service install | uninstall | status"), 64;
+	if (rest.length || !["install", "uninstall", "start", "stop", "status"].includes(sub ?? "")) return e.err("usage: bots service install | uninstall | start | stop | status"), 64;
 	if (e.platform !== "darwin" && e.platform !== "linux") return e.err(`bots service knows launchd (macOS) and systemd (Linux), not ${e.platform}.`), 1;
 	const mac = e.platform === "darwin";
 	const file = mac ? path.join(e.home, "Library", "LaunchAgents", `${label}.plist`) : path.join(e.home, ".config", "systemd", "user", `${label}.service`);
@@ -120,6 +121,40 @@ export async function serviceCommand(args: string[], e: ServiceEnv): Promise<num
 		const on = await loaded();
 		e.out(fs.existsSync(file) ? `The login agent is installed (${file})${on ? " and loaded" : ", but not loaded: run bots service install again"}.` : "No login agent is installed. bots runs only while a terminal runs it.");
 		e.out((await e.listening(port)) ? `bots answers on http://127.0.0.1:${port}/` : `Nothing answers on port ${port}.`);
+		return 0;
+	}
+
+	if (sub === "stop") {
+		if (!fs.existsSync(file)) return e.err("No login agent is installed, so there is nothing to stop here. A bots started in a terminal stops with Ctrl-C there."), 1;
+		if (mac) {
+			await e.run("/bin/launchctl", ["bootout", `${domain}/${label}`], {});
+			for (let i = 0; i < 40 && (await loaded()); i++) await e.sleep(250);
+		} else await e.run("systemctl", ["--user", "stop", label], {});
+		if (await loaded()) return e.err("The login agent did not stop. bots service status says more."), 1;
+		e.out("Stopped bots. It starts again when you log in, or now with bots service start.");
+		return 0;
+	}
+
+	if (sub === "start") {
+		if (!fs.existsSync(file)) return e.err("No login agent is installed. Run bots service install."), 1;
+		if (await loaded()) {
+			e.out("bots is already running.");
+			return 0;
+		}
+		if (await e.listening(port)) return e.err(`Something already answers on port ${port}: most likely bots started from a terminal. Stop it there (Ctrl-C) first.`), 1;
+		if (mac) {
+			let boot = await e.run("/bin/launchctl", ["bootstrap", domain, file], {});
+			for (let i = 0; i < 3 && boot.code !== 0; i++) {
+				await e.sleep(1000);
+				boot = await e.run("/bin/launchctl", ["bootstrap", domain, file], {});
+			}
+			if (boot.code !== 0) return e.err(`launchctl could not load the agent: ${boot.out.trim()}`), 1;
+		} else {
+			const on = await e.run("systemctl", ["--user", "start", label], {});
+			if (on.code !== 0) return e.err(`systemctl could not start the unit: ${on.out.trim()}`), 1;
+		}
+		if (await waitFor(e, port)) e.out(`Started bots: it answers on http://127.0.0.1:${port}/.`);
+		else e.out(`Started bots, but it has not answered on port ${port} yet. bots service status checks again; the log says why.`);
 		return 0;
 	}
 

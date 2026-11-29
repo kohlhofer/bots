@@ -149,7 +149,7 @@ test("with no plugins key or an empty one the page says so, and with no model it
 	assert.match(a.text(), /No plugins yet\.\s*Add one below, or see docs\/plugins\.md\./);
 	await a.open("model");
 	assert.match(a.text(), /None yet/);
-	assert.match(a.text(), /Press Edit to choose one: a model on this computer through LM Studio or Ollama, or a hosted one through OpenRouter\. Until then your messages wait, and nothing is lost\./);
+	assert.match(a.text(), /Press Edit to choose one: your ChatGPT plan, Claude with an Anthropic key, a model on this computer through LM Studio or Ollama, or a hosted one through OpenRouter\. Until then your messages wait, and nothing is lost\./);
 	assert.equal(findAll(a.root, (n) => n.tag === "button" && pageText(n).trim() === "Check now").length, 0, "nothing to check with no model");
 	const b = await shell(t, settings({ plugins: { key: "empty", items: [], missing: [] } }));
 	await b.open("plugins");

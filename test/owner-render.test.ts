@@ -9,7 +9,7 @@ import { CHECKER_PROMPT } from "../src/browser-trust.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
 import type { House, Message, UiMeta } from "../src/house.ts";
 import { cap, type Owner } from "../src/owner.ts";
-import { buildPrompt, compactFocus, continuePrompt, feedbackFrame, feedbackFrameNoSave, goalFrame, guide, houseSection, jobFrame, mcpResultFrame, restartNote, schedulesSection, steerPrompt, taskFrame, uiActionFrame, upkeepPrompt, workerSection } from "../src/prompt.ts";
+import { buildPrompt, compactFocus, continuePrompt, feedbackFrame, feedbackFrameNoSave, goalFrame, guide, houseSection, jobFrame, mcpResultFrame, restartNote, schedulesSection, steerPrompt, uiActionFrame, upkeepPrompt, workerSection } from "../src/prompt.ts";
 import { actionBody } from "../src/surface.ts";
 import { reflectPrompt } from "../src/reflect.ts";
 import { connectionTool } from "../src/tools/connections.ts";
@@ -17,7 +17,9 @@ import { NOT_HERE } from "../src/platform.ts";
 import { installPlugins, loadPlugins, pluginEnv } from "../src/plugin.ts";
 import { ADMIN_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, reservedNames, SURFACE_TOOLS } from "../src/tools/index.ts";
 import { mcpTools } from "../src/tools/mcp.ts";
-import { callTools, LOCAL_TOOLS, makeHouse, message, openRuntime, persona, until } from "./helpers.ts";
+import { callTools, LOCAL_TOOLS, makeHouse, message, openRuntime, persona, TASKS_DIR, until } from "./helpers.ts";
+import { taskFrame } from "../plugins/tasks/index.ts";
+import { TASK_TOOLS } from "../plugins/tasks/tools.ts";
 
 // longLocal names the zone; pin one.
 process.env.TZ = "UTC";
@@ -35,13 +37,13 @@ const NOW = new Date(2026, 10, 6, 12, 0).getTime();
 /** The opt-ins in the order the house section lists them: a literal, so moving a tool out of the core cannot move a byte of a prompt unseen. */
 const OPT_INS_THEN = ["oc", "kb_search", "vox", "check", "shell", "imagegen", "videogen", "build", "tasks", "script_propose", "browser"];
 /** The keys of guide() in the order they were taken: the pin hashes the JSON, so key order counts. */
-const GUIDE_ORDER = ["bots_send", "bots_remember", "recall", "bots_ask", "bots_ui_choice", "bots_ui_form", "bots_schedule_set", "bots_schedule_remove", "bots_rewrite_memory", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_problem_outcome", "bots_about_propose", "bots_docs", "bots_persona_read", "bots_persona_propose", "bots_persona_options", "bots_persona_delete", "bots_spawn", "read_file", "write_file", "edit_file", "list_files", "check", "oc", "browser", "kb_search", "imagegen", "videogen", "vox", "shell", "build", "mcp_search", "mcp_call", "connection_call", "tasks", "task_create", "task_complete", "task_block", "task_comment", "task_review", "task_list", "bots_script_propose", "script_propose", "build_status"];
-const all = [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...FILE_TOOLS, ...ADMIN_TOOLS, "bots_spawn", ...OPT_INS_THEN, ...Object.values(OPT_IN_GIVES).flat()] as string[];
+const GUIDE_ORDER = ["bots_send", "bots_remember", "recall", "bots_ask", "bots_ui_choice", "bots_ui_form", "bots_schedule_set", "bots_schedule_remove", "bots_rewrite_memory", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_problem_outcome", "bots_report_failure", "bots_about_propose", "bots_docs", "bots_persona_read", "bots_persona_propose", "bots_persona_options", "bots_persona_delete", "bots_spawn", "read_file", "write_file", "edit_file", "list_files", "check", "oc", "browser", "kb_search", "imagegen", "videogen", "vox", "shell", "build", "mcp_search", "mcp_call", "connection_call", "tasks", "task_create", "task_complete", "task_block", "task_comment", "task_review", "task_list", "bots_script_propose", "script_propose", "build_status"];
+const all = [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...FILE_TOOLS, ...ADMIN_TOOLS, "bots_spawn", ...OPT_INS_THEN, ...OPT_IN_GIVES.build, ...TASK_TOOLS, ...OPT_IN_GIVES.script_propose] as string[];
 const shell = { write: ["/srv/proj"], read: ["/srv/docs"], hosts: ["api.example.com"], env: ["TOKEN"], secrets: [], connections: ["github"] };
 const origin = (tool: string, outcome: string, from = "example") => ({ from, thread: "T1", quote: "q", card: "C1", tool, outcome });
 
-/** The six tools as the local-tools plugin installs them for this owner: the registrations and the guide lines they bring. */
-const LOADED = await loadPlugins([LOCAL_TOOLS], os.tmpdir());
+/** The six tools as the local-tools plugin installs them for this owner, and the tasks plugin's: the registrations and the guide lines they bring. */
+const LOADED = await loadPlugins([LOCAL_TOOLS, TASKS_DIR], os.tmpdir());
 const localTools = (owner: Owner) => installPlugins(LOADED, pluginEnv({ owner, root: os.tmpdir() } as never, () => {}, Date.now), reservedNames([]));
 const localGuides = (owner: Owner): Record<string, string> => Object.fromEntries([...localTools(owner).catalog].map(([n, d]) => [n, d.guide]));
 
@@ -69,8 +71,8 @@ function renders(ALEX: Owner): Record<string, string> {
 		FEEDBACK_FRAME_NO_SAVE: feedbackFrameNoSave(ALEX),
 		GOAL_FRAME: goalFrame(ALEX),
 		COMPACT_FOCUS: compactFocus(ALEX),
-		taskFrame: taskFrame(msg("T", "bots", "b", { kind: "task", task: { id: "t1", attempt: 2, creator: ALEX.id } }), ALEX),
-		taskReviewFrame: taskFrame(msg("T", "bots", "b", { kind: "task-review", task: { id: "t1", attempt: 1, creator: "chief" } }), ALEX),
+		taskFrame: taskFrame({ kind: "task", data: { id: "t1", attempt: 2, creator: ALEX.id } }, ALEX) ?? "",
+		taskReviewFrame: taskFrame({ kind: "task-review", data: { id: "t1", attempt: 1, creator: "chief" } }, ALEX) ?? "",
 		schedules: schedulesSection(ALEX, ["0 9 * * *"], { entries: [], errors: ["bad"], raw: "" }),
 		schedulesNone: schedulesSection(ALEX, [], { entries: [], errors: [], raw: "" }),
 		steer: steerPrompt(ALEX, msg("S", ALEX.id, "hurry"), []),
@@ -107,9 +109,10 @@ function renders(ALEX: Owner): Record<string, string> {
 			msg("01C", ALEX.id, "keep going", { kind: "goal" }),
 			msg("01D", "bots", "out", { kind: "job" }),
 			msg("01E", "bots", "fire", { kind: "schedule" }),
-			msg("01F", "bots", "t", { kind: "task", task: { id: "t1", attempt: 1, creator: ALEX.id } }),
+			msg("01F", "bots", "t", { kind: "task", plugin: "tasks", data: { id: "t1", attempt: 1, creator: ALEX.id } }),
 			msg("01G", "bots", "r", { kind: "mcp-result", origin: origin("some_tool", "done") }),
 		],
+		frame: (m: Message) => (m.meta.plugin === "tasks" ? taskFrame({ kind: m.meta.kind, data: m.meta.data }, ALEX) : undefined),
 		waiting: 2,
 		workers: { left: 1, daily: 3 },
 		problems: "(problems)",
@@ -118,11 +121,11 @@ function renders(ALEX: Owner): Record<string, string> {
 }
 
 const PINS: Record<string, string> = {
-	"guide": "a040ed8d9962ccbd7c55e57abd7e6fc18cfc7a1bfbe3c9e52828e587efa9787e",
-	"houseFresh": "03ae96d139c371e02f778d9cb03eac4a4ecf9951024db2f171cad155ca4793d4",
-	"houseContinuous": "9b0af0675e9d62e6d84a324fa7fcb776c31431f58beca8850c3e0c8e60fa75cf",
-	"houseMac": "d3c3555832f6c652f246eddd58f4b27ba48e69f8288d2201a4370f698fa29d7f",
-	"houseContainer": "19c8da700fccb9db7c08187a7106e55c92c4a9db57a12ace53b1527f5ba93373",
+	"guide": "e180d351822446f412122684fe1e37ad3c9cfea9ac177d5ed0e7d4df68bac5cb",
+	"houseFresh": "232198ac4dc0d122e2fc74afd524b4a96abe392ae228b363e95752c020638328",
+	"houseContinuous": "6bd614a832a5d242d48b620d58f997d4cd920af87c507df24d7833e041029a26",
+	"houseMac": "d86bf90efe1570010f65304dab945e99d55dc433eb125d5f7936dabdd608fa2e",
+	"houseContainer": "eb6737b2fcbaaf0861042069d982f66453dd3f2f5d6731a1f03e19cb9129942b",
 	"houseNoShell": "b9fee71d02f2337b1c76b634ba83426cc7e6274966a95f91c56861688baa3e49",
 	"worker": "65b06c9af4e79eccd9483c6843807198fef6be0d12738ca4e64c784e1339012c",
 	"JOB_FRAME": "1bdcc5b52855b37da661733dc5b7620fbe09b1348a2c1f297a4ca18cf8e5220d",
@@ -167,11 +170,11 @@ const PINS: Record<string, string> = {
 
 /** A house with no name set: the owner is "the owner", the id `owner`. */
 const PINS_NEW: Record<string, string> = {
-	"guide": "8c0080b344acfe9296546a79567c6ace8675f669270567a3335a5515d28fedbe",
-	"houseFresh": "2a4420b131999cd3adc085dff21e7999c0f570feb734c6efaaa5b78f4053b726",
-	"houseContinuous": "867e86dedbacdbd3634b98e1b08310140ebf02123bb909e7d212bdbb19e39e3b",
-	"houseMac": "2e35cfd1c6366dd9b62724eb4f262221e281925e066a8032f826737a4a414f09",
-	"houseContainer": "878b098982d62a9062d6bf45a5d356f1b911de6602016ce64a00daa0ebd59b21",
+	"guide": "0118dd2d3ef34c40920d7bef15dfbf39e386d2f883ec63ccc8f2a992b7676493",
+	"houseFresh": "908c52797ccb5f8575882443f7cd170336c01c6adff5a67c6d0aaa8ccb929bf0",
+	"houseContinuous": "e5938b342dff643edb6431fd4ae0993c146dafc29d2b53dc8b3a7482a6e69d8c",
+	"houseMac": "2b61e5869f2e0bd1f3ba04895729f0c219c1851bbf57d2faf929c811fa3e4ed2",
+	"houseContainer": "1e1d67f26394595fb9e0010242732c85a6d16f9abd229c48d462258f2af30390",
 	"houseNoShell": "26e988ea64ccc239156c7f7f60d75e27b1c80e3efc0ccac1d09471e54cd5b898",
 	"worker": "6c90ccefb79873ef11679d6c981b1c0dbf10edf2b5d265b6a56170e50357aa10",
 	"JOB_FRAME": "0c6c3f3d6ead04a16c94406f405ff03929cbaead6dd70190e36cb0e608d999fc",
@@ -291,7 +294,7 @@ test("the browser checker's prompt is byte-identical in every house", () => {
 
 /** What a tool shows the model and how a crash treats it: description, parameters and replay mode (Pi Durable memoizes calls by name, so none of it moves). */
 const toolPin = (owner: Owner) =>
-	sha(localTools(owner).tools.map((t) => t.tool).flatMap((t) => [`${t.name}: ${t.description}`, `${t.name} parameters: ${JSON.stringify(t.parameters)}`, `${t.name} replay: ${t.replay}`]).join("\n"));
+	sha(localTools(owner).tools.filter((t) => t.plugin === "local-tools").map((t) => t.tool).flatMap((t) => [`${t.name}: ${t.description}`, `${t.name} parameters: ${JSON.stringify(t.parameters)}`, `${t.name} replay: ${t.replay}`]).join("\n"));
 
 const TOOL_PINS: Record<string, string> = {
 	"Alex": "15d14796e45fd0019708f9c9f623f0c992cdaec791ed7c063eb0445d376849bf",
@@ -332,9 +335,9 @@ async function rendered(house: House): Promise<{ persona: string; worker: string
 }
 
 const RENDERED_PINS: Record<string, { persona: string; worker: string }> = {
-	"Alex": { persona: "a4adc70c9b55afdb7a62e6cd9480bbac2e06832560e0e8648b9d44cfb51e0e4a", worker: "70e4c641fa4d46ad5a25ce4790bd726d76e4deafd3bbd329f7133e96b7a0aed4" },
-	"the owner": { persona: "d0185e8451be6c44632b60c89ca9b3cb5f55bc1f957d48d49d26778f27ae3a77", worker: "9819d76bd3605e4204ea57efd938472ce4fb163a809028e09bc62f104c41926b" },
-	"Sam": { persona: "d95ff999a8d65d472c2fa23f03e19b735464d82b9b1b9cb791bf039e4d25a92b", worker: "65f2913be868dcb06773e155d31c0173fb7a3bf203ab91c116c4b6804c507f77" },
+	"Alex": { persona: "51c6fc3e3e2dae0d5eb9debc336daa059a6fdc762b5e9d282fb72fe788997197", worker: "70e4c641fa4d46ad5a25ce4790bd726d76e4deafd3bbd329f7133e96b7a0aed4" },
+	"the owner": { persona: "0fa14372f40924449699113f2f539c994395e926db2f98519f255cfcc0f04e52", worker: "9819d76bd3605e4204ea57efd938472ce4fb163a809028e09bc62f104c41926b" },
+	"Sam": { persona: "5d7754f577a18d29b560e2b17273b9f49fa21abfc6103ba89a1fb744e0c97e15", worker: "65f2913be868dcb06773e155d31c0173fb7a3bf203ab91c116c4b6804c507f77" },
 };
 
 for (const [label, owner, yaml, legacy] of [["Alex", ALEX, "", true], ["the owner", THE_OWNER, "", false], ["Sam", SAM, "owner:\n  name: Sam\n", false]] as const) {
@@ -351,9 +354,9 @@ for (const [label, owner, yaml, legacy] of [["Alex", ALEX, "", true], ["the owne
 /** What a persona that holds shell and build is told on a Linux computer: pinned beside the Mac's, which does not move. */
 const linuxHouse = (owner: Owner) => houseSection(owner, [...all], 16000, undefined, "fresh", shell, ["Connection github."], "mac", localGuides(owner), { shell: NOT_HERE.linux.shell, build: NOT_HERE.linux.build });
 const LINUX_PINS: Record<string, string> = {
-	"Alex": "8ed4106c21bb86d1149176fc2ed33dc253b03370138e98c4a6a1aa6b386ed922",
-	"the owner": "628d43299681e8e3a28624434d5bfda0772a9a1c67b37c63fdacb6311e16717d",
-	"Sam": "b75d93ce4270be58eaa1279e7988c5c58a8d4db8af306cba3aca69ad89ab96fe",
+	"Alex": "231849fd3ebece2c564594a46dc8fea45473ecb1f30e904951ed1b16fbf46e89",
+	"the owner": "fc21af6a616e9a2b42a3f885b1b9db161f68a7df66225c0d494f14a632ef6e1e",
+	"Sam": "61f1abab5161bb7e48a028c5416ab93fe63cf3753ffc52170bfadaaa3ad0e4bb",
 };
 for (const [label, owner] of [["Alex", ALEX], ["the owner", THE_OWNER], ["Sam", SAM]] as const) {
 	test(`the house section of a persona whose shell and build cannot run here is pinned for ${label}, and a container shell is told the same`, () => {

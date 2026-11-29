@@ -4,14 +4,18 @@ import { test } from "node:test";
 import { uiSource } from "./ui-source.ts";
 import { findAll, fire, loadMain, mod, pageText, persona, settle, startPage } from "./ui-dom.ts";
 import openai from "../plugins/openai/index.ts";
+import anthropic from "../plugins/anthropic/index.ts";
+import chatgpt from "../plugins/chatgpt/index.ts";
 import { providerView } from "../src/settings-write.ts";
 
 type Any = Record<string, any>;
 /** The bundled provider as GET /api/settings describes it: the Model form is drawn from these fields. */
 const OPENAI = providerView(openai.provider!);
+const ANTHROPIC = providerView(anthropic.provider!);
+const CHATGPT = providerView(chatgpt.provider!);
 const LIMITS = [
 	["concurrency", "Runs at once", "int", 1, 1], ["hop_limit", "Hops before a message comes to you", "int", 0, 4], ["runs_per_hour", "Runs an hour", "int", 1, 15], ["turns", "Tool rounds in a run", "int", 1, 40],
-	["timeout", "Longest run", "duration", 1, "15m"], ["max_messages_per_run", "Messages in a run", "int", 1, 20], ["memory_chars", "Memory shown to a persona", "int", 0, 16000], ["tasks_daily", "Tasks a day", "int", 0, 20],
+	["timeout", "Longest run", "duration", 1, "15m"], ["max_messages_per_run", "Messages in a run", "int", 1, 20], ["memory_chars", "Memory shown to a persona", "int", 0, 16000],
 	["builds_daily", "Builds a day", "int", 0, 3], ["build_timeout", "Longest build", "duration", 1, "90m"],
 ].map(([key, label, kind, min, v]) => ({ key: key as string, label: label as string, help: `Help for ${label as string}.`, kind, min, running: v, file: v }));
 
@@ -120,7 +124,7 @@ test("a new house's name copy says the owner, and a removal that loses a comment
 	assert.deepEqual(s.post("/api/settings/change").map((c) => c.body), [{ set: { "owner.name": null } }, { set: { "owner.name": null }, confirm: true }]);
 });
 
-test("Limits: ten fields with their help; Save sends only what changed, numbers as numbers and durations as text; a bad number is stopped here", async (t) => {
+test("Limits: nine fields with their help; Save sends only what changed, numbers as numbers and durations as text; a bad number is stopped here", async (t) => {
 	const s = await shell(t);
 	s.page.on("POST", "/api/settings/change", () => ({ staged: true }));
 	const rows = s.text();
@@ -140,6 +144,38 @@ test("Limits: ten fields with their help; Save sends only what changed, numbers 
 	await settle();
 	await s.press("Save");
 	assert.equal(s.post("/api/settings/change").length, 1, "nothing changed, nothing sent");
+});
+
+test("a plugin's settings are a card of their own on General: the default when it is left out, what waits for a restart, and a form that sends only what changed", async (t) => {
+	const PLUGINS = [
+		{ plugin: "tasks", fields: [{ id: "tasks_daily", label: "Tasks a day", kind: "int", help: "Tasks one persona may make in a day.", min: 0, choices: null, default: 20, required: false, file: null, running: null }] },
+		{ plugin: "dial", fields: [{ id: "dial.loud", label: "Loud", kind: "yesno", help: null, min: null, choices: null, default: false, required: false, file: true, running: false }, { id: "dial.name", label: "Name", kind: "text", help: null, min: null, choices: null, default: null, required: true, file: "one", running: "one" }, { id: "dial.who", label: "Who", kind: "persona", help: null, min: null, choices: null, default: null, required: true, file: "ops", running: "ops" }] },
+	];
+	const s = await shell(t, () => settings({ fields: { ...settings().edit.fields, plugins: PLUGINS } }));
+	s.page.on("POST", "/api/settings/change", () => ({ staged: true }));
+	assert.match(s.text(), /Tasks Edit Tasks a day 20 \(the default\)/);
+	assert.match(s.text(), /Loud No → Yes after restart/);
+	const card = (label: string) => findAll(s.root, (n) => n.tag === "section" && n.attrs["aria-label"] === label)[0];
+	const editIn = (label: string) => findAll(card(label), (n) => n.tag === "button" && pageText(n).trim() === "Edit")[0];
+	fire(editIn("Tasks"), "click");
+	await settle();
+	s.type("Tasks a day", "many");
+	await s.press("Save");
+	assert.match(s.text(), /Tasks a day must be a whole number\./);
+	s.type("Tasks a day", "8");
+	await s.press("Save");
+	fire(editIn("Dial"), "click");
+	await settle();
+	s.type("Name", "");
+	await s.press("Save");
+	assert.match(s.text(), /Name cannot be left empty\./);
+	s.type("Name", "two");
+	const who = s.select("Who");
+	assert.deepEqual(findAll(who, (n) => n.tag === "option").map((n) => n.attrs.value), ["ops", "news"], "a persona field is a choice of the house's personas");
+	fire(who, "change", { target: { value: "news" } });
+	await settle();
+	await s.press("Save");
+	assert.deepEqual(s.post("/api/settings/change").map((c) => c.body), [{ set: { tasks_daily: 8 } }, { set: { "dial.name": "two", "dial.who": "news" } }], "the switch left as it was is not sent");
 });
 
 test("a value that waits for a restart is shown beside the one running", async (t) => {
@@ -177,11 +213,12 @@ test("Model: the form sends one block; a pasted key goes to its own route first,
 test("Model: OpenRouter fills the address and the key file, List models offers what the server has without the ones that cannot call tools, and a refusal says why", async (t) => {
 	const none = () => settings({ fields: { ...settings().edit.fields, model: { configured: false, running_id: null, providers: [OPENAI] } } }, { model: { configured: false, state: "unreachable", why: "no model" } });
 	const s = await shell(t, none);
+	s.page.on("POST", "/api/settings/model/detect", () => ({ found: [] }));
 	s.page.on("POST", "/api/settings/model", () => ({ staged: true }));
 	s.page.on("POST", "/api/settings/model/key", () => ({ saved: true, file: "openrouter_key" }));
 	s.page.on("POST", "/api/settings/model/list", () => ({ models: [{ id: "a/chat", context: 131072, tools: true }, { id: "b/no-tools", context: 8192, tools: false }, { id: "c/big", context: 262144, tools: true }] }));
 	await s.tab("model");
-	assert.match(s.text(), /Press Edit to choose one: a model on this computer through LM Studio or Ollama, or a hosted one through OpenRouter\./);
+	assert.match(s.text(), /Press Edit to choose one: your ChatGPT plan, Claude with an Anthropic key, a model on this computer through LM Studio or Ollama, or a hosted one through OpenRouter\./);
 	fire(findAll(s.root, (n) => n.tag === "button" && pageText(n).trim() === "Edit")[0], "click");
 	await settle();
 	await s.press("OpenRouter");
@@ -208,6 +245,7 @@ test("Model: OpenRouter fills the address and the key file, List models offers w
 test("Model: with none yet the form says Add a model, and a bad context window or reply is stopped here", async (t) => {
 	const none = () => settings({ fields: { ...settings().edit.fields, model: { configured: false, running_id: null, providers: [OPENAI] } } }, { model: { configured: false, state: "unreachable", why: "no model" } });
 	const s = await shell(t, none);
+	s.page.on("POST", "/api/settings/model/detect", () => ({ found: [] }));
 	s.page.on("POST", "/api/settings/model", () => ({ staged: true }));
 	await s.tab("model");
 	fire(findAll(s.root, (n) => n.tag === "button" && pageText(n).trim() === "Edit")[0], "click");
@@ -542,4 +580,61 @@ test("Plugins: a card's switch asks before turning a plugin off, says who loses 
 	fire(sw("voice"), "click");
 	await settle();
 	assert.deepEqual(s.post("/api/settings/plugins").at(-1)!.body, { action: "on", spec: "~/bots/plugins/voice" });
+});
+
+test("Model: the provider is a choice; ChatGPT plan signs in on OpenAI's page and lists its models, Anthropic takes a pasted key, and a server found on this computer is offered", async (t) => {
+	const none = () => settings({ fields: { ...settings().edit.fields, model: { configured: false, running_id: null, providers: [OPENAI, CHATGPT, ANTHROPIC] } } }, { model: { configured: false, state: "unreachable", why: "no model" } });
+	const s = await shell(t, none);
+	let signed = false;
+	s.page.on("POST", "/api/settings/model", () => ({ staged: true }));
+	s.page.on("POST", "/api/settings/model/key", () => ({ saved: true, file: "anthropic_key" }));
+	s.page.on("POST", "/api/settings/model/detect", () => ({ found: [{ label: "LM Studio", base_url: "http://127.0.0.1:1234/v1", models: 3 }] }));
+	s.page.on("POST", "/api/settings/model/list", (req: Any) => (req.body.kind ? { models: [{ id: "gpt-5", context: 400000, tools: true, thinks: true, pictures: true }, { id: "gpt-4.1", context: 1047576, tools: true, thinks: false, pictures: true }] } : { models: [{ id: "qwen3", context: 131072, tools: true }] }));
+	s.page.on("POST", "/api/settings/model/signin", (req: Any) => (req.body.action === "start" ? { state: "waiting", url: "https://auth.openai.com/x", said: "Sign in on the page that opened." } : req.body.action === "code" ? ((signed = true), { state: "waiting", url: "https://auth.openai.com/x", said: "Checking the address…" }) : signed ? { state: "done", signed_in: true, said: "Signed in." } : { state: "idle", signed_in: false }));
+	await s.tab("model");
+	fire(findAll(s.root, (n) => n.tag === "button" && pageText(n).trim() === "Edit")[0], "click");
+	await settle();
+	await settle();
+	assert.match(s.text(), /Found on this computer/);
+	await s.press("Use LM Studio (3 models)");
+	await settle();
+	assert.equal(s.input("Server address").attrs.value, "http://127.0.0.1:1234/v1");
+	assert.deepEqual(s.post("/api/settings/model/list").at(-1)!.body, { base_url: "http://127.0.0.1:1234/v1", key_file: null });
+	const radio = (kind: string) => findAll(s.root, (n) => n.tag === "input" && n.attrs.type === "radio" && n.attrs.value === kind)[0];
+	fire(radio("chatgpt"), "change");
+	await settle();
+	await settle();
+	assert.deepEqual(s.post("/api/settings/model/list").at(-1)!.body, { kind: "chatgpt" });
+	assert.equal(s.input("Server address"), undefined, "a hosted provider has no address");
+	await s.press("Save");
+	assert.match(s.text(), /Sign in first/);
+	await s.press("Sign in with ChatGPT");
+	await settle();
+	assert.match(s.text(), /Sign in on the page that opened\./);
+	s.type("The address the browser ended on", "http://127.0.0.1:1455/auth/callback?code=c");
+	await s.press("Use this address");
+	assert.deepEqual(s.post("/api/settings/model/signin").find((c) => c.body.action === "code")!.body, { kind: "chatgpt", action: "code", code: "http://127.0.0.1:1455/auth/callback?code=c" });
+	// The page asks how the sign-in went until it is over; here it is done at the next ask.
+	await s.timers.run();
+	await settle();
+	assert.match(s.text(), /Signed in\./);
+	const pick = findAll(s.root, (n) => n.tag === "select" && n.attrs["data-key"] === "settings:id")[0];
+	fire(pick, "change", { target: { value: "gpt-4.1" } });
+	await s.press("Save");
+	await settle();
+	assert.deepEqual(s.post("/api/settings/model").at(-1)!.body, { block: { kind: "chatgpt", id: "gpt-4.1", thinking: "off", images: true, context_window: null } });
+	await s.tab("model");
+	fire(findAll(s.root, (n) => n.tag === "button" && pageText(n).trim() === "Edit")[0], "click");
+	await settle();
+	fire(radio("anthropic"), "change");
+	await settle();
+	await settle();
+	assert.deepEqual(s.post("/api/settings/model/list").at(-1)!.body, { kind: "anthropic" });
+	s.type("Paste the key", "sk-ant-1");
+	const pick2 = findAll(s.root, (n) => n.tag === "select" && n.attrs["data-key"] === "settings:id")[0];
+	fire(pick2, "change", { target: { value: "gpt-5" } });
+	await s.press("Save");
+	await settle();
+	assert.deepEqual(s.post("/api/settings/model/key").at(-1)!.body, { file: "anthropic_key", key: "sk-ant-1" });
+	assert.deepEqual(s.post("/api/settings/model").at(-1)!.body, { block: { kind: "anthropic", key_file: "anthropic_key", id: "gpt-5", thinking: "off", images: true, context_window: null } });
 });

@@ -11,27 +11,33 @@ import { avatar, who } from "./people.js";
 import { modelWords, ownerOf, plural, stateOf, unreadBadge, unreadMessages, unreadNotices } from "./status.js";
 import { media } from "./files.js";
 import { load, loadAbout, loadCast, loadConnections, loadFeedback, loadOutcomes, loadPersonaTx, loadReview, loadSessions, loadSettings, loadSetup, loadSkills, loadTranscript, markPersonaRead, soon } from "./data.js";
-import { forget, stream } from "./events.js";
+import { forget, setPluginEvents, stream } from "./events.js";
 import { passedHere } from "./messages.js";
 import { leaveApps } from "./apps.js";
 import { escapeSetup, leaveSetup, setupView } from "./setup.js";
 import { approvalsView, needsApproval } from "./approvals.js";
-import { boardView, clearTaskErr, needsYou } from "./board.js";
 import { runSearch, searchView } from "./search.js";
 import { feedNav, feedView } from "./feed.js";
 import { runsView, runView } from "./runs.js";
 import { settingsNav, settingsView } from "./settings.js";
-import { leavePluginPages, loadAppsTab, loadPluginPage, pageHref, pageOf, pluginBack, pluginsHidden, pluginView, sidebarPages } from "./plugins.js";
+import { leavePluginPages, loadAppsTab, loadPluginPage, loadPluginSections, pageHref, pageOf, pluginBack, pluginEscape, pluginEvent, pluginsHidden, pluginView, pluginWide, sidebarPages } from "./plugins.js";
 import { focusComposer, keepReplyFor, personaView, reply, takeScrollTarget } from "./chat.js";
 import { botsView, homeView } from "./home.js";
 import { sfFlush } from "./surface.js";
 
 // The one place the late binding is filled in: everything below draws and forgets through these.
 wire(render, forget);
+setPluginEvents(pluginEvent);
 
 try { setToken(localStorage.getItem(TOKEN_KEY) || ""); } catch (_) {}
 
+// The page the last address showed: a move inside one plugin page (a task opened on the Board) keeps it where it is and loads nothing.
+let lastPage = "";
 window.addEventListener("hashchange", async () => {
+  const was = lastPage;
+  const now = route();
+  lastPage = now.view === "plugin" ? now.plugin + "/" + now.page : "";
+  if (was && was === lastPage) { menuOpen = false; closeDialog(); render(); return; }
   menuOpen = false;
   closeDialog();
   media.clear();
@@ -58,7 +64,7 @@ window.addEventListener("hashchange", async () => {
   if (r.view === "persona") {
     keepReplyFor(r.id);
     render(); toBottom();
-    await Promise.all([loadPersonaTx(r.id), loadSessions(r.id), loadFeedback(r.id), loadOutcomes(r.id), markPersonaRead(r.id)]);
+    await Promise.all([loadPersonaTx(r.id), loadSessions(r.id), loadFeedback(r.id), loadOutcomes(r.id), markPersonaRead(r.id), loadPluginSections("chat", r.id)]);
     render(keepBottom());   // the first jump to the bottom happened above; not forced again if he scrolled up since
     // Reached from a link to one message (Home's question rows): the chat opens at it.
     const to = takeScrollTarget();
@@ -67,10 +73,9 @@ window.addEventListener("hashchange", async () => {
     if (reply && reply.persona === r.id) focusComposer();
     return;
   }
-  clearTaskErr();
   render();
-  // Opening a task on the board keeps the page where it is.
-  if (r.view !== "board") scrollPage(0);
+  scrollPage(0);
+  if (r.view === "home") { await loadPluginSections("home"); render(); }
 });
 
 // ---- shell ----
@@ -86,7 +91,6 @@ const paneOf = r => r.view === "bots" || r.view === "persona" || r.view === "set
 function railView(r) {
   const waiting = S.approvals.filter(needsApproval).length;
   const notices = unreadNotices().length;   // what home's Notices group lists
-  const asks = S.tasks.filter(needsYou).length;
   const place = (href, name, ic, on, n, hot, says) =>
     // The word comes first, so it is what a screen reader and a search read; the icon is drawn above it (pages.css).
     h("a", { href, class: on ? "on" : "", "aria-label": says || null, title: says || name, ...(on ? { "aria-current": "page" } : {}) },
@@ -99,11 +103,11 @@ function railView(r) {
     // Approvals is always a place on the rail; its count shows only while something waits on you.
     place("#/approvals", "Approvals", "approvals", r.view === "approvals", waiting, true, waiting ? "Approvals, " + waiting + " waiting" : null),
     place("#/bots", "Bots", "bots", r.view === "bots" || r.view === "persona" || r.view === "setup", unreadBots(), true, unreadBots() ? "Bots, " + plural(unreadBots(), "unread message") : null),
-    place("#/board", "Board", "board", r.view === "board", asks, true, asks ? "Board, " + plural(asks, "task") + " for you" : null),
     place("#/feed", "Activity", "activity", r.view === "feed"),
     place("#/runs", "Runs", "runs", r.view === "runs" || r.view === "run"),
     place("#/search", "Search", "search", r.view === "search"),
-    ...sidebarPages().map(p => place(pageHref(p), p.label, "page", r.view === "plugin" && r.plugin === p.plugin && r.page === p.id)),
+    // A plugin's pages, each with its icon and what waits on it there (HouseHooks.badge).
+    ...sidebarPages().map(p => place(p.alias ? "#/" + p.alias : pageHref(p), p.label, p.icon || "page", r.view === "plugin" && r.plugin === p.plugin && r.page === p.id, p.badge || 0, true, p.badge ? p.label + ", " + p.badge + " for you" : null)),
     h("span", { class: "rail-gap" }),
     place("#/settings", "Settings", "settings", inSettings(r))));
 }
@@ -166,7 +170,7 @@ function healthView(r) {
   if (r.view === "settings" && r.tab === "model") return null;
   const waiting = st.pending.length ? " · " + st.pending.length + " waiting" : "";
   const running = st.running.length ? " · " + st.running.length + " still running" : "";
-  const col = r.view === "home" ? " at-home" : r.view === "board" ? " at-board" : "";
+  const col = r.view === "home" ? " at-home" : pluginWide(r) ? " at-wide" : "";
   return h("div", { class: "health" + col, role: "status" },
     h("a", { class: "health-in", href: "#/settings/model" },
       h("span", { class: "line" }, modelWords(st).line + waiting + running),
@@ -175,7 +179,7 @@ function healthView(r) {
 }
 
 function topView(r) {
-  let title = { home: "Home", approvals: "Approvals", bots: "Bots", board: "Board", feed: "Activity", runs: "Runs", run: "Run", search: "Search", settings: "Settings" }[r.view] || "";
+  let title = { home: "Home", approvals: "Approvals", bots: "Bots", feed: "Activity", runs: "Runs", run: "Run", search: "Search", settings: "Settings" }[r.view] || "";
   if (inSettings(r)) title = "Settings";
   if (r.view === "plugin") title = (pageOf(r) || { label: "" }).label;
   let lead = null;
@@ -229,7 +233,8 @@ function render(stick, msg) {
   const focusKey = focused ? document.activeElement.getAttribute("data-key") : null;
   const aboutCaret = focusKey === "about" || (focusKey && (focusKey.startsWith("secret:") || focusKey.startsWith("app:") || focusKey.startsWith("goal:text:") || focusKey.startsWith("sf:"))) ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   const scrollY = pageY();
-  const modalY = (document.querySelector(".tk-modal") || {}).scrollTop || 0;
+  // A panel over the page that scrolls on its own (a plugin's task view marks itself data-keep-scroll): kept where it was.
+  const modalY = (document.querySelector("[data-keep-scroll]") || {}).scrollTop || 0;
   // The sidebar's list scrolls on its own and is rebuilt on every render: keep it where he left it.
   const sideY = (document.querySelector(".side .pane") || {}).scrollTop || 0;
   if (!token) { root.replaceChildren(gateView(msg)); return; }
@@ -240,7 +245,6 @@ function render(stick, msg) {
   else if (r.view === "approvals") main = approvalsView();
   else if (inSettings(r)) main = settingsView();
   else if (r.view === "plugin") main = pluginView(r);
-  else if (r.view === "board") main = boardView(r);
   else if (r.view === "runs") main = runsView();
   else if (r.view === "run") main = runView(r.id);
   else if (r.view === "feed") main = feedView();
@@ -254,7 +258,7 @@ function render(stick, msg) {
     h("div", { class: "col" }, topView(r), main.bar || null, healthView(r), main),
     dialogView()));
   if (stick === true) toBottom(); else scrollPage(scrollY);
-  const modal = document.querySelector(".tk-modal");
+  const modal = document.querySelector("[data-keep-scroll]");
   if (modal) modal.scrollTop = modalY;
   const side = document.querySelector(".side .pane");
   if (side) side.scrollTop = sideY;
@@ -282,7 +286,7 @@ document.addEventListener("keydown", e => {
   if (e.key === "Escape" && closeDialog()) return;
   if (e.key === "Escape" && menuOpen) { setMenu(false); return; }
   if (e.key === "Escape" && escapeSetup()) return;
-  if (e.key === "Escape" && route().view === "board" && route().id && !e.defaultPrevented) { location.hash = "#/board"; return; }
+  if (e.key === "Escape" && !e.defaultPrevented && pluginEscape(route())) return;
 });
 // Relative times move on: redraw each minute, unless someone is selecting or typing.
 setInterval(() => {
@@ -302,6 +306,8 @@ setInterval(() => {
     if (r.view === "persona") await loadPersonaTx(r.id);
     if (r.view === "search") await runSearch(r.q);
     if (r.view === "plugin") await loadPluginPage(r);
+    if (r.view === "home") await loadPluginSections("home");
+    if (r.view === "persona") await loadPluginSections("chat", r.id);
   } catch (e) { if (!token) return; }
   render(route().view === "persona");
   stream();

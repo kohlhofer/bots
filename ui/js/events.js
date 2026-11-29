@@ -20,8 +20,15 @@ export function forget() {
 
 function onFeed() { return route().view === "feed" ? ["feed"] : []; }
 
+// A plugin's own event (`<plugin>.<type>`, HouseEnv.emit) goes to its pages (plugins.js pluginEvent, wired in by main.js), and the sidebar's
+// badges are read again.
+let toPlugins = () => {};
+export function setPluginEvents(fn) { toPlugins = fn; }
+const pluginOf = type => { const dot = type.indexOf("."); return dot > 0 && (S.pages || []).some(p => p.plugin === type.slice(0, dot)) ? type.slice(0, dot) : null; };
+
 export function onEvent(ev) {
   if (ev.source !== "bots") return;
+  if (pluginOf(ev.type)) { soon("personas"); toPlugins(ev); return; }
   if (ev.type.startsWith("run.")) soon("status", "personas", "runs", "tx", "approvals", ...onFeed());
   // Only mail to Alex moves a badge; the conversation open in this tab already marked its own read.
   if (ev.type === "message.created") soon("messages", "surfaces", ...(ev.data && ev.data.to === S.owner.id ? ["personas"] : []), ...onFeed());
@@ -30,7 +37,6 @@ export function onEvent(ev) {
   if (ev.type.startsWith("approval.")) soon("approvals", "status");
   if (ev.type === "grant.changed") soon("grants", ...onFeed());
   if (ev.type === "schedule.changed") soon("personas");
-  if (ev.type === "task.changed") soon("tasks");
   if (ev.type === "personas.changed") soon("personas", "status", "settings", ...onFeed());
   if (ev.type === "model.changed") soon("status", "settings");
   if (ev.type === "connection.changed") soon("connections");
@@ -78,7 +84,7 @@ export async function stream() {
       const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
       streamReader = reader;
       let buf = "";
-      soon("status", "personas", "messages", "approvals", "tasks", "runs", "outcomes", "sessions", "feedback", "skills", "connections", ...onFeed());
+      soon("status", "personas", "messages", "approvals", "runs", "outcomes", "sessions", "feedback", "skills", "connections", ...onFeed());
       for (;;) {
         const { value, done } = await reader.read();
         if (gen !== streamGen) return;

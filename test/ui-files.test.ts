@@ -158,7 +158,7 @@ test("the page: / is open before a runtime is attached, with an ETag and a worki
 		assert.equal(page.headers.get("x-content-type-options"), "nosniff");
 		assert.equal(
 			page.headers.get("content-security-policy"),
-			"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+			"default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; manifest-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
 		);
 		assert.equal(await page.text(), uiFile("index.html"));
 		const etag = page.headers.get("etag") ?? "";

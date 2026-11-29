@@ -1,6 +1,6 @@
 # Model
 
-bots needs a model on an OpenAI-compatible server (Ollama, LM Studio, vLLM, oMLX, OpenRouter) with a context window of at least 96k tokens (98304). 128k (131072) is recommended, and thinking needs it. A server limited to 32k, 40k, 48k, 64k or 80k is not supported: a persona's prompt, its tools and a compaction's summary do not fit, and every run would end in a save turn. If your Mac cannot hold the cache of a 128k context, use a hosted provider. `context_window` in bots.yaml only describes the server and does not set it: set the server's own context length to the same number (Ollama: `OLLAMA_CONTEXT_LENGTH`; LM Studio: the load setting), or the server cuts the prompt silently.
+bots needs a model that can call tools, with a context window of at least 96k tokens (98304); 128k (131072) is recommended, and thinking needs it. There are three kinds, each a provider: your ChatGPT plan (`kind: chatgpt`, Sign in with ChatGPT), Claude with an Anthropic API key (`kind: anthropic`), or any OpenAI-compatible server (the default kind, `openai`: Ollama, LM Studio, vLLM, oMLX, OpenRouter, and the OpenAI and Gemini APIs with a key). For a server, a model limited to 32k, 40k, 48k, 64k or 80k is not supported: a persona's prompt, its tools and a compaction's summary do not fit, and every run would end in a save turn. If your Mac cannot hold the cache of a 128k context, use a hosted provider. `context_window` in bots.yaml only describes the server and does not set it: set the server's own context length to the same number (Ollama: `OLLAMA_CONTEXT_LENGTH`; LM Studio: the load setting), or the server cuts the prompt silently.
 
 The easy way to set it is the page: Settings, Model, Edit. LM Studio, Ollama and OpenRouter fill in the address, a key is pasted once and kept in a file only you can read, and List models offers the models the server has, leaving out those it says cannot call tools ([Settings Page](settings-page.md)). Save, then Apply and restart.
 
@@ -46,9 +46,35 @@ model:
   context_window: 131072
 ```
 
+## Hosted providers
+
+Two providers are hosted services bots knows by name. Their models come from pi-ai's catalog (`src/catalog.ts`), so an entry names only the model and how to reach it, and the Model tab lists the catalog's models instead of asking a server:
+
+```yaml
+model:
+  kind: chatgpt          # your ChatGPT Plus or Pro plan
+  id: gpt-5
+```
+
+```yaml
+model:
+  kind: anthropic        # Claude, paid per use
+  id: claude-sonnet-4-5
+  key_file: anthropic_key
+```
+
+- `chatgpt` (`plugins/chatgpt`) uses Sign in with ChatGPT, OpenAI's own flow for other apps: Settings, Model, ChatGPT plan, Sign in with ChatGPT opens OpenAI's page, and the answer comes back to this computer on `127.0.0.1:1455`. From a browser on another computer (a phone on the tailnet) the page it ends on does not load: paste that whole address into the box on the Model tab. The sign-in is kept in `~/.config/bots/signin-chatgpt.json` (mode 0600) and refreshed by bots when it runs out; Sign out removes it. Use counts against the plan's limits, and a run past them fails as a refused account does. The entry takes no other keys. It reaches the OpenAI Responses API (`openai-responses`).
+- `anthropic` (`plugins/anthropic`) takes an API key from console.anthropic.com in `key_file` (required), and reaches Anthropic's Messages API (`anthropic-messages`). A Claude.ai subscription is not offered: Anthropic does not let other apps sign in with one.
+- For both, `context_window` defaults to the model's own window, up to 262144 (a larger one costs more per run), and may not be larger than the model's; `max_tokens` may not be larger than the model's longest reply; `images` defaults to whether the model takes pictures; and `thinking` must be `off` for a model that does not think. The check (State, Check now) asks Anthropic's model list with the key, and for a sign-in, that it still holds (refreshing it when it ran out).
+- A build's coding agent gets an Anthropic model with its key as it gets a server's. It does not get a ChatGPT sign-in: a build with `kind: chatgpt` fails and says so ([Builds](builds.md)).
+
+The OpenAI API and the Gemini API with a key are OpenAI-compatible servers: the Model tab's OpenAI API and Gemini API buttons fill in `https://api.openai.com/v1` and `https://generativelanguage.googleapis.com/v1beta/openai`.
+
+On the Model tab, the provider is a choice at the top. Moving to another provider removes the old one's keys from the entry (`base_url`, `key_file`, and the hand-written `compat`, `provider` and `api`) and keeps the model's own (`id`, `thinking`, `context_window`, `max_tokens`, `images`); a `compat` written as a block is changed by hand first. Every conversation moves to the new provider at its next run. The tab also asks whether LM Studio (`127.0.0.1:1234`) or Ollama (`127.0.0.1:11434`) answers on this computer (`POST /api/settings/model/detect`) and offers the one it finds.
+
 ## Providers and the models list
 
-A model entry is read by a provider, a plugin that knows one kind of server. The core reads the keys every model has (`id`, `thinking`, `context_window`, `max_tokens`, `images`) and owns the budget, the check and the runs; the provider reads the rest of the entry (for an OpenAI-compatible server: `base_url`, `key_file`, `compat`, `provider`, `api`) and tells the Settings page which fields to draw for them. `kind` picks the provider, and an entry without one is `openai`, the provider every house has ([`plugins/openai`](../plugins/openai/index.ts)). It is the only one so far.
+A model entry is read by a provider, a plugin that knows one kind of server or service. The core reads the keys every model has (`id`, `thinking`, `context_window`, `max_tokens`, `images`) and owns the budget, the check and the runs; the provider reads the rest of the entry (for an OpenAI-compatible server: `base_url`, `key_file`, `compat`, `provider`, `api`) and tells the Settings page which fields to draw for them. `kind` picks the provider, and an entry without one is `openai`, the provider every house has ([`plugins/openai`](../plugins/openai/index.ts)). The other two are `chatgpt` and `anthropic` (Hosted providers, above).
 
 Several models go in a `models:` list, each with a `name`, and `default_model:` names the one every persona runs on. With one entry `default_model` may be left out. `model:` and `models:` are not both allowed, and `model:` is the same as a list of one entry:
 

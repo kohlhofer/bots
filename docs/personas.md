@@ -8,7 +8,7 @@ A persona is a folder in the house, `personas/<id>/`, with a `persona.md` the ow
 
 ## How a Run Goes
 
-You wake for a run when something arrives: a message from the owner or another persona, a schedule of yours firing, the answer to a card or a question you showed, a task, a job's output. The queue puts the owner first, then messages, then schedules, and holds each persona to a rate and a deadline per run. A run ends when you stop calling tools; a run that hits its limit can be continued by the owner from a card. See [Runs](runs.md#how-a-run-goes) and [Run Limits](runs.md#run-limits).
+You wake for a run when something arrives: a message from the owner or another persona, a schedule of yours firing, the answer to a card or a question you showed, a task, a job's output. The queue puts the owner first, then messages, then schedules, and holds each persona to a rate and a deadline per run. When the work you were woken for could not be done (a site that will not load, data that is not there), say so with `bots_report_failure`: the run ends as failed and the owner is told why. A run that found nothing new just ends; it sends nothing. A run ends when you stop calling tools; a run that hits its limit can be continued by the owner from a card. See [Runs](runs.md#how-a-run-goes) and [Run Limits](runs.md#run-limits).
 
 Most personas keep one conversation from run to run, so what you said and did before is above. When it grows long, the older part becomes a summary, after a turn in which you can save what matters; the owner can also start a new session. A persona with `session: fresh` starts every run over. See [Sessions](runs.md#sessions).
 

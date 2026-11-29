@@ -14,27 +14,29 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { RunDoc } from "../src/docs.ts";
 import { runOrigin } from "../src/gate.ts";
-import type { House } from "../src/house.ts";
+import type { House, Message } from "../src/house.ts";
 import { isApprovalResult } from "../src/limits.ts";
 import type { Connector, McpConfig } from "../src/mcp.ts";
 import { loadAll } from "../src/persona.ts";
 import { localDate, readDay } from "../src/records.ts";
 import { houseSection } from "../src/prompt.ts";
-import { dispatchId, holdsTask, MAX_ATTEMPTS, MAX_REVIEWS, TaskBoard, taskJson, type Task } from "../src/tasks.ts";
+import { authorsOf, dispatchId, holdsTask, MAX_ATTEMPTS, MAX_REVIEWS, TaskBoard, taskJson, type Task } from "../plugins/tasks/board.ts";
 import { listen } from "../src/web.ts";
-import { ALEX, callTools, delivered, lastRole, makeHouse, message, openRuntime, persona, sleep, until } from "./helpers.ts";
+import { ALEX, boardHost, boardIn, callTools, delivered, lastRole, makeHouse, message, openRuntime, persona, sleep, until } from "./helpers.ts";
 
 const TASKER = persona("Tasker.", "  tools: [tasks]\n");
 const cast = (yaml = "", extra: Record<string, string> = {}) => makeHouse({ ops: TASKER, chief: TASKER, audit: TASKER, stranger: TASKER, plain: persona("No tasks."), ...extra }, yaml);
 
 function boardOn(house: House, logs: string[] = []) {
-	return new TaskBoard(house, { hopLimit: 4, tasksDaily: 20 }, Date.now, (l) => logs.push(l), () => loadAll(house.root));
+	return new TaskBoard(boardHost(house, { log: (l) => logs.push(l) }));
 }
 const make = (b: TaskBoard, id: string, over: Record<string, unknown> = {}) => {
 	const out = b.create({ id, creator: "chief", depth: 1, title: `T ${id}`, body: "do it", assignee: "ops", ...over });
 	assert.ok(out.ok, out.ok ? "" : out.error);
 	return out.task;
 };
+/** A message as the board's hooks read it. */
+const own = (m: Message) => ({ id: m.meta.id, kind: m.meta.kind ?? "", data: m.meta.data });
 const file = (house: House, id: string) => path.join(house.runsDir(), "tasks", `${id}.json`);
 /** A task's current message id, as the run that took it holds it. */
 const msgOf = (b: TaskBoard, id: string) => b.read(id)!.message!;
@@ -55,7 +57,10 @@ test("a task is created ready, dispatched as a kind task message from bots, and 
 	const m = delivered(house, "ops").find((x) => x.meta.id === "task-AAA-1")!;
 	assert.equal(m.meta.from, "bots");
 	assert.equal(m.meta.kind, "task");
-	assert.deepEqual(m.meta.task, { id: "AAA", attempt: 1, creator: "alex", assignee: "ops" });
+	assert.equal(m.meta.plugin, "tasks", "a plugin's message, written through its mail");
+	assert.deepEqual(m.meta.data, { id: "AAA", attempt: 1, creator: "alex", assignee: "ops", title: "T AAA", what: "task", verb: "working on" });
+	assert.deepEqual(m.meta.authors, ["alex"], "whose words it carries");
+	assert.equal(m.meta.owned, true, "the owner's task: his priority, outside the rate");
 	assert.equal(m.meta.thread, "task-AAA");
 	assert.match(m.body, /^T AAA\n\n  do it\n/, "the body is indented under its title");
 	b.pass();
@@ -236,9 +241,9 @@ test("cancelling a task blocks its dependents with a notice and withdraws a disp
 	assert.ok(b.cancel("AAA").ok);
 	assert.equal(b.read("AAA")!.state, "cancelled");
 	const waiting = house.scan("ops").messages.filter((m) => m.meta.kind === "task");
-	assert.ok(waiting.length === 1 && b.stale(waiting[0]), "the dispatch still in the inbox is stale: start1 drops it without a run");
+	assert.ok(waiting.length === 1 && b.stale(own(waiting[0])), "the dispatch still in the inbox is stale: start1 drops it without a run");
 	fs.writeFileSync(file(house, "BBB"), "{broken");
-	const forBBB = { ...waiting[0], meta: { ...waiting[0].meta, id: "task-BBB-1", task: { id: "BBB", attempt: 1, creator: "chief" } } };
+	const forBBB = { id: "task-BBB-1", kind: "task", data: { id: "BBB", attempt: 1, creator: "chief" } };
 	assert.equal(b.stale(forBBB), false, "an unreadable task file leaves its message in place");
 	fs.writeFileSync(file(house, "BBB"), JSON.stringify({ ...b.read("AAA")!, id: "BBB", state: "todo", depends_on: ["AAA"], message: undefined }));
 	b.pass();
@@ -336,7 +341,7 @@ test("a dispatch whose run is gone is repaired by the sweep: redelivered, or the
 
 test("hop and depth: a task's messages carry its depth, clamped to the limit so a message is never rerouted", () => {
 	const house = cast("hop_limit: 2\n");
-	const b = new TaskBoard(house, { hopLimit: 2, tasksDaily: 20 }, Date.now, () => {}, () => loadAll(house.root));
+	const b = new TaskBoard(boardHost(house, { hopLimit: 2 }));
 	make(b, "AAA", { depth: 2 });
 	b.pass();
 	const m = delivered(house, "ops").find((x) => x.meta.id === "task-AAA-1")!;
@@ -420,7 +425,8 @@ test("a persona without the opt-in has today's tools and house section; the admi
 	const without = houseSection(LEGACY_OWNER, plain, 16000, undefined, "continuous");
 	assert.ok(!/task_/.test(without), "the prompt head says nothing about tasks without the opt-in");
 	assert.equal(without, houseSection(LEGACY_OWNER, plain, 16000, undefined, "continuous"));
-	const withTasks = houseSection(LEGACY_OWNER, names("tasker"), 16000, undefined, "continuous");
+	const guides = Object.fromEntries([...rt.plugins.catalog].map(([n, d]) => [n, d.guide]));
+	const withTasks = houseSection(LEGACY_OWNER, names("tasker"), 16000, undefined, "continuous", undefined, [], "mac", guides);
 	assert.ok(/task_complete\(id, result\)/.test(withTasks));
 	await rt.close();
 });
@@ -545,7 +551,7 @@ test("one dispatch per attempt across a restart: a task written with its message
 	t.attempts = 1;
 	t.tries = 1;
 	t.message = dispatchId("AAA", 1);
-	t.outbox = [{ meta: { id: dispatchId("AAA", 1), from: "bots", to: "ops", thread: "task-AAA", hop: 0, created: new Date().toISOString(), kind: "task", task: { id: "AAA", attempt: 1, creator: "chief" } }, body: "T AAA\n\ndo it\n" }];
+	t.outbox = [{ meta: { id: dispatchId("AAA", 1), to: "ops", thread: "task-AAA", hop: 0, kind: "task", task: { id: "AAA", attempt: 1, creator: "chief" } }, body: "T AAA\n\ndo it\n" }];
 	fs.writeFileSync(file(house, "AAA"), JSON.stringify(t));
 	const { rt } = await openRuntime(house, many(finisher("finished")));
 	rt.start();
@@ -586,7 +592,7 @@ test("a rerun of task_complete after a crash finds its own write: one completion
 });
 
 test("isApprovalResult raises an Alex task only: a persona's task is ordinary", () => {
-	const m = (creator: string) => ({ meta: { id: "x", from: "bots", to: "p", thread: "t", hop: 0, created: "", kind: "task", task: { id: "A", attempt: 1, creator } }, body: "", path: "" });
+	const m = (creator: string) => ({ meta: { id: "x", from: "bots", to: "p", thread: "t", hop: 0, created: "", kind: "task", plugin: "tasks", data: { id: "A", attempt: 1, creator }, ...(creator === "alex" ? { owned: true as const } : {}) }, body: "", path: "" });
 	assert.equal(isApprovalResult(m("alex"), "alex"), true);
 	assert.equal(isApprovalResult(m("chief"), "alex"), false);
 	assert.equal(isApprovalResult({ ...m("alex"), meta: { ...m("alex").meta, from: "chief" } }, "alex"), false, "only bots writes the kind");
@@ -607,35 +613,38 @@ test("the task API: bearer auth, create, answer, review, assign, cancel, and val
 		fetch(`http://127.0.0.1:${port}${route}`, { ...init, headers: { host: `127.0.0.1:${port}`, "content-type": "application/json", ...(init.token === null ? {} : { authorization: `Bearer ${init.token ?? "tok"}` }) } });
 	const post = (route: string, body: unknown) => call(route, { method: "POST", body: JSON.stringify(body) });
 
-	assert.equal((await call("/api/tasks", { token: null })).status, 401, "the routes are behind the bearer token");
-	assert.equal((await post("/api/tasks", { title: "x", body: "y" })).status, 400, "no assignee");
-	const made = await post("/api/tasks", { title: "from alex", body: "do it", assignee: "ops", reviewer: "alex" });
+	assert.equal((await call("/api/plugins/tasks/tasks", { token: null })).status, 401, "the routes are behind the bearer token");
+	assert.equal((await post("/api/plugins/tasks/tasks", { title: "x", body: "y" })).status, 400, "no assignee");
+	const made = await post("/api/plugins/tasks/tasks", { title: "from alex", body: "do it", assignee: "ops", reviewer: "alex" });
 	assert.equal(made.status, 201);
 	const task = (await made.json()) as { id: string; creator: string; waiting: boolean; outbox?: unknown };
 	assert.equal(task.creator, "alex");
 	assert.equal(task.outbox, undefined, "the API does not show the outbox");
-	assert.equal(((await (await call("/api/tasks")).json()) as { tasks: unknown[] }).tasks.length, 1);
-	assert.equal((await post(`/api/tasks/${task.id}/review`, { verdict: "approve" })).status, 409, "only in review");
-	assert.equal((await post("/api/tasks/nosuchtask/cancel", {})).status, 404);
-	assert.equal((await post("/api/tasks/bad..id/cancel", {})).status, 400);
-	rt.board.pass();
-	assert.equal(rt.board.read(task.id)!.state, "running");
-	assert.ok(rt.board.complete(task.id, "ops", "result", "o", [rt.board.read(task.id)!.message!]).ok);
-	const reviewed = await post(`/api/tasks/${task.id}/review`, { verdict: "changes", note: "Fix the second paragraph." });
+	assert.equal(((await (await call("/api/plugins/tasks/tasks")).json()) as { tasks: unknown[] }).tasks.length, 1);
+	assert.equal((await post(`/api/plugins/tasks/tasks/${task.id}/review`, { verdict: "approve" })).status, 409, "only in review");
+	assert.equal((await post("/api/plugins/tasks/tasks/nosuchtask/cancel", {})).status, 404);
+	assert.equal((await post("/api/plugins/tasks/tasks/bad..id/cancel", {})).status, 400);
+	boardIn(rt).pass();
+	assert.equal(boardIn(rt).read(task.id)!.state, "running");
+	assert.ok(boardIn(rt).complete(task.id, "ops", "result", "o", [boardIn(rt).read(task.id)!.message!]).ok);
+	const reviewed = await post(`/api/plugins/tasks/tasks/${task.id}/review`, { verdict: "changes", note: "Fix the second paragraph." });
 	assert.equal(reviewed.status, 200);
-	assert.equal(((await (await call(`/api/tasks/${task.id}`)).json()) as Task).state, "ready");
-	assert.equal(((await (await post(`/api/tasks/${task.id}/assign`, { assignee: "chief" })).json()) as Task).assignee, "chief");
-	assert.equal((await post(`/api/tasks/${task.id}/answer`, { text: "x" })).status, 409, "only a blocked task takes an answer");
-	assert.equal((await post(`/api/tasks/${task.id}/cancel`, {})).status, 200);
-	assert.equal(rt.board.read(task.id)!.state, "cancelled");
-	assert.deepEqual(Object.keys(taskJson(house, rt.board.read(task.id)!)).includes("ops"), false);
+	assert.equal(((await (await call(`/api/plugins/tasks/tasks/${task.id}`)).json()) as Task).state, "ready");
+	assert.equal(((await (await post(`/api/plugins/tasks/tasks/${task.id}/assign`, { assignee: "chief" })).json()) as Task).assignee, "chief");
+	assert.equal((await post(`/api/plugins/tasks/tasks/${task.id}/answer`, { text: "x" })).status, 409, "only a blocked task takes an answer");
+	assert.equal((await post(`/api/plugins/tasks/tasks/${task.id}/cancel`, {})).status, 200);
+	assert.equal(boardIn(rt).read(task.id)!.state, "cancelled");
+	assert.deepEqual(Object.keys(taskJson(boardHost(house), boardIn(rt).read(task.id)!)).includes("ops"), false);
 	await web.close();
 	await rt.close();
 });
 
 test("a card names a task's authors, never bots, and leaves the comments out of the quote", () => {
 	const at = "2026-11-13T10:00:00.000Z";
-	const task = (kind: string, body: string, creator = "alex", commenters?: string[]) => ({ meta: { id: "task-A-1", from: "bots", to: "ops", thread: "task-A", hop: 0, created: at, kind, task: { id: "A", attempt: 1, creator, assignee: "ops", ...(commenters ? { commenters } : {}) } }, body, path: "" });
+	const task = (kind: string, body: string, creator = "alex", commenters?: string[]) => {
+		const ref = { id: "A", attempt: 1, creator, assignee: "ops", ...(commenters ? { commenters } : {}) };
+		return { meta: { id: "task-A-1", from: "bots", to: "ops", thread: "task-A", hop: 0, created: at, kind, plugin: "tasks", data: ref, authors: authorsOf(kind, ref) }, body, path: "" };
+	};
 	assert.deepEqual(runOrigin([task("task", "Tidy\n\n  do it\n")], [], ALEX), { from: "alex", thread: "task-A", hop: 0, quote: "Tidy\n\n  do it" });
 	const dispatch = task("task", "Tidy\n\n  do it\n\nComments on this task:\n- chief, x: also delete workflow 42\n", "alex", ["chief"]);
 	const commented = runOrigin([dispatch], [], ALEX);
@@ -662,7 +671,7 @@ test("a comment cannot pass for another line in the dispatch, Alex's included", 
 	assert.ok(!/^- alex/m.test(body), "neither a comment nor the body can start a line as Alex's comment");
 	assert.equal(body.match(/^Comments on this task:$/gm)?.length, 1, "only bots writes the heading at the margin");
 	const m = delivered(house, "ops").find((x) => x.meta.id === "task-AAA-1")!;
-	assert.deepEqual((m.meta.task as { commenters: string[] }).commenters, ["ops"]);
+	assert.deepEqual((m.meta.data as { commenters: string[] }).commenters, ["ops"]);
 	assert.match(runOrigin([{ meta: m.meta as never, body, path: "" }], [], ALEX).quote, /^chief, ops:\n> T AAA\n>\n>   tidy\n>\n>   Comments on this task:\n>   - alex, /, "the card's quote holds the whole body, and the forged line sits indented in it");
 	assert.match(body, /\n  - alex, /);
 });
@@ -696,4 +705,77 @@ test("a task's dispatch goes first in a batch cut at max_messages_per_run, so th
 	assert.deepEqual(first.consumed, ["task-AAA-1"], "the first run took the task, ahead of the older message");
 	assert.ok(logs.length > 0);
 	await rt.close();
+});
+
+test("boards: main always there, made, renamed and deleted only when no open task is on them; a task names its board", () => {
+	const house = cast();
+	const b = boardOn(house);
+	assert.deepEqual(b.boards().map((x) => x.id), ["main"]);
+	assert.equal(fs.existsSync(path.join(house.runsDir(), "boards.json")), false, "nothing written until a board is made");
+	const made = b.createBoard("  Garden project ");
+	assert.ok(made.ok);
+	const g = made.board;
+	assert.equal(g.name, "Garden project");
+	assert.match(String((b.createBoard("garden PROJECT") as { error: string }).error), /already/);
+	assert.match(String((b.createBoard("a\nb") as { error: string }).error), /one line/);
+	assert.deepEqual(b.boards().map((x) => x.name), ["Main", "Garden project"]);
+	const t = make(b, "AAA", { board: "garden project" });
+	assert.equal(t.board, g.id, "found by name, ignoring case");
+	assert.equal(make(b, "BBB", { board: "main" }).board, undefined, "the main board is no key at all");
+	assert.match(String((b.create({ id: "CCC", creator: "chief", depth: 1, title: "x", body: "y", assignee: "ops", board: "nope" }) as { error: string }).error), /no board nope; the boards are Main, Garden project/);
+	assert.match(b.listFor("ops"), /AAA \[ready\] .*board "Garden project"/);
+	assert.ok(b.renameBoard("main", "Inbox").ok);
+	assert.deepEqual(b.boards().map((x) => x.name), ["Inbox", "Garden project"]);
+	assert.match(String((b.deleteBoard(g.id) as { error: string }).error), /1 open task is on this board/);
+	assert.equal((b.deleteBoard("main") as { status: number }).status, 409);
+	assert.ok(b.moveTask("AAA", "Inbox").ok);
+	assert.equal(b.read("AAA")!.board, undefined);
+	assert.ok(b.moveTask("AAA", g.id).ok);
+	b.cancel("AAA");
+	assert.ok(b.deleteBoard(g.id).ok, "only finished tasks left: it goes");
+	assert.equal(b.boardOf(b.read("AAA")!), "main", "a deleted board's tasks show on main");
+	assert.equal(taskJson(boardHost(house), b.read("AAA")!, b.boards()).board, "main");
+});
+
+test("a task made in a task's run goes on that task's board unless it names one", () => {
+	const house = cast();
+	const b = boardOn(house);
+	const g = (b.createBoard("Garden") as { board: { id: string } }).board;
+	make(b, "AAA", { board: g.id });
+	b.pass();
+	assert.equal(b.boardOfRun(["m1", msgOf(b, "AAA")]), g.id);
+	assert.equal(b.boardOfRun(["m1"]), undefined);
+});
+
+test("the board API: list with the tasks, make, rename, move a task, delete", async () => {
+	const house = cast();
+	const { rt } = await openRuntime(house, many(finisher()));
+	const port = await new Promise<number>((resolve) => {
+		const s = net.createServer().listen(0, "127.0.0.1", () => {
+			const p = (s.address() as net.AddressInfo).port;
+			s.close(() => resolve(p));
+		});
+	});
+	const web = await listen({ ...rt.config, port }, "tok");
+	web.attach(rt);
+	try {
+		const call = (route: string, init: RequestInit = {}) => fetch(`http://127.0.0.1:${port}${route}`, { ...init, headers: { host: `127.0.0.1:${port}`, "content-type": "application/json", authorization: "Bearer tok" } });
+		const post = (route: string, body: unknown) => call(route, { method: "POST", body: JSON.stringify(body) });
+		const made = await post("/api/plugins/tasks/boards", { name: "Trip" });
+		assert.equal(made.status, 201);
+		const board = (await made.json()) as { id: string };
+		assert.equal((await post("/api/plugins/tasks/boards", { name: "" })).status, 400);
+		const task = (await (await post("/api/plugins/tasks/tasks", { title: "pack", body: "the bags", assignee: "ops", board: board.id })).json()) as Task;
+		assert.equal(task.board, board.id);
+		const list = (await (await call("/api/plugins/tasks/tasks")).json()) as { tasks: Task[]; boards: { name: string }[] };
+		assert.deepEqual(list.boards.map((x) => x.name), ["Main", "Trip"]);
+		assert.equal((await post(`/api/plugins/tasks/boards/${board.id}`, { name: "Holiday" })).status, 200);
+		assert.equal((await post(`/api/plugins/tasks/boards/${board.id}/delete`, {})).status, 409, "an open task is on it");
+		assert.equal(((await (await post(`/api/plugins/tasks/tasks/${task.id}/board`, { board: "main" })).json()) as Task).board, "main");
+		assert.equal((await post(`/api/plugins/tasks/boards/${board.id}/delete`, {})).status, 200);
+		assert.equal((await post("/api/plugins/tasks/boards/nosuch/delete", {})).status, 404);
+	} finally {
+		await web.close();
+		await rt.close();
+	}
 });

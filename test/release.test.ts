@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { checkView, compareTags, copyOf, ensureNode, linkTag, PENDING_FILE, performUpdate, prepare, RELEASE_FILE, repoOf, settleUpdate, switchTo, takeRollback, updateView, type Fetch, type Run, type UpdateDeps } from "../src/release.ts";
+import { cannotRead, claimFormat, DATA_FORMAT, DataFormatError, formatOf, formatPath, readFormat } from "../src/data-format.ts";
 
 const LAUNCH = path.join(import.meta.dirname, "..", "install", "launch.sh");
 const scratch = (t: { after(f: () => void): void }) => {
@@ -205,7 +206,7 @@ test("the launcher runs current with its Node, counts the starts of a new versio
 	fs.symlinkSync("versions/v1.2.0", path.join(root, "previous"));
 	fs.symlinkSync("versions/v1.3.0", path.join(root, "current"));
 	fs.writeFileSync(path.join(root, PENDING_FILE), "from=v1.2.0\nto=v1.3.0\nattempts=0\n");
-	const launch = () => spawnSync("/bin/sh", [path.join(root, "bin", "launch"), "up"], { encoding: "utf8" });
+	const launch = () => spawnSync("/bin/sh", [path.join(root, "bin", "launch"), "up"], { encoding: "utf8", env: { ...process.env, BOTS_HOUSE: path.join(root, "house") } });
 	for (let i = 1; i <= 3; i++) {
 		const r = launch();
 		assert.equal(r.stdout.trim(), `new ${path.join(root, "current", "src", "cli.ts")} up`.replace(root, fs.realpathSync(root)));
@@ -255,4 +256,104 @@ test("the release's .node-version is an exact Node the engines field allows, and
 	assert.ok(Number(v.split(".")[0]) >= Number(min), `${v} meets engines >=${min}`);
 	for (const f of ["launch.sh", "bots.sh"]) assert.match(fs.readFileSync(path.join(root, "install", f), "utf8"), /^#!\/bin\/sh\n/);
 	assert.equal(spawnSync("bash", ["-n", path.join(root, "install", "install.sh")]).status, 0);
+});
+
+// ---- The data format: an older bots never runs over a house a newer one changed (src/data-format.ts) ----
+
+test("the installer's data format check passes a computer with no house yet, under the installer's set -euo pipefail, and stops on a newer house", () => {
+	const src = fs.readFileSync(path.join(import.meta.dirname, "..", "install", "install.sh"), "utf8");
+	const start = src.indexOf("reads=$(");
+	const block = src.slice(start, src.indexOf("\nfi\n", start) + 4);
+	assert.match(block, /house_format=/);
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "install-format-"));
+	try {
+		fs.mkdirSync(path.join(dir, "dest", "src"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "dest", "src", "data-format.ts"), "export const DATA_FORMAT = 1;\n");
+		const run = (house: string) => spawnSync("bash", ["-c", `set -euo pipefail\nfail() { echo "FAIL $1"; exit 3; }\nTAG=v9\nDEST="${dir}/dest"\nHOUSE="${house}"\n${block}\necho passed`], { encoding: "utf8" });
+		const fresh = run(path.join(dir, "no-house"));
+		assert.equal(fresh.status, 0, fresh.stdout + fresh.stderr);
+		assert.match(fresh.stdout, /passed/);
+		fs.mkdirSync(path.join(dir, "newer", "runs"), { recursive: true });
+		fs.writeFileSync(path.join(dir, "newer", "runs", "data-format.json"), '{"format": 2}\n');
+		const newer = run(path.join(dir, "newer"));
+		assert.equal(newer.status, 3);
+		assert.match(newer.stdout, /cannot read your house/);
+	} finally {
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+const marked = (root: string, format: number, by = "bots v1.3.0") => {
+	const house = path.join(root, "house");
+	fs.mkdirSync(path.join(house, "runs"), { recursive: true });
+	fs.writeFileSync(formatPath(house), JSON.stringify({ format, by, at: "2026-11-28T00:00:00.000Z" }));
+	return house;
+};
+
+test("a start marks an unmarked house, raises a lower mark, and refuses a higher one without writing anything", (t) => {
+	const root = scratch(t);
+	const house = path.join(root, "house");
+	fs.mkdirSync(house);
+	const now = new Date("2026-11-28T10:00:00Z");
+	assert.equal(claimFormat(house, "bots v1.2.0", now, 1), undefined);
+	assert.deepEqual(readFormat(house), { format: 1, by: "bots v1.2.0", at: now.toISOString() });
+	assert.equal(claimFormat(house, "bots v1.3.0", now, 1), 1, "the same format keeps the mark of the version that set it");
+	assert.equal(readFormat(house)!.by, "bots v1.2.0");
+	claimFormat(house, "bots v1.3.0", now, 2);
+	assert.deepEqual(readFormat(house), { format: 2, by: "bots v1.3.0", at: now.toISOString() });
+	const before = fs.readFileSync(formatPath(house), "utf8");
+	assert.throws(() => claimFormat(house, "bots v1.2.0", now, 1), (e: Error) => e instanceof DataFormatError && /last opened by bots v1\.3\.0.*data format 2.*\(1\)\. bots did not start, and nothing in the house was changed\. Update bots to bots v1\.3\.0 or newer/.test(e.message));
+	assert.equal(fs.readFileSync(formatPath(house), "utf8"), before);
+	fs.writeFileSync(formatPath(house), "{}");
+	assert.throws(() => readFormat(house), /names no data format/);
+});
+
+test("a release's format is read from its own source, and one from before the file reads format 1", (t) => {
+	const root = scratch(t);
+	const old = version(root, "v1.1.0");
+	const now = version(root, "v1.2.0", "24.0.0", { "src/data-format.ts": "// x\nexport const DATA_FORMAT = 3;\n" });
+	assert.equal(formatOf(old), 1);
+	assert.equal(formatOf(now), 3);
+	assert.equal(formatOf(path.join(import.meta.dirname, "..")), DATA_FORMAT, "this repository's own line keeps the shape the launcher reads");
+	const house = marked(root, 2);
+	assert.match(cannotRead(house, "v1.1.0", 1) ?? "", /bots v1\.1\.0 cannot read this house: bots v1\.3\.0 keeps its data in a newer form/);
+	assert.equal(cannotRead(house, "v1.2.0", 3), undefined);
+	assert.equal(cannotRead(path.join(root, "unmarked"), "v1.1.0", 1), undefined);
+});
+
+test("Go back is not offered, and refused, when the version kept beside this one cannot read the house", async (t) => {
+	const root = scratch(t);
+	version(root, "v1.1.0");
+	const dir = version(root, "v1.2.0", "24.0.0", { "src/data-format.ts": "export const DATA_FORMAT = 2;\n" });
+	fakeNode(root, "24.0.0", "exit 0");
+	fs.symlinkSync("versions/v1.1.0", path.join(root, "previous"));
+	fs.symlinkSync("versions/v1.2.0", path.join(root, "current"));
+	const house = marked(root, 2, "bots v1.2.0");
+	const v = updateView(copyOf(dir), dir, house);
+	assert.equal(v.previous, "v1.1.0");
+	assert.match(v.previous_blocked ?? "", /v1\.1\.0 cannot read this house/);
+	assert.equal(updateView(copyOf(dir), dir).previous_blocked, null, "no house given, nothing to check");
+	await assert.rejects(performUpdate(copyOf(dir), deps({}), { dir, to: "v1.1.0", allowOlder: true, house }), /bots v1\.1\.0 cannot read this house/);
+	assert.equal(linkTag(root, "current"), "v1.2.0", "nothing switched");
+	assert.equal(fs.existsSync(path.join(root, PENDING_FILE)), false);
+	assert.ok(fs.existsSync(path.join(root, "versions", "v1.1.0")), "the kept version stays");
+});
+
+test("the launcher stays on a new version that does not start when the one before cannot read the house", (t) => {
+	const root = scratch(t);
+	version(root, "v1.2.0", "24.0.0");
+	version(root, "v1.3.0", "24.1.0", { "src/data-format.ts": "export const DATA_FORMAT = 2;\n" });
+	fakeNode(root, "24.0.0", 'echo "old $*"');
+	fakeNode(root, "24.1.0", 'echo "new $*"; exit 1');
+	fs.mkdirSync(path.join(root, "bin"));
+	fs.copyFileSync(LAUNCH, path.join(root, "bin", "launch"));
+	fs.symlinkSync("versions/v1.2.0", path.join(root, "previous"));
+	fs.symlinkSync("versions/v1.3.0", path.join(root, "current"));
+	fs.writeFileSync(path.join(root, PENDING_FILE), "from=v1.2.0\nto=v1.3.0\nattempts=3\n");
+	const house = marked(root, 2);
+	const r = spawnSync("/bin/sh", [path.join(root, "bin", "launch"), "up"], { encoding: "utf8", env: { ...process.env, BOTS_HOUSE: house } });
+	assert.match(r.stdout, /^new /);
+	assert.match(r.stderr, /v1\.2\.0 cannot read the house any more .* so bots stays on v1\.3\.0/);
+	assert.equal(linkTag(root, "current"), "v1.3.0");
+	assert.match(fs.readFileSync(path.join(root, PENDING_FILE), "utf8"), /attempts=4/);
 });

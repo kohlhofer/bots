@@ -99,13 +99,14 @@ import { RUNS_ON_LABEL, runsOnView, setRunsOn as changeRunsOn, type RunsOnEnv } 
 import { BrowserCards, browserCardJson, CARD_ID } from "./browser-card.ts";
 import { findRecord, folder as workerFolder, folderFiles, readRequest, readRequests, removeRequest, REPORT_BYTES, reportBody, workerPrompt } from "./worker.ts";
 import { processLog } from "./log.ts";
-import { CONTEXT_FULL, CONTEXT_PARTIAL, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, recordPath, senderTail, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
+import { CONTEXT_FULL, CONTEXT_PARTIAL, REPORTED, reportedFailure, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, recordPath, senderTail, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
 import { compactionMarker, toTranscript, type TxMessage } from "./transcript.ts";
 import { botsExtension, reservedNames } from "./tools/index.ts";
 import { bundledOn, claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginMessage, pluginSpecs, startRefusal, unloadedRefusal, type Installed, type PluginLoad } from "./plugin.ts";
 import type { ServiceEnv } from "./plugin-api.ts";
 import { clearPluginPaths, realOr, setPluginPaths, within } from "./shell-box.ts";
-import { holdsTask, TaskBoard } from "./tasks.ts";
+import { Houses } from "./plugin-house.ts";
+import { keptOn } from "./tasks-plugin.ts";
 import { cap } from "./owner.ts";
 
 const context = BACKGROUND_CONTEXT;
@@ -333,8 +334,8 @@ export class Runtime {
 	readonly plugins: Installed;
 	/** Which calls ask the owner first: the MCP read lists and the connections' definitions. */
 	readonly gate: Classifier;
-	/** The task board: the sweep dispatches from it, the tools and the API change it. */
-	readonly board: TaskBoard;
+	/** The plugins' place in the house's loop: their sweeps, message checks, run ends, retries, frames, badges (src/plugin-house.ts). */
+	readonly houses: Houses;
 	private registry?: Registry;
 	harness!: Harness;
 	personas: Loaded = { personas: new Map(), errors: new Map() };
@@ -555,10 +556,22 @@ export class Runtime {
 				this.broker.auditMcp({ persona, ...(run ? { run } : {}), connection: info.server, operation: info.tool, via: info.ctx?.via ?? "mcp", write: this.gate.isGated(info.server, info.tool), ok: info.ok, ms: info.ms, ...(info.ctx?.card ? { card: info.ctx.card } : {}), ...(info.error ? { error: info.error } : {}) });
 			},
 		});
-		this.board = new TaskBoard(this.house, this.config, this.now, this.log, () => this.personas, (id) => this.bus.emitBots("task.changed", null, null, { id }));
+		const toolsEnv = pluginEnv(this.house, this.log, this.now, this.host);
+		this.houses = new Houses(this.plugins.active, () => toolsEnv, {
+			house: this.house,
+			hopLimit: this.config.hopLimit,
+			now: this.now,
+			log: this.log,
+			personas: () => [
+				...[...this.personas.personas.values()].map((p) => ({ id: p.id, name: this.displayName(p.id), tools: [...p.tools], broken: false, admin: p.id === ADMIN })),
+				...[...this.personas.errors.keys()].map((id) => ({ id, name: id, tools: [], broken: true, admin: id === ADMIN })),
+			],
+			emit: (type, data) => this.bus.emitBots(type, null, null, data),
+			written: (m) => this.bus.emitBots("message.created", m.to, null, { id: m.id, from: m.from, to: m.to, thread: m.thread, kind: m.kind ?? null }),
+		});
 		this.tools = botsExtension({
 			house: this.house,
-			board: this.board,
+			openWork: (id: string) => this.houses.holds(id),
 			recall: this.recall,
 			mcp: this.mcp,
 			broker: this.broker,
@@ -797,7 +810,7 @@ export class Runtime {
 				step("moving the handled messages", () => this.moveHandled(run));
 				if (gone.worker) step("delivering the report", () => this.deliverReport(gone, undefined));
 				if (run.goal) step("ending the goal's round", () => this.goals.runOver(run, "failed", "", conv.id));
-				step("the board", () => this.board.runEnded(run.messages, run.stopped ? "stopped" : "failed"));
+				step("the plugins", () => this.houses.runEnded(run.key, run.messages, run.stopped ? "stopped" : "failed"));
 				try {
 					await conv.commit(async (tx) => {
 						const doc = await tx.doc(RunDoc, conv.id);
@@ -1077,7 +1090,8 @@ export class Runtime {
 		}
 		// Before the inboxes are read, so a task dispatched now is seen in this sweep. A bad task file must not stop the sweep.
 		try {
-			this.board.pass((p) => this.queue.isRunning(p));
+			// Off (the tasks plugin not loaded), nothing is dispatched; the task files stay as they are.
+			this.houses.sweep((p) => this.queue.isRunning(p));
 		} catch (err) {
 			this.log(`ERROR task board: ${(err as Error).message}`);
 		}
@@ -1097,13 +1111,13 @@ export class Runtime {
 			if (this.isHeld(who) || this.queue.isRunning(who)) continue;
 			// An entry already waiting keeps its place; an approval result that came in behind it still raises it.
 			if (this.queue.isPending(who)) {
-				if (messages.some((m) => ownerActed(m, this.house.owner.id) && !this.board.stale(m))) this.queue.push(who, "message", this.now(), "alex");
+				if (messages.some((m) => ownerActed(m, this.house.owner.id) && this.houses.current(m))) this.queue.push(who, "message", this.now(), "alex");
 				continue;
 			}
 			// A weekly review's fire is a run of its own (outside the rate), never part of a message batch.
 			if (messages.some(isReflectFire)) this.queue.push(who, "reflect", this.now());
 			// A task's message the board has moved past raises nothing and goes to done/ (start1 checks again at its scan).
-			const stale = messages.filter((m) => this.board.stale(m));
+			const stale = messages.filter((m) => !this.houses.current(m));
 			for (const m of stale) {
 				this.log(`EVENT task-stale ${m.meta.id} to done`);
 				this.house.moveToDone(m);
@@ -1985,7 +1999,7 @@ export class Runtime {
 			}
 			if (isReflectFire(m)) continue;
 			// A task's message the board has moved past (cancelled, reassigned, answered) never starts a run.
-			if (this.board.stale(m)) {
+			if (!this.houses.current(m)) {
 				this.log(`EVENT task-stale ${m.meta.id} to done`);
 				this.house.moveToDone(m);
 				continue;
@@ -1996,7 +2010,7 @@ export class Runtime {
 		}
 		// What raised the entry's priority, then the owner's, then a task's message make the cut first: a task id sorts after every
 		// ulid, and a batch cut at max_messages_per_run must not leave out what the run was raised for. The batch itself stays in id order.
-		const rank = (m: Message) => (ownerActed(m, this.house.owner.id) ? 0 : m.meta.from === this.house.owner.id ? 1 : m.meta.from === "bots" && m.meta.task ? 2 : 3);
+		const rank = (m: Message) => (ownerActed(m, this.house.owner.id) ? 0 : m.meta.from === this.house.owner.id ? 1 : m.meta.from === "bots" && m.meta.plugin ? 2 : 3);
 		kept.sort((a, b) => rank(a) - rank(b));
 		const goalStart = this.goals.start(key, kept);
 		// Paused, only what the owner sent or already answered goes in, except that Run now takes the normal batch.
@@ -2040,6 +2054,7 @@ export class Runtime {
 			now,
 			triggers: pending.triggers,
 			messages: batch,
+			frame: (m: Message) => this.houses.frame(m),
 			waiting,
 			session: persona.session,
 			notes: known ? sessionNotes(this.house.owner, info, known) : [],
@@ -2154,7 +2169,7 @@ export class Runtime {
 			? goalPrompt({ runId, owner: this.house.owner, persona: key, name: persona.name, now, goal: goal!, notes })
 			: carryOn
 				? continuePrompt({ runId, owner: this.house.owner, persona: key, name: persona.name, now, why, notes })
-				: buildPrompt({ runId, owner: this.house.owner, persona: key, name: persona.name, attachments, now, triggers: ["continue"], messages: originals, waiting: 0, session: persona.session, notes: [restartNote(why, card.summary, card.browsed === true), ...notes], noSave: heldGated });
+				: buildPrompt({ runId, owner: this.house.owner, persona: key, name: persona.name, attachments, now, triggers: ["continue"], messages: originals, frame: (m: Message) => this.houses.frame(m), waiting: 0, session: persona.session, notes: [restartNote(why, card.summary, card.browsed === true), ...notes], noSave: heldGated });
 		if (persona.mcp.length) await this.mcp.ensure(serversOf(persona.mcp), this.now());
 		await this.configure(conv, { kind: "persona", persona: key }, persona, persona.body, undefined, !carryOn && persona.session === "fresh");
 		this.opts.faults?.beforeCommit?.(key);
@@ -2617,7 +2632,7 @@ export class Runtime {
 		step("moving the handled messages", () => this.moveHandled(a.run));
 		if (rec.worker) step("delivering the report", () => this.deliverReport(rec, undefined));
 		if (a.run.goal) step("ending the goal's round", () => this.goals.runOver(a.run, "failed", "", a.conv.id));
-		step("the board", () => this.board.runEnded(a.run.messages, why === "stopped" ? "stopped" : "failed"));
+		step("the plugins", () => this.houses.runEnded(key, a.run.messages, why === "stopped" ? "stopped" : "failed"));
 		step("telling the owner", () => {
 			const who = rec.worker ? `${rec.worker.parent}'s worker ${rec.id}` : `${key}'s run`;
 			this.notice(
@@ -2670,7 +2685,7 @@ export class Runtime {
 		});
 		if (rec.worker) step("delivering the report", () => this.deliverReport(rec, undefined));
 		if (a.run.goal) step("ending the goal's round", () => this.goals.runOver(a.run, "failed", "", a.conv.id));
-		step("the board", () => this.board.runEnded(run.messages, run.stopped ? "stopped" : "failed"));
+		step("the plugins", () => this.houses.runEnded(run.key, run.messages, run.stopped ? "stopped" : "failed"));
 		step("telling alex", () => {
 			const who = rec.worker ? `${rec.worker.parent}'s worker ${rec.id}` : `${key}'s run`;
 			const senders = rec.worker || !rec.consumed.length ? [] : a.run.senders;
@@ -2981,6 +2996,9 @@ export class Runtime {
 		// A plain persona run whose context filled and that saved or sent nothing did not do its work; a worker's deliverable is its final text and a goal round's goes to the judge.
 		const stoppedEarly = end.status === "succeeded" && !up && contextStopped(entries);
 		if (stoppedEarly && persona && !latest.goal && keptWork(entries, this.tools.isRead) === 0) end = { status: "failed", error: "the run's context filled before it saved or sent anything", outcome: CONTEXT_FULL };
+		// The persona said the work did not happen (bots_report_failure): the run failed, with its reason, whatever it answered after.
+		const reported = end.status === "succeeded" && persona ? reportedFailure(entries) : undefined;
+		if (reported !== undefined) end = { status: "failed", error: `the persona reported that it could not do the work: ${reported}`, outcome: REPORTED, detail: reported };
 		const done = up?.action === "compact" ? await this.compactSession(key, a.conv) : undefined;
 		const contextNow = persona ? contextTokens(await a.conv.context(context)) : undefined;
 		Object.assign(rec, { status: end.status, error: end.error, outcome: end.outcome, summary, tokens, ended: localIso(now), duration_ms: now - latest.started });
@@ -3005,7 +3023,7 @@ export class Runtime {
 		}
 		// A goal handles its own stopped runs: a Continue card beside it would be a second way to run the same round.
 		// A task's run has its own retry, the attempts on the task; a continue card would be a second copy of it.
-		const stopped = persona && !latest.goal && !up && !holdsTask(latest.messages) && !latest.triggers.includes("upkeep") && !latest.triggers.includes("reflect") && (end.status === "timeout" || end.outcome === "turn_limit") ? (end.status === "timeout" ? "timeout" : "turn_limit") : undefined;
+		const stopped = persona && !latest.goal && !up && !this.houses.retries(latest.messages) && !latest.triggers.includes("upkeep") && !latest.triggers.includes("reflect") && (end.status === "timeout" || end.outcome === "turn_limit") ? (end.status === "timeout" ? "timeout" : "turn_limit") : undefined;
 		const card = stopped ? this.offerContinue(key, persona!, a.conv.id, latest, stopped, summary, now) : undefined;
 		if (card) {
 			rec.limit = { card: card.id, stopped: card.stopped, ...(card.decision ? { decision: card.decision } : {}) };
@@ -3014,13 +3032,13 @@ export class Runtime {
 		writeRecord(this.house.runsDir(), rec);
 		if (rec.worker) removeRequest(this.house, rec.id);
 		this.moveHandled(latest);
-		// Before `reported` is committed: a finalizer that runs again finds the task's state already moved.
-		this.board.runEnded(latest.messages, end.status);
+		// Before `reported` is committed: a finalizer that runs again finds the plugin's state already moved (a task's, say).
+		this.houses.runEnded(key, latest.messages, end.status);
 		// A refusal of the key is an outage of the model, not a broken run: the probe may be up (a public model list), and a session is not restarted for it.
 		const refusal = end.outcome === "model_error" ? refusalStatus(end.detail) : undefined;
 		// The owner stopped it himself, so there is nothing to tell him; a refusal has its one notice, the outage's.
 		// A task's run that filled its context is tried again on its own: the board's notice, when its attempts are used up, is the one this task gets.
-		const taskRetried = end.outcome === CONTEXT_FULL && holdsTask(latest.messages);
+		const taskRetried = end.outcome === CONTEXT_FULL && !!this.houses.retries(latest.messages);
 		if (end.status !== "succeeded" && end.status !== "stopped" && !rec.worker && !refusal && !taskRetried) {
 			this.notice(failureNotice(key, rec.id, end, a.timeoutMs, rec.consumed.length ? latest.senders : [], !!card, card && originLine(card.origin, this.displayName, this.house.owner.id), this.answeredTitle(key, latest)), `run-failed-${rec.id}`, key);
 		}
@@ -3158,7 +3176,8 @@ export class Runtime {
 		// The RunDoc holds who the run was for and its trust, and its being current is what makes it the latest.
 		const run = (await this.harness.snapshot(RunDoc, rec.conversation_id as ConversationId, context))?.current;
 		if (run?.runId !== id || !run.reported) return refused("a later run has started; only the latest run can be retried");
-		if (holdsTask(run.messages)) return refused("this run was working on a task; try the task again on the Board");
+		const own = this.houses.retries(run.messages);
+		if (own) return refused(own);
 		const session = await this.currentSession(key);
 		if (session && session.conv !== rec.conversation_id && (await this.harness.snapshot(RunDoc, session.conv, context))?.current) return refused("a later run has started; only the latest run can be retried");
 		// From here to the push nothing is awaited, so no run can start between this check and the card.
@@ -4023,7 +4042,7 @@ export class Runtime {
 			mcpCheck: () => this.mcpCheck(),
 			limits: this.config,
 			name: this.displayName,
-			openTasks: (id) => this.board.readAll().filter((t) => t.state !== "done" && t.state !== "cancelled" && (t.assignee === id || t.reviewer === id)).length,
+			release: (plugin, optIn, id) => this.houses.release(plugin, optIn, id),
 			waiting: (id) => readPending(this.house).filter((p) => p.target === id).length + readPendingScriptCards(this.house).filter((c) => c.persona === id).length,
 			unavailable: (tool: string) => {
 				if (tool === "shell" || tool === "build") return ownerUnavailable(tool, this.host);
@@ -4117,6 +4136,7 @@ export class Runtime {
 			listed: (this.config.plugins ?? []).map((p) => realOr(p)),
 			off: (this.config.pluginsOff ?? []).map((p) => realOr(p)),
 			bundled: bundledOn(this.config).map((p) => realOr(p)),
+			kept: keptOn(this.config).map((p) => realOr(p)),
 			personas,
 			repoPlugins: path.resolve(import.meta.dirname, "..", "plugins"),
 			sha: this.sha,

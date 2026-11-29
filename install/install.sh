@@ -122,6 +122,12 @@ if [ -n "${TREE:-}" ]; then
 fi
 
 # ---- 4. current, bin and the bots command ----
+# A house a newer bots wrote in a form this release cannot read stays on what it has (src/data-format.ts).
+reads=$(sed -n 's/^export const DATA_FORMAT = \([0-9][0-9]*\);$/\1/p' "$DEST/src/data-format.ts" 2>/dev/null || true)
+house_format=$(sed -n 's/.*"format":[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$HOUSE/runs/data-format.json" 2>/dev/null || true)
+if [ "${house_format:-0}" -gt "${reads:-1}" ]; then
+	fail "bots $TAG cannot read your house $HOUSE: a newer bots changed the form of its data (format ${house_format}; $TAG reads up to ${reads:-1}). Nothing was changed. Install a newer version (leave out --version)."
+fi
 before=""
 if [ -L "$ROOT/current" ]; then before=$(basename "$(readlink "$ROOT/current")"); fi
 if [ -n "$before" ] && [ "$before" != "$TAG" ] && [ -f "$ROOT/versions/$before/.bots-release" ]; then ln -sfn "versions/$before" "$ROOT/previous"; fi

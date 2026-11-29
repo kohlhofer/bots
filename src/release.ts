@@ -14,6 +14,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { cannotRead, formatOf } from "./data-format.ts";
 
 export const CODE_ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 export const RELEASE_FILE = ".bots-release";
@@ -287,6 +288,8 @@ export type UpdateView = {
 	/** Why this copy is not updated from the page, or null. */
 	why_not: string | null;
 	previous: string | null;
+	/** Why `previous` cannot run over this house (a newer form of its data), or null. The page offers no Go back then. */
+	previous_blocked: string | null;
 	latest: Release | null;
 	/** Whether latest is newer than what runs. */
 	available: boolean;
@@ -295,7 +298,16 @@ export type UpdateView = {
 };
 
 /** What the page and `bots update` say about this copy before anything is asked of GitHub. */
-export function updateView(copy: Copy, dir = CODE_ROOT): UpdateView {
+export function updateView(copy: Copy, dir = CODE_ROOT, house?: string): UpdateView {
+	const previous = copy.kind === "installed" ? (linkTag(copy.root, "previous") ?? null) : null;
+	let previous_blocked: string | null = null;
+	if (previous && house && copy.kind === "installed") {
+		try {
+			previous_blocked = cannotRead(house, previous, formatOf(path.join(copy.root, "versions", previous))) ?? null;
+		} catch (err) {
+			previous_blocked = (err as Error).message;
+		}
+	}
 	const repo = repoOf(dir) ?? null;
 	const why_not =
 		copy.kind === "git"
@@ -311,7 +323,8 @@ export function updateView(copy: Copy, dir = CODE_ROOT): UpdateView {
 		tag: copy.kind === "installed" ? copy.tag : null,
 		repo,
 		why_not,
-		previous: copy.kind === "installed" ? (linkTag(copy.root, "previous") ?? null) : null,
+		previous,
+		previous_blocked,
 		latest: null,
 		available: false,
 		checked_at: null,
@@ -320,8 +333,8 @@ export function updateView(copy: Copy, dir = CODE_ROOT): UpdateView {
 }
 
 /** The view with the latest release filled in, or the reason it could not be asked. */
-export async function checkView(copy: Copy, fetcher: Fetch = fetch as unknown as Fetch, now = () => new Date(), dir = CODE_ROOT): Promise<UpdateView> {
-	const v = updateView(copy, dir);
+export async function checkView(copy: Copy, fetcher: Fetch = fetch as unknown as Fetch, now = () => new Date(), dir = CODE_ROOT, house?: string): Promise<UpdateView> {
+	const v = updateView(copy, dir, house);
 	if (!v.repo) return v;
 	try {
 		const latest = await latestRelease(v.repo, fetcher);
@@ -339,9 +352,10 @@ export function defaultRoot(env: NodeJS.ProcessEnv = process.env): string {
 
 /**
  * Prepares `to` (or the latest release) and switches to it. Returns the tag switched to, or throws a sentence. Refuses a copy that is not
- * installed, the version that runs already, and an older tag unless `allowOlder` (a rollback the owner asked for by name).
+ * installed, the version that runs already, an older tag unless `allowOlder` (a rollback the owner asked for by name), and a release that cannot
+ * read `house` because a newer one changed the form of its data (src/data-format.ts): that is checked before the switch, so nothing changes.
  */
-export async function performUpdate(copy: Copy, deps: UpdateDeps, opts: { to?: string; allowOlder?: boolean; dir?: string } = {}): Promise<{ from: string; to: string; release: Release }> {
+export async function performUpdate(copy: Copy, deps: UpdateDeps, opts: { to?: string; allowOlder?: boolean; dir?: string; house?: string } = {}): Promise<{ from: string; to: string; release: Release }> {
 	const view = updateView(copy, opts.dir);
 	if (view.why_not || copy.kind !== "installed" || !view.repo) throw new Error(view.why_not ?? "This copy cannot update itself.");
 	// A tag whose folder is here already (the version kept for going back) needs nothing from GitHub.
@@ -349,7 +363,12 @@ export async function performUpdate(copy: Copy, deps: UpdateDeps, opts: { to?: s
 	const release = local ? { tag: opts.to!, version: opts.to!.slice(1), url: "", notes: "", published_at: null } : opts.to ? await releaseByTag(view.repo, opts.to, deps.fetch) : await latestRelease(view.repo, deps.fetch);
 	if (release.tag === copy.tag) throw new Error(`bots ${copy.tag} is already the version that runs.`);
 	if (compareTags(release.tag, copy.tag) < 0 && !opts.allowOlder) throw new Error(`${release.tag} is older than ${copy.tag}. Name it with --to to go back to it.`);
-	await prepare(copy.root, view.repo, release.tag, deps);
+	const dest = await prepare(copy.root, view.repo, release.tag, deps);
+	const blocked = opts.house ? cannotRead(opts.house, release.tag, formatOf(dest)) : undefined;
+	if (blocked) {
+		if (release.tag !== linkTag(copy.root, "previous")) prune(copy.root);
+		throw new Error(blocked);
+	}
 	switchTo(copy.root, copy.tag, release.tag);
 	deps.log(`bots ${release.tag} is ready; it runs from the next start`);
 	return { from: copy.tag, to: release.tag, release };

@@ -72,6 +72,7 @@ test("the model block shows what runs and says only whether its key was found, w
 		max_tokens: 16384,
 		images: false,
 		key: { source: "file", file: "model_key", found: true },
+		hosted: false,
 		run_stops_at_tokens: v.model.run_stops_at_tokens,
 		session_compact_tokens: 65536,
 	});
@@ -194,7 +195,7 @@ test("the repo's two plugins load and show as coming with bots", async () => {
 	const loads = await loadPlugins([path.join(repo, "moon"), path.join(repo, "local-tools")], house.root);
 	const plugins = installPlugins(loads, pluginEnv(house, () => {}, Date.now), reservedNames([]));
 	const items = settingsView(env({ plugins, repoPlugins: repo })).plugins.items;
-	assert.deepEqual(items.map((i) => [i.name, i.in_repo]), [["moon", true], ["local-tools", true], ["openai", true]]);
+	assert.deepEqual(items.map((i) => [i.name, i.in_repo]), [["moon", true], ["local-tools", true], ["openai", true], ["chatgpt", true], ["anthropic", true]]);
 });
 
 test("the model provider is listed as always on, and says whether the house's model runs through it", () => {

@@ -7,6 +7,7 @@ import { budgetFor } from "./budget.ts";
 import type { Config } from "./config.ts";
 import { type ModelSettings, modelKey, NO_MODEL, probeSaid, type ProbeResult } from "./model.ts";
 import { PROVIDER_DIRS, PROVIDER_PLUGINS, providerFor } from "./providers.ts";
+import { readSignIn } from "./signin.ts";
 import { CORE_OPT_INS } from "./persona.ts";
 import { declarationWords, type Installed } from "./plugin.ts";
 import { formatDuration } from "./config.ts";
@@ -29,6 +30,8 @@ export type SettingsEnv = {
 	listed: readonly string[];
 	off: readonly string[];
 	bundled: readonly string[];
+	/** Plugins a house keeps on from before they were plugins (tasks, for a house with tasks): src/tasks-plugin.ts. */
+	kept?: readonly string[];
 	personas: readonly SettingsPersona[];
 	/** The folder holding the plugins that come with bots, so the page can say which ones those are. */
 	repoPlugins: string;
@@ -80,7 +83,12 @@ export function settingsView(env: SettingsEnv) {
 				max_tokens: s.maxTokens,
 				images: s.images,
 				// Only whether: the key and its folder never leave this function.
-				key: s.keyFile ? { source: "file", file: s.keyFile, found: modelKey(s, { HOME: env.home }) !== undefined } : { source: "none", file: null, found: false },
+				key: s.signIn
+					? { source: "signin", file: null, found: (() => { try { return !!readSignIn(s.kind, { HOME: env.home }); } catch { return false; } })() }
+					: s.keyFile
+						? { source: "file", file: s.keyFile, found: modelKey(s, { HOME: env.home }) !== undefined }
+						: { source: "none", file: null, found: false },
+				hosted: !!s.catalog,
 				run_stops_at_tokens: budgetFor(s.contextWindow, s.maxTokens).stop,
 				session_compact_tokens: env.sessionCompactTokens,
 			}
@@ -89,7 +97,8 @@ export function settingsView(env: SettingsEnv) {
 	const using = (tool: string, field: "tools" | "helperTools") => env.personas.filter((p) => p[field].includes(tool)).map((p) => ({ id: p.id, name: p.name }));
 	const inRepoOf = (p: string | undefined) => p !== undefined && (p === env.repoPlugins || p.startsWith(`${env.repoPlugins}/`));
 	// How bots.yaml asks for a folder: listed in plugins:, or a bundled plugin its key loads.
-	const how = (abs: string | undefined) => (abs !== undefined && env.bundled.includes(abs) && !env.listed.includes(abs) ? "bundled" : "listed");
+	const how = (abs: string | undefined) =>
+		abs === undefined || env.listed.includes(abs) ? "listed" : env.bundled.includes(abs) ? "bundled" : env.kept?.includes(abs) ? "kept" : "listed";
 	const items = env.plugins.report.map((r) => {
 		const inRepo = inRepoOf(r.path);
 		const active = env.plugins.active.find((a) => a.name === r.name);
@@ -121,6 +130,9 @@ export function settingsView(env: SettingsEnv) {
 				available: clean(env.plugins.catalog.get(t.name)?.available()),
 				used_by: using(t.name, "tools"),
 				helpers_of: using(t.name, "helperTools"),
+				// An opt-in: the tools naming it gives; a tool an opt-in gives: that opt-in (PluginOptIn).
+				...(t.gives ? { gives: [...t.gives] } : {}),
+				...(t.in ? { in: t.in } : {}),
 			})),
 			skipped: r.skipped.map((k) => ({ name: escapeControls(k.name), why: escapeControls(k.why) })),
 			provides: null as { label: string; used: boolean } | null,

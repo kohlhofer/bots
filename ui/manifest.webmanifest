@@ -1,0 +1,14 @@
+{
+	"name": "Bots",
+	"short_name": "Bots",
+	"description": "Your personas, on the computer that runs bots.",
+	"start_url": "/",
+	"scope": "/",
+	"display": "standalone",
+	"background_color": "#fbf8f3",
+	"theme_color": "#5b4fd6",
+	"icons": [
+		{ "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
+		{ "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+	]
+}

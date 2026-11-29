@@ -16,6 +16,7 @@ import { soon } from "./data.js";
 import { composer } from "./composer.js";
 import { hopLine, passButton, sendTo } from "./messages.js";
 import { barView, compactionItem, divider, kTokens, stopButton, withBar } from "./widgets.js";
+import { pluginSections } from "./plugins.js";
 
 let fbOpen = null;           // the reply whose "Not right…" field is open
 
@@ -223,7 +224,7 @@ function retryLine(p) {
   const head = h("a", { href: runLink(r.id, r.started) }, r.outcome === "context_full" ? "Last run filled its context" : "Last run " + statusWord(r.status));
   // A task's run that filled its context is not retried from here (the server refuses it): the Board has the task.
   const task = r.outcome === "context_full" ? runTask(r) : null;
-  if (task) return h("div", { class: "msg house sys" }, head, " · ", h("a", { href: "#/board/" + encodeURIComponent(task.id) }, "See " + taskName(task) + " on the Board"));
+  if (task && task.href) return h("div", { class: "msg house sys" }, head, " · ", h("a", { href: task.href }, "See " + taskName(task) + " on the " + task.label));
   return h("div", { class: "msg house sys" }, head, " · ",
     h("button", { class: "link", disabled: runsPaused(), title: runsPaused() ? WAIT_TITLE : null, onclick: async e => {
       e.currentTarget.disabled = true;
@@ -243,7 +244,7 @@ function workingView(p) {
       avatar(id, null, true),
       h("div", {},
         h("div", { class: "who" }, h("b", {}, who(id)), " is ", h("span", { class: "dots" }, runTask(r)
-          ? [taskVerb(runTask(r)), h("a", { href: "#/board/" + encodeURIComponent(runTask(r).id) }, taskName(runTask(r)))]
+          ? [taskVerb(runTask(r)), runTask(r).href ? h("a", { href: runTask(r).href }, taskName(runTask(r))) : taskName(runTask(r))]
           : workingOn(r))),
         stepsView(parts, "ptx:" + (r ? r.id : id)),
         h("div", { class: "steps", id: "live-tools" }, live.tools.filter(t => t.status !== "done" && t.status !== "completed")
@@ -311,6 +312,7 @@ export function personaView(id) {
     p ? goalView(p) : null,
     err ? h("div", { class: "error-line" }, "persona.md has an error: " + err) : null,
     p && p.warnings.length ? p.warnings.map(w => h("div", { class: "error-line" }, w)) : null,
+    p ? pluginSections("chat", id) : null,
     h("div", { class: "thread" },
       items.length ? items : h("div", { class: "empty", style: "text-align:center;padding:40px 0" }, "No messages yet. Say hello."),
       working),

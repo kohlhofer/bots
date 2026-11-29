@@ -14,8 +14,15 @@ import type { ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-dura
  */
 export type Effect = "read" | "write";
 
-/** The run a call is in. */
-export type PluginRun = { readonly id: string; readonly deadline: number };
+/**
+ * The version of this API. A plugin may say which it needs (`Plugin.api`); one that needs a newer one than this bots has is refused with a
+ * sentence instead of failing on a missing hook. 1: tools, config, start, pages, apps, providers. 2: opt-ins, house hooks, plugin messages,
+ * the run's messages and hop, page routes, badges and events. 3: config.settings, a setting's fields on the Settings page.
+ */
+export const PLUGIN_API = 3;
+
+/** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
+export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
 
 /** Who made a call. */
 export type PluginCaller =
@@ -87,7 +94,32 @@ export type PluginTool = {
 export type PluginConfig = {
 	/** a-z, 0-9 and _, at most 32, starting with a letter. */
 	readonly key: string;
+	/** The fields of the key the Settings page shows and changes, on the General tab under the plugin's name (API 3). The rest of the key stays by hand. */
+	readonly settings?: readonly PluginSetting[];
 	parse(raw: unknown, ctx: { readonly file: string; /** The house's model block, for a setting that defaults to the model's server. */ readonly model?: { readonly id: string; readonly baseUrl: string; readonly keyFile?: string } }): unknown;
+};
+
+/**
+ * One field of a plugin's bots.yaml key the Settings page writes. The page checks the kind, then stages the change through the same checks a start
+ * makes, the plugin's own `parse` among them, so a value `parse` refuses is refused on the page with its sentence. Empty removes the line.
+ */
+export type PluginSetting = {
+	/** Absent: the key's own value (`tasks_daily: 30`). A name: one key inside the key's mapping (`voice: {persona: ops}` is `at: "persona"`). a-z, 0-9 and _. */
+	readonly at?: string;
+	/** One plain line, at most 40 characters. */
+	readonly label: string;
+	/** "int" a whole number (at least `min`), "duration" a length such as 15m or 2h, "text" one line, "yesno" a switch, "choice" one of `choices`, "persona" one of the house's personas (its id). */
+	readonly kind: "int" | "duration" | "text" | "yesno" | "choice" | "persona";
+	/** One plain line, at most 200 characters. */
+	readonly help?: string;
+	/** For "int": the least it may be; absent, 0. */
+	readonly min?: number;
+	/** For "choice": [value, words]. */
+	readonly choices?: readonly (readonly [string, string])[];
+	/** What it is when bots.yaml leaves it out, as the page shows it. */
+	readonly default?: string | number | boolean;
+	/** It may not be left out: the page offers no way to remove it. */
+	readonly required?: boolean;
 };
 
 /** An event of the house, as the page's event stream carries it: `message.created`, `run.started`, `run.finished`, `approval.added` and the rest. */
@@ -205,8 +237,16 @@ export type PluginPage = {
 	readonly label: string;
 	readonly module: string;
 	readonly styles?: readonly string[];
-	/** Where it shows: "sidebar" (the default), or "apps", a section of Settings' Apps tab under its table, for a plugin that adds apps. */
-	readonly place?: "sidebar" | "apps";
+	/**
+	 * Where it shows: "sidebar" (the default); "apps", a section of Settings' Apps tab under its table, for a plugin that adds apps; "home", a
+	 * section of Home after what needs you; "chat", a section of each persona's chat above the thread, with `ctx.persona` (API 3). A section is
+	 * drawn under the page's label only when its view returns something, and has no address, alias or icon of its own.
+	 */
+	readonly place?: "sidebar" | "apps" | "home" | "chat";
+	/** A short address of its own, `#/<alias>[/...]`, that opens the page with the rest of the path: for a page that was the core's (the Board's #/board). Never one of the page's own views. */
+	readonly alias?: string;
+	/** The sidebar's icon for it: one of the page's own icon names (board, page, ...; ui/js/dom.js). Default page. */
+	readonly icon?: string;
 };
 
 /**
@@ -228,19 +268,24 @@ export type ProviderField = {
 };
 
 /**
- * How the core reaches a model a provider describes. `openai-completions` is the one API built in: an OpenAI-compatible server, `GET <base>/models`
- * for the check and `POST <base>/chat/completions` for runs, with the key as the bearer.
+ * How the core reaches a model a provider describes. `openai-completions` is an OpenAI-compatible server: `GET <base>/models` for the check and
+ * `POST <base>/chat/completions` for runs, with the key as the bearer. A provider that names a `catalog` is a hosted provider bots knows by name
+ * (src/catalog.ts): the model comes from pi-ai's catalog and the request goes through pi-ai's provider for it, with its own API.
  */
 export type ProviderEndpoint = {
-	readonly api: "openai-completions";
+	readonly api: "openai-completions" | "anthropic-messages" | "openai-responses";
 	/** Ends at /v1 (or the server's root), no user, password, query or fragment. */
 	readonly baseUrl: string;
 	/** A file name in ~/.config/bots/ that holds the key, read on every call; absent: no key, and the placeholder `none` is sent. */
 	readonly keyFile?: string;
 	/** pi-ai's OpenAI-compatible flags. */
 	readonly compat?: Readonly<Record<string, unknown>>;
-	/** The provider name Pi Durable keeps in every conversation. Set once and never changed. */
+	/** The provider name Pi Durable keeps in every conversation. Set once and never changed. A catalog provider's is the catalog's id. */
 	readonly label: string;
+	/** The pi-ai catalog the model is looked up in (src/catalog.ts): "anthropic" or "openai". Bundled providers only. */
+	readonly catalog?: "anthropic" | "openai";
+	/** The key is a sign-in the owner made on the Settings page (Sign in with ChatGPT), kept in ~/.config/bots/signin-<kind>.json, not a key file. */
+	readonly signIn?: boolean;
 };
 
 /**
@@ -256,6 +301,10 @@ export type PluginProvider = {
 	/** One line under the label. */
 	readonly line?: string;
 	readonly fields: readonly ProviderField[];
+	/** The pi-ai catalog its models come from: the Model tab offers the catalog's models instead of asking a server, and needs no address. */
+	readonly catalog?: "anthropic" | "openai";
+	/** It takes a sign-in instead of a key: the Model tab draws a Sign in button for it, with these words. */
+	readonly signIn?: { readonly button: string; readonly line: string };
 	/**
 	 * The entry's own keys (everything but the core's) as the endpoint, or a throw whose message is `parsing <file>: <at>.<key> ...`, `at` being
 	 * `model` or `models[<i>]`. A key it does not know is an error: the core refuses unknown keys everywhere in bots.yaml.
@@ -265,10 +314,96 @@ export type PluginProvider = {
 	values(endpoint: ProviderEndpoint): Readonly<Record<string, string | null>>;
 };
 
+/**
+ * One name in `bots.tools` that gives several of the plugin's tools, as `tasks` gives the six task tools: the Setup page shows one switch for it,
+ * and its tools cannot be named alone. Each tool it lists keeps its own declarations (effect, taints, guide line).
+ */
+export type PluginOptIn = {
+	/** What `bots.tools` names: the rules of a tool name, never a tool's or a core opt-in's. */
+	readonly name: string;
+	/** The Setup page's name for it, at most 40 characters, and one line of what it does. */
+	readonly label: string;
+	readonly line: string;
+	/** The house guide's line for the group, above its tools' own lines. */
+	readonly guide: string;
+	/** Names of this plugin's tools (from tools()) that naming it gives. */
+	readonly tools: readonly string[];
+	/** One static sentence the Setup switch adds before it is turned on. */
+	readonly warning?: string;
+};
+
+/** A persona as a plugin's house hooks see it. */
+export type PluginPersona = { readonly id: string; readonly name: string; readonly tools: readonly string[]; /** Its persona.md has an error: it is there, and its messages wait. */ readonly broken: boolean; readonly admin: boolean };
+
+/** A message a plugin writes: always from bots, of one of the kinds it declared (or `notice`, to the owner only). */
+export type PluginMail = {
+	/**
+	 * Writes the message into `to`'s inbox (a persona's, or the owner's), once by its id: a second send of the same id does nothing, which is what
+	 * makes a send after a crash safe. `data` is the plugin's own (JSON, at most 4 KB), read back on the message. `authors` are whose words the body
+	 * carries (persona ids or the owner's): a card the run makes names them, never bots. `owner` marks work the owner asked for: it runs at the owner's
+	 * priority and outside the hourly rate, and is no more trusted. A persona that is gone, or an id that is not a token, is refused with a throw.
+	 */
+	send(m: { readonly id: string; readonly to: string; readonly kind: string; readonly thread: string; readonly hop: number; readonly body: string; readonly data?: Readonly<Record<string, unknown>>; readonly authors?: readonly string[]; readonly owner?: boolean }): void;
+	/** Whether a message of that id is in the box, waiting or done. */
+	exists(box: string, id: string): boolean;
+	/** Whether it waits in the box's inbox, not yet taken by a run. */
+	waiting(box: string, id: string): boolean;
+};
+
+/** A message the house hooks are asked about: one the plugin wrote, as it reads back. */
+export type PluginOwnMessage = PluginMessage & { readonly hop: number; readonly data?: Readonly<Record<string, unknown>>; readonly authors?: readonly string[] };
+
+/** What `house(env)` gets: the tools' env, the plugin's parsed config, the personas, the house's limits, its own data folder, its mail and its events. */
+export type HouseEnv = PluginEnv & {
+	readonly config: unknown;
+	/** The house's message hop limit (`hop_limit`): a chain of work longer than this goes to the owner instead. */
+	readonly hopLimit: number;
+	/** `<house>/runs/<plugin>`: the plugin's own files, made when missing. A persona cannot write there. */
+	readonly dataDir: string;
+	personas(): readonly PluginPersona[];
+	readonly mail: PluginMail;
+	/** Tells the page something changed: an event `<plugin>.<type>` on the page's stream, which the plugin's pages get (`event(ctx, e)`). */
+	emit(type: string, data?: unknown): void;
+};
+
+/**
+ * Hooks into the house's own loop, for a plugin whose work runs as messages (tasks). All synchronous: each runs inside the core's crash-safe
+ * order and must finish its writes before it returns. A throw is logged and the house goes on.
+ */
+export type HouseHooks = {
+	/** Each sweep, before the inboxes are read, so a message sent now is seen in this sweep. `isRunning(persona)`: a run of that persona is live. */
+	sweep?(ctx: { isRunning(persona: string): boolean }): void;
+	/** For a message of one of its kinds about to start a run: false when the plugin has moved on from it (cancelled, answered). It goes to done/ without a run. */
+	current?(m: PluginOwnMessage): boolean;
+	/**
+	 * A run ended, with the ids of the messages it held: act only on ids you wrote. Called before the run's record is final, and again for the same
+	 * run after a crash between the two, so it must find its own earlier write and do nothing twice. `status` is succeeded, failed, timeout or stopped.
+	 */
+	runEnded?(run: { readonly persona: string; readonly messages: readonly string[]; readonly status: string }): void;
+	/** A run whose messages the plugin retries itself: why, in one sentence. The run gets no Continue card, and Retry answers with this. */
+	retries?(messages: readonly string[]): string | undefined;
+	/** The words above one of its messages in the run's input: what it is and how to end it. The body follows, quoted, as another author's words. */
+	frame?(m: PluginOwnMessage): string | undefined;
+	/** The number the plugin's sidebar page shows (things waiting for the owner), by page id. */
+	badge?(page: string): number;
+	/** Whether an id (a ulid a persona may write in its memory) names open work the plugin holds: a memory rewrite that drops a line naming it keeps the line. */
+	holds?(id: string): boolean;
+	/** Why a persona may not lose one of the plugin's opt-ins now (it holds open work), or undefined. Asked before the Setup switch turns it off. */
+	release?(optIn: string, persona: string): string | undefined;
+};
+
 export type Plugin = {
 	/** a-z, 0-9 and -, at most 32: how the logs and the plugins command name it. */
 	readonly name: string;
 	readonly description?: string;
+	/** The PLUGIN_API version it needs; absent: 1. */
+	readonly api?: number;
+	/** Names in `bots.tools` that each give several of its tools. */
+	readonly optIns?: readonly PluginOptIn[];
+	/** Message kinds it writes (a-z, 0-9 and -): never the core's, never another plugin's. Needed for house(). */
+	readonly kinds?: readonly string[];
+	/** Called once when the house opens, before crash recovery and the first sweep: what it returns hooks the plugin into the house's loop. */
+	house?(env: HouseEnv): HouseHooks | undefined;
 	/** A source of models: bots.yaml model entries of its `kind`. Bundled plugins only for now: the model is resolved before other plugins load. */
 	readonly provider?: PluginProvider;
 	/** Called once at startup, with this house's env. A throw refuses the whole plugin. */
