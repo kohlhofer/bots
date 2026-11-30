@@ -75,18 +75,24 @@ test("a port card: asked once with a reason, approved it shares the port and tel
 
 test("settings: defaults, this Mac's bounds, and the owner's action writes them; bad ones, unknown actions and a wrong confirm are refused", async (t) => {
 	const { house, ws } = await wsRig(t);
-	assert.deepEqual(readSettings(house, "kb"), DEFAULT_SETTINGS);
 	const b = bounds();
-	assert.deepEqual(checkSettings({ ...DEFAULT_SETTINGS, cpus: b.cpus[1] + 1 }), { error: `cpus must be from 1 to ${b.cpus[1]} on this Mac` });
-	assert.deepEqual(checkSettings({ ...DEFAULT_SETTINGS, disk_gb: 2.5 }), { error: "disk_gb must be a whole number" });
-	assert.deepEqual(checkSettings({ ...DEFAULT_SETTINGS, registries: "yes" }), { error: "registries must be true or false" });
-	assert.deepEqual(checkSettings({ ...DEFAULT_SETTINGS, more: 1 }), { error: "unknown setting more" });
+	// The defaults, held to this computer's bounds (a small one, or a container, has fewer CPUs or less memory than they ask).
+	const held = { ...DEFAULT_SETTINGS, cpus: Math.min(DEFAULT_SETTINGS.cpus, b.cpus[1]), memory_gb: Math.min(DEFAULT_SETTINGS.memory_gb, b.memory_gb[1]) };
+	assert.deepEqual(readSettings(house, "kb"), held);
+	assert.deepEqual(checkSettings({ ...held, cpus: b.cpus[1] + 1 }), { error: `cpus must be from 1 to ${b.cpus[1]} on this Mac` });
+	assert.deepEqual(checkSettings({ ...held, disk_gb: 2.5 }), { error: "disk_gb must be a whole number" });
+	assert.deepEqual(checkSettings({ ...held, registries: "yes" }), { error: "registries must be true or false" });
+	assert.deepEqual(checkSettings({ ...held, more: 1 }), { error: "unknown setting more" });
 	const p = parsePersona("kb", "---\ndescription: K\nbots:\n  tools: [shell]\n  runs_on: workspace\n---\nx\n");
 	const jobs = new BackgroundJobs({ house, workspaces: ws, tell: () => {}, log: () => {}, now: Date.now });
 	const env = { house, workspaces: ws, jobs, log: () => {}, name: (id: string) => id };
-	const want = { cpus: 2, memory_gb: 1, disk_gb: 5, idle_hours: 0.5, registries: false };
+	const want = { cpus: 2, memory_gb: 1, disk_gb: 5, idle_hours: 0.5, registries: false, web: false };
 	assert.equal((await workspaceAction(env, p, "kb", { action: "settings", settings: want })).status, 200);
 	assert.deepEqual(readSettings(house, "kb"), want);
+	// A page loaded before the web setting existed sends none: the default, the whole public web.
+	const { web: _, ...older } = want;
+	assert.deepEqual(checkSettings(older), { ok: { ...older, web: true } });
+	assert.deepEqual(checkSettings({ ...want, web: "no" }), { error: "web must be true or false" });
 	assert.equal((await workspaceAction(env, p, "kb", { action: "settings", settings: { cpus: 0 } })).status, 400);
 	assert.equal((await workspaceAction(env, p, "kb", { action: "nope" })).status, 400);
 	assert.equal((await workspaceAction(env, undefined, "ghost", { action: "stop" })).status, 404);
@@ -102,6 +108,17 @@ test("a workspace made under the owner's settings uses their CPUs, memory and di
 	assert.deepEqual([values(vm, "--cpus"), values(vm, "-m")], [["2"], ["3072M"]]);
 	const create = calls(dir).find((a) => a[0] === "volume" && a[1] === "create")!;
 	assert.deepEqual(values(create, "-s"), ["5G"]);
+});
+
+test("with the open web off every command reaches only its listed hosts and the registries, tainted or not; on, an untainted one reaches any public site", async (t) => {
+	let web = false;
+	const { house, ws } = await wsRig(t, { settings: () => ({ cpus: 2, memory_gb: 1, disk_gb: 5, idle_hours: 1, registries: true, web }), registryHosts: ["registry.npmjs.org"] });
+	// A name under .invalid never resolves: the refusal says which rule caught it first.
+	const off = await ws.run(house, "kb", spec({ hosts: ["listed.example"] }), "curl -s -o /dev/null https://site.invalid/ || true", 20_000);
+	assert.match(off.stderr, /refused: site\.invalid:443 \(not one of the hosts listed for this persona/);
+	web = true;
+	const on = await ws.run(house, "kb", spec({ hosts: ["listed.example"] }), "curl -s -o /dev/null https://site.invalid/ || true", 20_000);
+	assert.doesNotMatch(on.stderr, /not one of the hosts listed/, "not held to the list");
 });
 
 test("registries: a narrowed command keeps them unless the owner turned them off; one that is not narrowed is not touched", () => {

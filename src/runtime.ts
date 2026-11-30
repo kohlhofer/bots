@@ -40,7 +40,7 @@ import { House, parse, PERSONA, render, TOKEN, ulid, writeAtomic, writeConfined,
 import { escapeControls, truncateBytes } from "./text.ts";
 import { REPORT } from "./tools/files.ts";
 import { castMessageId, castMessageText, castReport } from "./cast.ts";
-import { ADMIN, CORE_OPT_INS, loadAll, parsePersona, type Loaded, type LoadCache, type McpCheck, type Persona } from "./persona.ts";
+import { ADMIN, CORE_OPT_INS, effectiveRunsOn, loadAll, parsePersona, type Loaded, type LoadCache, type McpCheck, type Persona } from "./persona.ts";
 import { cleanAsked, isVoice, voiceBody } from "./voice-ask.ts";
 import { actionBody, actionId, actionRecord, answered, checkValues, findMessage, isUiAction, openSurfaces, openTitles, pruneSurfaces, readSurface, shownBy, surfaceView, unfinishedAnswers, valuesFromUi, writeSurface, SURFACE_ID, type SurfaceFile, type Values } from "./surface.ts";
 import { buildPrompt, continuePrompt, isFeedback, isJobOutput, restartNote, compactFocus, memorySection, memoryTail, schedulesSection, steerPrompt, upkeepPrompt } from "./prompt.ts";
@@ -53,7 +53,7 @@ import { baseFireTime, firedRecently, isReflectFire, reflectDigest, reflectNeede
 import { archiveDue, archivedText, listSkills, logChange, MAX_SKILLS, removeSkill, skillDiff, skillsSection, skillText, unarchive, type SkillChange } from "./skills.ts";
 import { Recall } from "./recall.ts";
 import { markPersonaRead, unreadCounts } from "./unread.ts";
-import { Jobs, scriptProblem } from "./jobs.ts";
+import { boxedCommand, jobPlace, Jobs, scriptProblem } from "./jobs.ts";
 import { auditTo, Broker, mcpConnector } from "./broker.ts";
 import { caller, personaOf } from "./tools/common.ts";
 import { taint } from "./tools/connections.ts";
@@ -88,10 +88,12 @@ import { setTool as changeTool, TOOL_INFO, toolsView as viewTools, type ToggleEn
 import { CONNECTION_CALL } from "./tools/connections.ts";
 import { reapStale, realRunner } from "./sandbox.ts";
 import { shellSettingsDir, sweepScratch } from "./tools/shell.ts";
-import { Browsers, type BrowsersOptions } from "./browser.ts";
+import { Browsers, type Availability, type BrowsersOptions } from "./browser.ts";
 import { ShellBoxes, type ShellBoxesOptions } from "./shell-container.ts";
 import { Workspaces, type WorkspaceOptions } from "./workspace.ts";
 import { BackgroundJobs } from "./ws-jobs.ts";
+import { toolsFetcher } from "./ws-tools.ts";
+import type { BuildBox } from "./build-box.ts";
 import { readSettings, REGISTRY_HOSTS, workspaceAction, workspaceView, type WorkspaceEnv } from "./workspace-settings.ts";
 import { answerPort, PORT_CARD_ID, portCardJson, portCardNotice, readPendingPorts, type PortCardEnv } from "./port-card.ts";
 import { personaSettingsView, setPersonaSettings as changePersonaSettings } from "./persona-settings.ts";
@@ -465,7 +467,12 @@ export class Runtime {
 		this.sha = opts.sha !== undefined ? opts.sha : headSha(path.resolve(import.meta.dirname, ".."));
 		this.scheduleChecked = this.startedAt - CATCH_UP_MS;
 		this.recall = new Recall(this.house, this.now);
-		this.jobs = new Jobs(this.house, this.log, this.now, (text, id, about) => this.notice(text, id, about), (persona, job) => this.jobAddedAt().get(`${persona}/${job}`));
+		// A job of a persona whose shell works in a container runs there (src/jobs.ts): with its shell's limits and secrets, never its connections.
+		this.jobs = new Jobs(this.house, this.log, this.now, (text, id, about) => this.notice(text, id, about), (persona, job) => this.jobAddedAt().get(`${persona}/${job}`), (p, script, ms, signal) => {
+			const spec = p.shell ? { ...p.shell, connections: [] } : undefined;
+			const cmd = boxedCommand(script);
+			return jobPlace(p) === "workspace" ? this.workspaces.run(this.house, p.id, spec, cmd, ms, signal) : this.boxes.run(this.house, p.id, spec, cmd, ms, signal);
+		});
 		this.goals = new Goals({
 			house: this.house,
 			log: this.log,
@@ -498,7 +505,12 @@ export class Runtime {
 				if (running) await this.stopRun(running.run.runId);
 			},
 		});
-		this.buildDeps = { ...realDeps(realRunner(places(this.house, "").settings), () => (settings ? modelKey(settings) : undefined), buildModel(settings)), ...opts.build };
+		// A build's coding agent and checks run in a throwaway container when the container system is ready (src/build-box.ts).
+		const box: BuildBox = {
+			ready: () => this.boxes.availability().state === "ready",
+			step: (st) => this.boxes.run(this.house, "build", undefined, st.command, st.ms, st.signal, undefined, { hosts: st.hosts, box: { mounts: st.mounts, cwd: st.cwd, env: st.env, ...(st.upstream ? { upstream: st.upstream } : {}) } }),
+		};
+		this.buildDeps = { ...realDeps(realRunner(places(this.house, "").settings), () => (settings ? modelKey(settings) : undefined), buildModel(settings)), box, ...opts.build };
 		const read = opts.mcp?.config ?? readMcpConfig(opts.config.mcpConfig);
 		// The servers that are connections join the others, a connection shadowing an mcp.json server of its name.
 		const mcpConfig: McpConfig = { ...read, servers: new Map(read.servers), skipped: read.skipped };
@@ -525,7 +537,7 @@ export class Runtime {
 		this.proxy = new ConnectionProxy(this.broker, this.log);
 		this.browsers = new Browsers({ root: this.house.root, owner: this.house.owner, log: this.log, ...opts.browser });
 		this.boxes = new ShellBoxes({ root: this.house.root, log: this.log, notice: (text, id, about) => this.notice(text, id, about), name: (id) => this.displayName(id), ...opts.container });
-		this.workspaces = new Workspaces(this.boxes, { settings: (p) => readSettings(this.house, p), registryHosts: REGISTRY_HOSTS, ...opts.workspace });
+		this.workspaces = new Workspaces(this.boxes, { settings: (p) => readSettings(this.house, p), registryHosts: REGISTRY_HOSTS, ...(opts.container?.cli ? {} : { tools: toolsFetcher({ log: (l) => this.log(l) }) }), ...opts.workspace });
 		this.bgJobs = new BackgroundJobs({
 			house: this.house,
 			workspaces: this.workspaces,
@@ -739,6 +751,8 @@ export class Runtime {
 			if (a.run.stopped) await this.abortRun(key, a, "stopped");
 			else if (a.run.deadline <= this.now()) await this.abortRun(key, a, "timedOut");
 		}
+		// After a reboot the container system may be stopped: started here when a persona needs it, before the reaps list containers.
+		if (this.needsContainers()) await this.startContainers();
 		// Containers a killed process left, before any run can start a new one.
 		await this.browsers.reap();
 		// Side by side: each lists the containers once, and a start waits for the slower only.
@@ -749,6 +763,18 @@ export class Runtime {
 		this.harness.resume();
 		this.upAt = this.now();
 		this.log(`EVENT up house=${this.house.root} personas=${[...this.personas.personas.keys()].join(",")} concurrency=${this.config.concurrency}`);
+	}
+
+	/** Whether any persona works in a container or a workspace, or holds the browser. */
+	private needsContainers(): boolean {
+		return [...this.personas.personas.values()].some((p) => (p.tools.includes("shell") && effectiveRunsOn(p) !== "mac") || p.tools.includes("browser"));
+	}
+
+	/** Starts the container system if it is only stopped (`ShellBoxes.startSystem`), and probes the browser's view of it again. The Setup page's Start button too. */
+	async startContainers(): Promise<Availability> {
+		const a = await this.boxes.startSystem();
+		await this.browsers.probe(true);
+		return a;
 	}
 
 	/**
@@ -4053,6 +4079,7 @@ export class Runtime {
 				return this.plugins.catalog.get(tool)?.available();
 			},
 			notHere: (tool: string) => (tool === "shell" || tool === "build" ? ownerUnavailable(tool, this.host) : undefined),
+			workspaceFirst: () => this.boxes.availability().state === "ready",
 		};
 	}
 

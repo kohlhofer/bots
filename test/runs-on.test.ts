@@ -15,7 +15,7 @@ import { effectiveRunsOn, parsePersona, RUNS_ON_DEFAULT } from "../src/persona.t
 import { houseSection } from "../src/prompt.ts";
 import { check } from "../src/proposal.ts";
 import { runsOnSentences } from "../src/runs-on.ts";
-import { containerHosts, secretsInContainer } from "../src/tools/shell.ts";
+import { containerHosts } from "../src/tools/shell.ts";
 import { callTools, makeHouse, persona } from "./helpers.ts";
 import { uiSource } from "./ui-source.ts";
 import { calls } from "./shell-fake.ts";
@@ -53,9 +53,9 @@ test("an Admin proposal may move where a bot works, and the card says what the m
 	const conns = { connections: connectionsOf({ "sites-git": { type: "api", base_url: "https://github.com/acme", auth: { kind: "basic", username: "x-access-token" }, operations: {}, shell: true } }) } as never;
 	const git = "---\ndescription: K\nbots:\n  tools: [shell]\n  shell:\n    connections: [sites-git]\n---\nx\n";
 	assert.match(check("kb", git.replace("  tools: [shell]\n", "  tools: [shell]\n  runs_on: workspace\n"), "because", git, conns).join("\n"), /reaches only the sites its connections list/);
-	// The Setup switch's rule: no secret goes into a container.
+	// A secret goes along, and the card says the reach narrows to the listed sites.
 	const secret = "---\ndescription: K\nbots:\n  tools: [shell]\n  shell:\n    secrets: [TOKEN]\n---\nx\n";
-	assert.throws(() => check("kb", secret.replace("  tools: [shell]\n", "  tools: [shell]\n  runs_on: workspace\n"), "because", secret), /bots\.runs_on: kb's shell holds a secret/);
+	assert.match(check("kb", secret.replace("  tools: [shell]\n", "  tools: [shell]\n  runs_on: workspace\n"), "because", secret).join("\n"), /reaches only the sites listed for it, since every command gets its secrets \(TOKEN\)/);
 	// A computer that runs no shell has nowhere to move it.
 	assert.throws(() => check("kb", base.replace("runs_on: mac", "runs_on: container"), "because", base, { notHere: () => "this computer runs no shell." }), /bots\.runs_on: this computer runs no shell\./);
 });
@@ -66,7 +66,7 @@ test("the prompt: a container shell is described as one, a Mac shell as it alway
 	assert.equal(houseSection(LEGACY_OWNER, ["shell"], 1000, undefined, "fresh", sh, [], "mac"), mac, "the default is the Mac's, and its line is unchanged");
 	assert.ok(mac.includes("shell runs code on the computer bots runs on as Alex, one command at a time, in a sandbox that starts in work/."));
 	const box = houseSection(LEGACY_OWNER, ["shell"], 1000, undefined, "fresh", sh, [], "container");
-	assert.ok(box.includes("shell runs one command at a time in a throwaway Linux container on the computer bots runs on (Debian, node, python3, git), starting in work/."));
+	assert.ok(box.includes("shell runs one command at a time in a throwaway Linux container on the computer bots runs on (Ubuntu, node, python3, git), starting in work/."));
 	assert.ok(box.includes("It sees only work/, /x/out (writable), /x/in (read-only) and your own folder"));
 	assert.ok(box.includes("It reaches any public https site through a proxy; plain http, ssh, other ports, this Mac and the home network are refused, so use https remotes."));
 	assert.ok(box.includes('Git over https works for the remotes of kb as they are written') && box.includes('curl -K "$CONNECTIONS_CURLRC"'));
@@ -154,22 +154,20 @@ test("shell dispatches a workspace persona's commands to its workspace: one VM f
 	assert.ok(calls(box.dir).some((a) => a[0] === "delete" && a.some((x) => x.startsWith("bots-ws-"))), "the runtime's close removed the VM");
 });
 
-test("a container persona whose container is not ready, or whose shell holds a secret, is not run, and never on the Mac instead", async (t) => {
+test("a container persona whose container is not ready is not run, and never on the Mac instead", async (t) => {
 	const box = await fakeBox(t);
-	const house = makeHouse({ boxed: persona("B.", SHELL()), secret: persona("S.", SHELL("secrets: [KB_TOKEN]")) });
+	const house = makeHouse({ boxed: persona("B.", SHELL()) });
 	const marker = path.join(house.root, "work", "marker");
 	fs.writeFileSync(path.join(box.dir, "down"), "");
+	// One that bots cannot start either (bots tries at its start: test/container-start.test.ts).
+	fs.writeFileSync(path.join(box.dir, "nostart"), "");
 	const down = out((await callTools(house, "boxed", [shellCall(`echo ran > ${JSON.stringify(marker)}`)], "alex", { container: box.options }))[0]);
 	assert.equal(down.exit_code, null);
 	assert.equal(down.stdout, "");
 	assert.match(down.stderr, /^Not run: the container is not ready on this Mac; do not retry\. Tell alex with bots_ask; what Alex has to do: In Terminal run `container system start`\.$/);
 	assert.ok(!fs.existsSync(marker), "the command did not run on the Mac either");
 	fs.rmSync(path.join(box.dir, "down"));
-	const secret = out((await callTools(house, "secret", [shellCall(`echo ran > ${JSON.stringify(marker)}`)], "alex", { container: box.options }))[0]);
-	assert.equal(secret.stderr, secretsInContainer(LEGACY_OWNER));
-	assert.equal(secret.exit_code, null);
-	assert.ok(!fs.existsSync(marker));
-	assert.equal(calls(box.dir).filter((a) => a[0] === "run").length, 0, "no container was started for either");
+	assert.equal(calls(box.dir).filter((a) => a[0] === "run").length, 0, "no container was started");
 	// No ShellBoxes at all (tools built by hand): the same, with a sentence that says so.
 	const none = out((await callTools(house, "boxed", [shellCall(`echo ran > ${JSON.stringify(marker)}`)], "alex", { container: { cli: [] } }))[0]);
 	assert.match(none.stderr, /^Not run: the container is not ready on this Mac/);
@@ -201,4 +199,19 @@ test("once a run has read through a connection its container reaches only the pe
 	const tainted = out(r[1]);
 	assert.deepEqual(tainted.stdout.split("\n").filter((l) => l.startsWith("HTTP/1.1") || l.startsWith("echoed")), ["HTTP/1.1 403 Forbidden", "HTTP/1.1 200 Connection Established", "echoed 10"]);
 	assert.match(tainted.stderr, new RegExp(`\\[container\\] refused: other\\.test:${echo} \\(not one of the hosts listed for this persona, 1 request\\)`));
+});
+
+test("a container or workspace persona's secrets are in its command's environment, masked in what comes back, a missing one said, and its reach narrowed to its listed hosts", async (t) => {
+	const box = await fakeBox(t);
+	const secrets = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-sec-"));
+	fs.writeFileSync(path.join(secrets, "KB_TOKEN"), "tok-1234567890", { mode: 0o600 });
+	process.env.BOTS_TEST_SECRETS_DIR = secrets;
+	t.after(() => (delete process.env.BOTS_TEST_SECRETS_DIR, fs.rmSync(secrets, { recursive: true, force: true })));
+	const house = makeHouse({ secret: persona("S.", SHELL("secrets: [KB_TOKEN, GONE]")) });
+	const r = out((await callTools(house, "secret", [shellCall('echo "$KB_TOKEN"; printf %s "$KB_TOKEN" | wc -c; curl -s -o /dev/null https://example.com || true')], "alex", { container: box.options }))[0]);
+	assert.equal(r.exit_code, 0, JSON.stringify(r));
+	assert.deepEqual(r.stdout.split("\n").map((l: string) => l.trim()), ["[secret KB_TOKEN]", "14"]);
+	assert.match(r.stderr, /\[sandbox\] The secret GONE is not set: /);
+	assert.match(r.stderr, /refused: example\.com:443 \(not one of the hosts listed for this persona/);
+	assert.ok(!JSON.stringify(calls(box.dir)).includes("tok-1234567890"), "never in the container tool's argv");
 });

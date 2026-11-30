@@ -74,7 +74,7 @@ Then `node src/cli.ts open` signs the browser in. A clone updates with `git pull
 
 ## Documentation
 
-New here? [Getting Started](docs/getting-started.md) is one page from install to first answer. [docs/README.md](docs/README.md) lists one file per area. Then [Model](docs/model.md), [Running](docs/running.md), [the threat model](docs/threat-model.md) and [known issues](docs/known-issues.md). See also [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [LICENSE](LICENSE).
+New here? [Getting Started](docs/getting-started.md) is one page from install to first answer. [docs/README.md](docs/README.md) lists one file per area. [Architecture](docs/architecture.md) shows how the parts fit together. Then [Model](docs/model.md), [Running](docs/running.md), [the threat model](docs/threat-model.md) and [known issues](docs/known-issues.md). See also [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md), [SECURITY.md](SECURITY.md) and [LICENSE](LICENSE).
 
 ## License
 

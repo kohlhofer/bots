@@ -24,7 +24,6 @@ import { skillsSection } from "../src/skills.ts";
 import { STOPPED_BY_ALEX } from "../src/records.ts";
 import { denialNote } from "../src/shell-box.ts";
 import { lines as guardLines } from "../src/shell-guard.ts";
-import { secretsInContainer } from "../src/tools/shell.ts";
 import { callTools, makeHouse, persona } from "./helpers.ts";
 
 test("a card reads You asked by the sender's id, not by the display name you", () => {
@@ -69,7 +68,6 @@ function texts(owner: Owner): Record<string, string> {
 		why: Object.values({ stopped: stoppedWhy("stopped", owner), timeout: stoppedWhy("timeout", owner) }).map((w) => `It stopped because ${w}`).join(". "),
 		guard: guardLines([{ dir: "/x", names: ["a"] }], owner).join("\n"),
 		denial: denialNote("could not read Username for 'https://x'", { policy: { allowedDomains: [] }, writable: [], readable: [] } as never, owner) ?? "",
-		secrets: secretsInContainer(owner),
 	};
 	try {
 		checkScriptText("a.sh", `#!/bin/sh\n${"x\n".repeat(2000)}`, owner);

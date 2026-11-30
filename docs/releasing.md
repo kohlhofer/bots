@@ -121,10 +121,16 @@ git push public "$new:main"
 git tag v<version> "$new" && git push public v<version>
 gh release create v<version> --repo <public repo> --title "bots <version>" --notes-file <the CHANGELOG section>
 SIGN_ID="Developer ID Application: <name> (<team>)" NOTARY_PROFILE=bots mac/build.sh
+spctl -a -t open --context context:primary-signature -vv mac/dist/Bots.dmg   # must say accepted, source=Notarized Developer ID
 gh release upload v<version> mac/dist/Bots.dmg --repo <public repo>
 ```
 
-The DMG is built from the release tree and signed and notarized on the maintainer's Mac ([The Mac App](mac-app.md)); CI holds no signing key. Then on a computer with the previous release installed: Settings, System, Check for updates must offer the new one, and Update must come back on it.
+The DMG is built from the release tree and signed and notarized on the maintainer's Mac ([The Mac App](mac-app.md)); CI holds no signing key. Every release needs its `Bots.dmg`: the front page links the latest release's, so a release without one leaves that link dead. What the Mac needs, once:
+
+- the Developer ID Application certificate with its private key in the login keychain (`security find-identity -v -p codesigning` lists it). A certificate downloaded from the developer site has no key: export it with its key as a `.p12` from Keychain Access on the Mac that made it, and import that file;
+- the notary profile, `xcrun notarytool store-credentials bots --apple-id <Apple ID> --team-id <team>` with an app-specific password. `xcrun notarytool history --keychain-profile bots` says whether it is there; it has been seen to vanish, so check it before each release.
+
+The first signing asks for the keychain: answer Always Allow, or `codesign` waits on the dialog with no output. Run `build.sh` without a pipe after it (`| tail` hides its exit status), and upload only a DMG `spctl` accepts as notarized; to replace one, `gh release upload ... --clobber`. Then on a computer with the previous release installed: Settings, System, Check for updates must offer the new one, and Update must come back on it.
 
 ## A clean-machine check
 

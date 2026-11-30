@@ -276,7 +276,7 @@ test("the probe says ready, or one fixed sentence with its fix; the answer is ca
 	const calls = () => fs.readFileSync(path.join(r.dir, "argv.log"), "utf8").split("\n").filter((l) => l.includes('"system"')).length;
 	assert.equal(calls(), 1, "cached");
 	r.flag("down");
-	assert.deepEqual(await r.make().probe(), { state: "not_ready", why: SENTENCES.stopped });
+	assert.deepEqual(await r.make().probe(), { state: "not_ready", why: SENTENCES.stopped, startable: true });
 	r.flag("down", false);
 	r.flag("noimage");
 	assert.deepEqual(await r.make().probe(), { state: "not_ready", why: SENTENCES.image });
@@ -315,7 +315,7 @@ test("the Setup page's JSON says ready, checking or the one sentence for a perso
 	assert.equal("browser" in setupJson(rt, rt.personas.personas.get("plain")!), false);
 	r.flag("down");
 	await rt.browsers.probe(true);
-	assert.deepEqual(setupJson(rt, web).browser, { state: "not_ready", why: SENTENCES.stopped, check: { model: "faux-1", level: "medium" } });
+	assert.deepEqual(setupJson(rt, web).browser, { state: "not_ready", why: SENTENCES.stopped, startable: true, check: { model: "faux-1", level: "medium" } });
 	await rt.close();
 });
 
@@ -1063,7 +1063,7 @@ test("a failed start drops the cached probe, so the next call probes again", asy
 	await assert.rejects(r.b.open(RUN(1), "ops", "https://example.com/"), /did not start/);
 	r.flag("noguest", false);
 	r.flag("down");
-	assert.deepEqual(await r.b.probe(), { state: "not_ready", why: SENTENCES.stopped });
+	assert.deepEqual(await r.b.probe(), { state: "not_ready", why: SENTENCES.stopped, startable: true });
 	await until(async () => (await r.ours()).length === 0, 5000, "the cleanup");
 });
 

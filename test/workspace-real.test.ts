@@ -9,6 +9,9 @@ import { CLI_PATHS } from "../src/browser.ts";
 import { ShellBoxes } from "../src/shell-container.ts";
 import { Workspaces } from "../src/workspace.ts";
 import { BackgroundJobs } from "../src/ws-jobs.ts";
+import { REGISTRY_HOSTS } from "../src/workspace-settings.ts";
+import { toolsFetcher } from "../src/ws-tools.ts";
+import { boxedCommand } from "../src/jobs.ts";
 import { makeHouse, persona } from "./helpers.ts";
 import { spec } from "./shell-rig.ts";
 
@@ -87,4 +90,63 @@ test("real workspace: a background dev server keeps running, is reached from thi
 	const deadline = Date.now() + 20_000;
 	while (!told.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 100));
 	assert.match(told[0] ?? "", /was stopped, as you asked[\s\S]*The end of it:\nlistening$/);
+});
+
+// Uses the public internet (github.com once for the installers, PyPI and conda-forge), so it needs BOTS_TEST_NETWORK=1 as well.
+const net = on && process.env.BOTS_TEST_NETWORK === "1";
+test("real workspace: uv and pixi are on PATH, read-only; a venv with a PyPI package and a conda-forge tool install into /ws and stay; a narrowed command still reaches the registries", { skip: !net && "set BOTS_TEST_CONTAINER=1 BOTS_TEST_NETWORK=1 to install from the registries in a real workspace", timeout: 600_000 }, async (t) => {
+	const house = makeHouse({ kb: persona("K.", "  tools: [shell]\n  runs_on: workspace\n") });
+	const lines: string[] = [];
+	const boxes = new ShellBoxes({ root: house.root, log: (l) => (lines.push(l), process.env.BOTS_TEST_VERBOSE && console.log(l)) });
+	const ws = new Workspaces(boxes, { diskGb: 4, memoryMb: 2048, cpus: 2, tools: toolsFetcher(), registryHosts: REGISTRY_HOSTS });
+	t.after(async () => {
+		await ws.removeVolume("kb");
+		await boxes.closeAll();
+	});
+	const a = await ws.run(house, "kb", spec(), "uv --version; pixi --version; touch /opt/bots/bin/x 2>&1 | grep -c 'Read-only'", 300_000);
+	assert.equal(a.exit_code, 0, JSON.stringify(a));
+	assert.match(a.stdout, /^uv 0\.13\.10 .*\npixi 0\.85\.0\n1$/);
+	const b = await ws.run(house, "kb", spec(), "uv venv -q .venv && uv pip install -q --python .venv/bin/python requests && .venv/bin/python -c 'import requests; print(requests.__name__)'", 600_000);
+	assert.equal(b.stdout.split("\n").at(-1), "requests", JSON.stringify(b));
+	const c = await ws.run(house, "kb", spec(), "pixi global install jq >/dev/null 2>&1; jq --version", 600_000);
+	assert.match(c.stdout, /^jq-1\./, JSON.stringify(c));
+	await ws.stop("kb");
+	// A tainted run's command: only its own hosts (none) and the registries.
+	const d = await ws.run(house, "kb", spec(), "jq -n 1 && .venv/bin/python -c 'import requests' && rm -rf ~/.cache/uv && uv pip install -q --python .venv/bin/python idna --reinstall && pixi global install yq >/dev/null 2>&1; yq --version; curl -s -o /dev/null -w '%{http_code}' https://example.com || true", 600_000, undefined, undefined, { hosts: [] });
+	assert.match(d.stdout, /^1\n[\s\S]*yq/, JSON.stringify(d));
+	assert.match(d.stderr, /refused: example\.com:443/, "a site that is not a registry is refused");
+});
+
+test("real workspace: a secret is in the command's environment, not in a later command's, and masked in what comes back", { skip, timeout: 300_000 }, async (t) => {
+	const house = makeHouse({ kb: persona("K.", "  tools: [shell]\n  runs_on: workspace\n") });
+	const secrets = fs.mkdtempSync(`${house.root}-sec-`);
+	fs.writeFileSync(`${secrets}/KB_TOKEN`, "tok-1234567890", { mode: 0o600 });
+	process.env.BOTS_TEST_SECRETS_DIR = secrets;
+	const boxes = new ShellBoxes({ root: house.root, log: (l) => process.env.BOTS_TEST_VERBOSE && console.log(l) });
+	const ws = new Workspaces(boxes, { diskGb: 1, memoryMb: 1024, cpus: 2 });
+	t.after(async () => {
+		delete process.env.BOTS_TEST_SECRETS_DIR;
+		fs.rmSync(secrets, { recursive: true, force: true });
+		await ws.removeVolume("kb");
+		await boxes.closeAll();
+	});
+	const a = await ws.run(house, "kb", spec({ secrets: ["KB_TOKEN"] }), 'echo "$KB_TOKEN"; printf %s "$KB_TOKEN" | sha256sum | cut -c1-12', 120_000);
+	assert.equal(a.exit_code, 0, JSON.stringify(a));
+	assert.deepEqual(a.stdout.split("\n"), ["[secret KB_TOKEN]", "832efed99d60"], "the value itself reached the command");
+	const b = await ws.run(house, "kb", spec(), 'echo "${KB_TOKEN:-none}"', 60_000);
+	assert.equal(b.stdout, "none");
+});
+
+test("real workspace: a job's script runs from its bytes with its shebang, in /ws, and leaves nothing in /tmp", { skip, timeout: 300_000 }, async (t) => {
+	const house = makeHouse({ kb: persona("K.", "  tools: [shell]\n  runs_on: workspace\n") });
+	const boxes = new ShellBoxes({ root: house.root, log: () => {} });
+	const ws = new Workspaces(boxes, { diskGb: 1, memoryMb: 1024, cpus: 2 });
+	t.after(async () => {
+		await ws.removeVolume("kb");
+		await boxes.closeAll();
+	});
+	const script = Buffer.from("#!/usr/bin/env python3\nimport os, sys\nprint(os.getcwd(), os.environ['HOME'])\nsys.exit(3)\n");
+	const r = await ws.run(house, "kb", spec(), boxedCommand(script), 120_000);
+	assert.deepEqual([r.stdout, r.exit_code], ["/ws /ws/home", 3], JSON.stringify(r));
+	assert.equal((await ws.run(house, "kb", spec(), "ls /tmp | grep -c bots-job || true", 60_000)).stdout, "0");
 });

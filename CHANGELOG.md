@@ -2,6 +2,17 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.3.0
+
+- A workspace can install software. Every workspace has `uv` for Python and `pixi` for conda-forge tools (ffmpeg, jq, imagemagick and more), installing into the workspace's own disk.
+- Turning shell on for a persona on Setup puts it in a workspace when containers are ready and it uses no folders on this Mac. Personas that already have shell stay where they are.
+- Shell secrets work in containers and workspaces. A command that holds one reaches only the persona's listed sites.
+- A workspace has a Reaches any public website switch. Off, its commands reach only the listed sites and the package registries.
+- After a restart of this Mac, bots starts the container system itself when a persona needs it, and Setup has a Start it button.
+- Setup offers the throwaway container only to personas already in one or with folders on this Mac.
+- A container persona's scheduled scripts run in its container.
+- A build's coding agent and its checks run in throwaway containers instead of on this Mac. The agent reaches only the model.
+
 ## 0.2.2
 
 - An open bots page notices when bots was updated under it. On screen it says so and offers Reload; in the background, with nothing typed or attached, it reloads by itself. Pages opened before this version still need one reload by hand.

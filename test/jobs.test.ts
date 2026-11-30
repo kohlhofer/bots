@@ -17,6 +17,7 @@ import { check } from "../src/proposal.ts";
 import { localDate, readDay } from "../src/records.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { ALEX, delivered, makeHouse, message, openRuntime, persona, sleep, until } from "./helpers.ts";
+import { calls } from "./shell-fake.ts";
 
 const script = (house: House, name: string, body: string, mode = 0o755) => {
 	fs.mkdirSync(path.join(house.root, "scripts"), { recursive: true });
@@ -416,4 +417,35 @@ test("a proposal adding or changing a job says what it runs; a missing script is
 	const dropped = check("ops", persona("X."), "drop", adds, {}, undefined, has);
 	assert.ok(dropped.includes("stops job nightly (script backup.sh)"), dropped.join("; "));
 	assert.throws(() => check("admin", adds, "r", persona("A."), {}, undefined, has), /the admin runs no jobs/);
+});
+
+test("a job of a persona whose shell works in a workspace runs its script there, with its shebang, in /ws; not ready, it fails with the reason and never runs on the Mac", async (t) => {
+	const { fakeBox } = await import("./shell-rig.ts");
+	const box = await fakeBox(t);
+	const root = path.join(box.dir, "ws");
+	fs.mkdirSync(root);
+	fs.writeFileSync(path.join(box.dir, "guest.json"), JSON.stringify({ tmp: box.gtmp, proxy: box.port, conn: box.conn }));
+	const house = makeHouse({ ops: persona("Ops.", `  runs_on: workspace\n  tools: [shell]\n${job(`id: tick, ${EVERY}, script: a.py`)}`) });
+	fs.mkdirSync(path.join(house.root, "scripts"), { recursive: true });
+	fs.writeFileSync(path.join(house.root, "scripts", "a.py"), '#!/usr/bin/env python3\nimport os\nprint(os.getcwd() + "|" + os.environ["HOME"])\n', { mode: 0o755 });
+	const clock = { t: Date.now() };
+	const { rt } = await openRuntime(house, [], { now: () => clock.t, container: box.options, workspace: { guestRoot: root, proxyBase: box.port, connBase: box.conn } });
+	await rt.tick();
+	await idle(rt);
+	const got = alex(house).map((m) => m.body).join("\n");
+	assert.ok(got.includes(`${root}|${root}/home`), got);
+	assert.equal(claims(house)[0].result.status, "ok");
+	assert.ok(calls(box.dir).some((a) => a[0] === "run" && a.includes("bots.workspace=1")), "in the workspace's VM");
+	// The container system down and not startable: the job fails with why, and nothing runs anywhere.
+	await rt.workspaces.closeAll();
+	fs.writeFileSync(path.join(box.dir, "down"), "");
+	fs.writeFileSync(path.join(box.dir, "nostart"), "");
+	await rt.boxes.probe(true);
+	clock.t += 60_000;
+	await rt.tick();
+	await idle(rt);
+	await rt.close();
+	const failed = alex(house).map((m) => m.body).find((b) => b.includes("failed"));
+	assert.match(failed ?? "", /Job tick of ops \(script a\.py\) failed: it could not start: the workspace's container is not ready on this Mac/);
+	assert.equal(claims(house).filter((c) => c.result?.status === "failed").length, 1);
 });

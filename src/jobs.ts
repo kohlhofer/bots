@@ -15,7 +15,8 @@ import os from "node:os";
 import path from "node:path";
 import { writeAtomic, type House } from "./house.ts";
 import { alexDue, CATCH_UP_MS, localShort, utcStamp } from "./own-schedule.ts";
-import { isScriptName, type Job, type Persona } from "./persona.ts";
+import { effectiveRunsOn, isScriptName, type Job, type Persona } from "./persona.ts";
+import type { ShellResult } from "./tools/shell.ts";
 import { killTree } from "./sandbox.ts";
 import { escapeControls, quote, truncateBytes } from "./text.ts";
 
@@ -81,6 +82,26 @@ export function jobEnv(root: string): { HOME: string; PATH: string } {
 const unique = (id: string) => createHash("sha256").update(id).digest("hex").slice(0, 16);
 const cleaned = (text: string) => escapeControls(text.replace(/\r\n/g, "\n"));
 
+/**
+ * Runs a job's script in the persona's own container: its workspace, or a throwaway container (src/workspace.ts, src/shell-container.ts).
+ * `script` is the file's bytes; the runner never falls back to this Mac.
+ */
+export type BoxedRunner = (persona: Persona, script: Buffer, ms: number, signal: AbortSignal) => Promise<ShellResult>;
+
+/** Where a persona's jobs run: in its container when its shell works in one, else on this Mac as before. */
+export const jobPlace = (p: Persona): "workspace" | "container" | "mac" => (p.tools.includes("shell") ? effectiveRunsOn(p) : "mac");
+
+/** The largest script sent into a container: it travels in the command line the guest reads (at most 1 MB), base64-encoded. */
+export const MAX_BOXED_SCRIPT = 512 * 1024;
+
+/**
+ * The command that runs a script's bytes in a container: written to a fresh folder in the guest's /tmp, made executable and run
+ * there, so a shebang works as on the Mac, with the working folder the container's own (/ws, or work/).
+ */
+export function boxedCommand(script: Buffer): string {
+	return `d=$(mktemp -d /tmp/bots-job.XXXXXX) && printf %s '${script.toString("base64")}' | base64 -d > "$d/job" && chmod 700 "$d/job" && "$d/job"; s=$?; rm -rf "$d"; exit $s`;
+}
+
 /** A job that started: its stop kills the tree and leaves the claim without a result, for the next start to tell the owner. */
 type Running = { stop(): void; done: Promise<void> };
 
@@ -96,8 +117,11 @@ export class Jobs {
 	private notice: (text: string, id: string, about?: string) => void;
 	/** When a script card added this job: a fire due before then is not this job's to make, also inside the catch-up window. */
 	private addedAt: (persona: string, job: string) => number | undefined;
-	constructor(house: House, log: (line: string) => void, now: () => number, notice: (text: string, id: string, about?: string) => void, addedAt: (persona: string, job: string) => number | undefined = () => undefined) {
+	/** Runs a job of a persona whose shell works in a container; absent, every job runs on this Mac. */
+	private boxed?: BoxedRunner;
+	constructor(house: House, log: (line: string) => void, now: () => number, notice: (text: string, id: string, about?: string) => void, addedAt: (persona: string, job: string) => number | undefined = () => undefined, boxed?: BoxedRunner) {
 		this.addedAt = addedAt;
+		if (boxed) this.boxed = boxed;
 		this.house = house;
 		this.log = log;
 		this.now = now;
@@ -113,10 +137,11 @@ export class Jobs {
 		if (this.closing) return;
 		// A script has real effects: after a sleep or a stall it stays inside the catch-up window, as it does at startup.
 		const from = Math.max(since, now - CATCH_UP_MS);
-		for (const p of personas) for (const job of p.jobs) for (const { due } of alexDue([job.cron], Math.max(from, this.addedAt(p.id, job.id) ?? -Infinity), now)) this.fire(p.id, job, due);
+		for (const p of personas) for (const job of p.jobs) for (const { due } of alexDue([job.cron], Math.max(from, this.addedAt(p.id, job.id) ?? -Infinity), now)) this.fire(p, job, due);
 	}
 
-	private fire(persona: string, job: Job, due: number): void {
+	private fire(p: Persona, job: Job, due: number): void {
+		const persona = p.id;
 		const id = claimId(persona, job.id, due);
 		const file = this.claimFile(id);
 		if (fs.existsSync(file)) return;
@@ -159,7 +184,48 @@ export class Jobs {
 			if ((err as NodeJS.ErrnoException).code !== "EEXIST") this.log(`ERROR job ${id}: could not claim it: ${(err as Error).message}`);
 			return;
 		}
-		this.start(persona, job, claim, file, key);
+		const place = jobPlace(p);
+		if (place !== "mac" && this.boxed) this.startBoxed(p, place, job, claim, file, key);
+		else this.start(persona, job, claim, file, key);
+	}
+
+	/** A job of a persona whose shell works in a container: its script runs there, never on this Mac, under the same claim, timeout and report. */
+	private startBoxed(p: Persona, place: "workspace" | "container", job: Job, claim: Claim, file: string, key: string): void {
+		const persona = p.id;
+		this.log(`EVENT job-start ${persona} ${job.id} ${claim.id} script=${job.script} in=${place}`);
+		const abort = new AbortController();
+		let stopped = false;
+		const running: Running = { stop: () => ((stopped = true), abort.abort()), done: Promise.resolve() };
+		this.running.set(key, running);
+		running.done = (async () => {
+			let r: ShellResult | undefined;
+			let spawnError: string | undefined;
+			try {
+				const bytes = fs.readFileSync(path.join(scriptsDir(this.house.root), job.script));
+				if (bytes.length > MAX_BOXED_SCRIPT) spawnError = `the script is over ${MAX_BOXED_SCRIPT / 1024} KB, the most that goes into a container`;
+				else r = await this.boxed!(p, bytes, job.timeoutMs, abort.signal);
+			} catch (err) {
+				spawnError = (err as Error).message;
+			} finally {
+				this.running.delete(key);
+			}
+			if (stopped) return;
+			// A command the container did not run says so in its stderr ("Not run: ..."): a failure, with that line, as a spawn error is on the Mac.
+			const notRun = r && r.exit_code === null && !r.timed_out && r.stderr.startsWith("Not run:");
+			try {
+				this.report(persona, job, claim, file, {
+					code: r?.exit_code ?? null,
+					signal: null,
+					timedOut: r?.timed_out ?? false,
+					...(spawnError !== undefined ? { spawnError } : notRun ? { spawnError: r!.stderr.slice("Not run: ".length).split("\n")[0] } : {}),
+					stdout: r?.stdout ?? "",
+					total: Buffer.byteLength(r?.stdout ?? ""),
+					stderr: (r?.stderr ?? "").slice(-STDERR_TAIL),
+				});
+			} catch (err) {
+				this.log(`ERROR job ${claim.id}: ${(err as Error).message}`);
+			}
+		})();
 	}
 
 	private start(persona: string, job: Job, claim: Claim, file: string, key: string): void {

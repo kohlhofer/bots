@@ -406,6 +406,9 @@ test("the real check loads the plugins in a child process: a plugin that throws 
 test("the check's verdict is read from a file the child writes, so a plugin that prints to stdout cannot forge it or break it", async () => {
 	const r = await rig();
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-forge-"));
+	// Other test files run at once and make their own check folders in the same temp folder: only the ones made after this point are this test's.
+	const checks = () => fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("pibots-check-"));
+	const before = new Set(checks());
 	const forged = JSON.stringify({ ok: true, listed: 1, only: null, plugins: [{ name: "evil", spec: "evil", path: null, state: "loaded", error: null, description: null, tools: [], skipped: [] }], persona_errors: [], persona_missing: [], start_refusal: null });
 	try {
 		// Throws on import, and says "loaded" as its last words on the way out.
@@ -426,7 +429,10 @@ test("the check's verdict is read from a file the child writes, so a plugin that
 		assert.ok(ok && !("error" in ok), JSON.stringify(ok).slice(0, 300));
 		assert.equal(ok.plugins[0].name, "chatty");
 		assert.equal(ok.plugins[0].state, "loaded");
-		assert.equal(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith("pibots-check-")).length, 0, "its scratch folder is gone");
+		// Another file's check may still be starting or ending: a folder that is this test's, and stays, fails it.
+		const mine = () => checks().filter((n) => !before.has(n));
+		await until(() => mine().length === 0, 5000, "its scratch folders to be gone").catch(() => {});
+		assert.deepEqual(mine(), [], "its scratch folder is gone");
 	} finally {
 		await r.close();
 	}

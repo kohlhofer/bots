@@ -3,6 +3,7 @@
 import { spawn } from "node:child_process";
 import { Browsers, IMAGE, SENTENCES, SmokeUnsafe, type BrowsersOptions } from "./browser.ts";
 import { loadOwner } from "./owner.ts";
+import { ensureTools } from "./ws-tools.ts";
 
 const PULL_MS = 15 * 60_000;
 
@@ -37,6 +38,8 @@ export async function browserCommand(houseDir: string, args: string[], opts: Par
 		return 1;
 	}
 	console.log("image: present");
+	// The installers workspaces carry (src/ws-tools.ts); a workspace also fetches them at its first start, so a failure here stops nothing.
+	if (!opts.cli) console.log((await ensureTools()) ? "workspace tools: uv and pixi ready" : "workspace tools: not fetched now; a workspace fetches them at its first start");
 	try {
 		const product = await b.smoke();
 		console.log(`smoke test: ${product} started, DevTools answered, a name that is this Mac was refused, the guest has only lo and no route out of its own, the address guard refused a name that resolves to loopback`);

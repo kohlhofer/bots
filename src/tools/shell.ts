@@ -44,9 +44,6 @@ export type ConnectionLink = {
 
 export type ShellResult = { stdout: string; stderr: string; exit_code: number | null; timed_out: boolean };
 
-/** What a container shell says when its bot holds a secret, which the container does not carry yet: the command is not run, and never on the Mac instead. */
-export const secretsInContainer = (owner: Owner): string => `Not run: this bot's shell holds a secret and runs in a container; that comes to containers in a later step. Do not retry. Tell ${owner.id} with bots_ask.`;
-
 /** What a shell call says where this computer cannot run one (src/platform.ts): not run, and never on another sandbox instead. */
 export const shellNotHere = (why: string, owner: Owner): string => `Not run: ${why} Do not retry. Tell ${owner.id} with bots_ask.`;
 
@@ -170,7 +167,8 @@ export function readSecret(dir: string, name: string, owner: string): { value?: 
 		if (typeof process.getuid === "function" && st.uid !== process.getuid()) return { why: `${shown} is not ${owner}'s; ${fix}` };
 		if (st.mode & 0o077) return { why: `${shown} is readable by others (chmod 600 ${shown})` };
 		// An ACL can open a 0600 file to others; ls -le lists its entries as " 0: ...".
-		if (/^\s*\d+: /m.test(execFileSync("/bin/ls", ["-le", file], { encoding: "utf8", timeout: 5000 }))) return { why: `${shown} has an ACL (chmod -N ${shown})` };
+		// macOS only: GNU ls has no -e, and a Linux ACL is not this one (the shell itself runs only on a Mac).
+		if (process.platform === "darwin" && /^\s*\d+: /m.test(execFileSync("/bin/ls", ["-le", file], { encoding: "utf8", timeout: 5000 }))) return { why: `${shown} has an ACL (chmod -N ${shown})` };
 		if (st.size > MAX_SECRET) return { why: `${shown} is over 16 KB` };
 		const buf = Buffer.alloc(st.size);
 		const value = buf
@@ -368,7 +366,6 @@ export function shellTool(env: ToolEnv) {
 				if (list_jobs === true) return text(JSON.stringify({ running: env.bgJobs.running(id).map((j) => ({ id: j.id, command: j.command, started: j.started, log: j.log })), at_most: MAX_BACKGROUND }));
 				if (typeof stop_job === "string" && stop_job !== "") return text(env.bgJobs.stop(id, stop_job.trim()) ? JSON.stringify({ stopping: stop_job.trim(), note: "A message comes when it has ended." }) : `Not stopped: you have no running background command ${escapeControls(stop_job.slice(0, 40))}. list_jobs: true lists them.`);
 				if (!cmd) return text("Not run: give a command.");
-				if (persona.shell?.secrets.length) return text(secretsInContainer(env.house.owner));
 				const run = (await caller(api, context)).run;
 				const link: ConnectionLink | undefined = env.broker && env.proxy ? { broker: env.broker, proxy: env.proxy, ...(run ? { run: run.runId } : {}) } : undefined;
 				const hosts = containerHosts(run, persona.shell);
@@ -386,14 +383,12 @@ export function shellTool(env: ToolEnv) {
 			// A bot that works in a container never falls back to the Mac: when the container cannot run the command, it is not run.
 			else if (effectiveRunsOn(persona) === "workspace") {
 				if (!env.workspaces) r = { stdout: "", stderr: "Not run: workspaces are not set up in this runtime.", exit_code: null, timed_out: false };
-				else if (persona.shell?.secrets.length) r = { stdout: "", stderr: secretsInContainer(env.house.owner), exit_code: null, timed_out: false };
 				else {
 					const hosts = containerHosts(run, persona.shell);
 					r = await env.workspaces.run(env.house, id, persona.shell, cmd, timeoutMs(Number(timeout_minutes)), context.abortSignal, link, { ...(run ? { run: run.runId } : {}), ...(hosts ? { hosts } : {}) });
 				}
 			} else if (effectiveRunsOn(persona) === "container") {
 				if (!env.boxes) r = { stdout: "", stderr: "Not run: the container shell is not set up in this runtime.", exit_code: null, timed_out: false };
-				else if (persona.shell?.secrets.length) r = { stdout: "", stderr: secretsInContainer(env.house.owner), exit_code: null, timed_out: false };
 				else {
 					const hosts = containerHosts(run, persona.shell);
 					r = await env.boxes.run(env.house, id, persona.shell, cmd, timeoutMs(Number(timeout_minutes)), context.abortSignal, link, { ...(run ? { run: run.runId } : {}), ...(hosts ? { hosts } : {}) });

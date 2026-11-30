@@ -48,6 +48,18 @@ test("a workspace keeps /ws between commands, in one VM, with its home and temp 
 	assert.deepEqual(values(argv, "--mount"), [], "no listed path and not the persona's folder");
 });
 
+test("the installers' folder is shown read-only at /opt/bots/bin, on PATH after what a command installed; without it nothing is mounted", async (t) => {
+	const tools = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-wstools-"));
+	t.after(() => fs.rmSync(tools, { recursive: true, force: true }));
+	const { house, dir, ws, root } = await wsRig(t, { tools: async () => tools });
+	const a = await ws.run(house, "kb", spec(), "echo $PATH", 20_000);
+	assert.equal(a.stdout.split(":").slice(0, 3).join(":"), `${root}/home/.local/bin:${root}/home/.pixi/bin:/opt/bots/bin`);
+	assert.deepEqual(values(runs(dir)[0], "--mount"), [`type=bind,source=${tools},target=/opt/bots/bin,readonly`]);
+	const none = await wsRig(t, { tools: async () => undefined });
+	assert.equal((await none.ws.run(none.house, "kb", spec(), "true", 20_000)).exit_code, 0, "a workspace starts without them");
+	assert.deepEqual(values(runs(none.dir)[0], "--mount"), []);
+});
+
 test("a listed write path is not mounted in a workspace", async (t) => {
 	const { house, dir, ws } = await wsRig(t);
 	const out = outside(t);
@@ -146,10 +158,28 @@ test("the prompt tells a workspace persona where its files stay and what it cann
 	const text = houseSection(LEGACY_OWNER, ["shell"], 2000, undefined, "fresh", spec(), [], "workspace");
 	assert.match(text, /shell runs commands in your own workspace: .* whose folder \/ws stays between commands and runs \(its size, CPUs and memory are Alex's to set\)\./);
 	assert.match(text, /apt-get does not work/);
+	assert.match(text, /For Python use uv .* use pixi global install <name>, from conda-forge/);
 	assert.match(text, /up to 8 run at once\./);
 	assert.match(text, /background: true/);
 	assert.match(text, /share_port: <its port>/);
 	assert.match(text, /the package registries \(npm, PyPI, crates\.io and the like\)/);
 	assert.doesNotMatch(text, /throwaway/);
+	assert.match(text, /It reaches any public https site through a proxy/);
+	const off = houseSection(LEGACY_OWNER, ["shell"], 2000, undefined, "fresh", spec(), [], "workspace", {}, {}, { web: false });
+	assert.match(off, /It reaches only the sites listed for it and the package registries \(Alex turned the open web off for this workspace\), through a proxy;/);
 	void os;
+});
+
+test("a workspace command gets the persona's secrets in its environment, masked in what comes back, and reaches only its listed hosts and the registries", async (t) => {
+	const secrets = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-wsec-"));
+	fs.writeFileSync(path.join(secrets, "KB_TOKEN"), "tok-1234567890", { mode: 0o600 });
+	process.env.BOTS_TEST_SECRETS_DIR = secrets;
+	t.after(() => (delete process.env.BOTS_TEST_SECRETS_DIR, fs.rmSync(secrets, { recursive: true, force: true })));
+	const { house, dir, ws } = await wsRig(t, { registryHosts: ["registry.npmjs.org"] });
+	const r = await ws.run(house, "kb", spec({ secrets: ["KB_TOKEN"] }), 'echo "$KB_TOKEN"; curl -s -o /dev/null https://example.com || true', 20_000);
+	assert.equal(r.stdout, "[secret KB_TOKEN]", JSON.stringify(r));
+	assert.match(r.stderr, /refused: example\.com:443 \(not one of the hosts listed for this persona/);
+	assert.ok(!JSON.stringify(calls(dir)).includes("tok-1234567890"), "never in the container tool's argv");
+	const plain = await ws.run(house, "kb", spec(), 'echo "${KB_TOKEN:-none}"', 20_000);
+	assert.equal(plain.stdout, "none", "a command of a spec without it does not get it");
 });

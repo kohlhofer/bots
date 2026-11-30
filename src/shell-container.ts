@@ -31,10 +31,33 @@ import { checkPath, type ShellSpec } from "./shell-box.ts";
 import { chain, compare, lines as guardLines, noticeText, snapshot, type Guard } from "./shell-guard.ts";
 import { escapeControls } from "./text.ts";
 import type { Capability } from "./connection-proxy.ts";
-import { MAX_CAPTURE, MAX_TIMEOUT_MS, type ConnectionLink, type ShellResult } from "./tools/shell.ts";
+import { MAX_CAPTURE, MAX_TIMEOUT_MS, readSecret, secretsDir, type ConnectionLink, type ShellResult } from "./tools/shell.ts";
+
+/**
+ * The secrets a container or workspace command is given (`bots.shell.secrets`), read for this command alone as on the Mac: each is
+ * set in the command's environment by the guest, sent over the container's own socket (never argv, never a file on this Mac), and
+ * masked in what comes back. `missing` says why one was left out.
+ */
+export function guestSecrets(spec: ShellSpec | undefined, ownerName: string): { values: [string, string][]; missing: string[] } {
+	const values: [string, string][] = [];
+	const missing: string[] = [];
+	for (const name of spec?.secrets ?? []) {
+		const s = readSecret(secretsDir(), name, ownerName);
+		if (s.value === undefined) missing.push(`secret ${name} is not set: ${s.why}.`);
+		else values.push([name, s.value]);
+	}
+	return { values, missing };
+}
+
+/** A secret's value as its name in output; one shorter than 8 characters is not masked, as on the Mac. */
+export const maskSecrets = (values: [string, string][], t: string): string => values.reduce((acc, [name, v]) => (v.length >= 8 ? acc.split(v).join(`[secret ${name}]`) : acc), t);
 
 /** The image the browser pulled (src/browser.ts): it has git, bash, node, python3 and perl. A dedicated shell image is a later step. */
 export const SHELL_IMAGE = IMAGE;
+/** A build's step: the suite has timing-sensitive tests that fail under 4 CPUs (measured: two of 2,786 in a build's check). */
+const BUILD_SIZE = { cpus: "8", memory: "8192M" };
+/** How long `container system start` may take before bots gives up on it. */
+const START_SYSTEM_MS = 45_000;
 export const SHELL_LABEL = "bots.shell";
 export const NAME_PREFIX = "bots-shell-";
 /** The prefix of the folder that holds one container's two sockets, in the temp folder. */
@@ -344,6 +367,12 @@ export type RunOptions = {
 	run?: string;
 	/** Only these hosts (a name, `*.name`, optionally `:port`) may be reached through the proxy; none listed refuses every connection. Without it, any public https site. */
 	hosts?: string[];
+	/**
+	 * A build's step (src/build-box.ts) instead of a persona's command: exactly these folders (each at its own path), this working
+	 * folder, these environment variables over the shell's, and its connection leg (127.0.0.1:3129 in the guest) carried to `upstream`
+	 * on this Mac. No persona folder, no work/ and no guard: the build's own checks judge what it wrote.
+	 */
+	box?: { mounts: Mount[]; cwd: string; env: Record<string, string>; upstream?: string };
 };
 
 export type Refused = { target: string; count: number; why: string };
@@ -528,12 +557,24 @@ export class ShellBoxes {
 		if ((this.opts.platform ?? `${process.platform}-${process.arch}`) !== "darwin-arm64") return no(SENTENCES.mac);
 		if (!this.cliPath()) return no(SENTENCES.missing);
 		const status = await this.cli(["system", "status"]);
-		if (!status.ok || !/^status\s+running\b/m.test(status.out)) return no(SENTENCES.stopped);
+		if (!status.ok || !/^status\s+running\b/m.test(status.out)) return { state: "not_ready", why: SENTENCES.stopped, startable: true };
 		const image = await this.imageState();
 		if (image === "shape") return no(SENTENCES.shape);
 		if (image === "absent") return no(SENTENCES.image);
 		if ((await this.listed()) === null) return no(SENTENCES.shape);
 		return { state: "ready" };
+	}
+
+	/**
+	 * Starts the container system when its tool is there and it is stopped (after a reboot it may not come back by itself), then probes
+	 * again. Never installs a kernel (`--disable-kernel-install`): a system never set up stays not ready, with its sentence. Never throws.
+	 */
+	async startSystem(): Promise<Availability> {
+		const now = await this.probe(true);
+		if (now.state !== "not_ready" || !now.startable) return now;
+		const r = await this.cli(["system", "start", "--disable-kernel-install", "--timeout", "30"], START_SYSTEM_MS);
+		this.log(r.ok ? "EVENT container system started by bots" : `WARN container system did not start: ${flat(r.out.trim().slice(-200)) || "no answer"}`);
+		return this.probe(true);
 	}
 
 	/** Whether the pinned image is in the store; "shape" when the CLI's list is not what this code reads. */
@@ -740,9 +781,10 @@ export class ShellBoxes {
 		let onAbort: (() => void) | undefined;
 		let cap: Capability | undefined;
 		const usable: string[] = [];
-		// A secret the command prints never reaches the persona: its connections' credentials and its own capability come back as names.
+		const secrets = guestSecrets(spec, house.owner.name);
+		// A secret the command prints never reaches the persona: its own secrets, its connections' credentials and its own capability come back as names.
 		const mask = (t: string) => {
-			let out = t;
+			let out = maskSecrets(secrets.values, t);
 			for (const n of usable) out = link!.broker.redact(n, out);
 			return cap ? out.split(cap.token).join("[secret connections]") : out;
 		};
@@ -762,11 +804,12 @@ export class ShellBoxes {
 			if (state.state !== "ready") return notRun(`the container is not ready on this Mac; do not retry. Tell ${house.owner.id} with bots_ask; what ${house.owner.name} has to do: ${state.state === "not_ready" ? state.why : "the container tool is still being checked"}`);
 			const bin = this.cliPath();
 			if (!bin) return notRun(`the container is not ready on this Mac; do not retry. Tell ${house.owner.id} with bots_ask; what ${house.owner.name} has to do: ${SENTENCES.missing}`);
-			fs.mkdirSync(path.join(house.root, "work"), { recursive: true });
-			const { mounts, work, dropped } = containerMounts(house.root, persona, spec);
-			const problem = rwProblem(work);
+			const box = opts.box;
+			if (!box) fs.mkdirSync(path.join(house.root, "work"), { recursive: true });
+			const { mounts, work, dropped } = box ? { mounts: box.mounts, work: box.cwd, dropped: [] as string[] } : containerMounts(house.root, persona, spec);
+			const problem = box ? undefined : rwProblem(work);
 			if (problem) return notRun(`the work folder of this house cannot be mounted: ${problem}.`);
-			ctx.guard = snapshot(mounts.filter((m) => m.rw).map((m) => ({ dir: m.path, work: m.path === work })));
+			if (!box) ctx.guard = snapshot(mounts.filter((m) => m.rw).map((m) => ({ dir: m.path, work: m.path === work })));
 			// The connections it was given: each one's credential is read now (so a missing one is said, and masked in the output).
 			const unusable: string[] = [];
 			for (const name of spec?.connections ?? []) {
@@ -778,12 +821,13 @@ export class ShellBoxes {
 					unusable.push(`connection ${name} is not usable: ${link ? link.broker.redact(name, (err as Error).message) : (err as Error).message}.`);
 				}
 			}
-			const upstream = usable.length && link ? await link.proxy.start() : undefined;
+			const upstream = box?.upstream ?? (usable.length && link ? await link.proxy.start() : undefined);
 			const before = opts.run ? (this.used.get(opts.run) ?? 0) : 0;
 			const left = (this.opts.egress?.maxBytes ?? MAX_BYTES) - before;
 			// A command given connections can read through them, so it reaches only the persona's listed public hosts from its start, as a
 			// tainted or browsed run does: it must not be able to send what it reads to any site.
-			const hosts = opts.hosts ?? (upstream ? [...(spec?.hosts ?? [])] : undefined);
+			// A secret is held the same way: on the Mac it reaches only the listed hosts, and so it does here.
+			const hosts = opts.hosts ?? (upstream || secrets.values.length ? [...(spec?.hosts ?? [])] : undefined);
 			// One retry (a new container with a new name) when the guest died or said nothing before its first byte: never after any byte
 			// came from it, at most once, and only while the command's own time has not run out.
 			const began = Date.now();
@@ -793,7 +837,7 @@ export class ShellBoxes {
 				if (upstream) l.upstream = upstream;
 				try {
 					const up = (async () => {
-						await this.start(l, bin, mounts);
+						await this.start(l, bin, mounts, !!box, box ? BUILD_SIZE : undefined);
 						await this.connected(l, this.opts.startMs ?? START_MS);
 					})();
 					up.catch(() => {});
@@ -815,7 +859,8 @@ export class ShellBoxes {
 				if (signal?.aborted) onAbort();
 				else signal?.addEventListener("abort", onAbort, { once: true });
 			});
-			const env = this.env(spec);
+			const env = { ...this.env(spec), ...(box?.env ?? {}) };
+			for (const [name, value] of secrets.values) env[name] = value;
 			// What the command is given in files, written by the guest into the container's tmpfs (mode 600, never into argv or this
 			// host's disk): its git configuration, and the capability for its connections, which is minted now and ends with the command.
 			const folder = `${this.tmp}/.bots`;
@@ -841,7 +886,7 @@ export class ShellBoxes {
 				// Cut off (a timeout or an abort): what the command had printed so far is returned, as on the Mac.
 				const part = control.partial();
 				const cut = [part.dropped.stdout ? `[container] stdout was cut at ${MAX_CAPTURE / 1024 / 1024} MB; ${part.dropped.stdout} more bytes were dropped.` : "", part.dropped.stderr ? `[container] stderr was cut at ${MAX_CAPTURE / 1024 / 1024} MB; ${part.dropped.stderr} more bytes were dropped.` : ""];
-				return { stdout: mask(part.stdout.toString("utf8").trim()), stderr: mask([part.stderr.toString("utf8").trim(), ...(dropped.length ? [`[sandbox] Left out of this command: ${dropped.join("; ")}.`] : []), ...unusable.map((m) => `[sandbox] The ${m}`), ...cut, ...lines].filter(Boolean).join("\n")), exit_code: null, timed_out: killed === "timeout" };
+				return { stdout: mask(part.stdout.toString("utf8").trim()), stderr: mask([part.stderr.toString("utf8").trim(), ...(dropped.length ? [`[sandbox] Left out of this command: ${dropped.join("; ")}.`] : []), ...unusable.map((m) => `[sandbox] The ${m}`), ...secrets.missing.map((m) => `[sandbox] The ${m}`), ...cut, ...lines].filter(Boolean).join("\n")), exit_code: null, timed_out: killed === "timeout" };
 			}
 			if (outcome.error !== undefined) {
 				const n = notRun(outcome.error);
@@ -852,6 +897,7 @@ export class ShellBoxes {
 			const notes = [
 				dropped.length ? `[sandbox] Left out of this command: ${dropped.join("; ")}.` : "",
 				...unusable.map((m) => `[sandbox] The ${m}`),
+				...secrets.missing.map((m) => `[sandbox] The ${m}`),
 				outcome.end === "closed" ? "[container] The command ended its container's link." : "",
 				outcome.end === "violation" ? "[container] The container broke its link and was removed." : "",
 				outcome.dropped.stdout ? `[container] stdout was cut at ${MAX_CAPTURE / 1024 / 1024} MB; ${outcome.dropped.stdout} more bytes were dropped.` : "",
@@ -915,7 +961,8 @@ export class ShellBoxes {
 	}
 
 	/** The container of a Live: its sockets, and its guest. Its exit before the control stream came marks it failed. */
-	private async start(l: Live, bin: string, mounts: Mount[]): Promise<void> {
+	/** `init`: a build's step gets an init process as PID 1 that reaps what its tests kill (`--init`), as on any Linux computer; a persona's command keeps the guest as PID 1. */
+	private async start(l: Live, bin: string, mounts: Mount[], init = false, size?: { cpus: string; memory: string }): Promise<void> {
 		const sock = path.join(l.dir, "s.sock");
 		// Counted from accept, before a connection has said what it is: a guest that opens sockets and sends nothing cannot take this process's descriptors.
 		l.server.maxConnections = MAX_GUEST_CONNECTIONS;
@@ -932,7 +979,8 @@ export class ShellBoxes {
 		const args = [
 			"run", "--rm", "--name", l.name,
 			"--label", `${SHELL_LABEL}=1`, "--label", `bots.house=${this.house}`, "--label", `bots.boot=${this.boot}`, "--label", `bots.persona=${l.persona}`,
-			"--network", "none", "--no-dns", "--read-only", "--tmpfs", `/tmp:size=${TMPFS_MB}m`, "--cap-drop", "ALL", "--user", `${uid}:${gid}`, "-m", MEMORY, "--cpus", CPUS, "--progress", "none",
+			"--network", "none", "--no-dns", "--read-only", "--tmpfs", `/tmp:size=${TMPFS_MB}m`, "--cap-drop", "ALL", "--user", `${uid}:${gid}`, "-m", size?.memory ?? MEMORY, "--cpus", size?.cpus ?? CPUS, "--progress", "none",
+			...(init ? ["--init"] : []),
 			...mounts.flatMap(mountArgs),
 			"-v", `${sock}:/run/s.sock`,
 			SHELL_IMAGE, "node", "-e", guest(),

@@ -8,6 +8,7 @@
 // was cut off (a restart) is never repeated blindly: prepare, code and check fail the build with a notice; publish and
 // report are idempotent (the push and the pull request go by branch name, the messages by id) and run again.
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { promises as dns } from "node:dns";
 import fs from "node:fs";
 import os from "node:os";
@@ -21,6 +22,8 @@ import type { Cmd, CmdResult, Policy, Runner } from "./sandbox.ts";
 import { escapeControls, quote, truncateBytes } from "./text.ts";
 import type { Part, TxMessage } from "./transcript.ts";
 import { type Owner } from "./owner.ts";
+import { modelEnv, sh, startModelProxy, type BoxStep, type BuildBox } from "./build-box.ts";
+import type { ShellResult } from "./tools/shell.ts";
 
 export const MAX_TITLE = 80;
 export const MAX_BRIEF = 8 * 1024;
@@ -44,6 +47,8 @@ export type Build = {
 	/** The phase running, or the last one begun. */
 	phase?: Phase;
 	phases?: Partial<Record<Phase, { started: string; ended?: string }>>;
+	/** Where the coding agent and the checks run: a throwaway container when the container system was ready at the start (src/build-box.ts), else this Mac's sandbox. Kept for a resume. */
+	place?: "container" | "mac";
 	/** Where the branch is pushed: build_repo, else the live checkout's origin. */
 	repo?: string;
 	branch?: string;
@@ -105,6 +110,8 @@ export type BuildDeps = {
 	env: Record<string, string>;
 	/** A git binary that works in the sandbox (not xcrun's /usr/bin/git shim); undefined to use PATH's. */
 	git?: string;
+	/** The container system, for a build that runs there (src/build-box.ts); absent, every build runs in this Mac's sandbox. */
+	box?: BuildBox;
 };
 
 export type BuildEnv = {
@@ -175,7 +182,7 @@ export const writeBuild = (house: House, b: Build) => writeAtomic(path.join(buil
 export function places(house: House, id: string) {
 	const root = path.join(house.root, "builds");
 	const repo = path.join(root, "repo");
-	return { root, repo, gitDir: path.join(repo, ".git"), wt: path.join(root, id), scratch: path.join(root, `${id}.tmp`), settings: path.join(root, ".srt") };
+	return { root, repo, gitDir: path.join(repo, ".git"), wt: path.join(root, id), scratch: path.join(root, `${id}.tmp`), settings: path.join(root, ".srt"), box: path.join(root, `${id}.box`), modules: path.join(root, "linux-modules") };
 }
 
 /** `add-a-comment`: the title's words, a-z0-9, at most 40 characters. */
@@ -405,6 +412,149 @@ export async function runBuild(b: Build, env: BuildEnv, signal: AbortSignal): Pr
 	record();
 	env.log(`EVENT build ${b.id} ${b.state}${b.phase ? ` at ${b.phase}` : ""}`);
 
+	// ---- in a container (src/build-box.ts) ----
+
+	/** One step in a throwaway container; a step the container did not run, or one that timed out, fails the build. */
+	const step = async (st: Omit<BoxStep, "signal">, what: string): Promise<ShellResult> => {
+		if (signal.aborted) throw new Aborted();
+		const r = await deps.box!.step({ ...st, signal });
+		if (signal.aborted) throw new Aborted();
+		if (r.timed_out) throw new Failed(`${what} timed out after ${formatDuration(st.ms)}`);
+		if (r.exit_code === null && r.stderr.startsWith("Not run:")) throw new Failed(`${what} did not run: ${escapeControls(r.stderr.slice(9, 600))}`);
+		return r;
+	};
+	/** The environment of a step: a home and temp folder in the guest's tmpfs, the agent's git identity, nothing of the runtime's. */
+	const boxEnv = (): Record<string, string> => ({
+		// A home in the build's own folder, as on the Mac: the suite reads paths under /tmp as the scratch space they are.
+		HOME: path.join(at.box, "home"),
+		LANG: "C.UTF-8",
+		TERM: "dumb",
+		GIT_AUTHOR_NAME: "bots builder",
+		GIT_AUTHOR_EMAIL: "bots-builder@localhost",
+		GIT_COMMITTER_NAME: "bots builder",
+		GIT_COMMITTER_EMAIL: "bots-builder@localhost",
+		npm_config_update_notifier: "false",
+		BOTS_BUILD: b.id,
+	});
+	/** A fresh standalone clone of `rev` from the mirror at `dir`, made by this Mac, with Linux node_modules from the cache (made once per lock file). */
+	const boxClone = async (dir: string, rev: string) => {
+		fs.rmSync(dir, { recursive: true, force: true });
+		await git(["clone", "--quiet", "--no-hardlinks", "--no-checkout", at.repo, dir], "cloning for the container");
+		await git(["-C", dir, "checkout", "--quiet", "--detach", rev], "checking out for the container");
+		let lock: string | undefined;
+		try {
+			lock = fs.readFileSync(path.join(dir, "package-lock.json"), "utf8");
+		} catch {}
+		if (!lock) return;
+		const cache = path.join(at.modules, createHash("sha256").update(lock).digest("hex").slice(0, 16));
+		if (!fs.existsSync(path.join(cache, "node_modules"))) {
+			// npm ci from the lock file of a commit of the mirror's origin/main, with no install scripts, reaching only the npm registry.
+			const r = await step({ mounts: [{ path: at.box, rw: true }], cwd: dir, command: "npm ci --ignore-scripts --no-audit --no-fund 2>&1", env: boxEnv(), hosts: ["registry.npmjs.org"], ms: 15 * 60_000 }, "npm ci in the container");
+			if (r.exit_code !== 0) throw new Failed(`npm ci in the container failed (exit ${r.exit_code}): ${escapeControls(tail(r.stdout, 1024))}`);
+			const part = `${cache}.part-${process.pid}`;
+			fs.rmSync(part, { recursive: true, force: true });
+			fs.mkdirSync(part, { recursive: true });
+			await must({ file: "/bin/cp", args: ["-cR", path.join(dir, "node_modules"), path.join(part, "node_modules")], cwd: at.root, env: trusted, timeoutMs: 10 * 60_000 }, "keeping node_modules");
+			fs.rmSync(cache, { recursive: true, force: true });
+			fs.renameSync(part, cache);
+			return;
+		}
+		await must({ file: "/bin/cp", args: ["-cR", path.join(cache, "node_modules"), path.join(dir, "node_modules")], cwd: at.root, env: trusted, timeoutMs: 10 * 60_000 }, "copying node_modules");
+	};
+	const prepareBox = async () => {
+		await git(["-C", at.repo, "branch", "--quiet", "--force", b.branch!, b.base!], "making the branch");
+		fs.rmSync(at.box, { recursive: true, force: true });
+		fs.mkdirSync(path.join(at.box, "home"), { recursive: true });
+		await boxClone(path.join(at.box, "src"), b.base!);
+		if (!deps.model) throw new Failed("no model is configured (bots.yaml model)");
+	};
+	const codeBox = async (m: BuildModel, key: string | undefined) => {
+		const agentDir = path.join(at.box, "pi-agent");
+		writeAgentDir(agentDir, m);
+		fs.writeFileSync(path.join(at.box, "prompt.txt"), agentPrompt(b, b.branch!, house.owner));
+		for (const f of ["pi.jsonl", "pi.err", "out.bundle"]) fs.rmSync(path.join(at.box, f), { force: true });
+		// pi's own package, read-only: its CLI is a bundle that node runs (its native parts carry Linux builds).
+		const cli = fs.realpathSync(deps.pi);
+		const pkg = path.dirname(path.dirname(path.dirname(cli)));
+		const proxy = await startModelProxy(m.baseUrl, deps.lookup);
+		const log = new BuildLog(logPath(house, b.id), scrub);
+		let summary: string | undefined;
+		let offset = 0;
+		let rest = "";
+		// pi's events go to a file the container writes; this Mac reads what is new, so the transcript is live as on the Mac.
+		const drain = () => {
+			let fd: number | undefined;
+			try {
+				fd = fs.openSync(path.join(at.box, "pi.jsonl"), "r");
+				const size = fs.fstatSync(fd).size;
+				if (size <= offset) return;
+				const buf = Buffer.alloc(Math.min(size - offset, 4 * 1024 * 1024));
+				const n = fs.readSync(fd, buf, 0, buf.length, offset);
+				offset += n;
+				const lines = (rest + buf.subarray(0, n).toString("utf8")).split("\n");
+				rest = lines.pop() ?? "";
+				for (const line of lines) {
+					if (!line.trim()) continue;
+					const ev = log.event(line);
+					const text = ev && finalText(ev);
+					if (text) summary = text;
+				}
+			} catch {
+			} finally {
+				if (fd !== undefined) fs.closeSync(fd);
+			}
+		};
+		const poll = setInterval(drain, 1000);
+		let r: ShellResult;
+		try {
+			r = await step(
+				{
+					mounts: [
+						{ path: at.box, rw: true },
+						{ path: pkg, rw: false },
+					],
+					cwd: path.join(at.box, "src"),
+					command: `node ${sh(cli)} ${piArgs(m.provider, m.id).map(sh).join(" ")} < ../prompt.txt > ../pi.jsonl 2> ../pi.err; s=$?; git bundle create ../out.bundle ${sh(`${b.base}..HEAD`)} >/dev/null 2>&1; exit $s`,
+					env: { ...boxEnv(), ...modelEnv(), PI_CODING_AGENT_DIR: agentDir, PI_OFFLINE: "1", PI_TELEMETRY: "0", ...(key && !m.keyless ? { [m.keyEnv]: key } : {}) },
+					hosts: [],
+					upstream: proxy.address,
+					ms: env.config.buildTimeoutMs,
+				},
+				"the coding agent",
+			);
+		} catch (err) {
+			if (err instanceof Failed && /timed out/.test(err.message)) b.timedOut = true;
+			throw err;
+		} finally {
+			clearInterval(poll);
+			drain();
+			if (rest.trim()) log.event(rest);
+			try {
+				for (const line of fs.readFileSync(path.join(at.box, "pi.err"), "utf8").split("\n").slice(-200)) if (line.trim()) log.write({ type: "stderr", text: line });
+			} catch {}
+			for (const x of proxy.refused()) log.write({ type: "stderr", text: `[model proxy] refused: ${x}` });
+			proxy.close();
+			log.close();
+		}
+		b.summary = summary ? truncateBytes(scrub(summary), 32 * 1024) : undefined;
+		save();
+		if (r.exit_code !== 0) throw new Failed(`the coding agent exited with ${r.exit_code}: ${escapeControls(tail(scrub(`${r.stdout}\n${r.stderr}`), 1024))}`);
+		// Its commits come back as a bundle, a file: fetched into the mirror with its objects checked; no git of this Mac runs where the agent wrote.
+		const bundle = path.join(at.box, "out.bundle");
+		if (fs.existsSync(bundle)) await git(["-c", "transfer.fsckObjects=true", "-C", at.repo, "fetch", "--quiet", "--force", "--no-tags", bundle, `HEAD:refs/heads/${b.branch}`], "taking the agent's commits");
+	};
+	const checkBox = async () => {
+		const dir = path.join(at.box, "check");
+		await boxClone(dir, b.head!);
+		fs.mkdirSync(path.join(at.box, "home"), { recursive: true });
+		// No network at all: the tests' servers are on the container's own loopback.
+		const run = (command: string, ms: number, what: string) => step({ mounts: [{ path: at.box, rw: true }], cwd: dir, command: `${command} 2>&1`, env: boxEnv(), hosts: [], ms }, what);
+		const typecheck = await run("npm run --silent typecheck", 10 * 60_000, "npm run typecheck");
+		const test = await run("npm test", 20 * 60_000, "npm test");
+		b.checks = { typecheck: { ok: typecheck.exit_code === 0, tail: tail(scrub(typecheck.stdout)) }, test: { ok: test.exit_code === 0, tail: tail(scrub(test.stdout)) } };
+		save();
+	};
+
 	const phases: Record<Phase, () => Promise<void>> = {
 		prepare: async () => {
 			fs.mkdirSync(at.root, { recursive: true });
@@ -416,6 +566,9 @@ export async function runBuild(b: Build, env: BuildEnv, signal: AbortSignal): Pr
 			}
 			b.base = (await git(["-C", at.repo, "rev-parse", "--verify", "origin/main^{commit}"], "finding origin/main")).trim();
 			b.branch = `bots/${b.id}-${slug(b.title)}`;
+			b.place ??= deps.box?.ready() ? "container" : "mac";
+			save();
+			if (b.place === "container") return prepareBox();
 			fs.rmSync(at.wt, { recursive: true, force: true });
 			await git(["-C", at.repo, "worktree", "prune"], "pruning worktrees");
 			await git(["-C", at.repo, "worktree", "add", "--quiet", "-B", b.branch, at.wt, b.base], "adding the worktree");
@@ -445,6 +598,7 @@ export async function runBuild(b: Build, env: BuildEnv, signal: AbortSignal): Pr
 			if (m.signIn) throw new Failed("builds need a model with a key: a ChatGPT sign-in is not handed to a build's coding agent. Use an API key or a server for builds");
 			const key = deps.key();
 			if (!key && !m.keyless) throw new Failed("no model key (the model's key_file in ~/.config/bots is missing or empty)");
+			if (b.place === "container") return codeBox(m, key);
 			// Written now, not in prepare: a build resumed here after a change of model must not run pi on the old one.
 			fs.mkdirSync(path.join(at.scratch, "pi-agent"), { recursive: true });
 			writeAgentDir(path.join(at.scratch, "pi-agent"), m);
@@ -498,6 +652,7 @@ export async function runBuild(b: Build, env: BuildEnv, signal: AbortSignal): Pr
 			b.checkFiles = checkInputs(entries);
 			b.stat = truncateBytes((await git(["-C", at.repo, "diff", "--stat", b.base!, b.head], "the diff's stat")).trimEnd(), 8 * 1024);
 			save();
+			if (b.place === "container") return checkBox();
 			// The checks run on the commit that is pushed, in the sandbox with no network but this machine's local ports.
 			const box = { cwd: at.wt, env: sandboxEnv(deps, at, b), sandbox: policy(house, b.id, deps, []) };
 			await must({ ...box, file: "git", args: ["-c", "core.hooksPath=/dev/null", "reset", "--quiet", "--hard", b.head], timeoutMs: 2 * 60_000 }, "resetting the worktree");
@@ -619,6 +774,7 @@ async function cleanup(b: Build, env: BuildEnv): Promise<void> {
 	}
 	fs.rmSync(at.wt, { recursive: true, force: true });
 	fs.rmSync(at.scratch, { recursive: true, force: true });
+	fs.rmSync(at.box, { recursive: true, force: true });
 	if (fs.existsSync(at.gitDir))
 		await env.deps.run({ file: "git", args: ["-C", at.repo, "worktree", "prune"], cwd: at.root, env: { ...env.deps.env }, timeoutMs: 60_000 }, new AbortController().signal).catch(() => undefined);
 }

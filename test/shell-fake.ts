@@ -12,7 +12,7 @@
 // `volume create|inspect|rm <name>` keep a volume as a file v-<name>; a `run` with no socket mounted (a workspace's chown of its
 // volume) only logs and exits 0.
 //
-// Flags (files in `dir`): `down` and `noimage` are what the probe reads, `hang` makes every call but `run` hang, `stuck` makes
+// Flags (files in `dir`): `down` and `noimage` are what the probe reads (`system start` removes `down`, unless `nostart` is there too), `hang` makes every call but `run` hang, `stuck` makes
 // kill and delete do nothing (the close ladder ends in a SIGKILL of the helper), `runexit` makes `run` exit at once with the code
 // in it, `noguest` makes `run` start no guest, `failonce` makes the next `run` (only) exit 1 at once.
 import fs from "node:fs";
@@ -37,6 +37,7 @@ if (args[0] === "__runtime") { setInterval(() => { if (!fs.existsSync(dir)) proc
 else {
 	fs.appendFileSync(path.join(dir, "argv.log"), JSON.stringify(args) + "\\n");
 	if (args[0] !== "run" && flag("hang")) setTimeout(() => {}, 60000);
+	else if (args[0] === "system" && args[1] === "start") { if (!flag("nostart")) fs.rmSync(path.join(dir, "down"), { force: true }); process.exit(flag("nostart") ? 1 : 0); }
 	else if (args[0] === "system") { console.log(flag("down") ? "status  stopped" : "status  running"); process.exit(flag("down") ? 1 : 0); }
 	else if (args[0] === "image") { console.log(JSON.stringify(flag("noimage") ? [] : [{ configuration: { name: "x", descriptor: { digest: ${JSON.stringify(IMAGE_DIGEST)} } } }])); }
 	else if (args[0] === "ls") {

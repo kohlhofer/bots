@@ -4,13 +4,13 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { bounds } from "../src/workspace-settings.ts";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { House } from "../src/house.ts";
 import { loadPersona } from "../src/persona.ts";
 import { EditRefused, planScalarSplice, withRunsOn } from "../src/persona-edit.ts";
 import { sha256 } from "../src/proposal.ts";
-import { SECRETS_NOT_YET } from "../src/runs-on.ts";
 import { askPort, newPortCardId } from "../src/port-card.ts";
 import { readToolChanges } from "../src/tool-toggles.ts";
 import { listen } from "../src/web.ts";
@@ -97,7 +97,7 @@ async function setup(personas: Record<string, string>) {
 	const call = (route: string, init: RequestInit & { token?: string | null; type?: string | null } = {}) =>
 		fetch(`http://127.0.0.1:${port}${route}`, { ...init, headers: { ...(init.token === null ? {} : { authorization: `Bearer ${init.token ?? TOKEN}` }), ...(init.type === null ? {} : { "content-type": init.type ?? "application/json" }) } });
 	const post = (id: string, body: unknown) => call(`/api/personas/${encodeURIComponent(id)}/runs-on`, { method: "POST", body: JSON.stringify(body) });
-	type Row = { hash: string | null; value: string; explicit: boolean; container: { state: string; why?: string }; container_why?: string; confirm: { container: string; workspace: string; mac: string }; blocked?: string };
+	type Row = { hash: string | null; value: string; explicit: boolean; container: { state: string; why?: string }; confirm: { container: string; workspace: string; mac: string }; offer: string[]; blocked?: string };
 	const setupOf = async (id: string) => (await (await call(`/api/personas/${id}/setup`)).json()) as { runs_on?: Row };
 	const answer = async (r: Response) => ({ status: r.status, ...((await r.json()) as Record<string, unknown>) }) as { status: number; error?: string; ok?: boolean; hash?: string; warnings?: string[]; already?: boolean; change?: string; value?: string };
 	const close = async () => {
@@ -122,13 +122,15 @@ test("GET setup: the row is there for a persona that holds the shell, with the d
 		assert.equal(kb.explicit, false, "the default is not in the file");
 		assert.equal(kb.hash, sha256(text(s.house, "kb")));
 		assert.ok(["checking", "not_ready"].includes(kb.container.state), `no container CLI in a test: ${kb.container.state}`);
-		assert.equal(kb.container_why, undefined);
 		assert.equal(kb.confirm.container, `Its shell will see only work/ and ${dir}, and reach any public https site. Mac programs, Homebrew tools and other Mac folders will not be there. It can change any file in the folders listed as writable, git settings included; you get a notice if it changes one your Mac's tools obey. A run that read a web page or untrusted text reaches only the sites listed for it.`);
 		assert.match(kb.confirm.mac, /^Its shell runs commands as you inside these limits: writes work\/ and .*; reaches github\.com; .* This is this Mac's own sandbox, instead of a container\.$/);
+		assert.deepEqual(kb.offer, ["mac", "workspace", "container"], "its shell lists a Mac folder: the throwaway container is offered");
 		const boxed = (await s.setupOf("boxed")).runs_on!;
 		assert.deepEqual([boxed.value, boxed.explicit], ["container", true]);
+		assert.deepEqual(boxed.offer, ["mac", "workspace", "container"], "already there");
 		assert.equal(boxed.confirm.container, "Its shell will see only work/, and reach any public https site. Mac programs, Homebrew tools and other Mac folders will not be there. It can change any file in the folders listed as writable, git settings included; you get a notice if it changes one your Mac's tools obey. A run that read a web page or untrusted text reaches only the sites listed for it.");
-		assert.equal((await s.setupOf("secret")).runs_on!.container_why, SECRETS_NOT_YET);
+		assert.deepEqual((await s.setupOf("secret")).runs_on!.offer, ["mac", "workspace"], "no Mac folder, not there: two places");
+		assert.match((await s.setupOf("secret")).runs_on!.confirm.workspace, /Every command gets its secret KB_TOKEN, and then reaches only the sites listed for it\.$/);
 		assert.equal((await s.setupOf("plain")).runs_on, undefined, "no shell, no row");
 		assert.equal((await s.setupOf("kept")).runs_on, undefined, "shell off: no row (its kept block is still checked on a change)");
 		assert.equal((await s.setupOf("admin")).runs_on, undefined);
@@ -195,11 +197,6 @@ test("POST runs-on refusals: no token, content type, size, bad bodies, Admin and
 		assert.deepEqual([broken.status, /^broken's setup does not load now: unknown key nope/.test(broken.error!)], [409, true]);
 		const stale = await s.answer(await s.post("kb", { value: "container", hash: "0".repeat(64), confirm: true }));
 		assert.deepEqual([stale.status, stale.error], [409, "kb's setup changed while this page was open. The row now shows what it holds; try again."]);
-		// A shell that holds a secret cannot be moved into a container, in the file as it is and in a kept block; it can always be moved back.
-		for (const id of ["secret", "kept"]) {
-			const r = await s.answer(await s.post(id, { value: "container", hash: sha256(text(s.house, id)), confirm: true }));
-			assert.deepEqual([r.status, r.error], [409, SECRETS_NOT_YET], id);
-		}
 		assert.doesNotMatch(JSON.stringify([stale, broken, admin]), /persona\.md/, "an owner sentence never names the file");
 		assert.equal(text(s.house, "kb"), before, "every refusal wrote nothing");
 		assert.equal(readToolChanges(s.house).length, 0);
@@ -228,7 +225,7 @@ test("a shell that holds a secret that is already in a container can be moved ba
 	}
 });
 
-test("POST runs-on: a workspace is offered like a container, with its own sentence, and refused for a shell that holds a secret", async () => {
+test("POST runs-on: a workspace is offered like a container, with its own sentence, and a shell that holds a secret moves too", async () => {
 	const s = await setup({ kb: persona("K.", bots("  tools: [shell]\n")), secret: persona("S.", bots("  tools: [shell]\n  shell: {secrets: [KB_TOKEN]}\n")) });
 	try {
 		const row = (await s.setupOf("kb")).runs_on!;
@@ -240,7 +237,7 @@ test("POST runs-on: a workspace is offered like a container, with its own senten
 		assert.equal(s.rt.personas.personas.get("kb")!.runsOn, "workspace");
 		assert.deepEqual(readToolChanges(s.house).map((c) => [c.action, c.after]), [["on", ["workspace"]]]);
 		const r = await s.answer(await s.post("secret", { value: "workspace", hash: sha256(text(s.house, "secret")), confirm: true }));
-		assert.deepEqual([r.status, r.error], [409, SECRETS_NOT_YET]);
+		assert.equal(r.status, 200, JSON.stringify(r));
 	} finally {
 		await s.close();
 	}
@@ -250,10 +247,10 @@ test("the Workspace card: in the setup JSON of a workspace persona only, its set
 	const s = await setup({ ws: persona("W.", bots("  runs_on: workspace\n  tools: [shell]\n")), kb: persona("K.", bots("  tools: [shell]\n")) });
 	try {
 		const card = ((await (await s.call("/api/personas/ws/setup")).json()) as { workspace?: { settings: Record<string, unknown>; running: boolean; volume: { exists: boolean }; jobs: unknown[]; ports: unknown[] } }).workspace!;
-		assert.deepEqual([card.settings, card.running, card.volume.exists, card.jobs, card.ports], [{ cpus: 4, memory_gb: 8, disk_gb: 20, idle_hours: 4, registries: true }, false, false, [], []]);
+		assert.deepEqual([card.settings, card.running, card.volume.exists, card.jobs, card.ports], [{ cpus: Math.min(4, bounds().cpus[1]), memory_gb: Math.min(8, bounds().memory_gb[1]), disk_gb: 20, idle_hours: 4, registries: true, web: true }, false, false, [], []]);
 		assert.equal(((await (await s.call("/api/personas/kb/setup")).json()) as { workspace?: unknown }).workspace, undefined, "not for a Mac persona with no files in one");
 		const post = (id: string, body: unknown) => s.call(`/api/personas/${id}/workspace`, { method: "POST", body: JSON.stringify(body) });
-		const want = { cpus: 2, memory_gb: 2, disk_gb: 10, idle_hours: 1, registries: false };
+		const want = { cpus: 2, memory_gb: 2, disk_gb: 10, idle_hours: 1, registries: false, web: false };
 		const ok = await s.answer(await post("ws", { action: "settings", settings: want }));
 		assert.equal(ok.status, 200, JSON.stringify(ok));
 		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(s.house.runsDir(), "workspaces", "ws.json"), "utf8")), want);
@@ -272,7 +269,8 @@ test("the Workspace card: in the setup JSON of a workspace persona only, its set
 });
 
 test("the page: a native select, a confirmation with the server's sentence, a POST that carries the hash, and a feed line for the move", () => {
-	assert.match(html, /const RUNS_ON_WORDS = \{ mac: "Directly on this Mac, in a sandbox", container: "In a container on this Mac", workspace: "In its own workspace, which keeps its files" \}/);
+	assert.match(html, /const RUNS_ON_WORDS = \{ mac: "Directly on this Mac, in a sandbox", container: "In a throwaway container with its listed folders", workspace: "In its own workspace, which keeps its files" \}/);
+	assert.match(html, /\(r\.offer \|\| \["mac", "workspace", "container"\]\)\.map/, "the select offers what the server says");
 	assert.match(html, /c\.runs_on \? runsOnRow\(id, c\) : null/, "the row only for a persona that has one");
 	assert.match(html, /c && c\.workspace \? workspaceCard\(id, c\.workspace\) : null/, "the Workspace card only when the server sends one");
 	assert.match(html, /a\.kind === "port" \? portRow\(a\)/, "a port card has its row");

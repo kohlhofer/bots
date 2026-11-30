@@ -63,7 +63,8 @@ export const SENTENCES = {
 /** Permissions a page may ask for, denied up front (Browser.setPermission names; the ones this Chromium accepts, measured). */
 const DENIED_PERMISSIONS = ["geolocation", "notifications", "midi", "camera", "microphone", "clipboard-read", "clipboard-write", "display-capture", "nfc", "screen-wake-lock", "window-management", "local-fonts", "storage-access", "persistent-storage", "idle-detection", "speaker-selection", "accelerometer", "gyroscope", "magnetometer", "ambient-light-sensor", "payment-handler", "background-sync"];
 
-export type Availability = { state: "ready" } | { state: "checking" } | { state: "not_ready"; why: string };
+/** `startable`: the tool is there and its system is only stopped, so bots can start it (`ShellBoxes.startSystem`). */
+export type Availability = { state: "ready" } | { state: "checking" } | { state: "not_ready"; why: string; startable?: true };
 
 export type BrowsersOptions = {
 	/** The house's root: its hash labels the containers. */
@@ -440,7 +441,7 @@ export class Browsers {
 		if ((this.opts.platform ?? `${process.platform}-${process.arch}`) !== "darwin-arm64") return no(SENTENCES.mac);
 		if (!this.cliPath()) return no(SENTENCES.missing);
 		const status = await this.run(["system", "status"]);
-		if (!status.ok || !/^status\s+running\b/m.test(status.out)) return no(SENTENCES.stopped);
+		if (!status.ok || !/^status\s+running\b/m.test(status.out)) return { state: "not_ready", why: SENTENCES.stopped, startable: true };
 		const image = await this.imageState();
 		if (image === "shape") return no(SENTENCES.shape);
 		if (image === "absent") return no(SENTENCES.image);

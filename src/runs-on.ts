@@ -2,10 +2,9 @@
 // that keeps /ws, src/workspace.ts) or directly on this Mac in a sandbox (`bots.runs_on`). The row shows the choice, whether the container system is ready, and what each choice changes; the change is
 // the owner's alone: a bearer-token request, the file edited in place by persona-edit.ts (every other byte stays), a line in
 // runs/tool-changes.jsonl (an Activity item). An Admin proposal may change it too, on a card that says what the move changes (src/proposal.ts runsOnMove).
-import YAML from "yaml";
 import type { Availability } from "./browser.ts";
 import type { LimitDefaults } from "./config.ts";
-import { PERSONA, split, type House } from "./house.ts";
+import { PERSONA, type House } from "./house.ts";
 import { ADMIN, effectiveRunsOn, loadPersona, RUNS_ON, type McpCheck, type Persona, type RunsOn } from "./persona.ts";
 import { WORKSPACE_DEFAULTS } from "./workspace-limits.ts";
 import { EditRefused, FileChanged, readPersonaForEdit, readRefusal, withRunsOn, writePersona } from "./persona-edit.ts";
@@ -13,7 +12,6 @@ import { shellGrantLine } from "./proposal.ts";
 import { logToolChange, type Answer } from "./tool-toggles.ts";
 
 export const RUNS_ON_LABEL = "Where it works";
-export const SECRETS_NOT_YET = "This bot's shell holds a secret; that comes to containers in a later step.";
 
 /** What the page needs from the runtime. */
 export type RunsOnEnv = {
@@ -27,25 +25,23 @@ export type RunsOnEnv = {
 	notHere?(): string | undefined;
 };
 
-/** How many secrets a persona.md's `bots.shell` block names, whether or not shell is on: a kept block counts. */
-function heldSecrets(text: string): number {
-	try {
-		const front = YAML.parse(split(text).yaml) as { bots?: { shell?: { secrets?: unknown } } } | null;
-		const s = front?.bots?.shell?.secrets;
-		return Array.isArray(s) ? s.length : 0;
-	} catch {
-		return 0;
-	}
-}
-
 /** What choosing each place changes, in words, from the persona's own shell block. */
 export function runsOnSentences(p: Persona): Record<RunsOn, string> {
 	const folders = [...(p.shell?.write ?? []), ...(p.shell?.read ?? [])];
+	const held = p.shell?.secrets ?? [];
+	// A secret goes with every command, which then reaches only the sites listed for it, as on the Mac.
+	const secrets = held.length ? ` Every command gets its secret${held.length > 1 ? "s" : ""} ${held.join(", ")}, and then reaches only the sites listed for it.` : "";
 	return {
-		container: `Its shell will see only work/${folders.length ? ` and ${folders.join(", ")}` : ""}, and reach any public https site. Mac programs, Homebrew tools and other Mac folders will not be there. It can change any file in the folders listed as writable, git settings included; you get a notice if it changes one your Mac's tools obey. A run that read a web page or untrusted text reaches only the sites listed for it.${p.shell?.connections.length ? " With its connections it reaches only the sites listed for it." : ""}`,
-		workspace: `Its shell will work in a container of its own that keeps a ${WORKSPACE_DEFAULTS.diskGb} GB folder, /ws, between commands and runs: its clones, installed packages and builds stay there for its next commands. It sees /ws and work/ only, none of the folders listed for it, and reaches any public https site. It can change anything in work/. By default it gets ${WORKSPACE_DEFAULTS.cpus} CPUs and ${WORKSPACE_DEFAULTS.memoryMb / 1024} GB of memory and stops after ${WORKSPACE_DEFAULTS.idleMs / 3_600_000} hours with nothing running; you change that on its Workspace card. It can ask you on a card to open a port of it on this Mac. A run that read a web page or untrusted text reaches only the sites listed for it and the package registries.${p.shell?.connections.length ? " With its connections it reaches only the sites listed for it." : ""}`,
+		container: `Its shell will see only work/${folders.length ? ` and ${folders.join(", ")}` : ""}, and reach any public https site. Mac programs, Homebrew tools and other Mac folders will not be there. It can change any file in the folders listed as writable, git settings included; you get a notice if it changes one your Mac's tools obey. A run that read a web page or untrusted text reaches only the sites listed for it.${p.shell?.connections.length ? " With its connections it reaches only the sites listed for it." : ""}${secrets}`,
+		workspace: `Its shell will work in a container of its own that keeps a ${WORKSPACE_DEFAULTS.diskGb} GB folder, /ws, between commands and runs: its clones, installed packages and builds stay there for its next commands. It sees /ws and work/ only, none of the folders listed for it, and reaches any public https site. It can change anything in work/. By default it gets ${WORKSPACE_DEFAULTS.cpus} CPUs and ${WORKSPACE_DEFAULTS.memoryMb / 1024} GB of memory and stops after ${WORKSPACE_DEFAULTS.idleMs / 3_600_000} hours with nothing running; you change that on its Workspace card. It can ask you on a card to open a port of it on this Mac. A run that read a web page or untrusted text reaches only the sites listed for it and the package registries.${p.shell?.connections.length ? " With its connections it reaches only the sites listed for it." : ""}${secrets}`,
 		mac: `Its ${shellGrantLine(p.shell, "")}. This is this Mac's own sandbox, instead of a container.`,
 	};
+}
+
+/** See RunsOnView.offer. */
+export function offered(p: Persona): RunsOn[] {
+	const folders = (p.shell?.write.length ?? 0) + (p.shell?.read.length ?? 0) > 0;
+	return effectiveRunsOn(p) === "container" || folders ? ["mac", "workspace", "container"] : ["mac", "workspace"];
 }
 
 export type RunsOnView = {
@@ -57,10 +53,13 @@ export type RunsOnView = {
 	explicit: boolean;
 	/** The container system as the last probe found it. */
 	container: Availability;
-	/** Why the container cannot be chosen, if it cannot. */
-	container_why?: string;
 	/** The page asks first, before either choice, with these sentences. */
 	confirm: Record<RunsOn, string>;
+	/**
+	 * The places the select offers: the Mac and a workspace, and the throwaway container only for a persona already there or one whose
+	 * shell lists Mac folders, which only that container shows inside a VM. The route still takes all three.
+	 */
+	offer: RunsOn[];
 	/** Why nothing can change now: the file does not load or cannot be read. */
 	blocked?: string;
 };
@@ -69,11 +68,10 @@ export type RunsOnView = {
 export function runsOnView(env: RunsOnEnv, p: Persona): RunsOnView | undefined {
 	if (p.id === ADMIN || !p.tools.includes("shell")) return undefined;
 	const read = readPersonaForEdit(env.house, p.id);
-	const view: RunsOnView = { hash: read.kind === "ok" ? read.sha : null, value: effectiveRunsOn(p), explicit: p.runsOn !== undefined, container: env.availability(), confirm: runsOnSentences(p) };
+	const view: RunsOnView = { hash: read.kind === "ok" ? read.sha : null, value: effectiveRunsOn(p), explicit: p.runsOn !== undefined, container: env.availability(), confirm: runsOnSentences(p), offer: offered(p) };
 	const here = env.notHere?.();
 	if (here) view.blocked = here;
 	else if (read.kind !== "ok") view.blocked = readRefusal(read, env.name(p.id));
-	else if (heldSecrets(read.text)) view.container_why = SECRETS_NOT_YET;
 	return view;
 }
 
@@ -83,7 +81,7 @@ const ownerWords = (m: string) => m.replaceAll("persona.md", "its setup");
 /**
  * The owner's change of where one persona works. Synchronous from the read of persona.md to the rename, so nothing else in this process
  * runs between them; `hash` guards against another tab or an edit by hand, and `confirm` must say that the sentences were read.
- * Refused: Admin and workers (403), a stale hash (409), a shell that holds a secret when the container is chosen (409), a file this
+ * Refused: Admin and workers (403), a stale hash (409), a file this
  * page cannot change without touching other lines (409).
  */
 export function setRunsOn(env: RunsOnEnv, id: string, body: Record<string, unknown> | undefined, extra: { ulid(): string; now(): number; log(line: string): void; afterWrite(): void }): Answer {
@@ -109,7 +107,6 @@ export function setRunsOn(env: RunsOnEnv, id: string, body: Record<string, unkno
 	if (before.runsOn === value) return { status: 200, body: { ok: true, persona: id, value, already: true, hash: read.sha } };
 	if (read.sha !== body.hash) return refuse(409, `${name}'s setup changed while this page was open. The row now shows what it holds; try again.`);
 	const to = value as RunsOn;
-	if (to !== "mac" && heldSecrets(read.text)) return refuse(409, SECRETS_NOT_YET);
 	const sentences = runsOnSentences(before);
 	const sentence = sentences[to];
 	if (body.confirm !== true) return refuse(409, `Moving ${name}'s shell ${to === "container" ? "into a container" : to === "workspace" ? "into a workspace" : "back to this Mac"} needs your confirmation.`, { warnings: [sentence] });

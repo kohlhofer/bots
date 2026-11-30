@@ -1,7 +1,7 @@
 // Builds: the tool's checks and exactly-once id, the job's phases with fake pi, npm and gh over real git on local
 // repos (no network, no GitHub), restarts mid-phase, and the runtime taking a build from the tool to its report.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -39,6 +39,7 @@ import type { House } from "../src/house.ts";
 import { localDate, readDay } from "../src/records.ts";
 import { realRunner, type Cmd, type CmdResult, type Runner } from "../src/sandbox.ts";
 import { buildTools } from "../src/tools/build.ts";
+import type { BoxStep } from "../src/build-box.ts";
 import { BUILD_MAC_ONLY, delivered, lastRole, makeHouse, message, openRuntime, persona, until } from "./helpers.ts";
 
 const GH_URL = "https://github.com/example/bots-pi.git";
@@ -895,4 +896,72 @@ test("readBuilds with a cache: a done or failed build is not read again while it
 	assert.equal(cache.size, 0);
 	fs.rmSync(path.join(house.runsDir(), "builds", "01KDONE0000000000000000001.json"));
 	assert.equal(readBuilds(house, cache).length, 1);
+});
+
+test("in a container: a standalone clone with Linux node_modules from the cache, pi behind the model proxy, its commits taken as a bundle, the checks with no network, then the push", { skip: BUILD_MAC_ONLY }, async () => {
+	const f: Fake = { calls: [] };
+	const { house, env, origin } = setup(f);
+	// A fake pi package: node runs its "bundle", which commits and prints pi's events, as the real one would in the container.
+	const pkg = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-pipkg-"));
+	const cli = path.join(pkg, "dist", "bundle", "cli.js");
+	fs.mkdirSync(path.dirname(cli), { recursive: true });
+	fs.writeFileSync(
+		cli,
+		`const fs = require("fs"); const cp = require("child_process");
+		const prompt = fs.readFileSync(0, "utf8");
+		fs.writeFileSync("src/text.ts", "// HIDDEN: characters that disguise text.\\nexport const HIDDEN = 1;\\n");
+		cp.execFileSync("git", ["add", "src/text.ts"]); cp.execFileSync("git", ["commit", "-qm", "docs: explain HIDDEN"]);
+		console.log(JSON.stringify({ type: "message_end", message: { role: "user", content: [{ type: "text", text: prompt.slice(0, 40) }] } }));
+		console.log(JSON.stringify({ type: "message_end", message: { role: "assistant", content: [{ type: "text", text: "Explained HIDDEN; " + process.env.HTTPS_PROXY + " " + process.env.PI_OFFLINE } ] } }));`,
+	);
+	env.deps.pi = cli;
+	const steps: BoxStep[] = [];
+	env.deps.box = {
+		ready: () => true,
+		step: async (st) => {
+			steps.push(st);
+			if (st.command.startsWith("npm ci")) {
+				fs.mkdirSync(path.join(st.cwd, "node_modules", "linux-dep"), { recursive: true });
+				return { stdout: "added 1 package", stderr: "", exit_code: 0, timed_out: false };
+			}
+			if (st.command.includes("typecheck")) return { stdout: "tsc ok", stderr: "", exit_code: 0, timed_out: false };
+			if (st.command.startsWith("npm test")) return { stdout: "ℹ pass 3\nℹ fail 0", stderr: "", exit_code: 0, timed_out: false };
+			// The coding agent's step runs for real on this Mac, in its folder, with exactly the environment the container would get.
+			const r = spawnSync("/bin/sh", ["-c", st.command], { cwd: st.cwd, env: { PATH: process.env.PATH, GIT_CONFIG_GLOBAL: "/dev/null", ...st.env }, encoding: "utf8" });
+			return { stdout: r.stdout, stderr: r.stderr, exit_code: r.status, timed_out: false };
+		},
+	};
+	const b = await runBuild(queued(house), env, never);
+	assert.equal(b.state, "done", b.error);
+	assert.equal(b.place, "container");
+	assert.equal(b.commits, 1);
+	assert.match(b.summary ?? "", /^Explained HIDDEN; http:\/\/127\.0\.0\.1:3129 1$/, "pi's traffic goes to the guest's connection leg");
+	const [ci, code, typecheck, test] = steps;
+	assert.deepEqual([ci.hosts, code.hosts, typecheck.hosts, test.hosts], [["registry.npmjs.org"], [], [], []], "npm ci reaches the registry; the agent only its model proxy; the checks nothing");
+	assert.match(code.upstream ?? "", /^127\.0\.0\.1:\d+$/);
+	assert.equal(code.env.BOTS_MODEL_KEY, "test-key");
+	assert.deepEqual(code.mounts.map((m) => m.rw), [true, false], "its folder, and pi's package read-only");
+	assert.equal(code.mounts[1].path, pkg.startsWith("/private") ? pkg : fs.realpathSync(pkg));
+	assert.ok(!typecheck.env.BOTS_MODEL_KEY && !test.env.BOTS_MODEL_KEY, "no key in the checks");
+	// The check's clone took node_modules from the cache: one npm ci in all.
+	assert.equal(steps.filter((s) => s.command.startsWith("npm ci")).length, 1);
+	assert.ok(fs.existsSync(path.join(places(house, b.id).modules)), "the Linux node_modules are kept");
+	assert.ok(!fs.existsSync(places(house, b.id).box), "the build's folder is removed");
+	// The branch went out with the agent's commit, by hash.
+	assert.equal(git(origin, "log", "-1", "--format=%s", b.branch!).trim(), "docs: explain HIDDEN");
+	// No git of this Mac ran in the folder the agent wrote, after it wrote there.
+	const src = path.join(places(house, b.id).box, "src");
+	const afterPi = f.calls.findIndex((c) => c.file === "git" && c.args.includes("fetch") && c.args.some((a) => a.endsWith("out.bundle")));
+	assert.ok(afterPi > 0, "the commits came as a bundle");
+	assert.ok(!f.calls.slice(afterPi).some((c) => c.cwd.startsWith(src) || c.args.some((a) => a.startsWith(src))), "nothing ran in src/ after the agent");
+	fs.rmSync(pkg, { recursive: true, force: true });
+});
+
+test("a build taken while the container system is not ready runs in this Mac's sandbox, and says so", async () => {
+	const f: Fake = { calls: [] };
+	const { house, env } = setup(f);
+	env.deps.box = { ready: () => false, step: async () => assert.fail("no container step") };
+	const b = await runBuild(queued(house), env, never);
+	assert.equal(b.place, "mac");
+	assert.equal(b.state, "done", b.error);
 });

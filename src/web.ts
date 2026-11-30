@@ -1332,6 +1332,10 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			return json(res, 200, setupJson(r, p, await r.mcpDeferred(p), await r.toolsSetup(p), r.runsOnSetup(p), r.personaSettingsSetup(p), r.workspaceSetup(p)));
 		}
 
+		// POST /api/container/start: the Setup page's Start button, for a container system that is only stopped (after a reboot); the
+		// bearer token. It starts nothing else and installs nothing, and answers with the state the probe then finds.
+		if (method === "POST" && route === "/api/container/start") return json(res, 200, { container: await r.startContainers() }, { "cache-control": "no-store" });
+
 		// POST .../runs-on {value, hash, confirm?}: the owner moves a persona's shell into a container or back to this Mac; the bearer token, a JSON body of at most 64 KB.
 		const runsOnRoute = method === "POST" && /^\/api\/personas\/([^/]+)\/(runs-on|settings|workspace)$/.exec(route);
 		if (runsOnRoute) {

@@ -8,8 +8,9 @@ import { PERSONA, type House } from "./house.ts";
 import { formatDuration } from "./config.ts";
 import type { Effect } from "./plugin-api.ts";
 import type { ToolCatalog } from "./plugin.ts";
-import { ADMIN, CORE_OPT_INS, loadPersona, optInNames, type McpCheck, type Persona } from "./persona.ts";
-import { EditRefused, FileChanged, readPersonaForEdit, readRefusal, withTools, writePersona, type PersonaRead } from "./persona-edit.ts";
+import { ADMIN, CORE_OPT_INS, effectiveRunsOn, loadPersona, optInNames, type McpCheck, type Persona } from "./persona.ts";
+import { EditRefused, FileChanged, readPersonaForEdit, readRefusal, withRunsOn, withTools, writePersona, type PersonaRead } from "./persona-edit.ts";
+import { runsOnSentences } from "./runs-on.ts";
 import { browserGrantLine, shellGrantLines, toolRiskLines } from "./proposal.ts";
 import { ADMIN_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, SURFACE_TOOLS } from "./tools/index.ts";
 
@@ -61,6 +62,8 @@ export type ToggleEnv = {
 	unavailable(tool: string): string | undefined;
 	/** Why the computer itself cannot run a tool that is on (shell and build off a Mac), or undefined: what the row says while the tool is held. Absent: always undefined. */
 	notHere?(tool: string): string | undefined;
+	/** Whether a shell turned on here goes into a workspace of its own (the container system is ready on this Mac). Absent: never. */
+	workspaceFirst?(): boolean;
 };
 
 /** A loader message for the owner: it says persona.md where the page says its setup. */
@@ -79,6 +82,8 @@ function shellBlockWhy(detail: string): string {
 }
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : many);
+
+const WORKSPACE_LINE = "Runs commands in a workspace of its own, a container on this Mac that keeps its files";
 
 /** A row for each opt-in, from this one reading of the file. */
 export function toolRows(env: ToggleEnv, id: string, text: string, before: Persona): { rows: ToolRow[]; trials: Map<string, { text: string; persona: Persona }> } {
@@ -99,7 +104,10 @@ export function toolRows(env: ToggleEnv, id: string, text: string, before: Perso
 		// A tool that is on and cannot run says why under its row: the computer cannot (shell, build), or a plugin says its program is not here.
 		const here = on ? env.notHere?.(tool) ?? given?.available() : undefined;
 		// A shell that cannot run here is not a sandbox, on or off: its line says what it is and nothing of where.
-		const row: ToolRow = { tool, ...base, ...(tool === "shell" && env.notHere?.(tool) ? { line: "Runs commands" } : {}), on, can: true, ...(here ? { unavailable: here } : {}), warnings: [], notes: [], confirm: false };
+		// A shell that is on says where it runs: the Mac's sandbox line is the default's.
+		const place = tool === "shell" && on ? effectiveRunsOn(before) : undefined;
+		const placeLine = place === "workspace" ? { line: WORKSPACE_LINE } : place === "container" ? { line: "Runs commands in a throwaway container on this Mac" } : {};
+		const row: ToolRow = { tool, ...base, ...placeLine, ...(tool === "shell" && env.notHere?.(tool) ? { line: "Runs commands" } : {}), on, can: true, ...(here ? { unavailable: here } : {}), warnings: [], notes: [], confirm: false };
 		const no = (why: string): ToolRow => ({ ...row, can: false, why });
 		// A write plugin tool already on for a persona that keeps one conversation (a hand edit) can never run: the row says so as it does for the same tool off.
 		if (on && !here && given?.effect === "write" && before.session !== "fresh")
@@ -133,11 +141,26 @@ export function toolRows(env: ToggleEnv, id: string, text: string, before: Perso
 			const gone = trial.persona.warnings.map((w) => /^bots\.shell\.(write|read): (.+) does not exist; shell leaves it out$/.exec(w)).find(Boolean);
 			if (gone) return no(`Its saved shell settings let it ${gone[1] === "write" ? "write to" : "read"} ${gone[2]}, which does not exist on this Mac. Ask Admin to take it out of its shell settings, or create the folder first.`);
 		}
+		// A shell turned on for a persona that names no place, and lists no Mac folder for it, works in a workspace of its own where the
+		// container system is ready: the place with the least reach of this Mac that can still install what it needs (docs/shell.md).
+		const toWorkspace = tool === "shell" && !on && before.runsOn === undefined && !trial.persona.shell?.write.length && !trial.persona.shell?.read.length && env.workspaceFirst?.() === true;
+		if (toWorkspace) {
+			try {
+				trial = withRunsOn(trial.text, "workspace", load);
+			} catch (err) {
+				if (!(err instanceof EditRefused)) throw err;
+			}
+		}
+		const inWorkspace = toWorkspace && trial.persona.runsOn === "workspace";
+		if (inWorkspace) row.line = WORKSPACE_LINE;
 		trials.set(tool, trial);
 		if (!on) {
+			const grants = shellGrantLines(who, before, trial.persona, env.mcpCheck(), "");
+			// The Mac sandbox's line does not say what a workspace is: its own sentence takes that place.
+			if (inWorkspace && grants.length) grants[0] = `gives ${who} a shell in a workspace of its own: ${runsOnSentences(trial.persona).workspace}`;
 			row.warnings = [
 				...toolRiskLines(who, before, trial.persona, catalog),
-				...shellGrantLines(who, before, trial.persona, env.mcpCheck(), ""),
+				...grants,
 				...(tool === "browser" ? [browserGrantLine(who, trial.persona, false, catalog)] : []),
 			];
 		}

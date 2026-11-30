@@ -148,7 +148,7 @@ export function toolGrantLines(target: string, before: Persona | undefined, pars
 /** What a shell may do, in full. `owner` is the name of the person it runs as, or "" when the owner is not named. */
 /**
  * The card's line for a change of `bots.runs_on`, or undefined when where it works stays the same. Refused as the Setup switch refuses:
- * a shell that holds a secret cannot go into a container, and a computer that runs no shell has nowhere to move it.
+ * a computer that runs no shell has nowhere to move it.
  */
 export function runsOnMove(target: string, before: Persona | undefined, after: Persona, base: string | null, mcpCheck: McpCheck = {}): string | undefined {
 	// A new persona that names no place works where every persona does by default: nothing to say.
@@ -156,10 +156,9 @@ export function runsOnMove(target: string, before: Persona | undefined, after: P
 	const from = before ? effectiveRunsOn(before) : undefined;
 	const to = effectiveRunsOn(after);
 	if (from === to) return undefined;
-	if (to !== "mac" && (after.shell?.secrets.length ?? 0)) throw new Error(`bots.runs_on: ${target}'s shell holds a secret (bots.shell.secrets), and secrets do not come to containers; use bots.shell.connections instead`);
 	const here = to !== "mac" ? mcpCheck.notHere?.("shell") : undefined;
 	if (here) throw new Error(`bots.runs_on: ${here}`);
-	const sites = after.shell?.connections.length ? "only the sites its connections list" : "any public https site";
+	const sites = after.shell?.connections.length ? "only the sites its connections list" : after.shell?.secrets.length ? `only the sites listed for it, since every command gets its secrets (${after.shell.secrets.join(", ")})` : "any public https site";
 	if (to === "workspace")
 		return `moves ${target}'s shell into its own workspace: a container that keeps /ws between commands and runs; it sees /ws and work/ only, none of its listed folders, and reaches ${sites}`;
 	if (to === "container") return `moves ${target}'s shell into a throwaway container: it sees work/ and its listed folders, and reaches ${sites}`;

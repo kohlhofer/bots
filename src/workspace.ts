@@ -27,13 +27,23 @@ import { serveGuest } from "./browser-mux.ts";
 import { createEgress, MAX_BYTES } from "./egress.ts";
 import { ulid, type House } from "./house.ts";
 import { killTree } from "./sandbox.ts";
-import { Control, flat, gitConfig, gitIdentity, mountArgs, notRun, SENTENCES, SHELL_IMAGE, type Leg, type RunOptions, type ShellBoxes } from "./shell-container.ts";
+import { Control, flat, gitConfig, gitIdentity, guestSecrets, maskSecrets, mountArgs, notRun, SENTENCES, SHELL_IMAGE, type Leg, type RunOptions, type ShellBoxes } from "./shell-container.ts";
 import type { ShellSpec } from "./shell-box.ts";
 import { SLOTS, WORKSPACE_DEFAULTS } from "./workspace-limits.ts";
+import { TOOLS_GUEST } from "./ws-tools.ts";
 
 export { SLOTS, WORKSPACE_DEFAULTS };
 import type { Capability } from "./connection-proxy.ts";
 import { MAX_CAPTURE, type ConnectionLink, type ShellResult } from "./tools/shell.ts";
+
+/** The account's own home (not $HOME); $HOME where the account has no entry to read (a uid with no passwd line, as in a container). */
+const accountHome = () => {
+	try {
+		return os.userInfo().homedir;
+	} catch {
+		return os.homedir();
+	}
+};
 
 export const WS_LABEL = "bots.workspace";
 export const WS_PREFIX = "bots-ws-";
@@ -66,11 +76,13 @@ export type WorkspaceOptions = {
 	proxyBase?: number;
 	connBase?: number;
 	/** The owner's settings for a persona's workspace (src/workspace-settings.ts), over the numbers above. */
-	settings?: (persona: string) => { cpus: number; memory_gb: number; disk_gb: number; idle_hours: number; registries: boolean };
+	settings?: (persona: string) => { cpus: number; memory_gb: number; disk_gb: number; idle_hours: number; registries: boolean; web?: boolean };
 	/** The hosts a narrowed command still reaches when the persona's settings keep registries (REGISTRY_HOSTS). */
 	registryHosts?: readonly string[];
 	/** Where the container tool keeps volumes (default its Application Support folder): their files' space on disk is read there. */
 	volumesDir?: string;
+	/** The folder of the installers every workspace is shown read-only at TOOLS_GUEST (src/ws-tools.ts), fetched at a start when missing; undefined: none. */
+	tools?: () => Promise<string | undefined>;
 };
 
 /** What a workspace command may ask beyond the container shell's: its output to a file in the guest instead of back (a background job), and a call when it has started. */
@@ -147,7 +159,7 @@ export class Workspaces {
 	}
 
 	/** What a persona's workspace may use: the owner's settings, else this object's options, else the defaults. */
-	private limits(persona: string): { cpus: number; memoryMb: number; diskGb: number; idleMs: number; registries: boolean } {
+	private limits(persona: string): { cpus: number; memoryMb: number; diskGb: number; idleMs: number; registries: boolean; web: boolean } {
 		const s = this.opts.settings?.(persona);
 		return {
 			cpus: s?.cpus ?? this.opts.cpus ?? WORKSPACE_DEFAULTS.cpus,
@@ -155,6 +167,7 @@ export class Workspaces {
 			diskGb: s?.disk_gb ?? this.opts.diskGb ?? WORKSPACE_DEFAULTS.diskGb,
 			idleMs: s ? s.idle_hours * 3_600_000 : (this.opts.idleMs ?? WORKSPACE_DEFAULTS.idleMs),
 			registries: s?.registries ?? true,
+			web: s?.web ?? true,
 		};
 	}
 
@@ -164,7 +177,7 @@ export class Workspaces {
 	 */
 	volumeInfo(persona: string): { exists: boolean; size_gb?: number; used_bytes?: number } {
 		// The account's own home, not $HOME: the container system keeps its volumes there whatever this process was started with.
-		const dir = this.opts.volumesDir ?? path.join(os.userInfo().homedir, "Library", "Application Support", "com.apple.container", "volumes");
+		const dir = this.opts.volumesDir ?? path.join(accountHome(), "Library", "Application Support", "com.apple.container", "volumes");
 		try {
 			const st = fs.statSync(path.join(dir, this.volumeName(persona), "volume.img"));
 			return { exists: true, size_gb: Math.round(st.size / 1024 ** 3), used_bytes: st.blocks * 512 };
@@ -199,8 +212,9 @@ export class Workspaces {
 		let timer: NodeJS.Timeout | undefined;
 		let onAbort: (() => void) | undefined;
 		const usable: string[] = [];
+		const secrets = guestSecrets(spec, house.owner.name);
 		const mask = (t: string) => {
-			let out = t;
+			let out = maskSecrets(secrets.values, t);
 			for (const n of usable) out = link!.broker.redact(n, out);
 			return cap ? out.split(cap.token).join("[secret connections]") : out;
 		};
@@ -237,7 +251,9 @@ export class Workspaces {
 			const left = (this.boxes.options.egress?.maxBytes ?? MAX_BYTES) - before;
 			// As in the container shell: a command given connections, or of a tainted or browsed run, reaches only the persona's listed hosts;
 			// and, unless the owner turned them off, the package registries, which carry nothing out that their sender reads back.
-			const hosts = narrowedHosts(opts.hosts ?? (upstream ? [...(spec?.hosts ?? [])] : undefined), this.limits(persona).registries, this.opts.registryHosts ?? []);
+			// And when the owner turned the open web off for this workspace, every command is held so, tainted or not.
+			const lim = this.limits(persona);
+			const hosts = narrowedHosts(opts.hosts ?? (upstream || secrets.values.length || !lim.web ? [...(spec?.hosts ?? [])] : undefined), lim.registries, this.opts.registryHosts ?? []);
 			const c: Cmd = {
 				slot,
 				egress: createEgress({ ...this.boxes.options.egress, maxBytes: Math.min(this.boxes.options.egress?.maxBytes ?? MAX_BYTES, Math.max(1, left)) }),
@@ -252,6 +268,7 @@ export class Workspaces {
 			cmd = c;
 			ws.slots[slot] = c;
 			const env = this.env(spec, slot);
+			for (const [name, value] of secrets.values) env[name] = value;
 			const folder = `${this.tmp}/.bots/${slot}`;
 			const files: Record<string, string> = {};
 			env.GIT_CONFIG_GLOBAL = `${folder}/gitconfig`;
@@ -286,7 +303,7 @@ export class Workspaces {
 			const outcome = await Promise.race([control.done, stop]);
 			const lines = this.boxes.footer(c, this.boxes.refusals(c));
 			if (opts.run) this.boxes.charge(opts.run, before + c.egress.bytes());
-			const notes = unusable.map((m) => `[sandbox] The ${m}`);
+			const notes = [...unusable, ...secrets.missing].map((m) => `[sandbox] The ${m}`);
 			if (!outcome) {
 				const part = control.partial();
 				const cut = [part.dropped.stdout ? `[container] stdout was cut at ${MAX_CAPTURE / 1024 / 1024} MB; ${part.dropped.stdout} more bytes were dropped.` : "", part.dropped.stderr ? `[container] stderr was cut at ${MAX_CAPTURE / 1024 / 1024} MB; ${part.dropped.stderr} more bytes were dropped.` : ""];
@@ -359,7 +376,8 @@ export class Workspaces {
 		const proxy = `http://127.0.0.1:${(this.opts.proxyBase ?? PROXY_BASE) + slot}`;
 		for (const k of ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY"]) env[k] = proxy;
 		env.HOME = home;
-		env.PATH = `${home}/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
+		// What a command installs comes first (npm -g and uv tools in ~/.local/bin, pixi's in ~/.pixi/bin), then the installers bots gives.
+		env.PATH = `${home}/.local/bin:${home}/.pixi/bin:${TOOLS_GUEST}:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`;
 		env.NPM_CONFIG_PREFIX = `${home}/.local`;
 		// Big builds outgrow the 1 GB tmpfs: their temp files go to the volume, which the cap bounds.
 		env.TMPDIR = `${this.root}/.tmp`;
@@ -404,6 +422,7 @@ export class Workspaces {
 		const bin = this.boxes.cliPath();
 		if (!bin) throw refused(SENTENCES.missing);
 		const volume = await this.volume(persona);
+		const tools = await this.opts.tools?.().catch(() => undefined);
 		const work = realOr(path.join(house.root, "work"));
 		fs.mkdirSync(work, { recursive: true });
 		const tmp = this.boxes.options.tmp ?? "/tmp";
@@ -433,6 +452,7 @@ export class Workspaces {
 				"--network", "none", "--no-dns", "--read-only", "--tmpfs", `/tmp:size=${TMPFS_MB}m`, "--cap-drop", "ALL", "--user", `${uid}:${gid}`, "-m", memory, "--cpus", String(lim.cpus), "--progress", "none",
 				"-v", `${volume}:${GUEST_ROOT}`,
 				...mountArgs({ path: work, rw: true }),
+				...(tools ? ["--mount", `type=bind,source=${tools},target=${TOOLS_GUEST},readonly`] : []),
 				"-v", `${sock}:/run/s.sock`,
 				SHELL_IMAGE, "node", "-e", wsGuest(),
 			];

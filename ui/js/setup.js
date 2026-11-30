@@ -341,7 +341,10 @@ export function setupView(id) {
       c && (c.browser || c.runs_on) ? card("Where it works", null,
         c.runs_on ? runsOnRow(id, c) : null,
         c.browser ? row("Browser", c.browser.state === "ready" ? h("span", { class: "tone-ok" }, "Ready") : c.browser.state === "checking" ? "Checking" : h("span", { class: "tone-accent" }, "Not ready"),
-          c.browser.state === "not_ready" ? sub(c.browser.why) : c.browser.state === "ready" && c.browser.check ? sub("Steps that could send or change something are checked by " + c.browser.check.model + " (thinking " + c.browser.check.level + "), the model every persona uses. It reads your words, the persona.md and the step as the browser read it: the control's label, the form's fields and where it goes, never the rest of the page. A form your words do not cover can be put to you on Approvals, with exactly what it sends.") : null) : null) : null,
+          c.browser.state === "not_ready" ? sub(c.browser.why) : null,
+          // The runs-on row has its own Start button; a persona with the browser and no shell gets it here.
+          c.browser.state === "not_ready" && c.browser.startable && !c.runs_on ? startButton(id) : null,
+          c.browser.state === "ready" && c.browser.check ? sub("Steps that could send or change something are checked by " + c.browser.check.model + " (thinking " + c.browser.check.level + "), the model every persona uses. It reads your words, the persona.md and the step as the browser read it: the control's label, the form's fields and where it goes, never the rest of the page. A form your words do not cover can be put to you on Approvals, with exactly what it sends.") : null) : null) : null,
       c && c.workspace ? workspaceCard(id, c.workspace) : null,
       apps.length ? card("Apps and MCP servers", null, ...apps) : null,
     ];
@@ -511,7 +514,7 @@ export async function toolSend(id, r, want, confirm) {
 
 // Where its shell works. The select shows what the server says and a choice never moves it by itself: the choice opens a confirmation under
 // the row with the server's sentence, and only its button sends. The answer is read back from the server.
-const RUNS_ON_WORDS = { mac: "Directly on this Mac, in a sandbox", container: "In a container on this Mac", workspace: "In its own workspace, which keeps its files" };
+const RUNS_ON_WORDS = { mac: "Directly on this Mac, in a sandbox", container: "In a throwaway container with its listed folders", workspace: "In its own workspace, which keeps its files" };
 const RUNS_ON_GO = { mac: "Move to this Mac", container: "Move to a container", workspace: "Move to a workspace" };
 const RUNS_ON_ASK = { mac: "’s shell on this Mac?", container: "’s shell in a container?", workspace: "’s shell in a workspace of its own?" };
 const RUNS_ON_DONE = { mac: "works on this Mac", container: "works in a container", workspace: "works in its own workspace" };
@@ -522,7 +525,7 @@ function runsOnRow(id, c) {
   if (r.blocked) return row("Where it works", h("span", { class: "tone-accent" }, r.blocked));
   const sel = h("select", { class: "app-in", id: "runs-on-sel", "aria-label": "Where " + who(id) + " works", disabled: !!st.busy,
     onchange: e => { st.msg = ""; st.err = ""; st.pick = e.target.value === r.value ? null : e.target.value; focusOnRender(st.pick ? "runs-on-q" : "runs-on-sel"); render(); } },
-    ["mac", "container", "workspace"].map(v => h("option", { value: v, selected: v === (st.pick || r.value), disabled: v !== "mac" && r.value !== v && !!r.container_why }, RUNS_ON_WORDS[v])));
+    (r.offer || ["mac", "workspace", "container"]).map(v => h("option", { value: v, selected: v === (st.pick || r.value) }, RUNS_ON_WORDS[v])));
   const cs = r.container;
   const open = !!st.pick && st.pick !== r.value;
   const go = RUNS_ON_GO[st.pick] || "";
@@ -534,9 +537,25 @@ function runsOnRow(id, c) {
       h("button", { class: "link", onclick: () => { st.pick = null; focusOnRender("runs-on-sel"); render(); } }, "Cancel"))) : null;
   return row("Where it works", sel,
     sub(["Container: ", cs.state === "ready" ? h("span", { class: "tone-ok" }, "Ready") : cs.state === "checking" ? "Checking" : h("span", { class: "tone-accent" }, "Not ready"), cs.state === "not_ready" ? ": " + cs.why : ""]),
-    r.container_why ? sub(r.container_why) : null,
+    cs.state === "not_ready" && cs.startable ? startButton(id) : null,
     st.busy ? sub("Moving…", { role: "status" }) : st.err ? h("span", { class: "sub tone-accent", role: "alert" }, st.err) : st.msg ? sub(st.msg, { role: "status" }) : null,
     ask);
+}
+function startButton(id) {
+  const st = runsOnUi[id] ||= {};
+  return h("div", { class: "actions" }, h("button", { class: "btn", disabled: !!st.starting, onclick: () => startContainers(id) }, st.starting ? "Starting…" : "Start it"),
+    st.startMsg ? h("span", { class: "sub", role: "status" }, st.startMsg) : null);
+}
+// The container system is only stopped (after a reboot): bots starts it, and the row shows what the probe then finds.
+async function startContainers(id) {
+  const st = runsOnUi[id] ||= {};
+  if (st.starting) return;
+  st.starting = true; st.startMsg = ""; render();
+  try {
+    const r = await api("/api/container/start", { method: "POST", body: "{}" });
+    st.startMsg = r && r.container && r.container.state === "ready" ? "The container system is running." : "It did not start: " + ((r && r.container && r.container.why) || "no answer");
+  } catch (e) { st.startMsg = e.status ? e.message : "Bots did not answer. Reload the page to see."; }
+  finally { st.starting = false; await loadSetup(id).catch(() => {}); render(); }
 }
 async function runsOnSend(id, value) {
   const st = runsOnUi[id] ||= {};
@@ -585,9 +604,12 @@ function workspaceCard(id, w) {
     w.ports.length ? row("Open on this Mac", ...w.ports.map(p => h("div", {}, h("a", { href: p.url, target: "_blank", rel: "noopener noreferrer" }, p.url), sub("its port " + p.port + ", since " + ago(p.since)), " ",
       h("button", { class: "link", disabled: st.busy, onclick: () => send({ action: "unshare", port: p.port }, "Port " + p.port + " is closed.") }, "Close")))) : null,
     row("It may use", h("div", { class: "ws-fields" }, ...WS_FIELDS.map(num)),
+      h("label", { class: "ws-check" }, h("input", { type: "checkbox", checked: st.form.web !== false, "data-key": "ws:" + id + ":web", onchange: e => { st.form.web = e.target.checked; } }),
+        " Reaches any public website"),
+      sub("When off, every command reaches only the sites listed for it and the package registries, so it cannot send its files anywhere else."),
       h("label", { class: "ws-check" }, h("input", { type: "checkbox", checked: !!st.form.registries, "data-key": "ws:" + id + ":registries", onchange: e => { st.form.registries = e.target.checked; } }),
         " Package registries stay reachable after it reads untrusted text"),
-      sub("npm, PyPI, crates.io, Go, RubyGems and Maven. They serve packages by name; nothing sent there comes back to whoever wrote the text."),
+      sub("npm, PyPI, conda-forge, crates.io, Go, RubyGems and Maven. They serve packages by name; nothing sent there comes back to whoever wrote the text."),
       h("div", { class: "actions" }, h("button", { class: "btn primary", disabled: st.busy, onclick: () => send({ action: "settings", settings: st.form }) }, st.busy ? "Saving…" : "Save"))),
     st.err ? h("div", { class: "error-line", role: "alert" }, st.err) : st.msg ? sub(st.msg, { role: "status" }) : null);
 }

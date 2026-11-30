@@ -541,3 +541,33 @@ test("a tool the persona's helpers use cannot be turned off, and turning the bro
 		await s.close();
 	}
 });
+
+test("shell turned on where the container system is ready goes into a workspace of its own; a persona that names a place, or lists Mac folders, keeps it; not ready, the Mac", async () => {
+	const dir = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR ?? "/tmp"), "tt-ws-"));
+	const s = await setup({ ops: doc("  tools: [check]\n"), mac: doc("  runs_on: mac\n  tools: [check]\n"), kept: doc(`  tools: [check]\n  shell: {write: [${dir}]}\n`) });
+	try {
+		const boxes = s.rt.boxes as unknown as { availability(): unknown };
+		boxes.availability = () => ({ state: "ready" });
+		const row = rowOf((await s.setupOf("ops")).tools, "shell");
+		assert.equal(row.line, "Runs commands in a workspace of its own, a container on this Mac that keeps its files");
+		assert.match(row.warnings.join("\n"), /^gives ops a shell in a workspace of its own: Its shell will work in a container of its own that keeps a 20 GB folder, \/ws/m);
+		const before = text(s.house, "ops");
+		const ok = await answer(await s.post("ops", { tool: "shell", on: true, hash: sha256(before), confirm: true }));
+		assert.equal(ok.status, 200, JSON.stringify(ok));
+		assert.equal(text(s.house, "ops"), before.replace("bots:\n", "bots:\n  runs_on: workspace\n").replace("[check]", "[check, shell]"));
+		assert.equal(s.rt.personas.personas.get("ops")!.runsOn, "workspace");
+		assert.equal(rowOf((await s.setupOf("ops")).tools, "shell").line, "Runs commands in a workspace of its own, a container on this Mac that keeps its files", "on, it still says where");
+		for (const id of ["mac", "kept"]) {
+			const r = rowOf((await s.setupOf(id)).tools, "shell");
+			assert.equal(r.line, TOOL_INFO.shell.line, id);
+			const t = text(s.house, id);
+			assert.equal((await answer(await s.post(id, { tool: "shell", on: true, hash: sha256(t), confirm: true }))).status, 200, id);
+			assert.notEqual(s.rt.personas.personas.get(id)!.runsOn, "workspace", id);
+		}
+		boxes.availability = () => ({ state: "not_ready", why: "x" });
+		assert.equal(rowOf((await s.setupOf("ops")).tools, "shell").on, true);
+	} finally {
+		await s.close();
+		fs.rmSync(dir, { recursive: true, force: true });
+	}
+});

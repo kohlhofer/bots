@@ -1,5 +1,6 @@
 // The owner's settings for one persona's workspace, and the Setup page's Workspace card: what it may use (CPUs, memory, disk, the idle
-// stop, whether package registries stay reachable after its run read untrusted text), whether it runs, what its files take, its
+// stop, whether it reaches the public web or only its listed sites, whether package registries stay reachable after its run read
+// untrusted text), whether it runs, what its files take, its
 // background commands and shared ports, and Stop, Close a port and Delete its files.
 //
 // The settings are a file only this process writes, from the owner's request: runs/workspaces/<persona>.json, in runs/, which no sandbox
@@ -10,19 +11,21 @@ import path from "node:path";
 import { writeAtomic, type House } from "./house.ts";
 import { ADMIN, effectiveRunsOn, type Persona } from "./persona.ts";
 import { WORKSPACE_DEFAULTS } from "./workspace-limits.ts";
+import { CONDA_HOSTS } from "./ws-tools.ts";
 import type { Workspaces } from "./workspace.ts";
 import type { BackgroundJobs } from "./ws-jobs.ts";
 
-export type WorkspaceSettings = { cpus: number; memory_gb: number; disk_gb: number; idle_hours: number; registries: boolean };
+/** `web`: every command may reach any public https site; false holds every command to the persona's listed hosts and, with `registries`, the package registries. */
+export type WorkspaceSettings = { cpus: number; memory_gb: number; disk_gb: number; idle_hours: number; registries: boolean; web: boolean };
 
-export const DEFAULT_SETTINGS: WorkspaceSettings = { cpus: WORKSPACE_DEFAULTS.cpus, memory_gb: WORKSPACE_DEFAULTS.memoryMb / 1024, disk_gb: WORKSPACE_DEFAULTS.diskGb, idle_hours: WORKSPACE_DEFAULTS.idleMs / 3_600_000, registries: true };
+export const DEFAULT_SETTINGS: WorkspaceSettings = { cpus: WORKSPACE_DEFAULTS.cpus, memory_gb: WORKSPACE_DEFAULTS.memoryMb / 1024, disk_gb: WORKSPACE_DEFAULTS.diskGb, idle_hours: WORKSPACE_DEFAULTS.idleMs / 3_600_000, registries: true, web: true };
 
 /**
  * The package registries a workspace command still reaches when its run has read untrusted text and its network is narrowed to the
  * persona's listed hosts. Each serves packages by name; an address under them carries no data out that its sender can read back.
  * github.com is not here: a persona that needs it lists it.
  */
-export const REGISTRY_HOSTS = ["registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "index.rubygems.org", "repo.maven.apache.org", "repo1.maven.org"];
+export const REGISTRY_HOSTS = ["registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "crates.io", "static.crates.io", "index.crates.io", "proxy.golang.org", "sum.golang.org", "rubygems.org", "index.rubygems.org", "repo.maven.apache.org", "repo1.maven.org", ...CONDA_HOSTS];
 
 /** The bounds of each setting on this Mac. */
 export function bounds(): Record<"cpus" | "memory_gb" | "disk_gb" | "idle_hours", [number, number]> {
@@ -45,6 +48,7 @@ export function readSettings(house: House, persona: string): WorkspaceSettings {
 		if (typeof n === "number" && Number.isFinite(n)) out[k] = Math.min(b[k][1], Math.max(b[k][0], k === "idle_hours" ? n : Math.round(n)));
 	}
 	if (typeof raw.registries === "boolean") out.registries = raw.registries;
+	if (typeof raw.web === "boolean") out.web = raw.web;
 	for (const k of ["cpus", "memory_gb"] as const) out[k] = Math.min(out[k], b[k][1]);
 	return out;
 }
@@ -64,6 +68,9 @@ export function checkSettings(set: unknown): { ok: WorkspaceSettings } | { error
 	}
 	if (typeof o.registries !== "boolean") return { error: "registries must be true or false" };
 	out.registries = o.registries;
+	// Absent from a page loaded before this setting existed: the default, the whole public web.
+	if (o.web !== undefined && typeof o.web !== "boolean") return { error: "web must be true or false" };
+	out.web = o.web ?? true;
 	const extra = Object.keys(o).filter((k) => !(k in DEFAULT_SETTINGS));
 	if (extra.length) return { error: `unknown setting ${extra[0]}` };
 	return { ok: out };

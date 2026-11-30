@@ -15,6 +15,7 @@ import { calibrationOf, noteText, noted, planClear, readClass, sizeOf, type Clea
 import { ADMIN, CORE_OPT_INS, effectiveRunsOn, type Persona } from "../persona.ts";
 import type { Declared, Reserved } from "../plugin.ts";
 import { loadOwn } from "../own-schedule.ts";
+import { readSettings } from "../workspace-settings.ts";
 import { houseSection, memorySection, schedulesSection, UPKEEP_TOOLS, workerSection } from "../prompt.ts";
 import { listSkills, skillsSection } from "../skills.ts";
 import { REFLECT_TOOLS } from "../reflect.ts";
@@ -239,7 +240,7 @@ export function botsExtension(env: AdminEnv) {
 					const persona = conv?.persona ? env.personas().personas.get(conv.persona) : undefined;
 					const mcp = persona?.mcp.length && persona.id !== ADMIN ? env.mcp?.describe(persona.mcp) : undefined;
 					const lines = persona && persona.id !== ADMIN && env.broker && Object.keys(persona.connections).length ? connectionLines(persona.connections, env.broker.config, env.gate.isWrite, env.house.owner) : [];
-					return houseSection(env.house.owner, names, env.config.memoryChars, mcp, persona?.session, persona?.shell, lines, persona ? effectiveRunsOn(persona) : "mac", guides, notHere());
+					return houseSection(env.house.owner, names, env.config.memoryChars, mcp, persona?.session, persona?.shell, lines, persona ? effectiveRunsOn(persona) : "mac", guides, notHere(), persona && effectiveRunsOn(persona) === "workspace" ? { web: readSettings(env.house, persona.id).web } : {});
 				},
 				{ tag: false },
 			),
