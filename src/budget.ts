@@ -56,7 +56,7 @@ export const RUN_STOP_TOKENS = LEGACY_BUDGET.stop;
 export const RUN_HARD_TOKENS = LEGACY_BUDGET.hard;
 
 /** The tools a run past the stop line may still call: what it needs to save its work and hand over. */
-export const SAVE_TOOLS = ["bots_remember", "bots_rewrite_memory", "recall", "bots_skill_save", "bots_problem_outcome", "bots_send", "bots_ask", "write_file", "edit_file", "task_complete", "task_block", "task_review"];
+export const SAVE_TOOLS = ["bots_remember", "bots_rewrite_memory", "recall", "bots_skill_save", "bots_problem_outcome", "bots_send", "bots_ask", "write_file", "edit_file", "task_complete", "task_wait", "task_block", "task_review"];
 
 /**
  * The core tools that only read. A run whose context filled counts as having kept work only by a call that is no read: these, and the MCP and

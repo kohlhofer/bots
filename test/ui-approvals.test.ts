@@ -310,3 +310,18 @@ test("a held note shows the exact line, why it was held and who asked; Keep send
 	assert.deepEqual(page.calls.filter((c) => c.method === "POST").map((c) => c.body), [{ decision: "once", hash: "h9" }, { decision: "reject" }]);
 	assert.ok(ap.noteRow(note));
 });
+
+test("a held note offers keeping the persona's notes from now on, sent as always with Keep; a browsed run's note does not offer it", async (t) => {
+	const { page, S, ap } = await rows(t);
+	const note = { kind: "note", id: "note_01J00000000000000000000001", persona: "frontdesk", run: "r1", line: "Ana prefers mornings", why: "untrusted", asked: "Scheduled.", origin: { from: "bots", hop: 0, quote: "q", via: "schedule" }, hash: "h9", asked_at: "2026-11-26T09:00:00+01:00" };
+	S.approvals = [note, { ...note, id: "note_01J00000000000000000000002", why: "browsed" }];
+	const view = ap.approvalsView();
+	assert.match(pageText(view), /Keep frontdesk’s notes from now on without asking/);
+	assert.equal((pageText(view).match(/notes from now on/g) ?? []).length, 1, "only the note that was not browsed");
+	const box = findAll(view, (n) => n.tag === "input" && n.attrs.type === "checkbox").at(-1)!;
+	fire(box, "change", { target: { checked: true } });
+	page.on("POST", "/api/approvals/note_01J00000000000000000000001", () => ({ ok: true }));
+	fire(findAll(view, (n) => n.tag === "button" && pageText(n).trim() === "Keep")[0], "click", { currentTarget: { disabled: false } });
+	for (let i = 0; i < 20 && !page.calls.some((c) => c.method === "POST"); i++) await settle();
+	assert.deepEqual(page.calls.find((c) => c.method === "POST")!.body, { decision: "once", hash: "h9", always: true });
+});

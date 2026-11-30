@@ -1,6 +1,6 @@
 # Plugins: Extending bots
 
-**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 3. A plugin says which version it needs (`api: 3`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
+**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 4. A plugin says which version it needs (`api: 4`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
 
 A plugin is how bots grows without the core growing: trusted code you install that adds tools, and may own a bots.yaml key, add a house feature that runs on the house's own loop, run a service with routes and a socket, add pages to the web page, and (in this repo) provide models. Bots decides which persona gets a tool and enforces what the plugin declared. A plugin runs in the bots process as you, with your files and your Keychain; nothing here is a sandbox. Install only code you have read.
 
@@ -9,7 +9,7 @@ A plugin is how bots grows without the core growing: trusted code you install th
 | To add | Declare | Example |
 | --- | --- | --- |
 | A tool a persona can hold | `tools(env)` | `plugins/moon`, `plugins/local-tools` |
-| Several tools behind one switch | `optIns` | `plugins/tasks` (`tasks` gives six) |
+| Several tools behind one switch | `optIns` | `plugins/tasks` (`tasks` gives seven) |
 | A setting in bots.yaml | `config: {key, parse}` | `voice:`, `tasks_daily` |
 | Fields of that setting on the Settings page | `config.settings` | `tasks_daily`, `voice.persona` |
 | A feature that runs on the house's loop: its own messages, a check before each run, a step when each run ends | `kinds`, `house(env)` | `plugins/tasks` |
@@ -142,7 +142,7 @@ A plugin may not register a hook other than the house hooks below, a prompt sect
 
 ## Opt-ins: several tools as one name
 
-`optIns: [{name, label, line, guide, tools, warning?}]` puts one name in `bots.tools` for several of the plugin's tools, as `tasks` gives `task_create`, `task_complete`, `task_block`, `task_comment`, `task_review` and `task_list`. The Setup page shows one switch for it, with its `label` and `line`; its `guide` is a line of the house guide above its tools' own. `tools` names tools the plugin gives (from `tools(env)`), and the plugin is refused when one is missing or the name is taken. Each tool keeps its own declarations; the opt-in's effect is the widest of them (a `write` among them makes the opt-in `write`), and an opt-in is never a worker's.
+`optIns: [{name, label, line, guide, tools, warning?}]` puts one name in `bots.tools` for several of the plugin's tools, as `tasks` gives `task_create`, `task_complete`, `task_wait`, `task_block`, `task_comment`, `task_review` and `task_list`. The Setup page shows one switch for it, with its `label` and `line`; its `guide` is a line of the house guide above its tools' own. `tools` names tools the plugin gives (from `tools(env)`), and the plugin is refused when one is missing or the name is taken. Each tool keeps its own declarations; the opt-in's effect is the widest of them (a `write` among them makes the opt-in `write`), and an opt-in is never a worker's.
 
 A tool an opt-in gives cannot be named alone: persona.md that names `task_list` is refused with `task_list comes with tasks; name tasks instead`, so no persona gets part of a feature without its switch. Before the Setup switch turns an opt-in off for a persona, the plugin's `release(optIn, persona)` hook is asked ([Extend the house](#extend-the-house)): the Board refuses while the persona holds open tasks.
 
@@ -150,7 +150,7 @@ A tool an opt-in gives cannot be named alone: persona.md that names `task_list` 
 
 A key bots.yaml has that the core does not read is a plugin's. `config: {key, parse}` claims it: `key` is a-z, 0-9 and `_`, never a core key, and the first plugin listed keeps it. `parse(raw, {file, model})` is called at start with the key's value (not for an empty one) and when the Settings page checks a change; a throw stops the start with its message, as a bad core key does, so write the message as `parsing <file>: <key>.<field> ...`. `model` is the house's model block, for a setting that defaults to the model's server. What `parse` returns is `config` in the service's env. A key that no loaded plugin claims refuses the start with `unknown field`, as it always did; `config check` names such a key and leaves it to `node src/cli.ts plugins`, which loads the plugins and parses it.
 
-A plugin in this repo may be bundled (`BUNDLED` in `src/plugin.ts`): its key loads it whether or not `plugins:` lists it, so a block that was the core's keeps working across the deploy that made it a plugin, and a plugin in this repo is turned on by its block alone. `voice:` and `composio:` are the two. A key a plugin shipped with bots claims without being loaded by it (`SHIPPED_KEYS`: `tasks_daily`) is let be while that plugin is off or not added, and a name in `bots.tools` it gives (`SHIPPED_TOOLS`: `tasks`) is a warning on the persona, not a refused start. The tasks plugin ([Tasks](tasks.md)) is added like any plugin that comes with bots, from Settings, Plugins, and a house that already has tasks keeps it on with no line in bots.yaml.
+A plugin in this repo may be bundled (`BUNDLED` in `src/plugin.ts`): its key loads it whether or not `plugins:` lists it, so a block that was the core's keeps working across the deploy that made it a plugin, and a plugin in this repo is turned on by its block alone. `voice:`, `composio:` and `embeddings:` are the three. A key a plugin shipped with bots claims without being loaded by it (`SHIPPED_KEYS`: `tasks_daily`) is let be while that plugin is off or not added, and a name in `bots.tools` it gives (`SHIPPED_TOOLS`: `tasks`) is a warning on the persona, not a refused start. The tasks plugin ([Tasks](tasks.md)) is added like any plugin that comes with bots, from Settings, Plugins, and a house that already has tasks keeps it on with no line in bots.yaml.
 
 A plugin's key is edited in bots.yaml, and the Settings page shows on the plugin's card that it owns it. `config.settings` puts fields of it on the Settings page's General tab, a card per plugin after Limits, there only while the plugin is loaded. Each is `{at?, label, kind, help?, min?, choices?, default?, required?}`:
 
@@ -185,6 +185,7 @@ It returns hooks, each optional and synchronous, each called inside the core's o
 - `badge(page)`: the number its sidebar page shows, what waits for the owner there.
 - `holds(id)`: whether an id names open work it holds. A memory rewrite that drops a line naming one keeps the line.
 - `release(optIn, persona)`: why a persona may not lose one of its opt-ins now, or nothing.
+- `recall`: a second ranking for `recall`, by meaning (API 4), as `{sync(added, removed), search(query, limit, allow)}`; the first plugin that gives one is used. The core keeps every document and who may see it, and gives the plugin texts only, by key (a hash of the text): `sync` gets what came and went (every text at start) and must return at once, indexing in the background; `search` is async and answers with keys, best first, each one `allow(key)` says the asker may see (the core filters again). Recall merges its word hits and these by reciprocal rank fusion, and answers with words alone when `search` throws or takes over 8 seconds. `plugins/embeddings` is the example ([Search by meaning](learning.md#search-by-meaning)).
 
 A message of a plugin carries `plugin`, `data`, `authors` and `owned` in its header. The chat shows a run woken by one as working on it: `data.title` names it, `data.what` says what it is (`task`) and `data.verb` what the run does (`working on`, `reviewing`), and `data.id` links it to the plugin's sidebar page at that id.
 
@@ -238,6 +239,7 @@ A plugin that declares `apps: true` (and has a `start`) adds apps to connections
 - 1: tools, a bots.yaml key, a service with routes and a socket, pages, apps, providers.
 - 2: opt-ins, house hooks and kinds, plugin messages (`mail`, `data`, `authors`, `owner`), the run's `messages` and `hop` in a tool's caller, a page's `alias`, `icon` and badge, the page context's `path`, `href`, house helpers, `event`, `escape` and `wide`.
 - 3: `config.settings`, a setting's fields on the Settings page (the `persona` kind among them); sections on Home and in the chat (`place: "home"` and `"chat"`, `ctx.persona`).
+- 4: the `recall` house hook, a ranking of recall's documents by meaning.
 
 A change that would break a plugin written for an earlier version (a field removed or changed in meaning) is named in the release's notes and in [Known Issues](known-issues.md) before it ships; the version only ever adds.
 

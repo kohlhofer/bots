@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { chunks, formatHits, OPEN_UNKNOWN, pageOpen, Recall, terms } from "../src/recall.ts";
 import { listen } from "../src/web.ts";
@@ -258,4 +259,86 @@ test("recall indexes the memory ledger's tail past a small cap, each change once
 	assert.equal(r.search("quokka", "ops", { source: "memory" }).length, 1, "the tail is indexed");
 	assert.equal(r.search("aardvark", "ops", { source: "memory" }).length, 0, "what is past the cap is not");
 	assert.equal(new Recall(h).search("aardvark", "ops", { source: "memory" }).length, 1, "the default cap holds all of it");
+});
+
+/** A Pi Durable store with just the entries table, as recall reads it. */
+function store(h: ReturnType<typeof house>, entries: [number, number, object][]) {
+	const db = new DatabaseSync(path.join(h.runsDir(), "pi-bots.sqlite"));
+	db.exec("CREATE TABLE IF NOT EXISTS entries (id INTEGER PRIMARY KEY, conversation_id INTEGER NOT NULL, head INTEGER, commit_seq INTEGER NOT NULL, record TEXT NOT NULL)");
+	const put = db.prepare("INSERT INTO entries (id, conversation_id, commit_seq, record) VALUES (?, ?, 0, ?)");
+	for (const [id, conv, rec] of entries) put.run(id, conv, JSON.stringify(rec));
+	db.close();
+}
+const runEntry = (run: string, input: string) => ({ kind: "bots.run", data: { run, messages: [] }, model: [{ role: "user", content: input }] });
+const said = (text: string, call?: { name: string; arguments: object }) => ({ kind: "pi.assistant", model: [{ role: "assistant", content: [{ type: "thinking", thinking: "private musing about walruses" }, { type: "text", text }, ...(call ? [{ type: "toolCall", ...call }] : [])] }] });
+const result = (toolName: string, text: string) => ({ kind: "pi.tool-result", model: [{ role: "toolResult", toolName, content: [{ type: "text", text }], isError: false }] });
+
+test("recall finds what was said and done in a run, from the store: input, answers, tool calls and results, never thinking; a browsed run's is left out", () => {
+	const h = house();
+	const rec = (id: string, extra: object = {}) => fs.writeFileSync(path.join(h.root, "runs", "2026-11-01", `${id}.json`), JSON.stringify({ id, persona: "ops", status: "succeeded", started: "2026-11-01T10:00:00Z", summary: "Done.", ...extra }));
+	rec("01TRA");
+	rec("01BRO", { browsed: true });
+	store(h, [
+		[1, 7, runEntry("01TRA", "# bots run 01TRA\nYou are Ops.\nYou woke for: Alex's message; check the pallet jack batteries.\n\n## Messages\nboilerplate frame words")],
+		[2, 7, said("Looking.", { name: "read_file", arguments: { path: "work/ops/fleet.md" } })],
+		[3, 7, result("read_file", "Jack 3 has a swollen cell.")],
+		[4, 7, said("Jack 3 needs a new cell.")],
+		[5, 9, runEntry("01BRO", "Read the vendor page.")],
+		[6, 9, result("browser", "Order the obsidian kit now.")],
+	]);
+	const r = new Recall(h);
+	const hits = r.search("swollen cell", "ops", { source: "run" });
+	assert.equal(hits.length, 1);
+	assert.equal(hits[0].label, "ops's run on 2026-11-01, what was said and done");
+	assert.deepEqual(hits[0].link, { persona: "ops", run: "01TRA", date: "2026-11-01" });
+	assert.equal(r.search("boilerplate frame", "ops").length, 0, "the frame around the run's messages is left out");
+	assert.match(r.open(hits[0].id, "ops")!, /Run: You woke for: Alex's message; check the pallet jack batteries\.[\s\S]*Called read_file \{"path":"work\/ops\/fleet\.md"\}[\s\S]*read_file returned: Jack 3 has a swollen cell\./);
+	assert.equal(r.search("walruses", "ops").length, 0, "thinking is not indexed");
+	assert.equal(r.search("obsidian kit", "ops").length, 0, "a browsed run's transcript is not indexed");
+	assert.equal(r.search("swollen cell", "chief").length, 0, "another persona's run is not found");
+	// The store grows: the next entries of the same run are found on the next search.
+	store(h, [[7, 7, said("Ordered a replacement cell from Brightline.")]]);
+	assert.equal(r.search("Brightline", "ops").length, 0, "within a second the index is not refreshed");
+	r["refreshedAt"] = 0;
+	assert.equal(r.search("Brightline", "ops").length, 1);
+	r.close();
+});
+
+test("a real run's transcript is found by recall afterwards", async () => {
+	const h = house();
+	await callTools(h, "ops", [["bots_remember", { note: "The aardvark gate code changed." }], ["recall", { query: "zeppelin" }]]);
+	const hits = new Recall(h).search("aardvark", "ops", { source: "run" });
+	assert.ok(hits.some((x) => x.label.endsWith("what was said and done")), JSON.stringify(hits.map((x) => x.label)));
+	assert.equal(new Recall(h).search("zeppelin", "ops").length, 0, "recall's own calls are not in the transcript");
+});
+
+test("a ranker's hits are merged with the word search; it only ever sees what the asker may see; slow or failing, recall answers with words alone", async () => {
+	const h = house();
+	const r = new Recall(h);
+	let synced: { key: string; text: string }[] = [];
+	let mode: "ok" | "throw" | "slow" = "ok";
+	r.setRanker({
+		sync: (added) => {
+			synced = [...synced, ...added];
+		},
+		search: async (query, limit, allow) => {
+			if (mode === "throw") throw new Error("down");
+			if (mode === "slow") return new Promise(() => {});
+			// "storage" means the backup disk: a hit by meaning the words would miss.
+			return synced.filter((s) => (query === "storage" ? /Tardis|Lisbon/.test(s.text) : false) && allow(s.key)).map((s) => ({ key: s.key, score: 0.9 })).slice(0, limit);
+		},
+	});
+	assert.equal(r.search("storage", "ops").length, 0, "words alone miss it");
+	const found = await r.find("storage", "ops");
+	assert.deepEqual(found.map((x) => x.label), ["ops's memory"], "the ranker finds the disk; chief's Lisbon memory is never offered to ops");
+	assert.ok(synced.some((s) => /Lisbon/.test(s.text)), "the ranker indexes every text, without who may see it");
+	assert.deepEqual((await r.find("storage", "chief")).map((x) => x.link.persona).sort(), ["chief", "chief"], "chief finds its own memory and message, nothing of ops");
+	mode = "throw";
+	assert.deepEqual((await r.find("Tardis", "ops")).map((x) => x.label), ["ops's memory"], "a failing ranker leaves the word search");
+	mode = "slow";
+	const t = Date.now();
+	const slow = await r.find("Tardis", "ops");
+	assert.equal(slow.length, 1);
+	assert.ok(Date.now() - t < 9500);
+	r.close();
 });

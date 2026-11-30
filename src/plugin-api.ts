@@ -17,9 +17,10 @@ export type Effect = "read" | "write";
 /**
  * The version of this API. A plugin may say which it needs (`Plugin.api`); one that needs a newer one than this bots has is refused with a
  * sentence instead of failing on a missing hook. 1: tools, config, start, pages, apps, providers. 2: opt-ins, house hooks, plugin messages,
- * the run's messages and hop, page routes, badges and events. 3: config.settings, a setting's fields on the Settings page.
+ * the run's messages and hop, page routes, badges and events. 3: config.settings, a setting's fields on the Settings page. 4: HouseHooks.recall,
+ * a ranking of recall's documents by meaning.
  */
-export const PLUGIN_API = 3;
+export const PLUGIN_API = 4;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -315,7 +316,7 @@ export type PluginProvider = {
 };
 
 /**
- * One name in `bots.tools` that gives several of the plugin's tools, as `tasks` gives the six task tools: the Setup page shows one switch for it,
+ * One name in `bots.tools` that gives several of the plugin's tools, as `tasks` gives the seven task tools: the Setup page shows one switch for it,
  * and its tools cannot be named alone. Each tool it lists keeps its own declarations (effect, taints, guide line).
  */
 export type PluginOptIn = {
@@ -390,6 +391,16 @@ export type HouseHooks = {
 	holds?(id: string): boolean;
 	/** Why a persona may not lose one of the plugin's opt-ins now (it holds open work), or undefined. Asked before the Setup switch turns it off. */
 	release?(optIn: string, persona: string): string | undefined;
+	/**
+	 * A second ranking for recall, by meaning (API 4): the first plugin that gives one is used. The core keeps every document and who may see it;
+	 * the plugin gets texts by key (a hash of the text) and never who wrote them or who may read them. `sync` is told what came and went, at start
+	 * every text, and must return at once (index in the background). `search` answers with keys, best first, at most `limit`, only ones `allow`
+	 * says yes to; recall merges them with its word search and answers with the word search alone when it throws or takes over 8 seconds.
+	 */
+	recall?: {
+		sync(added: readonly { readonly key: string; readonly text: string }[], removed: readonly string[]): void;
+		search(query: string, limit: number, allow: (key: string) => boolean): Promise<readonly { readonly key: string; readonly score: number }[]>;
+	};
 };
 
 export type Plugin = {

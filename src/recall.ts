@@ -15,6 +15,24 @@ import { parseSkill, SKILL_NAME } from "./skills.ts";
 import type { RunRecord } from "./records.ts";
 import { ledgerTail } from "./memory-log.ts";
 import { RECALL_LEDGER_BYTES } from "./thresholds.ts";
+import { Transcripts } from "./transcripts.ts";
+
+/**
+ * A second ranking of recall's documents, by meaning, from a plugin (HouseHooks.recall, docs/plugins.md). The core keeps the documents and who may
+ * see each; the ranker sees text only, by key (a hash of the text, so a text in two places is one key). `sync` tells it what came and went since the
+ * last call; `search` returns keys, best first, and asks `allow` which keys the asker may see. A ranker that fails or is slow costs only its half:
+ * recall answers with the word search alone.
+ */
+export type Ranker = {
+	sync(added: readonly { key: string; text: string }[], removed: readonly string[]): void;
+	search(query: string, limit: number, allow: (key: string) => boolean): Promise<readonly { key: string; score: number }[]>;
+};
+/** How long recall waits for a ranker's answer before it answers with the word search alone. */
+export const RANKER_WAIT_MS = 8000;
+/** Reciprocal rank fusion's constant: a hit's share of the merged score is 1 / (RRF_K + its rank) in each list it is in. */
+const RRF_K = 60;
+/** How deep each list is read for the merge. */
+const FUSE_DEPTH = 50;
 
 export type Source = "memory" | "message" | "work" | "run" | "skill";
 export type Doc = {
@@ -76,13 +94,17 @@ export function chunks(text: string): string[] {
 }
 
 type Entry = { sig: string; docs: Doc[] };
-type Indexed = { doc: Doc; tf: Map<string, number>; len: number };
+type Indexed = { doc: Doc; tf: Map<string, number>; len: number; key: string };
+/** What a run record says that recall needs: whose run it is, when, and whether it opened a web page. */
+type RunInfo = { who: string; date: string; started: number; browsed: boolean; worker: boolean; status: string };
 
 const day = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.exec(iso) ?? [""])[0];
 /** `nth` tells apart chunks of one source that start alike, as compaction summaries do. */
 const hitId = (key: string, firstLine: string, nth: number) => createHash("sha256").update(`${key}\0${firstLine}\0${nth}`).digest("hex").slice(0, 10);
 /** Who may find or open a doc: the one rule, for search and for open. */
 const sees = (doc: Doc, who: string, ownerId: string) => who === ownerId || doc.visible === "*" || doc.visible.includes(who);
+/** A text's key for a ranker: the same text anywhere is one key. */
+const textKey = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 24);
 const whole = (doc: Doc) => `${doc.label}, thread ${doc.link.thread}\n\n${doc.full ?? doc.text}`;
 
 export class Recall {
@@ -94,10 +116,27 @@ export class Recall {
 	private house: House;
 	private now: () => number;
 	private ledgerBytes: number;
+	private runInfo = new Map<string, RunInfo>();
+	private transcripts: Transcripts;
+	private ranker: Ranker | undefined;
+	/** The keys the ranker was last told about. */
+	private synced = new Set<string>();
 	constructor(house: House, now: () => number = Date.now, ledgerBytes = RECALL_LEDGER_BYTES) {
 		this.house = house;
 		this.now = now;
 		this.ledgerBytes = ledgerBytes;
+		this.transcripts = new Transcripts(path.join(house.runsDir(), "pi-bots.sqlite"));
+	}
+
+	/** Gives recall a ranker by meaning (a plugin's), or takes it away; the next refresh tells a new one every document. */
+	setRanker(r: Ranker | undefined): void {
+		this.ranker = r;
+		this.synced = new Set();
+		if (r && this.index.length) this.syncRanker();
+	}
+
+	close(): void {
+		this.transcripts.close();
 	}
 
 	/** Rereads changed files; at most once a second. */
@@ -251,6 +290,7 @@ export class Recall {
 					const r = JSON.parse(text) as RunRecord;
 					const who = r.worker ? r.worker.parent : r.persona;
 					const link = { persona: who, run: r.id, date: d };
+					this.runInfo.set(r.id, { who, date: d, started: Date.parse(r.started) || 0, browsed: r.browsed === true, worker: !!r.worker, status: r.status });
 					// A browsed run's summary and compaction summaries are page-influenced text a later run that can save would read: nothing of it is indexed.
 					if (r.browsed) return [];
 					const out = [];
@@ -273,6 +313,44 @@ export class Recall {
 				});
 			}
 		}
+		// What was said and done in each run (src/transcripts.ts), keyed by run: rebuilt when the run grew or its record changed (a browsed run
+		// is dropped whole, as its summary is). A run with no record yet, or still going, waits: a run would otherwise find its own search.
+		this.transcripts.refresh();
+		for (const run of this.transcripts.runs()) {
+			const info = this.runInfo.get(run);
+			const key = `transcript:${run}`;
+			if (!info || info.status === "running") continue;
+			seen.add(key);
+			const t = this.transcripts.text(run)!;
+			const sig = `${t.version}:${info.browsed ? 1 : 0}`;
+			if (this.files.get(key)?.sig === sig) continue;
+			// Its text was let go after it was indexed: a record that changed since (browsed now) only drops what is there.
+			if (!t.text && this.files.has(key)) {
+				if (info.browsed) this.files.set(key, { sig, docs: [] }), (changed = true);
+				continue;
+			}
+			const starts = new Map<string, number>();
+			const docs = info.browsed
+				? []
+				: chunks(t.text).map((c) => {
+						const first = c.split("\n", 1)[0];
+						const nth = starts.get(first) ?? 0;
+						starts.set(first, nth + 1);
+						return {
+							id: hitId(key, first, nth),
+							source: "run" as const,
+							visible: [info.who],
+							label: `${info.who}'s ${info.worker ? "worker run" : "run"} on ${info.date}, what was said and done`,
+							text: c,
+							link: { persona: info.who, run, date: info.date },
+							at: info.started,
+						};
+					});
+			this.files.set(key, { sig, docs });
+			changed = true;
+			// A finished run does not grow: its text is in the docs now.
+			this.transcripts.release(run);
+		}
 		for (const f of [...this.files.keys()])
 			if (!seen.has(f)) {
 				this.files.delete(f);
@@ -291,10 +369,67 @@ export class Recall {
 				const tf = new Map<string, number>();
 				for (const t of ts) tf.set(t, (tf.get(t) ?? 0) + 1);
 				for (const t of tf.keys()) this.df.set(t, (this.df.get(t) ?? 0) + 1);
-				this.index.push({ doc, tf, len: ts.length });
+				this.index.push({ doc, tf, len: ts.length, key: textKey(doc.text) });
 				total += ts.length;
 			}
 		this.avg = Math.max(1, total / Math.max(1, this.index.length));
+		this.syncRanker();
+	}
+
+	/** Tells the ranker which texts came and went since it was last told. A ranker that throws is logged by its host and keeps its old view. */
+	private syncRanker(): void {
+		if (!this.ranker) return;
+		const now = new Map<string, string>();
+		for (const e of this.index) if (!now.has(e.key)) now.set(e.key, e.doc.text);
+		const added = [...now].filter(([k]) => !this.synced.has(k)).map(([key, text]) => ({ key, text }));
+		const removed = [...this.synced].filter((k) => !now.has(k));
+		if (!added.length && !removed.length) return;
+		try {
+			this.ranker.sync(added, removed);
+			this.synced = new Set(now.keys());
+		} catch {}
+	}
+
+	/**
+	 * Search with the ranker too, when there is one: the word search's hits and the ranker's merged by reciprocal rank fusion, so a hit both find comes
+	 * first and a hit only the meaning finds (other words for the same thing) is there too. Visibility is the word search's rule for both lists.
+	 * Without a ranker, or when it fails or takes longer than RANKER_WAIT_MS, this is the word search.
+	 */
+	async find(query: string, who: string, opts: { source?: Source; limit?: number } = {}): Promise<Hit[]> {
+		const limit = opts.limit ?? 8;
+		const words = this.search(query, who, { ...opts, limit: FUSE_DEPTH });
+		if (!this.ranker) return words.slice(0, limit);
+		const ownerId = this.house.owner.id;
+		const byKey = new Map<string, Doc>();
+		for (const e of this.index) if (!byKey.has(e.key) && (!opts.source || e.doc.source === opts.source) && sees(e.doc, who, ownerId)) byKey.set(e.key, e.doc);
+		let meant: readonly { key: string; score: number }[] = [];
+		try {
+			let timer: NodeJS.Timeout | undefined;
+			meant = await Promise.race([
+				this.ranker.search(query, FUSE_DEPTH, (k) => byKey.has(k)),
+				new Promise<never>((_, no) => {
+					timer = setTimeout(() => no(new Error("slow")), RANKER_WAIT_MS);
+					timer.unref();
+				}),
+			]).finally(() => clearTimeout(timer));
+		} catch {
+			return words.slice(0, limit);
+		}
+		const q = [...new Set(terms(query))];
+		const fused = new Map<string, Hit>();
+		const add = (doc: Doc, rank: number, snip?: string) => {
+			const key = doc.id;
+			const was = fused.get(key);
+			const score = 1 / (RRF_K + rank + 1);
+			if (was) was.score += score;
+			else fused.set(key, { ...doc, score, snippet: snip ?? snippet(doc.text, q) });
+		};
+		words.forEach((h, i) => add(h, i, h.snippet));
+		meant.forEach((m, i) => {
+			const doc = byKey.get(m.key);
+			if (doc) add(doc, i);
+		});
+		return [...fused.values()].sort((a, b) => b.score - a.score || b.at - a.at).slice(0, limit);
 	}
 
 	/** The best hits for `query` that `who` may see (the owner sees everything), optionally of one source. */

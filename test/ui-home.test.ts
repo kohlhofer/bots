@@ -687,6 +687,20 @@ test("Activity: the pane lists its kinds with counts, and a kind filters the pag
 	assert.equal(items(), 4, "an unknown kind shows everything");
 });
 
+test("Activity, Memory: a note a persona kept without asking shows its line with Undo, which takes it out", async (t) => {
+	const s = await shell(t);
+	s.S.feed = [{ id: "note_01J00000000000000000000003", kind: "memory", note: true, persona: "ops", line: "Ana prefers mornings", why: "untrusted", run: "r1", undo: "can", created: "2026-11-21T13:00:00" }];
+	s.page.location.hash = "#/feed/memory";
+	s.draw();
+	const main = s.root.querySelector("main.feed-page")!;
+	assert.match(pageText(main), /Ops\s+saved a note to its memory without asking[\s\S]*Ana prefers mornings/);
+	assert.ok(findAll(main, (n) => n.tag === "a" && n.attrs.href === "#/p/ops/setup/knowledge").length, "it links to the switch that allowed it");
+	s.page.on("POST", "/api/notes/note_01J00000000000000000000003/undo", () => ({ ok: true }));
+	fire(findAll(main, (n) => n.tag === "button" && pageText(n).trim() === "Undo")[0], "click", { currentTarget: { disabled: false } });
+	for (let i = 0; i < 20 && !s.page.calls.some((c) => c.path.endsWith("/undo")); i++) await settle();
+	assert.ok(s.page.calls.some((c) => c.method === "POST" && c.path === "/api/notes/note_01J00000000000000000000003/undo"));
+});
+
 test("the search page has its own field, and an empty search asks nothing", async (t) => {
 	const s = await shell(t);
 	s.page.location.hash = "#/search";

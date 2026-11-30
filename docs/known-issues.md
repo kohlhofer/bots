@@ -442,6 +442,11 @@ The one working list of what bots does not do or does only partly: bugs, limits 
 
 - `npm audit` reports GHSA-mrhx-c7xc-m3w5 (zod before 4.6.6) in the zod 3.25.76 that `@anthropic-ai/sandbox-runtime` 0.0.81 installs under itself, with no fix available at the time of writing. From reading srt: its zod validates the settings file srt is started with (`dist/utils/config-loader.js`) and the messages of a decider client (`dist/sandbox/decider-client.js`). bots writes that settings file from its own code and has no decider (`grep -ri decider src` finds nothing), so no text a persona or a page wrote reaches that zod as far as this reading goes. The advisory's own text was not read when this line was written, so whether it applies at all is not known.
 
+## Recall's index
+
+- Recall keeps its whole index in memory, and indexing what was said and done in each run makes it larger: on the maintainer's house (1,433 runs) 21,898 chunks instead of 8,309, built in about 2 seconds instead of 0.6, and about 115 MB more heap (180 against 66 MB). A house with years of runs will want the transcripts on disk (SQLite FTS5) rather than in memory; nothing prunes them yet.
+- The embeddings plugin embeds every text again when its model changes, and the first run over a house embeds everything: 20,407 texts took 407 seconds with Qwen3-Embedding-0.6B on the maintainer's Mac. Until it is done, search by meaning finds only what has a vector.
+
 ## Smaller open items
 
 Found in reviews of the code and not done yet. Most are gaps in behaviour to close. Two are open exposures, listed here until they are closed: the unauthenticated `GET /api/status` disclosure and the environment `oc` and `kb_search` inherit.

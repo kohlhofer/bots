@@ -22,7 +22,13 @@
 .tk-modal h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; letter-spacing: -.015em; overflow-wrap: anywhere; }
 .tk-detail { padding: 8px 0 8px; }
 .tk-detail .tk-facts, .tk-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--muted); margin-top: 8px; }
-.tk-comment { margin: 6px 0; font-size: 14px; }
+.tk-thread { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }
+.tk-thread > .link { align-self: flex-start; font-size: 13px; }
+.tk-comment { font-size: 14px; padding: 8px 12px; border-left: 3px solid var(--tint-2); }
+.tk-comment .faint { font-size: 12px; margin-bottom: 2px; }
+.tk-comment > :last-child { margin-bottom: 0; }
+.tk-comment.mine { background: var(--tint); border-left-color: var(--accent); border-radius: 0 12px 12px 0; }
+.tk-detail .actions .faint { font-size: 13px; }
 .tk-detail textarea, .tk-form textarea, .tk-form input[type=text] {
   width: 100%; border: 0; outline: none; background: var(--tint); border-radius: 12px; padding: 9px 12px; margin-top: 12px; resize: vertical;
 }

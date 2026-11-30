@@ -37,7 +37,7 @@ const NOW = new Date(2026, 10, 6, 12, 0).getTime();
 /** The opt-ins in the order the house section lists them: a literal, so moving a tool out of the core cannot move a byte of a prompt unseen. */
 const OPT_INS_THEN = ["oc", "kb_search", "vox", "check", "shell", "imagegen", "videogen", "build", "tasks", "script_propose", "browser"];
 /** The keys of guide() in the order they were taken: the pin hashes the JSON, so key order counts. */
-const GUIDE_ORDER = ["bots_send", "bots_remember", "recall", "bots_ask", "bots_ui_choice", "bots_ui_form", "bots_schedule_set", "bots_schedule_remove", "bots_rewrite_memory", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_problem_outcome", "bots_report_failure", "bots_about_propose", "bots_docs", "bots_persona_read", "bots_persona_propose", "bots_persona_options", "bots_persona_delete", "bots_spawn", "read_file", "write_file", "edit_file", "list_files", "check", "oc", "browser", "kb_search", "imagegen", "videogen", "vox", "shell", "build", "mcp_search", "mcp_call", "connection_call", "tasks", "task_create", "task_complete", "task_block", "task_comment", "task_review", "task_list", "bots_script_propose", "script_propose", "build_status"];
+const GUIDE_ORDER = ["bots_send", "bots_remember", "recall", "bots_ask", "bots_ui_choice", "bots_ui_form", "bots_schedule_set", "bots_schedule_remove", "bots_rewrite_memory", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_problem_outcome", "bots_report_failure", "bots_about_propose", "bots_docs", "bots_persona_read", "bots_persona_propose", "bots_persona_options", "bots_persona_delete", "bots_spawn", "read_file", "write_file", "edit_file", "list_files", "check", "oc", "browser", "kb_search", "imagegen", "videogen", "vox", "shell", "build", "mcp_search", "mcp_call", "connection_call", "tasks", "task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_list", "bots_script_propose", "script_propose", "build_status"];
 const all = [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...FILE_TOOLS, ...ADMIN_TOOLS, "bots_spawn", ...OPT_INS_THEN, ...OPT_IN_GIVES.build, ...TASK_TOOLS, ...OPT_IN_GIVES.script_propose] as string[];
 const shell = { write: ["/srv/proj"], read: ["/srv/docs"], hosts: ["api.example.com"], env: ["TOKEN"], secrets: [], connections: ["github"] };
 const origin = (tool: string, outcome: string, from = "example") => ({ from, thread: "T1", quote: "q", card: "C1", tool, outcome });
@@ -121,11 +121,11 @@ function renders(ALEX: Owner): Record<string, string> {
 }
 
 const PINS: Record<string, string> = {
-	"guide": "e180d351822446f412122684fe1e37ad3c9cfea9ac177d5ed0e7d4df68bac5cb",
-	"houseFresh": "232198ac4dc0d122e2fc74afd524b4a96abe392ae228b363e95752c020638328",
-	"houseContinuous": "6bd614a832a5d242d48b620d58f997d4cd920af87c507df24d7833e041029a26",
-	"houseMac": "d86bf90efe1570010f65304dab945e99d55dc433eb125d5f7936dabdd608fa2e",
-	"houseContainer": "315e756429d5ab18a2107c07d881a7449623690b2992fe55c03145916cc994b0",
+	"guide": "76a451bd6fca5894a1829d02dcc54c5b020de465012911ac6a6eecadf9146088",
+	"houseFresh": "9d717904b925cd04b28bf1dd2d3037e9c88bb801d61a8e9cb898c848012df54c",
+	"houseContinuous": "c38015eb2a29cf88c490ce3d1a423445395947859e14e037bfc71634e58c541e",
+	"houseMac": "98dfdf65a6651b678644ef91417c4a62e470220468fe91aa3eebdeffd705d415",
+	"houseContainer": "f86a8659f924a102c370b48e098f60d3752ce8b17405e7b0dc9ab1b279307c0b",
 	"houseNoShell": "b9fee71d02f2337b1c76b634ba83426cc7e6274966a95f91c56861688baa3e49",
 	"worker": "65b06c9af4e79eccd9483c6843807198fef6be0d12738ca4e64c784e1339012c",
 	"JOB_FRAME": "1bdcc5b52855b37da661733dc5b7620fbe09b1348a2c1f297a4ca18cf8e5220d",
@@ -133,7 +133,7 @@ const PINS: Record<string, string> = {
 	"FEEDBACK_FRAME_NO_SAVE": "074b525b57e1fd16dba78630ca1d2d82de4da8ecfe4f1cf965a4abcb2cd32990",
 	"GOAL_FRAME": "aa0401f23665b6c10ea6338e25f0fefe18fa065eb529f4a8fad376fd29a2f2f5",
 	"COMPACT_FOCUS": "d94834b2a2bd3dbdef204fcb7b25fbb5e70af1492be3cacfc24ed99637444385",
-	"taskFrame": "be59bfb8d5025b5bcbb73f0106cc1114f0b9055ee8f716dc29c1c57f706dea9a",
+	"taskFrame": "d3bfaa471d0b1cac4bbde83f1e4bfe6735c0be851f2e2c67a7d0cc50a5da9192",
 	"taskReviewFrame": "2c6620514a4132be2f2e60046a20904376da9a8a83cadd755c98030f9bbd91d7",
 	"schedules": "ccfeced9252df8c82476af5bdda8d51b4c2bb33bbef53900c913b5a7a7632b31",
 	"schedulesNone": "8188134b332b7e4c31d576082ba14d0276ecb1b34da5dd99389b91f781e26079",
@@ -164,17 +164,17 @@ const PINS: Record<string, string> = {
 	"uiActionBody.form": "708bf54c9c008a69a06910d9913b156f606aefddb9e120175f6aa63237e1a135",
 	"uiActionBody.choice": "387a29098cae300e73ee210490d17d2074e72422b66c132ad503ec1bf4a79a71",
 	"buildPrompt.uiAction": "47e458c032ca93aa85e030aae9943c2f85691cebe026b315bb38802e56df74ad",
-	"buildPrompt": "82347015653edc17017da969af3a2d5621a9b17f32d5dec084d147717be64e86",
+	"buildPrompt": "7d70d0f1c96bcced5d07bd8b771bc333b9d4b6cd197e3380884d54d56539f646",
 };
 
 
 /** A house with no name set: the owner is "the owner", the id `owner`. */
 const PINS_NEW: Record<string, string> = {
-	"guide": "0118dd2d3ef34c40920d7bef15dfbf39e386d2f883ec63ccc8f2a992b7676493",
-	"houseFresh": "908c52797ccb5f8575882443f7cd170336c01c6adff5a67c6d0aaa8ccb929bf0",
-	"houseContinuous": "e5938b342dff643edb6431fd4ae0993c146dafc29d2b53dc8b3a7482a6e69d8c",
-	"houseMac": "2b61e5869f2e0bd1f3ba04895729f0c219c1851bbf57d2faf929c811fa3e4ed2",
-	"houseContainer": "ea172b6ebfb93cd654b57d2a85630ba61bd78f275a8e59671c39809f25e57d34",
+	"guide": "ba8a4b10e5cebe8a1b571621d8c8e24877cef1ca700e486e70367db490c90d86",
+	"houseFresh": "f8e776da1b6c5d0547a330cfd708ef1f93b11cc82ecd0d7f9d8e366a9582f1ae",
+	"houseContinuous": "40978acc1c87e4bee8d9fe6eadfd4742cb24627486ded2aa4925192db5d9cd06",
+	"houseMac": "75e6191236e35e74dd171eb03916d3b1b76ec06a0258b94b4ffd0ee927f9c618",
+	"houseContainer": "6a9199983186061e547f614190077e28c3686cbfd6f881587a30e7138487e54b",
 	"houseNoShell": "26e988ea64ccc239156c7f7f60d75e27b1c80e3efc0ccac1d09471e54cd5b898",
 	"worker": "6c90ccefb79873ef11679d6c981b1c0dbf10edf2b5d265b6a56170e50357aa10",
 	"JOB_FRAME": "0c6c3f3d6ead04a16c94406f405ff03929cbaead6dd70190e36cb0e608d999fc",
@@ -182,7 +182,7 @@ const PINS_NEW: Record<string, string> = {
 	"FEEDBACK_FRAME_NO_SAVE": "a69350d012ff0a090d70fc562ebdddde4d2c79ca98bbade25eec3b15c75317df",
 	"GOAL_FRAME": "58ec6921652e48a3f50988bb6b8e841c1d64e61140cdbadabdff52770b3df565",
 	"COMPACT_FOCUS": "03c6ef6d97c690a5e1b7fb32d2f7446c88273d5b426c1690d97ffbbc96bc926a",
-	"taskFrame": "8ffad583fb77c4e0d93719080f83b8596a1d2ccc9d8e5029396c745bed00a76f",
+	"taskFrame": "1b944cf08cc03f731255b8aaa6a59f0634954387013d1d2f7c984a3544294cd7",
 	"taskReviewFrame": "2c6620514a4132be2f2e60046a20904376da9a8a83cadd755c98030f9bbd91d7",
 	"schedules": "e7d1a0f0d6e0cb739384fec85aa7d72481a403e00d174491d99f24cc38c43d80",
 	"schedulesNone": "8188134b332b7e4c31d576082ba14d0276ecb1b34da5dd99389b91f781e26079",
@@ -213,7 +213,7 @@ const PINS_NEW: Record<string, string> = {
 	"uiActionBody.form": "3b8a5e9ed8d8a30f27fb8984cf50563153b57a3066cb6bb74cb3afcdc90212ef",
 	"uiActionBody.choice": "f891d4a00ac991ac3208eb0f064b8a165181e95af8c09821ae0fccef0501db77",
 	"buildPrompt.uiAction": "0afbb54523cbb349d25dbdd933701acecd7a0701c94c208e4b218b91e8e01354",
-	"buildPrompt": "92c942f70d701db75f46f0d3f6b99f0bfe599efbd6f76ccecb72f74afcfe0504",
+	"buildPrompt": "3a8c4a6ea792e48d87633477ad00e72235490bdef1fae96bc0220e40af9626b5",
 };
 
 
@@ -335,9 +335,9 @@ async function rendered(house: House): Promise<{ persona: string; worker: string
 }
 
 const RENDERED_PINS: Record<string, { persona: string; worker: string }> = {
-	"Alex": { persona: "51c6fc3e3e2dae0d5eb9debc336daa059a6fdc762b5e9d282fb72fe788997197", worker: "70e4c641fa4d46ad5a25ce4790bd726d76e4deafd3bbd329f7133e96b7a0aed4" },
-	"the owner": { persona: "0fa14372f40924449699113f2f539c994395e926db2f98519f255cfcc0f04e52", worker: "9819d76bd3605e4204ea57efd938472ce4fb163a809028e09bc62f104c41926b" },
-	"Sam": { persona: "5d7754f577a18d29b560e2b17273b9f49fa21abfc6103ba89a1fb744e0c97e15", worker: "65f2913be868dcb06773e155d31c0173fb7a3bf203ab91c116c4b6804c507f77" },
+	"Alex": { persona: "98397b5f4fa54a17e4fcf15b97455a74fc7f4ce6068d3ebbc24d8dd793e5761e", worker: "70e4c641fa4d46ad5a25ce4790bd726d76e4deafd3bbd329f7133e96b7a0aed4" },
+	"the owner": { persona: "299ae9706b5577d8635046a10415eef0e7cba1ef7900e5986484bcce896ce6ba", worker: "9819d76bd3605e4204ea57efd938472ce4fb163a809028e09bc62f104c41926b" },
+	"Sam": { persona: "88b9ae2a8187907bed103f295fa91ab6a4e7a07be64c3bf1ffed8fe2f39b08c6", worker: "65f2913be868dcb06773e155d31c0173fb7a3bf203ab91c116c4b6804c507f77" },
 };
 
 for (const [label, owner, yaml, legacy] of [["Alex", ALEX, "", true], ["the owner", THE_OWNER, "", false], ["Sam", SAM, "owner:\n  name: Sam\n", false]] as const) {
@@ -354,9 +354,9 @@ for (const [label, owner, yaml, legacy] of [["Alex", ALEX, "", true], ["the owne
 /** What a persona that holds shell and build is told on a Linux computer: pinned beside the Mac's, which does not move. */
 const linuxHouse = (owner: Owner) => houseSection(owner, [...all], 16000, undefined, "fresh", shell, ["Connection github."], "mac", localGuides(owner), { shell: NOT_HERE.linux.shell, build: NOT_HERE.linux.build });
 const LINUX_PINS: Record<string, string> = {
-	"Alex": "231849fd3ebece2c564594a46dc8fea45473ecb1f30e904951ed1b16fbf46e89",
-	"the owner": "fc21af6a616e9a2b42a3f885b1b9db161f68a7df66225c0d494f14a632ef6e1e",
-	"Sam": "61f1abab5161bb7e48a028c5416ab93fe63cf3753ffc52170bfadaaa3ad0e4bb",
+	"Alex": "784a68613b2c87a77273483f3d4fbdf81813fa1a7f1c4329984b49ef9afeee2f",
+	"the owner": "ee9706c9670bcce3c6dc540a46819dfbe78ec9ef6f004ae8c50b595f44792dbf",
+	"Sam": "8e6998f50f762efd6f10a65aa2e34a360fda329ecac2d6ef14b4f5d81113b81a",
 };
 for (const [label, owner] of [["Alex", ALEX], ["the owner", THE_OWNER], ["Sam", SAM]] as const) {
 	test(`the house section of a persona whose shell and build cannot run here is pinned for ${label}, and a container shell is told the same`, () => {

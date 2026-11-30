@@ -11,6 +11,8 @@ const BLOCK_WHY = { question: "It needs your answer.", attempts: "It ended witho
 const BLOCK_ACT = { question: "Answer", dependency: "Go without it", attempts: "Try again", stopped: "Try again" };
 const BOARD_KEY = "bots.board";
 const COLD_SHOWN = 12;
+const COMMENTS_SHOWN = 4;
+const shownAll = new Set(); // tasks whose earlier comments are open
 let boardNew = false;
 let chosen = null;           // the board shown; read once from this browser, then kept here
 let boardForm = null;        // null, "new", or "rename": the one-line form under the tabs
@@ -122,6 +124,15 @@ function taskActions(t) {
       h("button", { class: "btn primary", disabled: taskBusy === t.id, onclick: () => taskAct(t, "review", { verdict: "approve", note: taskDraft[key] || "" }, () => { delete taskDraft[key]; }) }, "Approve"),
       h("button", { class: "btn", disabled: taskBusy === t.id, onclick: () => taskAct(t, "review", { verdict: "changes", note: taskDraft[key] || "" }, () => { delete taskDraft[key]; }) }, "Ask for changes")));
   }
+  // A comment on an open task that is not blocked (that one takes an answer) and not waiting on your own review (that one takes a note).
+  const ownReview = t.state === "review" && (t.reviewer === C.owner().id || !t.message);
+  if (["todo", "ready", "running", "review"].includes(t.state) && !ownReview) {
+    const key = "comment:" + t.id;
+    out.push(draftArea(key, "A comment for " + who(t.state === "review" ? t.reviewer : t.assignee)));
+    out.push(h("div", { class: "actions" },
+      h("button", { class: "btn", disabled: taskBusy === t.id, onclick: () => taskAct(t, "comment", { text: taskDraft[key] || "" }, () => { delete taskDraft[key]; }) }, "Comment"),
+      h("span", { class: "faint" }, commentReach(t))));
+  }
   const canAssign = t.state === "todo" || t.state === "ready" || t.state === "blocked";
   const cancelable = t.state !== "done" && t.state !== "cancelled";
   if (canAssign || cancelable || data.boards.length > 1) out.push(h("div", { class: "actions" },
@@ -136,6 +147,23 @@ function taskActions(t) {
     cancelable ? h("button", { class: "link", title: "A run already going ends its turn and finds it cancelled.", disabled: taskBusy === t.id, onclick: () => C.confirm({ title: "Cancel this task?", body: "A run already on it finishes its turn first.", confirm: "Cancel task", cancel: "Keep it", danger: true, run: () => taskAct(t, "cancel", {}) }) }, "Cancel task") : null));
   out.push(errLine(t.id));
   return out;
+}
+// When a comment reaches whoever works on the task: the line beside the Comment button.
+export function commentReach(t) {
+  const { who } = C;
+  if (t.state === "todo") return who(t.assignee) + " reads it when the task starts.";
+  if (t.state === "ready") return who(t.assignee) + " reads it with the task.";
+  const by = who(t.state === "review" ? t.reviewer : t.assignee);
+  return t.waiting ? by + " reads it with the task." : by + " sees it before the task can be closed.";
+}
+// The thread: yours set apart, the newest few shown and the rest behind one link.
+function commentList(t, comments) {
+  const { h, md, who, time } = C;
+  const hidden = shownAll.has(t.id) ? 0 : Math.max(0, comments.length - COMMENTS_SHOWN);
+  return h("div", { class: "tk-thread" },
+    hidden ? h("button", { class: "link", onclick: () => { shownAll.add(t.id); C.rerender(); } }, "Show " + C.plural(hidden, "earlier comment")) : null,
+    comments.slice(hidden).map(c => h("div", { class: "tk-comment" + (c.by === C.owner().id ? " mine" : "") },
+      h("div", { class: "faint" }, c.by === C.owner().id ? "You" : who(c.by), " · ", time(c.at)), md(c.text))));
 }
 function taskDetail(t) {
   const { h, md, who, time, plural } = C;
@@ -153,7 +181,7 @@ function taskDetail(t) {
     t.depends_on.length ? h("div", { class: "tk-facts" }, "Depends on ", t.depends_on.map(id => h("a", { href: C.href(id) }, title(id)))) : null,
     t.state === "blocked" && t.question ? [h("div", { class: "about-h" }, who(t.assignee) + " asks"), md(t.question)] : null,
     t.result ? [h("div", { class: "about-h" }, "Result"), md(t.result)] : null,
-    comments.length ? [h("div", { class: "about-h" }, "Comments"), comments.map(c => h("div", { class: "tk-comment" }, h("div", { class: "faint" }, who(c.by), " · ", time(c.at)), md(c.text)))] : null,
+    comments.length ? [h("div", { class: "about-h" }, "Comments"), commentList(t, comments)] : null,
     taskActions(t));
 }
 function taskCard(t, open) {
@@ -245,7 +273,7 @@ export function view(ctx) {
 export function resetForTest() {
   boardNew = false; taskErr = null; taskBusy = null; chosen = null; boardForm = null; C = null;
   data.tasks = []; data.boards = []; data.loaded = false; data.error = "";
-  boardPick.clear();
+  boardPick.clear(); shownAll.clear();
   for (const k of Object.keys(taskDraft)) delete taskDraft[k];
 }
 // For tests: what the page shows, as the routes would give it.

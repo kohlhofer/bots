@@ -2,6 +2,15 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.4.0
+
+- You can comment on a task on the Board while it waits, is ready, is under way or is in review. The persona on it gets the comment: with the task if it has not started, and before it can finish the task if it is already working.
+- A persona whose task waits on another persona's work now hands that work over as its own task and parks its task until it is done, instead of asking you again and again whether it can go on.
+- A task's comments are easier to read: yours stand apart, and only the newest few show until you open the rest.
+- A persona that holds tools acting outside bots (an MCP app, a connection that writes) can keep its own memory up to date from scheduled runs and runs others started: turn on Keep its notes on its Setup page, or tick the box on a held note. Each note it keeps this way is in Activity, where Undo takes it out. Notes from a run that opened a web page still wait for you.
+- Recall finds what was said and done in your bots' past runs, not only their summaries: what woke a run, what it answered, which tools it called and what came back.
+- Search by meaning: add an `embeddings:` block to bots.yaml naming an embedding model (for example `{id: Qwen3-Embedding-0.6B}` on the same server as your model, or any OpenAI-compatible server), and recall also finds things said in other words. Settings, General then shows its card. Take the block out before going back to an older release.
+
 ## 0.3.0
 
 - A workspace can install software. Every workspace has `uv` for Python and `pixi` for conda-forge tools (ffmpeg, jq, imagemagick and more), installing into the workspace's own disk.

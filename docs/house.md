@@ -35,6 +35,7 @@ work/ is the one folder a persona's sandboxed shell and the unsandboxed runtime 
 | `runs/jobs/<id>.json` | the runtime: one per scheduled script's fire, with its result |
 | `runs/goals/<persona>.json` | the runtime, on the owner's goal, end and resume and on each round and verdict |
 | `runs/tasks/<id>.json` | the task tools, the sweep and the owner's Board; never pruned |
+| `runs/embeddings/vectors.sqlite` | the embeddings plugin: one vector per text recall indexes, with its model; a text gone from recall is deleted ([Search by meaning](learning.md#search-by-meaning)) |
 | `scripts/<name>` | The owner, or a script card the owner approved; a persona has no way to write here |
 | `work/<persona>/browser/<ulid>.png` | the browser tool's screenshots |
 | `runs/.srt-shell/` | the shell tool: each running command's srt settings and process group, removed when it ends |

@@ -357,6 +357,7 @@ export function setupView(id) {
       c.memory.trim()
         ? block("setup:" + id + ":memory", "Memory", plural(lineCount(c.memory), "line") + ", " + kb(new Blob([c.memory]).size), h("pre", { class: "setup-text" }, c.memory))
         : row("Memory", "Nothing saved yet"),
+      c.keep_notes && c.keep_notes.applies ? keepNotesRow(id, c.keep_notes) : null,
       row("About you", "Your profile applies to it too, and it can only add to that through a card you approve. ", h("a", { class: "link", href: "#/settings/about" }, "Open About you"))),
     card("Skills", skills.length ? plural(skills.length, "skill") : "", skills.length ? skills.map(skill) : h("p", { class: "muted" }, "None yet.")),
     card(CORRECTIONS, null, corrections()),
@@ -422,6 +423,30 @@ export function toolsSection(id, p, c) {
 function toolSentence(w, tool) {
   const t = /[.!?]$/.test(w) ? w : w + ".";
   return t.startsWith(tool + " ") ? [h("span", { class: "mono" }, tool), t.slice(tool.length)] : t[0].toUpperCase() + t.slice(1);
+}
+// Keep its notes without asking: a run you did not start alone, or one that read outside text, saves to memory at once instead of
+// holding the note on Approvals. A run that opened a web page is still held. Each note kept this way is in Activity with Undo.
+let keepBusy = false;
+function keepNotesRow(id, k) {
+  const sw = "keep-notes-sw";
+  const flip = async e => {
+    e.preventDefault();
+    if (keepBusy) return;
+    keepBusy = true;
+    try { await api("/api/personas/" + encodeURIComponent(id) + "/keep-notes", { method: "POST", body: JSON.stringify({ on: !k.on }) }); S.setupError = ""; }
+    catch (err) { S.setupError = "Could not change it: " + err.message; }
+    keepBusy = false;
+    await loadSetup(id);
+    render();
+  };
+  return h("div", { class: "set-row" },
+    h("label", { class: "k", for: sw }, "Keep its notes"),
+    h("div", { class: "v tool-v" },
+      h("input", { type: "checkbox", id: sw, role: "switch", switch: true, checked: k.on, "aria-describedby": "keep-notes-d", onclick: flip }),
+      h("div", { class: "tool-body" },
+        h("span", { id: "keep-notes-d", class: "sub" }, k.on
+          ? "Its notes go into memory at once, also from scheduled runs and runs others started. Each one is in Activity, where Undo takes it out. Notes from a run that opened a web page still wait for you."
+          : "Notes from scheduled runs and runs others started wait for you on Approvals, because " + who(id) + " holds tools that act outside bots."))));
 }
 export function toolRow(id, r) {
   const st = toolUi[id + "/" + r.tool] || {};

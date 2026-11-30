@@ -1,7 +1,7 @@
 // The house tools, ported from bots.js: messages and memory. Each writes files only, and each is exactly once across a
 // crash: what it will write (a message id, a memory line) is memoized, committed, before the write, and the write is
 // skipped when it is already there.
-import { holdNote } from "../notes.ts";
+import { holdNote, KEEPABLE, keepsNotes, recordAutoKept } from "../notes.ts";
 import { saveBlock } from "./save-rule.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -129,11 +129,14 @@ export function houseTools(env: ToolEnv) {
 			const line = String(note ?? "").replace(/\s*\n\s*/g, " ").trim();
 			if (!line) return text("Not saved: the note is empty.");
 			if (Buffer.byteLength(line) > 4096) return text("Not saved: keep a note under 4 KB.");
-			// A run that may not write memory itself holds the note for the owner's Keep; a problem it names is not recorded.
+			// A run that may not write memory itself holds the note for the owner's Keep, unless the owner keeps this persona's notes without
+			// asking (a run that opened a web page is held all the same); a problem a held note names is not recorded.
 			const persona = env.personas().personas.get(me);
 			const held = persona ? saveBlock(env, c.run, persona) : undefined;
-			if (held) return text(await holdNote(env, api, context, { persona: me, run: c.run, line, why: held }));
+			const kept = held !== undefined && KEEPABLE.includes(held) && keepsNotes(env.house, me);
+			if (held && !kept) return text(await holdNote(env, api, context, { persona: me, run: c.run, line, why: held }));
 			await appendMemory(env, api, context, me, "line", line);
+			if (held) await recordAutoKept(env, api, context, { persona: me, run: c.run, line, why: held });
 			const sentence = await recordAttempt(env, api, context, me, c, { problem, why, expect }, { tool: "bots_remember", line: cleanField(line) }, false);
 			return text(sentence ? `Saved to memory. ${sentence}` : "Saved to memory.");
 		},
@@ -142,7 +145,7 @@ export function houseTools(env: ToolEnv) {
 	const recall = defineTool({
 		name: "recall",
 		description:
-			"Search what you may know: your memory and earlier memory, your skills, messages you sent or received, the text files in work/, and the summaries of your past runs. Word search, not meaning: use the words the thing would contain, a name, a term, a number. Returns the best hits with where each is from and an open id; open reads one in full.",
+			"Search what you may know: your memory and earlier memory, your skills, messages you sent or received, the text files in work/, and your past runs: their summaries and what was said and done in them. Word search, and by meaning too where the house has embeddings: use the words the thing would contain, a name, a term, a number. Returns the best hits with where each is from and an open id; open reads one in full.",
 		parameters: obj({
 			query: opt(str({ description: "Words to look for." })),
 			scope: opt(oneOf(["all", "memory", "skills", "messages", "work", "runs"] as const, { description: "Only one kind of source. Default all." })),
@@ -162,7 +165,7 @@ export function houseTools(env: ToolEnv) {
 			const q = String(query ?? "").trim();
 			if (!q) return text("Not searched: the query is empty.");
 			const source = scope && scope !== "all" ? ({ memory: "memory", skills: "skill", messages: "message", work: "work", runs: "run" } as const)[scope] : undefined;
-			return text(formatHits(q, env.recall.search(q.slice(0, 500), me, { source, limit: 8 })));
+			return text(formatHits(q, await env.recall.find(q.slice(0, 500), me, { source, limit: 8 })));
 		},
 	});
 

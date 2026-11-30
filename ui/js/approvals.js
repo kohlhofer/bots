@@ -170,10 +170,12 @@ const NOTE_WHY = {
   tainted: n => n + " had read text from outside in that run.",
   untrusted: () => "You did not start that run alone."
 };
+// The held notes whose "from now on" box is ticked, by card id: kept across renders.
+const noteAlways = {};
 export function noteRow(a) {
   const answer = async (decision, e) => {
     e.currentTarget.disabled = true;
-    try { await api("/api/approvals/" + encodeURIComponent(a.id), { method: "POST", body: JSON.stringify({ decision, hash: decision === "once" ? a.hash : undefined }) }); S.flash = ""; }
+    try { await api("/api/approvals/" + encodeURIComponent(a.id), { method: "POST", body: JSON.stringify({ decision, hash: decision === "once" ? a.hash : undefined, ...(decision === "once" && noteAlways[a.id] ? { always: true } : {}) }) }); S.flash = ""; }
     catch (err) { S.flash = "Could not answer " + who(a.persona) + "’s note: " + err.message; }
     soon("approvals", "status", "personas");
   };
@@ -186,6 +188,8 @@ export function noteRow(a) {
       h("span", {}, (NOTE_WHY[a.why] || NOTE_WHY.untrusted)(who(a.persona)))),
     h("pre", {}, a.line),
     o.via === "hand" || o.via === "none" ? null : disclose("note-" + a.id, "", "What started that run", wokeView(o, a.persona)),
+    a.why === "browsed" ? null : h("label", { class: "check" }, h("input", { type: "checkbox", checked: !!noteAlways[a.id], onchange: e => { noteAlways[a.id] = e.target.checked; } }),
+      " Keep " + who(a.persona) + "’s notes from now on without asking"),
     h("div", { class: "actions" },
       h("button", { class: "btn primary", onclick: e => answer("once", e) }, "Keep"),
       h("button", { class: "btn", onclick: e => answer("reject", e) }, "Drop"),

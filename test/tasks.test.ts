@@ -416,7 +416,7 @@ test("a persona without the opt-in has today's tools and house section; the admi
 	const pers = (id: string) => rt.personas.personas.get(id);
 	const names = (id: string) => tools.toolNames({ kind: "persona", persona: id }, pers(id));
 	const plain = names("plain");
-	const TASK = ["task_create", "task_complete", "task_block", "task_comment", "task_review", "task_list"];
+	const TASK = ["task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_list"];
 	assert.ok(plain.every((n) => !n.startsWith("task_")), "no task tools without the opt-in");
 	assert.deepEqual(names("tasker"), [...plain, ...TASK], "the opt-in adds exactly the six tools after today's list");
 	assert.ok(names("admin").every((n) => !n.startsWith("task_")), "the admin gets none, even listing the opt-in");
@@ -632,8 +632,13 @@ test("the task API: bearer auth, create, answer, review, assign, cancel, and val
 	assert.equal(((await (await call(`/api/plugins/tasks/tasks/${task.id}`)).json()) as Task).state, "ready");
 	assert.equal(((await (await post(`/api/plugins/tasks/tasks/${task.id}/assign`, { assignee: "chief" })).json()) as Task).assignee, "chief");
 	assert.equal((await post(`/api/plugins/tasks/tasks/${task.id}/answer`, { text: "x" })).status, 409, "only a blocked task takes an answer");
+	const commented = await post(`/api/plugins/tasks/tasks/${task.id}/comment`, { text: "Keep it short." });
+	assert.equal(commented.status, 200);
+	assert.equal(((await commented.json()) as Task).comments.at(-1)!.text, "Keep it short.");
+	assert.equal((await post(`/api/plugins/tasks/tasks/${task.id}/comment`, { text: " " })).status, 400, "a comment needs words");
 	assert.equal((await post(`/api/plugins/tasks/tasks/${task.id}/cancel`, {})).status, 200);
 	assert.equal(boardIn(rt).read(task.id)!.state, "cancelled");
+	assert.equal((await post(`/api/plugins/tasks/tasks/${task.id}/comment`, { text: "x" })).status, 409, "a cancelled task takes no comment");
 	assert.deepEqual(Object.keys(taskJson(boardHost(house), boardIn(rt).read(task.id)!)).includes("ops"), false);
 	await web.close();
 	await rt.close();
@@ -778,4 +783,94 @@ test("the board API: list with the tasks, make, rename, move a task, delete", as
 		await web.close();
 		await rt.close();
 	}
+});
+
+test("the owner's comment reaches whoever is on the task: carried by a dispatch, re-sent when the dispatch waits, and shown once to a run already on it", () => {
+	const house = cast();
+	const b = boardOn(house);
+	make(b, "AAA");
+	assert.ok(b.ownerComment("AAA", "use the staging host").ok, "a ready task takes a comment");
+	b.pass();
+	assert.match(delivered(house, "ops").find((m) => m.meta.id === "task-AAA-1")!.body, /Comments on this task:\n- alex, .*: use the staging host/, "its dispatch carries it");
+	// Still in the inbox: the waiting copy goes stale and a new dispatch carries the comment, the try it never had given back.
+	assert.ok(b.ownerComment("AAA", "and keep the logs").ok);
+	let t = b.read("AAA")!;
+	assert.equal(t.state, "ready");
+	assert.equal(t.tries, 0);
+	assert.equal(b.stale({ id: "task-AAA-1", kind: "task", data: { id: "AAA" } }), true, "the old dispatch never starts a run");
+	b.pass();
+	t = b.read("AAA")!;
+	assert.equal(t.message, "task-AAA-2");
+	assert.match(delivered(house, "ops").find((m) => m.meta.id === "task-AAA-2")!.body, /and keep the logs/);
+	assert.deepEqual(delivered(house, "ops").find((m) => m.meta.id === "task-AAA-2")!.meta.authors, ["chief", "alex"], "a card names the owner whose words it carries");
+	// Taken by a run: the run's first task_complete is refused with the comment, written, and the next goes through.
+	house.moveToDone(house.scan("ops").messages.find((m) => m.meta.id === "task-AAA-2")!);
+	assert.ok(b.ownerComment("AAA", "skip the second file").ok);
+	assert.deepEqual(b.read("AAA")!.unseen?.length, 1);
+	const first = b.complete("AAA", "ops", "done", "c1", ["task-AAA-2"]);
+	assert.equal(first.ok, false);
+	if (!first.ok) assert.match(first.error, /Alex commented on task AAA while you were on it[\s\S]*> skip the second file[\s\S]*call task_complete again/);
+	assert.equal(b.read("AAA")!.unseen, undefined, "shown once");
+	assert.equal(b.read("AAA")!.state, "running");
+	assert.ok(b.complete("AAA", "ops", "done without the second file", "c2", ["task-AAA-2"]).ok);
+	assert.equal(b.read("AAA")!.state, "done");
+	assert.equal(b.ownerComment("AAA", "more").ok, false, "a done task takes no comment");
+	make(b, "BBB");
+	b.pass();
+	assert.ok(b.block("BBB", "ops", "which host?", "q1", [msgOf(b, "BBB")]).ok);
+	const blocked = b.ownerComment("BBB", "x");
+	assert.equal(blocked.ok, false);
+	if (!blocked.ok) assert.match(blocked.error, /answer it instead/);
+});
+
+test("a persona reviewer gets the comments with the result, and the owner's comment re-sends a review request still waiting", () => {
+	const house = cast();
+	const b = boardOn(house);
+	make(b, "AAA", { reviewer: "audit" });
+	b.ownerComment("AAA", "the table must stay sorted");
+	b.pass();
+	assert.ok(b.complete("AAA", "ops", "sorted it", "c", [msgOf(b, "AAA")]).ok);
+	const req = delivered(house, "audit").find((m) => m.meta.id === "task-AAA-r1")!;
+	assert.match(req.body, /The result:\n\nsorted it\n\nComments on this task:\n- alex, .*: the table must stay sorted/);
+	assert.deepEqual(req.meta.authors, ["chief", "ops", "alex"]);
+	assert.ok(b.ownerComment("AAA", "check the totals too").ok);
+	const t = b.read("AAA")!;
+	assert.equal(t.message, "task-AAA-r2");
+	assert.equal(t.tries, 1, "the review request that never ran cost no try");
+	assert.match(delivered(house, "audit").find((m) => m.meta.id === "task-AAA-r2")!.body, /check the totals too/);
+});
+
+test("task_wait parks a task on other tasks; it comes back with fresh tries when they are done", () => {
+	const house = cast();
+	const b = boardOn(house);
+	make(b, "AAA");
+	b.pass();
+	const msg = msgOf(b, "AAA");
+	make(b, "SUB", { creator: "ops", assignee: "chief" });
+	make(b, "STR", { creator: "stranger", assignee: "chief" });
+	const notMine = b.wait("AAA", "ops", ["STR"], "x", "w0", [msg]);
+	assert.equal(notMine.ok, false, "only tasks it can see");
+	assert.equal(b.wait("AAA", "chief", ["SUB"], "x", "w0", [msg]).ok, false, "only the assignee");
+	assert.equal(b.wait("AAA", "ops", ["SUB"], "x", "w0", ["task-ZZZ-1"]).ok, false, "only the run holding the task");
+	assert.equal(b.wait("AAA", "ops", ["AAA"], "x", "w0", [msg]).ok, false, "not on itself");
+	const parked = b.wait("AAA", "ops", ["SUB"], "waiting for chief's flow", "w1", [msg]);
+	assert.ok(parked.ok);
+	let t = b.read("AAA")!;
+	assert.equal(t.state, "todo");
+	assert.deepEqual(t.depends_on, ["SUB"]);
+	assert.equal(t.message, undefined);
+	assert.equal(t.comments.at(-1)!.text, "waiting for chief's flow");
+	b.runEnded([msg], "succeeded");
+	assert.equal(b.read("AAA")!.state, "todo", "the run's end leaves a parked task alone");
+	b.cancel("STR");
+	b.pass();
+	assert.ok(b.complete("SUB", "chief", "flow is live", "s", [msgOf(b, "SUB")]).ok);
+	b.pass();
+	t = b.read("AAA")!;
+	assert.equal(t.state, "running");
+	assert.equal(t.tries, 1);
+	assert.equal(t.message, "task-AAA-2");
+	const done = b.wait("AAA", "ops", ["SUB"], "again", "w2", [t.message!]);
+	assert.equal(done.ok, false);
+	if (!done.ok) assert.match(done.error, /done already/);
 });

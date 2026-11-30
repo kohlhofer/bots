@@ -1,7 +1,10 @@
 // Held notes: a memory note a run may not write itself waits for the owner's Keep, and only Keep reaches memory.md.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { readNote, readPendingNotes, MAX_HELD_NOTES } from "../src/notes.ts";
+import fs from "node:fs";
+import path from "node:path";
+import { autoKeptNotes, keepsNotes, readNote, readPendingNotes, MAX_HELD_NOTES, setKeeps, undoNote } from "../src/notes.ts";
+import { setupJson } from "../src/web.ts";
 import { connectionsOf } from "../src/connections.ts";
 import { memoryStore } from "../src/keychain.ts";
 import { callTools as call, makeHouse, openRuntime as open, persona } from "./helpers.ts";
@@ -42,4 +45,41 @@ test("Alex's own run saves straight to memory; past the cap a note is refused wi
 	const r = await callTools(h, "desk", many, "chief");
 	assert.equal(readPendingNotes(h).length, MAX_HELD_NOTES);
 	assert.match(r.at(-1)!.text, new RegExp(`^Not saved: ${MAX_HELD_NOTES} of your notes already wait for Alex`));
+});
+
+test("a standing keep saves a scheduled run's note at once, records it for Activity, and Undo takes exactly that line out", async () => {
+	const h = makeHouse({ desk: persona("Desk.", "  session: fresh\n  connections: {github: [create_issue]}\n"), chief: persona("C.") });
+	assert.equal(keepsNotes(h, "desk"), false);
+	setKeeps(h, "desk", true, Date.now());
+	const r = await callTools(h, "desk", [["bots_remember", { note: "Ana prefers mornings" }]], "chief");
+	assert.match(r[0].text, /^Saved to memory/);
+	assert.match(h.memory("desk"), /^- \S+ Ana prefers mornings$/m);
+	assert.equal(readPendingNotes(h).length, 0, "nothing waits");
+	const [kept] = autoKeptNotes(h);
+	assert.equal(kept.decision, "auto-kept");
+	assert.equal(kept.why, "untrusted");
+	const env = { house: h, now: Date.now, log: () => {} };
+	assert.equal(undoNote(env, kept.id).status, 200);
+	assert.ok(!h.memory("desk").includes("Ana"));
+	assert.equal(undoNote(env, kept.id).status, 409, "once");
+	assert.equal(undoNote(env, "note_nope").status, 404);
+	setKeeps(h, "desk", false, Date.now());
+	assert.match((await callTools(h, "desk", [["bots_remember", { note: "held again" }]], "chief"))[0].text, /^Held for Alex/);
+});
+
+test("Keep with always turns the standing keep on; a note held because the run opened a web page never does", async () => {
+	const h = makeHouse({ desk: persona("Desk.", "  session: fresh\n  connections: {github: [create_issue]}\n"), chief: persona("C.") });
+	await callTools(h, "desk", [["bots_remember", { note: "one" }], ["bots_remember", { note: "two" }]], "chief");
+	const [a, b] = readPendingNotes(h);
+	// The second as if its run had opened a web page.
+	const file = path.join(h.runsDir(), "proposals", "notes", "pending", `${b.id}.json`);
+	fs.writeFileSync(file, JSON.stringify({ ...b, why: "browsed" }));
+	const { rt } = await openRuntime(h, []);
+	assert.equal((await rt.answerApproval(b.id, { decision: "once", hash: b.hash, always: true })).status, 200);
+	assert.equal(keepsNotes(h, "desk"), false, "a browsed run's note keeps nothing standing");
+	assert.equal((await rt.answerApproval(a.id, { decision: "once", hash: a.hash, always: true })).status, 200);
+	assert.equal(keepsNotes(h, "desk"), true);
+	assert.deepEqual((setupJson(rt, rt.personas.personas.get("desk")!) as { keep_notes: unknown }).keep_notes, { applies: true, on: true });
+	assert.deepEqual((setupJson(rt, rt.personas.personas.get("chief")!) as { keep_notes: unknown }).keep_notes, { applies: false, on: false }, "a persona whose notes are never held gets no switch");
+	await rt.close();
 });

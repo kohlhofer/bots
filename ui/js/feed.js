@@ -46,6 +46,26 @@ function memoryFeedItem(m) {
         h("div", { class: "diff", role: "figure", "aria-label": "Changes to " + who(m.persona) + "’s memory" }, lines.map(l => h("span", { class: lineClass(l) }, l)))),
       m.sent_in ? h("div", { class: "actions" }, h("a", { class: "link", href: "#/runs/" + encodeURIComponent(m.sent_in.run) + "/" + encodeURIComponent(m.sent_in.date) }, "In " + who(m.persona) + "’s run")) : null));
 }
+// A note a persona kept without asking, because you keep its notes: the line, and Undo while it is in memory.
+function keptNoteFeedItem(m) {
+  return h("div", { class: "item" },
+    avatar(m.persona),
+    h("div", {},
+      h("div", { class: "head" },
+        h("span", { class: "name" }, nameLink(m.persona), " saved a note to its memory without asking"),
+        time(m.created)),
+      h("pre", { class: "diff" }, m.line),
+      h("div", { class: "actions" },
+        m.undo === "can" ? h("button", { class: "btn", title: "Takes exactly this line out of its memory", onclick: e => undoNote(m, e) }, "Undo") : h("span", { class: "muted" }, "Taken out"),
+        m.sent_in ? h("a", { class: "link", href: "#/runs/" + encodeURIComponent(m.sent_in.run) + "/" + encodeURIComponent(m.sent_in.date) }, "In " + who(m.persona) + "’s run") : null,
+        h("a", { class: "link", href: "#/p/" + encodeURIComponent(m.persona) + "/setup/knowledge" }, "Kept because you allowed it"))));
+}
+async function undoNote(m, e) {
+  e.currentTarget.disabled = true;
+  try { await api("/api/notes/" + encodeURIComponent(m.id) + "/undo", { method: "POST", body: "{}" }); S.feedError = ""; }
+  catch (err) { S.feedError = "Could not undo: " + err.message; }
+  soon("feed");
+}
 // A tool the owner turned on or off on a persona's Setup page.
 function toolsFeedItem(m) {
   return h("div", { class: "item" },
@@ -85,6 +105,7 @@ function feedItem(m) {
   if (m.kind === "grant") return grantFeedItem(m);
   if (m.kind === "tools") return toolsFeedItem(m);
   if (m.kind === "skill") return skillFeedItem(m);
+  if (m.kind === "memory" && m.note) return keptNoteFeedItem(m);
   if (m.kind === "memory") return memoryFeedItem(m);
   const runs = [];
   if (m.sent_in) runs.push(h("a", { class: "link", href: "#/runs/" + encodeURIComponent(m.sent_in.run) + "/" + encodeURIComponent(m.sent_in.date) }, "Sent in " + who(m.from) + "’s run"));

@@ -5,6 +5,7 @@
 // The owner answers a surface (a question with buttons or a form a persona made, src/surface.ts) through GET /api/surfaces and
 // POST /api/surfaces/:id/action, which only ever writes an untrusted message from bots to the persona that made it.
 import { inverseOf, readUndone } from "./undo.ts";
+import { autoKeptNotes, keepsNotes, setKeeps, undoNote } from "./notes.ts";
 import { recentUses, type GrantUse } from "./grants.ts";
 import type { PluginAppAnswer, PluginApps, PluginSecret } from "./plugin-api.ts";
 import { randomBytes, timingSafeEqual } from "node:crypto";
@@ -288,6 +289,8 @@ export function setupJson(rt: Runtime, p: Persona, mcpDeferred = false, tools?: 
 		reflect: p.reflect,
 		jobs: p.jobs.map((j) => ({ id: j.id, cron: j.cron, script: j.script, to: j.to, timeout_secs: j.timeoutMs / 1000, problem: scriptProblem(rt.house.root, j.script) ?? null })),
 		memory: escapeControls(rt.house.memory(p.id)),
+		// Whether its notes can be held for the owner (it holds a gated tool or a plugin tool that acts outside), and the owner's standing keep.
+		keep_notes: { applies: rt.gate.holdsGated(p) || p.tools.some((t) => rt.plugins.catalog.get(t)?.effect === "write"), on: keepsNotes(rt.house, p.id) },
 		mcp: p.mcp.map((entry) => {
 			const [server, tool] = entry.split("/");
 			// A glob shows what it matches now; the tools a server adds later are gated and asked about when called.
@@ -396,6 +399,27 @@ function grantItems(house: House, now: number): Record<string, unknown>[] {
 			return x.id && inverseOf(x) ? "can" : null;
 		}),
 	);
+}
+
+/** A note a standing keep put into memory, as a feed item: kind memory, with Undo while the line is in. */
+function keptNoteItems(house: House): Record<string, unknown>[] {
+	return autoKeptNotes(house).map((c) => ({
+		id: c.id,
+		kind: "memory",
+		note: true,
+		from: c.persona,
+		to: c.persona,
+		thread: c.id,
+		hop: 0,
+		created: c.decided_at ?? c.asked_at,
+		body: "",
+		done: true,
+		persona: c.persona,
+		run: c.run || null,
+		line: escapeControls(c.line),
+		why: c.why,
+		undo: c.undone_at ? "done" : "can",
+	}));
 }
 
 /** A memory rewrite as a feed item: kind memory, with the lines it dropped and its diff. */
@@ -1514,7 +1538,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 				// Schedule fires are the house's own bookkeeping; the persona's inbox still shows them.
 				.filter((x) => !(x.from === "bots" && (x.kind === "schedule" || x.kind === "reflect" || x.kind === "ui-action"))) as Record<string, unknown>[];
 			// Skill and memory changes, as items in the same stream: "ops updated its skill digest" with the diff.
-			const items = [...messagesIn, ...readChanges(r.house).map(skillItem), ...readMemoryChanges(r.house, { records: FEED_MEMORY_RECORDS, bytes: FEED_MEMORY_BYTES, cap: FEED_MEMORY_BYTES }).map(memoryItem), ...readToolChanges(r.house).map((c) => toolsItem(c, r.toolLabel(c.tool))), ...grantItems(r.house, r.now())]
+			const items = [...messagesIn, ...readChanges(r.house).map(skillItem), ...readMemoryChanges(r.house, { records: FEED_MEMORY_RECORDS, bytes: FEED_MEMORY_BYTES, cap: FEED_MEMORY_BYTES }).map(memoryItem), ...readToolChanges(r.house).map((c) => toolsItem(c, r.toolLabel(c.tool))), ...grantItems(r.house, r.now()), ...keptNoteItems(r.house)]
 				.sort((a, b) => (Date.parse(String(b.created)) || 0) - (Date.parse(String(a.created)) || 0) || (String(a.id) < String(b.id) ? 1 : -1))
 				.slice(0, limit);
 			linkRuns(r.house.runsDir(), items, r.now(), r.house.owner.id);
@@ -1672,7 +1696,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			const limit = limitOf(url, 30);
 			if (limit === undefined) return error(res, 400, "limit must be a number");
 			// The owner sees every source of every persona.
-			const hits = r.recall.search(q, r.house.owner.id, { limit: Math.min(limit, 100) });
+			const hits = await r.recall.find(q, r.house.owner.id, { limit: Math.min(limit, 100) });
 			return json(res, 200, { query: q, hits: hits.map(({ source, label, snippet, link, score }) => ({ source, label, snippet, link, score: Math.round(score * 100) / 100 })) });
 		}
 
@@ -1792,6 +1816,22 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			return json(res, 200, { sent: sent.length, ok: sent.filter((x) => typeof x.status === "number" && x.status < 300).length });
 		}
 		if (method === "GET" && route === "/api/grants") return json(res, 200, { grants: r.grants() });
+		// The owner's standing keep for one persona's notes (Setup, Knowledge), and Undo on a note it kept (Activity).
+		if (method === "POST" && (m = /^\/api\/personas\/([^/]+)\/keep-notes$/.exec(route))) {
+			const id = decodeURIComponent(m[1]);
+			if (!PERSONA.test(id) || !r.personas.personas.has(id)) return error(res, 404, `no persona ${id}`);
+			const body = (await readJson(req)) ?? {};
+			if (typeof body.on !== "boolean") return error(res, 400, "on must be true or false");
+			setKeeps(r.house, id, body.on, r.now());
+			r.log(`EVENT note-keeps ${id} ${body.on ? "on" : "off"}`);
+			r.bus.emitBots("personas.changed", id, null, { keep_notes: body.on });
+			return json(res, 200, { on: keepsNotes(r.house, id) });
+		}
+		if (method === "POST" && (m = /^\/api\/notes\/([^/]+)\/undo$/.exec(route))) {
+			const out = undoNote({ house: r.house, now: r.now, log: r.log }, decodeURIComponent(m[1]));
+			if (out.status === 200) r.bus.emitBots("memory.changed", null, null, { id: decodeURIComponent(m[1]), undone: true });
+			return json(res, out.status, out.body);
+		}
 		if (method === "POST" && (m = /^\/api\/grants\/uses\/([^/]+)\/undo$/.exec(route))) {
 			const out = await r.undoUse(decodeURIComponent(m[1]));
 			return json(res, out.status, out.body);

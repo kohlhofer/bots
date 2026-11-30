@@ -581,6 +581,8 @@ export class Runtime {
 			emit: (type, data) => this.bus.emitBots(type, null, null, data),
 			written: (m) => this.bus.emitBots("message.created", m.to, null, { id: m.id, from: m.from, to: m.to, thread: m.thread, kind: m.kind ?? null }),
 		});
+		// A plugin's ranking by meaning, if one gives it (HouseHooks.recall): recall merges it with its word search.
+		this.recall.setRanker(this.houses.ranker());
 		this.tools = botsExtension({
 			house: this.house,
 			openWork: (id: string) => this.houses.holds(id),
@@ -4328,6 +4330,7 @@ export class Runtime {
 		await this.browsers.closeAll();
 		await this.boxes.closeAll();
 		await this.bgJobs.close();
+		this.recall.close();
 		await this.workspaces.closeAll();
 		// A build stops where it is (its processes killed); the next start fails or resumes the phase it was in.
 		for (const j of this.builds.values()) j.abort.abort();

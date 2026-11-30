@@ -131,9 +131,11 @@ export function answerNote(env: { house: House; now(): number; log(line: string)
 		try {
 			old = fs.readFileSync(file, "utf8");
 		} catch {}
-		const already = old.split("\n").some((l) => l.replace(/^- \S+ /, "") === c.line);
+		const already = old.split("\n").some((l) => isNoteLine(l, c.line));
 		if (!already) fs.appendFileSync(file, `${old && !old.endsWith("\n") ? "\n" : ""}- ${new Date(env.now()).toISOString()} ${c.line}\n`);
-		env.log(`EVENT note-kept ${c.id} ${c.persona}`);
+		// "Keep its notes from now on": the standing keep, for the reasons it covers.
+		if (body.always === true && KEEPABLE.includes(c.why)) setKeeps(env.house, c.persona, true, env.now());
+		env.log(`EVENT note-kept ${c.id} ${c.persona}${body.always === true ? " always" : ""}`);
 		return finish(env, c, "kept", { status: 200, body: { ok: true } });
 	}
 	env.log(`EVENT note-dropped ${c.id} ${c.persona}`);
@@ -148,4 +150,94 @@ function finish(env: { house: House; now(): number; changed?(c: NoteCard): void 
 	fs.rmSync(path.join(d.pending, `${c.id}.json`), { force: true });
 	env.changed?.(c);
 	return out;
+}
+
+// ---- Keep without asking ----
+// The owner's standing answer for one persona: its notes that would be held for a run it did not start alone (`untrusted`) or that read
+// outside text (`tainted`) go into memory.md at once. A run that opened a web page is still held. runs/note-keeps.json is written only by
+// the owner's routes (the Setup switch, the held note's "from now on" box); a persona's file tools and shell cannot reach runs/. Each note
+// kept this way is a card in done/ with decision `auto-kept`, so Activity lists it with Undo, which takes exactly that line out again.
+
+/** The reasons a standing keep covers: a run that opened a web page is always held. */
+export const KEEPABLE: readonly HeldWhy[] = ["untrusted", "tainted"];
+type Keeps = Record<string, { since: string }>;
+const keepsFile = (house: House) => path.join(house.runsDir(), "note-keeps.json");
+
+export function readKeeps(house: House): Keeps {
+	try {
+		const raw = JSON.parse(fs.readFileSync(keepsFile(house), "utf8")) as { personas?: unknown };
+		if (!isObj(raw.personas)) return {};
+		return Object.fromEntries(Object.entries(raw.personas).filter(([, v]) => isObj(v) && isStr(v.since))) as Keeps;
+	} catch {
+		return {};
+	}
+}
+
+export const keepsNotes = (house: House, persona: string): boolean => Object.hasOwn(readKeeps(house), persona);
+
+/** Turns the standing keep on or off for a persona. */
+export function setKeeps(house: House, persona: string, on: boolean, now: number): void {
+	const keeps = readKeeps(house);
+	if (on === Object.hasOwn(keeps, persona)) return;
+	if (on) keeps[persona] = { since: localIso(now) };
+	else delete keeps[persona];
+	writeAtomic(keepsFile(house), `${JSON.stringify({ personas: keeps }, null, 2)}\n`);
+}
+
+/**
+ * Records a note a standing keep put into memory.md: a card straight in done/, once across a crash (the id is memoized). The caller has
+ * appended the line, with its stamp, already.
+ */
+export async function recordAutoKept(env: HoldEnv, api: ToolExecutionApi, context: Context, req: { persona: string; run: RunState | undefined; line: string; why: HeldWhy }): Promise<void> {
+	const fixed = await api.memo<{ id: string; asked_at: string }>("kept-note", { id: `note_${ulid(env.now())}`, asked_at: localIso(env.now()) }, context);
+	if (readNote(env.house, fixed.id)) return;
+	const card: NoteCard = {
+		id: fixed.id,
+		persona: req.persona,
+		run: req.run?.runId ?? "",
+		line: req.line,
+		why: req.why,
+		origin: req.run?.origin ?? { from: "bots", hop: 0, quote: "(no run on record)" },
+		hash: "",
+		asked_at: fixed.asked_at,
+		decision: "auto-kept",
+		decided_at: fixed.asked_at,
+	};
+	card.hash = noteHash(card);
+	writeAtomic(path.join(dirs(env.house).done, `${card.id}.json`), JSON.stringify(card, null, 2));
+	env.log(`EVENT note-auto-kept ${card.id} ${req.persona} ${req.why}`);
+}
+
+/** Whether a memory.md line is this note's: the date stamp a saved line carries, then the note itself. */
+const isNoteLine = (l: string, line: string) => l.replace(/^- \S+ /, "") === line;
+
+/** The notes a standing keep put into memory, newest first, for Activity: at most 200. */
+export function autoKeptNotes(house: House): (NoteCard & { undone_at?: string })[] {
+	return (readDir(dirs(house).done) as (NoteCard & { undone_at?: string })[])
+		.filter((c) => c.decision === "auto-kept")
+		.reverse()
+		.slice(0, 200);
+}
+
+/** Undo on Activity: takes the note's line out of memory.md (the newest copy) and marks the card. A line no longer there is a 409. */
+export function undoNote(env: { house: House; now(): number; log(line: string): void }, id: string): { status: number; body: unknown } {
+	const found = readNote(env.house, id);
+	const c = found?.card as (NoteCard & { undone_at?: string }) | undefined;
+	if (!found?.done || !c || c.decision !== "auto-kept") return { status: 404, body: { error: `no kept note ${id}` } };
+	if (c.undone_at) return { status: 409, body: { error: "this note was taken out already" } };
+	const file = path.join(env.house.personaDir(c.persona), "memory.md");
+	let lines: string[];
+	try {
+		lines = fs.readFileSync(file, "utf8").split("\n");
+	} catch {
+		return { status: 409, body: { error: `${c.persona} has no memory any more` } };
+	}
+	const at = lines.findLastIndex((l) => isNoteLine(l, c.line));
+	if (at < 0) return { status: 409, body: { error: `the line is no longer in ${c.persona}'s memory; it may have been rewritten since` } };
+	lines.splice(at, 1);
+	writeAtomic(file, lines.join("\n"));
+	c.undone_at = localIso(env.now());
+	writeAtomic(path.join(dirs(env.house).done, `${c.id}.json`), JSON.stringify(c, null, 2));
+	env.log(`EVENT note-undone ${c.id} ${c.persona}`);
+	return { status: 200, body: { ok: true } };
 }

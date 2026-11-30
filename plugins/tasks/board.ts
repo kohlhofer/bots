@@ -91,6 +91,8 @@ export type Task = {
 	ops: string[];
 	/** The board it is on; absent for the main board. Old code ignores it and shows every task on its one board. */
 	board?: string;
+	/** The owner's comments made while a run was already on the task, which that run has not seen: its next task_complete, task_wait or task_review is refused once with them. Old code ignores it. */
+	unseen?: string[];
 };
 
 /** The board every house has: where a task without a `board` is. */
@@ -99,7 +101,8 @@ export const MAX_BOARDS = 100;
 const MAX_BOARD_NAME = 60;
 export type Board = { id: string; name: string; created: string };
 
-export type Refusal = { ok: false; status: 400 | 403 | 404 | 409; error: string };
+/** `keep`: the transition changed the task even though it refuses the call (it showed the caller the owner's unseen comments), so it is written. */
+export type Refusal = { ok: false; status: 400 | 403 | 404 | 409; error: string; keep?: true };
 export type Outcome = { ok: true; task: Task; again?: boolean } | Refusal;
 const no = (status: Refusal["status"], error: string): Refusal => ({ ok: false, status, error });
 
@@ -153,14 +156,15 @@ function commenters(t: Task): string[] | undefined {
 	return by.length ? by : undefined;
 }
 
-/** What a reviewer gets: the task as asked, then the result to judge against it. */
+/** What a reviewer gets: the task as asked, then the result to judge against it, then the comments, at the margin as a dispatch has them. */
 function reviewBody(t: Task): string {
-	return `${t.title}\n\nThe task:\n\n${truncateBytes(t.body.trimEnd(), 16 * 1024)}\n\nThe result:\n\n${(t.result ?? "").trimEnd()}\n`;
+	const comments = recentComments(t);
+	return `${t.title}\n\nThe task:\n\n${truncateBytes(t.body.trimEnd(), 16 * 1024)}\n\nThe result:\n\n${(t.result ?? "").trimEnd()}\n${comments.length ? `\nComments on this task:\n${comments.join("\n")}\n` : ""}`;
 }
 
-/** Whose words a task's message carries: a dispatch its creator and commenters, a review request its creator and assignee. Never bots. */
+/** Whose words a task's message carries: a dispatch its creator and commenters, a review request its creator, assignee and commenters. Never bots. */
 export function authorsOf(kind: string, ref: TaskRef): string[] {
-	return [...new Set([ref.creator, ...(kind === "task-review" ? (ref.assignee ? [ref.assignee] : []) : (ref.commenters ?? []))])];
+	return [...new Set([ref.creator, ...(kind === "task-review" && ref.assignee ? [ref.assignee] : []), ...(ref.commenters ?? [])])];
 }
 
 export class TaskBoard {
@@ -423,7 +427,26 @@ export class TaskBoard {
 		t.review_sends += 1;
 		delete t.review_lost;
 		t.message = `task-${t.id}-r${t.review_sends}`;
-		this.enqueue(t, t.reviewer!, t.message, "task-review", reviewBody(t), { id: t.id, attempt: t.review_sends, creator: t.creator, assignee: t.assignee });
+		this.enqueue(t, t.reviewer!, t.message, "task-review", reviewBody(t), this.ref(t, t.review_sends));
+	}
+
+	/** What a task's message carries in `data`. */
+	private ref(t: Task, attempt: number): TaskRef {
+		const by = commenters(t);
+		return { id: t.id, attempt, creator: t.creator, assignee: t.assignee, ...(by ? { commenters: by } : {}) };
+	}
+
+	/**
+	 * The owner's comments the run now on the task has not seen. Shown once: the call is refused with them (the task is written with
+	 * the list cleared), and the same call made again goes through, so the run takes them into account before it closes the task.
+	 */
+	private unheard(t: Task, verb: string): Refusal | undefined {
+		const ids = t.unseen ?? [];
+		delete t.unseen;
+		const said = t.comments.filter((c) => ids.includes(c.id));
+		if (!said.length) return undefined;
+		const lines = said.map((c) => quote(c.text)).join("\n\n");
+		return { ...no(409, `${this.host.owner.name} commented on task ${t.id} while you were on it, and you have not seen it yet:\n\n${lines}\n\nTake it into account, then call ${verb} again`), keep: true };
 	}
 
 	/** Validates and writes a new task. `id` is memoized by the caller, so a rerun finds its own file and never reaches this. */
@@ -528,7 +551,10 @@ export class TaskBoard {
 		if (t && op && (t.ops.includes(op) || t.comments.some((c) => c.id === op))) return { ok: true, task: t, again: true };
 		if (!t || !allowed(t)) return no(404, `no task ${escapeControls(String(id).slice(0, 64))} of yours`);
 		const refused = apply(t, this.iso());
-		if (refused) return refused;
+		if (refused) {
+			if (refused.keep) this.commit(t);
+			return refused;
+		}
 		if (op) t.ops = [...t.ops, op].slice(-MAX_OPS);
 		this.commit(t);
 		return { ok: true, task: t };
@@ -548,6 +574,8 @@ export class TaskBoard {
 			if (!t.message || !runMessages.includes(t.message)) return no(409, `this run is not working on task ${t.id}`);
 			const bad = badText("result", result);
 			if (bad) return no(400, bad);
+			const unheard = this.unheard(t, "task_complete");
+			if (unheard) return unheard;
 			t.result = String(result);
 			delete t.message;
 			t.tries = 0;
@@ -570,6 +598,7 @@ export class TaskBoard {
 			const q = String(question);
 			this.comment(t, by, q, at, op);
 			delete t.message;
+			delete t.unseen;
 			this.setBlocked(t, "question", q, `${by} is blocked on task ${t.id} ${JSON.stringify(t.title)} and asks:\n\n${quote(q)}\n\nAnswer it on the Board.`);
 		});
 	}
@@ -583,6 +612,68 @@ export class TaskBoard {
 		});
 	}
 
+	/**
+	 * The owner's comment on an open task that is not blocked (a blocked one takes an answer). It reaches whoever works on the task next:
+	 * a ready or waiting task's dispatch carries it; a dispatch or review request still in the inbox is sent again with it, the try it
+	 * never had given back; a run already on the task is refused its first task_complete, task_wait or task_review with it (`unseen`).
+	 */
+	ownerComment(id: string, text: unknown): Outcome {
+		return this.act(id, undefined, () => true, (t, at) => {
+			if (TERMINAL.includes(t.state)) return no(409, `task ${t.id} is ${t.state}; make a new task for more work`);
+			if (t.state === "blocked") return no(409, `task ${t.id} is blocked; answer it instead`);
+			const bad = badText("comment", text);
+			if (bad) return no(400, bad);
+			if (t.comments.length >= MAX_COMMENTS) return no(409, `task ${t.id} has ${MAX_COMMENTS} comments`);
+			const cid = ulid(this.now());
+			this.comment(t, this.host.owner.id, String(text), at, cid);
+			const who = t.state === "review" ? t.reviewer : t.assignee;
+			if ((t.state !== "running" && t.state !== "review") || !t.message || !who || who === this.host.owner.id) return;
+			if (this.host.mail.waiting(who, t.message)) {
+				// Not taken yet: the waiting copy goes stale (`stale`) and a new one carries the comment.
+				t.tries = Math.max(0, t.tries - 1);
+				if (t.state === "review") this.sendReview(t);
+				else {
+					t.state = "ready";
+					delete t.message;
+				}
+			} else t.unseen = [...(t.unseen ?? []), cid];
+		});
+	}
+
+	/**
+	 * The assignee parks its task until other tasks are done, usually ones it just made for another persona: the task goes back to
+	 * todo with them added to depends_on, and is dispatched again, with fresh tries, when they are done. What a persona does instead
+	 * of blocking to ask the owner how someone else's work is going.
+	 */
+	wait(id: string, by: string, on: unknown, note: unknown, op: string, runMessages: readonly string[]): Outcome {
+		return this.act(id, op, (t) => t.assignee === by, (t, at) => {
+			if (t.state !== "running") return no(409, `task ${t.id} is ${t.state}, not running`);
+			if (!t.message || !runMessages.includes(t.message)) return no(409, `this run is not working on task ${t.id}`);
+			if (!Array.isArray(on) || !on.length || on.some((d) => typeof d !== "string")) return no(400, "on must be a list of task ids");
+			const bad = badText("note", note);
+			if (bad) return no(400, bad);
+			const all = new Map(this.readAll().map((x) => [x.id, x]));
+			const wanted = [...new Set(on as string[])];
+			for (const d of wanted) {
+				const dep = all.get(d);
+				if (!dep || d === t.id || !related(dep, by)) return no(404, `no task ${escapeControls(d.slice(0, 64))} of yours`);
+				if (dep.state === "cancelled") return no(409, `task ${d} is cancelled`);
+			}
+			const open = wanted.filter((d) => all.get(d)!.state !== "done");
+			if (!open.length) return no(409, "those tasks are done already; go on with this one");
+			const depends_on = [...new Set([...t.depends_on, ...open])];
+			if (depends_on.length > MAX_DEPS) return no(400, `a task may depend on at most ${MAX_DEPS} others`);
+			if (this.reachesCycle(t.id, open, all)) return no(409, "this would make a dependency cycle");
+			const unheard = this.unheard(t, "task_wait");
+			if (unheard) return unheard;
+			this.comment(t, by, String(note), at, op);
+			t.depends_on = depends_on;
+			t.state = "todo";
+			t.tries = 0;
+			delete t.message;
+		});
+	}
+
 	review(id: string, by: string, verdict: unknown, note: unknown, op?: string, runMessages?: readonly string[]): Outcome {
 		const allowed = by === this.host.owner.id ? () => true : (t: Task) => t.reviewer === by;
 		return this.act(id, op, allowed, (t, at) => {
@@ -591,6 +682,10 @@ export class TaskBoard {
 			if (t.state !== "review" && !alexDecides) return no(409, `task ${t.id} is ${t.state}, not waiting for review`);
 			if (by !== this.host.owner.id && (!t.message || !runMessages?.includes(t.message))) return no(409, `this run is not reviewing task ${t.id}`);
 			if (verdict !== "approve" && verdict !== "changes") return no(400, "the verdict must be approve or changes");
+			if (by !== this.host.owner.id) {
+				const unheard = this.unheard(t, "task_review");
+				if (unheard) return unheard;
+			} else delete t.unseen;
 			const given = typeof note === "string" ? note.trim() : "";
 			if (verdict === "changes" || given) {
 				const bad = badText("note", note);
@@ -660,6 +755,7 @@ export class TaskBoard {
 			if (TERMINAL.includes(t.state)) return no(409, `task ${t.id} is already ${t.state}`);
 			t.state = "cancelled";
 			t.finished = at;
+			delete t.unseen;
 			delete t.block;
 			delete t.question;
 			// With no current message, a dispatch or review request still in an inbox is stale and never starts a run.
@@ -679,6 +775,7 @@ export class TaskBoard {
 			if (!hit) continue;
 			const t = this.read(hit[1]);
 			if (!t || t.message !== m) continue;
+			delete t.unseen;
 			if (t.state === "running") {
 				delete t.message;
 				if (status === "stopped") this.setBlocked(t, "stopped", undefined, undefined);
@@ -760,7 +857,7 @@ export class TaskBoard {
 			// live, so the finalizer's hook was somehow missed (end the attempt, or the task would run forever).
 			if (!this.host.mail.exists(who, t.message)) {
 				this.log(`WARN task ${t.id}: message ${t.message} is gone, redelivering`);
-				this.enqueue(t, who, t.message, t.state === "review" ? "task-review" : "task", t.state === "review" ? reviewBody(t) : dispatchBody(t), { id: t.id, attempt: t.state === "review" ? t.review_sends : t.attempts, creator: t.creator, assignee: t.assignee });
+				this.enqueue(t, who, t.message, t.state === "review" ? "task-review" : "task", t.state === "review" ? reviewBody(t) : dispatchBody(t), this.ref(t, t.state === "review" ? t.review_sends : t.attempts));
 				this.commit(t);
 			} else if (!this.host.mail.waiting(who, t.message) && !isRunning(who)) {
 				this.log(`WARN task ${t.id}: ${t.message} was consumed and no run is live; ending the attempt`);
@@ -780,11 +877,13 @@ export class TaskBoard {
 	}
 
 	private dispatch(t: Task): void {
+		// The dispatch carries every comment: nothing is unseen by the run it starts.
+		delete t.unseen;
 		t.state = "running";
 		t.attempts += 1;
 		t.tries += 1;
 		t.message = dispatchId(t.id, t.attempts);
-		this.enqueue(t, t.assignee, t.message, "task", dispatchBody(t), { id: t.id, attempt: t.attempts, creator: t.creator, assignee: t.assignee, ...(commenters(t) ? { commenters: commenters(t) } : {}) });
+		this.enqueue(t, t.assignee, t.message, "task", dispatchBody(t), this.ref(t, t.attempts));
 		this.save(t);
 		// Test hook: die like kill -9 with the state written and its message not.
 		if (process.env.BOTS_TEST_EXIT_AFTER_TASK_WRITE) process.kill(process.pid, "SIGKILL");

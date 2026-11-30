@@ -75,3 +75,29 @@ test("the page imports nothing of the core: everything comes in the context", ()
 	assert.doesNotMatch(src, /^import /m);
 	assert.doesNotMatch(src, /\/api\/tasks|\/api\/boards/, "its own routes only, through ctx.api");
 });
+
+test("an open task takes your comment; the thread sets yours apart and folds all but the newest four", async (t) => {
+	const { board, view, s } = await boardPage(t, "#/board/a");
+	const c = (i: number, by: string) => ({ id: "c" + i, at: "2026-11-13T10:0" + i + ":00", by, text: "note " + i });
+	board.setDataForTest({ boards: [{ id: "main", name: "Main" }], tasks: [
+		task("a", "running", { waiting: false, comments: [c(1, "ops"), c(2, "alex"), c(3, "ops"), c(4, "ops"), c(5, "alex"), c(6, "ops")] }),
+		task("b", "blocked", { block: "question", question: "which?" }),
+		task("d", "done"),
+	] });
+	let v: Any = await view();
+	const boxes = () => findAll(v, (n) => n.tag === "textarea").map((n) => n.attrs.placeholder);
+	assert.deepEqual(boxes(), ["A comment for Ops"]);
+	assert.match(pageText(v), /Ops sees it before the task can be closed\./, "it says when the comment lands");
+	const shown = findAll(v, (n) => String(n.attrs.class).startsWith("tk-comment"));
+	assert.deepEqual(shown.map((n) => n.attrs.class), ["tk-comment", "tk-comment", "tk-comment mine", "tk-comment"], "the newest four, yours marked");
+	const more = findAll(v, (n) => n.tag === "button" && /Show 2 earlier comments/.test(pageText(n)))[0];
+	assert.ok(more);
+	more.attrs.onclick();
+	v = await view();
+	assert.equal(findAll(v, (n) => String(n.attrs.class).startsWith("tk-comment")).length, 6);
+	for (const [id, why] of [["b", "a blocked task takes an answer"], ["d", "a done task takes nothing"]]) {
+		s.page.location.hash = "#/board/" + id;
+		v = await view();
+		assert.ok(!boxes().some((p: string) => p.startsWith("A comment")), why);
+	}
+});

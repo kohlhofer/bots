@@ -121,6 +121,32 @@ export class Houses {
 		return out;
 	}
 
+	/** The first plugin's ranking for recall, wrapped so a throw is logged once per call and costs only its half of a search. */
+	ranker(): import("./recall.ts").Ranker | undefined {
+		const h = this.hooked.find((x) => x.hooks.recall);
+		if (!h) return undefined;
+		const r = h.hooks.recall!;
+		const side = this.side;
+		return {
+			sync: (added, removed) => {
+				try {
+					r.sync(added, removed);
+				} catch (err) {
+					side.log(`ERROR plugin ${h.name}: recall sync: ${(err as Error).message}`);
+					throw err;
+				}
+			},
+			search: async (query, limit, allow) => {
+				try {
+					return (await r.search(query, limit, allow)).filter((x) => allow(x.key)).slice(0, limit);
+				} catch (err) {
+					side.log(`WARN plugin ${h.name}: recall search: ${(err as Error).message}`);
+					throw err;
+				}
+			},
+		};
+	}
+
 	sweep(isRunning: (persona: string) => boolean): void {
 		this.each("sweep", (h) => h.hooks.sweep?.({ isRunning }));
 	}

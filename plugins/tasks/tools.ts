@@ -7,8 +7,8 @@ import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { PluginEnv, PluginTool } from "../../src/plugin-api.ts";
 import type { Outcome, TaskBoard } from "./board.ts";
 
-/** The six tools, the opt-in `tasks` gives them. */
-export const TASK_TOOLS = ["task_create", "task_complete", "task_block", "task_comment", "task_review", "task_list"] as const;
+/** The seven tools, the opt-in `tasks` gives them. */
+export const TASK_TOOLS = ["task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_list"] as const;
 
 const createReply = (id: string) => `Created task ${id}. It starts once any dependencies are done. You get no message when it finishes; check it with task_list in a later run.`;
 
@@ -65,9 +65,18 @@ export function taskTools(env: PluginEnv, board: () => TaskBoard): PluginTool[] 
 			change(api, context, "completed", (me, op, msgs) => board().complete(String(id), me, result, op, msgs), (o) => (o.task.state === "review" ? `Task ${o.task.id} goes to its reviewer. End your turn.` : `Task ${o.task.id} is done. End your turn.`)),
 	});
 
+	const wait = defineTool({
+		name: "task_wait",
+		description: "Park a task assigned to you until other tasks are done, usually ones you just made with task_create for the persona whose work it needs. It comes back to you, with fresh attempts, when they are done. End your turn after this.",
+		parameters: obj({ id: str({ description: "The task's id." }), on: arr(str(), { description: "Ids of the tasks to wait for: yours, open." }), note: str({ description: "What you are waiting for, in a line: it shows on the task." }) }),
+		replay: "safe",
+		execute: async ({ id, on, note }, api, context) =>
+			change(api, context, "parked", (me, op, msgs) => board().wait(String(id), me, on, note, op, msgs), (o) => `Task ${o.task.id} waits for ${o.task.depends_on.join(", ")} and comes back to you when they are done. End your turn.`),
+	});
+
 	const block = defineTool({
 		name: "task_block",
-		description: `Stop a task assigned to you that cannot go on without an answer: it goes to ${env.owner.name}, and comes back to you with the answer. End your turn after this.`,
+		description: `Stop a task assigned to you that cannot go on without an answer or a decision from ${env.owner.name}: it goes to ${env.owner.name}, and comes back to you with the answer. Not for waiting on another persona's work (that is task_wait). End your turn after this.`,
 		parameters: obj({ id: str({ description: "The task's id." }), question: str({ description: "What you need to know or have decided." }) }),
 		replay: "safe",
 		execute: async ({ id, question }, api, context) =>
@@ -111,7 +120,8 @@ export function taskTools(env: PluginEnv, board: () => TaskBoard): PluginTool[] 
 	return [
 		make(create, "task_create(title, body, assignee, depends_on?, reviewer?, board?): put a task on the board for a persona; it starts when its dependencies are done. The reviewer, if any, checks the result; board is a board's name, else the board of the task you are on.", "Create a task", "Puts a task on the board"),
 		make(complete, "task_complete(id, result): finish a task assigned to you; it goes to its reviewer, or is done.", "Complete a task", "Finishes a task assigned to it"),
-		make(block, `task_block(id, question): stop a task assigned to you that needs an answer from ${n}, then end your turn.`, "Block a task", "Asks the owner about a task"),
+		make(wait, "task_wait(id, on, note): park a task assigned to you until the tasks in on are done (make them first with task_create), then end your turn.", "Wait on other tasks", "Parks a task until others are done"),
+		make(block, `task_block(id, question): stop a task assigned to you that needs an answer or a decision from ${n}, then end your turn.`, "Block a task", "Asks the owner about a task"),
 		make(comment, "task_comment(id, text): add a note to a task you made, were assigned or review. It sends no message.", "Comment on a task", "Adds a note to a task"),
 		make(review, 'task_review(id, verdict, note): on a task waiting for you, verdict "approve" or "changes" (sends it back with your note).', "Review a task", "Approves a task or sends it back"),
 		make(list, "task_list(): the tasks you made, were assigned or review, with their states.", "List tasks", "Lists its tasks"),

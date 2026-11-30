@@ -703,3 +703,19 @@ test("Setup tools: a tool a long conversation keeps off offers Start each run fr
 	assert.match(pageText(p.row(browser)), /Ops now starts each run fresh, so Browser can be turned on\./);
 	assert.equal((await mod("late")).takeFocusNext(), "tool-sw-browser", "the focus goes to the switch it opened");
 });
+
+test("Knowledge: a persona whose notes can be held has a Keep its notes switch that posts the flip; one whose notes never are has none", async (t) => {
+	const { page, view, S } = await setupPage(t, { keep_notes: { applies: true, on: false } });
+	let v = view("knowledge");
+	assert.match(pageText(v), /Keep its notes[\s\S]*wait for you on Approvals/);
+	page.on("POST", "/api/personas/ops/keep-notes", () => ({ on: true }));
+	page.on("GET", "/api/personas/ops/setup", () => setupOf({ keep_notes: { applies: true, on: true } }));
+	fire(findAll(v, (n) => n.attrs.id === "keep-notes-sw")[0], "click", { preventDefault() {} });
+	for (let i = 0; i < 20 && !page.calls.some((c) => c.method === "POST"); i++) await settle();
+	assert.deepEqual(page.calls.find((c) => c.method === "POST")!.body, { on: true });
+	for (let i = 0; i < 20 && !(S.setup.ops as Any).keep_notes.on; i++) await settle();
+	v = view("knowledge");
+	assert.match(pageText(v), /Each one is in Activity, where Undo takes it out/);
+	S.setup = { ops: setupOf({ keep_notes: { applies: false, on: false } }) };
+	assert.doesNotMatch(pageText(view("knowledge")), /Keep its notes/);
+});
