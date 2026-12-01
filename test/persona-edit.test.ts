@@ -271,7 +271,7 @@ test("the byte checks use byte offsets: with wide characters before the span, a 
 	assert.throws(() => withTools(raw, ["oc", "tasks"], load, { splice: wrongTail }), (e: unknown) => e instanceof EditRefused && e.reason === "tail-changed");
 });
 
-test("withMcp: an app is added to bots.mcp and taken out in place, a bots.mcp line is added when there is none, and a block list is refused", () => {
+test("withMcp: an app is added to bots.mcp and taken out in place, a bots.mcp line is added when there is none, and a block list becomes a flow list", () => {
 	const mcp = (raw: string, e: string[]) => withMcp(raw, e, load).text;
 	const raw = doc("bots:\n  tools: [oc]   # kept\n  mcp: [n8n/search_*, notes]  # why\n");
 	const added = mcp(raw, ["n8n/search_*", "notes", "composio-gmail"]);
@@ -280,6 +280,11 @@ test("withMcp: an app is added to bots.mcp and taken out in place, a bots.mcp li
 	const none = doc("bots:\n  tools: [oc]\n");
 	assert.deepEqual(lineDiff(none, mcp(none, ["composio-gmail"])), [[], ["  mcp: [composio-gmail]"]]);
 	assert.equal(withMcp(none, ["composio-gmail"], load).persona.mcp[0], "composio-gmail");
-	assert.throws(() => withMcp(doc("bots:\n  mcp:\n    - notes\n"), ["notes", "x"], load), (e: unknown) => e instanceof EditRefused && e.reason === "mcp-block");
+	// A block list, as Admin writes it: rewritten on the key's line, every other line kept.
+	const block = doc("bots:\n  session: fresh\n  mcp:\n    - notes/list\n    - n8n/search_*\n  turns: 3\n");
+	assert.equal(mcp(block, ["n8n/search_*"]), doc("bots:\n  session: fresh\n  mcp: [n8n/search_*]\n  turns: 3\n"));
+	assert.equal(mcp(doc("bots:\n  mcp:\n    - notes\n"), []), doc("bots:\n  mcp: []\n"), "the last entry out leaves an empty list");
+	assert.throws(() => withMcp(doc("bots:\n  mcp:\n    - notes\n    # why\n    - x\n"), ["x"], load), (e: unknown) => e instanceof EditRefused && e.reason === "span-grammar", "a comment among the items would be lost");
+	assert.throws(() => withMcp(doc("bots:\n  mcp:  # why\n    - notes\n"), [], load), (e: unknown) => e instanceof EditRefused && e.reason === "span-grammar", "so would one on the key's line");
 	assert.throws(() => withMcp(raw, ["bad entry"], load), (e: unknown) => e instanceof EditRefused && e.reason === "mcp-entry");
 });

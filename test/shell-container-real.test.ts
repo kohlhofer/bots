@@ -9,6 +9,7 @@ import path from "node:path";
 import { test } from "node:test";
 import { CLI_PATHS } from "../src/browser.ts";
 import { ShellBoxes } from "../src/shell-container.ts";
+import { bigSite, GUEST_CLIENT } from "./big-site.ts";
 import { makeHouse, persona } from "./helpers.ts";
 import { outside, spec } from "./shell-rig.ts";
 
@@ -118,4 +119,17 @@ test("real container: a timeout removes the container, and 20 commands in a row 
 	times.sort((a, b) => a - b);
 	console.log(`20 commands: p50 ${times[10]} ms, p95 ${times[18]} ms, max ${times[19]} ms`);
 	assert.deepEqual(ours(), before, "no container is left");
+});
+
+test("real container: bodies of 1 MB and 8 MB from a local https site arrive whole through the proxy (the egress's tunnel once dropped the tail)", { skip, timeout: 240_000 }, async (t) => {
+	const dir = outside(t);
+	const { site, port } = await bigSite(dir);
+	t.after(() => site.close());
+	fs.writeFileSync(path.join(dir, "client.js"), GUEST_CLIENT);
+	const house = makeHouse({ kb: persona("K.", "  tools: [shell]\n") });
+	const boxes = new ShellBoxes({ root: house.root, egress: { port, allow: ["127.0.0.1"], resolve: (_h: string, _o: unknown, cb: (e: null, a: { address: string; family: number }[]) => void) => cb(null, [{ address: "127.0.0.1", family: 4 }]) } as never });
+	t.after(() => boxes.closeAll());
+	const r = await boxes.run(house, "kb", spec({ read: [dir] }), `CA=${path.join(dir, "c.pem")} node ${path.join(dir, "client.js")} 3128 ${port} 1000000 8000000`, 120_000);
+	assert.equal(r.exit_code, 0, JSON.stringify(r));
+	assert.deepEqual(r.stdout.split("\n"), ["1000000 1000000 END", "8000000 8000000 END"]);
 });

@@ -70,8 +70,20 @@ export function parsePaused(raw: unknown, sessionId?: string): Paused | undefine
 export type Field = { name: string; sha: string; hidden: boolean };
 export const sha = (v: string): string => createHash("sha256").update(v).digest("hex");
 
+/** What a step may cause: a form exactly as read, or (a click the owner allowed on a card) one form to the same site. */
+export type Grant = FormGrant | SiteGrant;
+
+/**
+ * One form navigation a click the owner allowed on a card may cause (a button the page's scripts handle): in the tab's main frame and its
+ * current document, a POST or a form submission whose address is on `site` (the registrable domain), once, within GRANT_MS. Its method and
+ * fields are not bound (the scripts choose them, and the card says so); a 307 or 308 hop of it to another origin is stopped as any granted
+ * request's is. A script's own send (fetch, XHR, beacon, WebSocket) never pauses and is not bound by it.
+ */
+export type SiteGrant = { kind: "site"; tab: string; frameId: string; loaderId: string; site: string; until: number; bindHash: string };
+
 /** One native submission a checked step may cause (a click on a submit button, in the main frame, into its own frame), made from the last read of the form right before the press. */
-export type Grant = {
+export type FormGrant = {
+	kind?: "form";
 	tab: string;
 	frameId: string;
 	loaderId: string;
@@ -106,6 +118,8 @@ export type Input = {
 	now: number;
 	/** The origin of the granted request that this pause is a redirect hop of, down any number of hops. */
 	hopOf?: string;
+	/** The registrable domain of the paused address, for a site grant (the host computes it). */
+	site?: string;
 };
 
 /** What a stop was, as the sentences tell it: a form, a form into a new tab, a new tab that was not the link, a load that could not be told from a form, or a checked form that the site sent on to another site. */
@@ -132,7 +146,17 @@ function fieldsMatch(want: Field[], sent: [string, string][]): boolean {
 	return want.length === sent.length && want.every((f, n) => f.name === sent[n][0] && (f.hidden || f.sha === sha(crlf(sent[n][1]))));
 }
 
-function same(g: Grant, i: Input): boolean {
+/** A site grant: the tab's main frame and document, within its time, a form navigation (a POST, or a form submission) to its site. */
+function sameSite(g: SiteGrant, i: Input): boolean {
+	const { p, tab } = i;
+	if (!tab || tab.id !== g.tab || tab.popupFirst || i.now > g.until || p.urlCut) return false;
+	if (p.frameId !== g.frameId || i.loaderId !== g.loaderId) return false;
+	if (!(p.method !== "GET" || (i.reason !== undefined && FORM_REASONS.has(i.reason)))) return false;
+	// A host with no site of its own (`?…`) is never the same site as anything.
+	return i.site !== undefined && i.site !== "" && !i.site.startsWith("?") && i.site === g.site;
+}
+
+function same(g: FormGrant, i: Input): boolean {
 	const { p, tab } = i;
 	if (!tab || !g || tab.id !== g.tab || tab.popupFirst || i.now > g.until) return false;
 	if (p.frameId !== g.frameId || i.loaderId !== g.loaderId || p.urlCut) return false;
@@ -159,7 +183,7 @@ export function decide(i: Input): Verdict {
 	// 2. A redirect hop of a request already continued: the first hop was judged. A 307 or 308 re-sends the fields (measured: the hop is paused as a POST with its body), so a hop of a granted request that is not a GET and goes to another origin is stopped; a 302 or 303 became a GET with no fields (measured) and goes on.
 	if (i.hop) return i.hopOf !== undefined && p.method !== "GET" && originOf(p.url) !== i.hopOf ? { act: "abort", stop: "redirect" } : { act: "continue" };
 	// 3. A grant that names exactly this one: its frame and document, method, address and fields.
-	if (i.grant && same(i.grant, i)) return { act: "continue", grantUsed: true };
+	if (i.grant && (i.grant.kind === "site" ? sameSite(i.grant, i) : same(i.grant, i))) return { act: "continue", grantUsed: true };
 	const post = p.method !== "GET";
 	const form = post || (i.reason !== undefined && FORM_REASONS.has(i.reason));
 	// 4. The runtime's own reload or history move never posts.

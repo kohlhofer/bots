@@ -1,0 +1,13 @@
+.ag-page { max-width: 760px; }
+.ag-intro { color: var(--fg); line-height: 1.5; margin: 0 0 18px; }
+.ag-list { list-style: none; margin: 0 0 24px; padding: 0; }
+.ag-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.ag-who { flex: 1; min-width: 0; }
+.ag-name-line { font-weight: 600; }
+.ag-add .actions { flex-wrap: wrap; }
+.ag-name { min-width: 220px; }
+.ag-made { padding: 16px; margin: 0 0 24px; border-radius: 12px; background: var(--tint); }
+.ag-copy { margin: 12px 0; }
+.ag-copy-label { font-size: 13px; margin-bottom: 4px; }
+.ag-copy-row { display: flex; gap: 8px; align-items: flex-start; }
+.ag-code { flex: 1; min-width: 0; overflow-wrap: anywhere; font: 12.5px var(--mono); padding: 8px 10px; border-radius: 8px; background: var(--tint-2); user-select: all; }

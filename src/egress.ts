@@ -83,6 +83,9 @@ export const LOOKUPS_PER_EGRESS = 4;
 export const LOOKUPS_TOTAL = 8;
 /** Once the guest has ended its side of a connection, a site that sends nothing for this long loses the tunnel: srt keeps a tunnel half open after its client's end, and the mux's end of the leg (a stream it cut after the same silence, or gave up for a new one) cannot tell this end that it is gone, so a site that never closes would hold the leg's socket, its count and the tunnel for ever. What the site does send keeps it. Equals the mux's wait for a stream the guest ended (HALF_MS). */
 export const QUIET_MS = 2_000;
+/** A client socket srt destroyed with bytes still queued (src/egress.ts `serve`) is let drain: it is destroyed when it has taken nothing for this long, and in any case after the ceiling, so a guest that never reads, or drips a byte at a time, holds nothing for longer. */
+export const DRAIN_STALL_MS = 10_000;
+export const DRAIN_CEILING_MS = 60_000;
 /** How many distinct refused targets are kept. */
 const MAX_TARGETS = 50;
 /** srt's guard keeps `localhost` and `*.localhost` reachable at loopback for a name it is told to allow; every address is judged under this name instead, so no name earns that. */
@@ -109,6 +112,9 @@ export type EgressOptions = {
 	dialMs?: number;
 	maxDials?: number;
 	quietMs?: number;
+	/** How long srt's destroy of a client socket still queued waits for the client to read something, and how long in all (DRAIN_STALL_MS, DRAIN_CEILING_MS). */
+	drainStallMs?: number;
+	drainCeilingMs?: number;
 };
 
 export type Egress = {
@@ -405,13 +411,48 @@ export function createEgress(opts: EgressOptions = {}): Egress {
 			if (ended) return void socket.destroy();
 			sockets.add(socket);
 			socket.on("error", () => {});
+			// srt's tunnel destroys the client's socket the moment the site's connection closes (http-proxy.js, `upstream.on('close', () => socket.destroy())`),
+			// after the pipe has ended it, and destroy drops what the socket still has queued. Over TCP the kernel holds that tail; over a unix
+			// socket (how the guest reaches this) the buffer is small, so the last tens of KB of a body of about 450 KB or more were lost and the
+			// client saw its response abort. A destroy that finds queued bytes is turned into an end that lets them out, then destroys. It is
+			// the one linger policy here: the socket is destroyed once it has flushed (`finish`), when the client has taken nothing for
+			// DRAIN_STALL_MS, or at DRAIN_CEILING_MS in all, so a guest that never reads or drips a byte at a time holds it no longer. What
+			// the client has taken is `bytesWritten - writableLength`: Node counts queued bytes in bytesWritten. Ours (the cap, close()) set
+			// `ended` first and are not held back.
+			const destroy = socket.destroy.bind(socket);
+			let lingering = false;
+			socket.destroy = (err?: Error) => {
+				if (err || ended || socket.destroyed) return destroy(err);
+				// A second destroy with no error (srt calls it for the site's `error` and again for its `close`) must not cut the drain.
+				if (lingering) return socket;
+				if (!socket.writableLength) return destroy(err);
+				lingering = true;
+				// Counted per completed write request: a partly written one shows nothing until it is whole, which srt's pipe backpressure bounds in production (it writes what the client has room for).
+				const flushed = () => (socket.bytesWritten ?? 0) - socket.writableLength;
+				let seen = flushed();
+				let since = Date.now();
+				const stall = opts.drainStallMs ?? DRAIN_STALL_MS;
+				const t = setInterval(() => {
+					if (flushed() !== seen) ((seen = flushed()), (since = Date.now()));
+					else if (Date.now() - since >= stall) destroy();
+				}, Math.max(10, Math.min(stall, 250)));
+				const ceiling = setTimeout(() => destroy(), opts.drainCeilingMs ?? DRAIN_CEILING_MS);
+				t.unref();
+				ceiling.unref();
+				socket.once("close", () => (clearInterval(t), clearTimeout(ceiling)));
+				socket.once("finish", () => destroy());
+				// srt has usually ended it already (the pipe does, when the site's side ends); ending twice is harmless.
+				if (!socket.writableEnded) socket.end();
+				return socket;
+			};
 			socket.once("close", () => {
 				closedBytes += (socket.bytesRead ?? 0) + (socket.bytesWritten ?? 0);
 				sockets.delete(socket);
 			});
 			socket.once("end", () => {
 				let seen = socket.bytesWritten ?? 0;
-				const t = setInterval(() => ((socket.bytesWritten ?? 0) === seen ? socket.destroy() : (seen = socket.bytesWritten ?? 0)), opts.quietMs ?? QUIET_MS);
+				// A drain already pending (above) has its own policy; this one is for a site that went quiet while the client is waiting.
+				const t = setInterval(() => (lingering ? (seen = socket.bytesWritten ?? 0) : (socket.bytesWritten ?? 0) === seen ? socket.destroy() : (seen = socket.bytesWritten ?? 0)), opts.quietMs ?? QUIET_MS);
 				t.unref();
 				socket.once("close", () => clearInterval(t));
 			});

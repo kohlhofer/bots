@@ -21,7 +21,7 @@ import { Cdp, MAX_CDP_MESSAGE, type CdpEvent } from "./browser-cdp.ts";
 import { canonical } from "./approval.ts";
 import { capSentence, decide, GRANT_MS, MAX_CONTINUED, MAX_STOPPED_STEPS, noteSentence, originOf, parsePaused, sha, stopSentence, where, type Grant, type Stop } from "./browser-veto.ts";
 import { ACT_FN, AFTER_ACTION_CHARS, AX_ELEMENT_LIMIT, AX_EXTRA_BUDGET, centre, COUNT_FN, cutLines, DATE_TYPES, effectLine, effectOf, frameLine, frameLines, FOCUSED_EL, hasText, HELP, FORM_FN, INSPECT_FN, INSPECT_FOCUS, isEditable, KEYS, LABEL_FN, looksLikeCard, MAX_TABS, MAX_TEXT, MAX_WALK_REFS, oneLine, parseAx, parseFacts, parseForm, parseFrameTree, parseWalk, Refs, route, sentences, secretKind, SIGNED_IN, SNAPSHOT_CHARS, SNAPSHOT_MS, SNAPSHOT_TEXT_MAX, WALK_ELS_FN, WALK_FN, walkLines, type Budget, type Effect, type Facts, type FormRead, type RefInfo, type Route, type Step } from "./browser-page.ts";
-import { CardGone, formRefusal, normHost, sendsOf, siteOf, type CheckStep, type Entered, type Judge, type Outcome, type StepMeta } from "./browser-trust.ts";
+import { CardGone, formRefusal, normHost, sendsOf, siteOf, siteOfUrl, type CheckStep, type Entered, type Judge, type Outcome, type StepMeta } from "./browser-trust.ts";
 import { serveGuest } from "./browser-mux.ts";
 import { createEgress, guardRefusesLoopbackName, MAX_BYTES, type Egress, type EgressOptions, type Refusal } from "./egress.ts";
 import { ulid } from "./house.ts";
@@ -967,7 +967,7 @@ export class Browsers {
 				if (reason !== undefined) tab.reasons.delete(p.frameId);
 				const hop = p.redirectedRequestId !== undefined && l.continued.has(p.redirectedRequestId);
 				const hopOf = hop ? l.continued.get(p.redirectedRequestId!) : undefined;
-				const v = decide({ p, tab: { id: tab.id, own: tab.own, popupFirst: tab.popupFirst === true, ...(tab.opener ? { opener: tab.opener } : {}) }, ...(reason !== undefined ? { reason } : {}), anyTouched: tab.touched || l.tabs.some((t) => t.touched), hop, ...(l.expect !== undefined ? { expect: l.expect } : {}), ...(l.grant ? { grant: l.grant } : {}), ...(tab.lastLoader ? { loaderId: tab.lastLoader } : {}), now: Date.now(), ...(hopOf !== undefined ? { hopOf } : {}) });
+				const v = decide({ p, tab: { id: tab.id, own: tab.own, popupFirst: tab.popupFirst === true, ...(tab.opener ? { opener: tab.opener } : {}) }, ...(reason !== undefined ? { reason } : {}), anyTouched: tab.touched || l.tabs.some((t) => t.touched), hop, ...(l.expect !== undefined ? { expect: l.expect } : {}), ...(l.grant ? { grant: l.grant } : {}), ...(tab.lastLoader ? { loaderId: tab.lastLoader } : {}), now: Date.now(), ...(hopOf !== undefined ? { hopOf } : {}), ...(l.grant?.kind === "site" ? { site: siteOfUrl(p.url) } : {}) });
 				tab.popupFirst = false;
 				if (v.act === "continue") {
 					go = true;
@@ -1917,7 +1917,10 @@ l.snapHeader = `[browser] ${title ? `“${title}”` : "(no title)"} — ${oneLi
 			page = await fn();
 			return page;
 		} finally {
-			c.settle(page ? this.ended(l, false) : "failed", false);
+			// A grant goes with its step, whatever its outcome.
+			const granted = c.grant !== undefined;
+			if (granted) l.grant = undefined;
+			c.settle(page ? this.ended(l, granted) : "failed", granted && l.sentForm !== undefined);
 		}
 	}
 
@@ -2022,7 +2025,9 @@ l.snapHeader = `[browser] ${title ? `“${title}”` : "(no title)"} — ${oneLi
 			}
 			if (signal?.aborted || l.closed) throw new Refused("Stopped.");
 			const r = second.s.read;
-			const grant: Grant | undefined = r && g.effect.kind === "form" ? { tab: tab.id, frameId: String(second.s.bind.frame), loaderId: String(second.s.bind.loader), method: r.method === "post" ? "POST" : "GET", to: noFragment(r.to), fields: r.entries.map((e) => ({ name: e.name, sha: sha(e.value), hidden: j.exact === true ? false : e.hidden })), until: Date.now() + GRANT_MS, bindHash: meta.bindHash } : undefined;
+			// A click he allowed on a card (the page's scripts handle it): one form navigation it causes may go to the same site, nothing else is bound.
+			const siteGrant: Grant | undefined = j.site !== undefined && g.effect.kind !== "form" && tab.lastLoader ? { kind: "site", tab: tab.id, frameId: tab.targetId, loaderId: tab.lastLoader, site: j.site, until: Date.now() + GRANT_MS, bindHash: meta.bindHash } : undefined;
+			const grant: Grant | undefined = siteGrant ?? (r && g.effect.kind === "form" ? { tab: tab.id, frameId: String(second.s.bind.frame), loaderId: String(second.s.bind.loader), method: r.method === "post" ? "POST" : "GET", to: noFragment(r.to), fields: r.entries.map((e) => ({ name: e.name, sha: sha(e.value), hidden: j.exact === true ? false : e.hidden })), until: Date.now() + GRANT_MS, bindHash: meta.bindHash } : undefined);
 			// The record is kept by the step, right before its input: a step that is refused after the check (the page shifted, the run stopped) leaves none.
 			const commit = () => {
 				if (signal?.aborted || l.closed) throw new Refused("Stopped.");
@@ -2258,6 +2263,8 @@ if (DATE_TYPES.has(f.type)) {
 			tab.started = tab.loaded = tab.idle = false;
 			// The record of a checked step is kept right before its input.
 			checked?.commit();
+			// A grant the step carries (a click he allowed on a card) is set after its record.
+			if (checked?.grant) l.grant = checked.grant;
 			dispatched = true;
 			await this.node(this.send(l, tab, "Runtime.callFunctionOn", { objectId: t.objectId, functionDeclaration: ACT_FN, arguments: [{ value: "option" }, { value: i }], returnByValue: true }), this.S.removed(t.ref));
 			return await this.gated(l, checked, () => this.finish(l, tab, before, `Chose “${oneLine(f.options[i], 80)}” in “${oneLine(t.info.name, 80)}” (${t.ref}).`));
@@ -2318,6 +2325,8 @@ if (DATE_TYPES.has(f.type)) {
 			tab.started = tab.loaded = tab.idle = false;
 			// The record of a checked step is kept right before its input.
 			checked?.commit();
+			// A grant the step carries (a click he allowed on a card) is set after its record.
+			if (checked?.grant) l.grant = checked.grant;
 			dispatched = true;
 			await this.keyEvents(l, tab, key);
 			return await this.gated(l, checked, () => this.finish(l, tab, before, `Pressed ${key}.`));

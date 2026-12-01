@@ -213,7 +213,7 @@ export function askedLine(o: Origin, name: (id: string) => string, ownerId: stri
 		// What a voice model passed on is its transcript of speech, which may be misheard and may carry words it was given: not "you asked". The mark of what the session read comes first, as for a surface, then the chain.
 		const read = o.browsed ? " (after reading the web)" : o.tainted ? " (after reading outside text)" : "";
 		const chain = o.inherited ? (o.after ? ` Comes from ${o.after}'s output.` : " Follows up that request.") : "";
-		return `A voice model passed on a request it heard${read}.${chain}`;
+		return o.agent ? `${escapeControls(o.agent)}, an agent connected over MCP, passed on a request${read}.${chain}` : `A voice model passed on a request it heard${read}.${chain}`;
 	}
 	if (o.via === "surface") {
 		// A question made in a run that worked on someone's message or read outside text is not a question the owner started: say so beside "you answered".

@@ -296,7 +296,7 @@ test("the proposal for a persona that gains the browser says what it is and what
 	const w = check("web", body("browser"), "r", null);
 	const text = w.find((x) => x.startsWith("browser opens public https pages for web"));
 	assert.ok(text, w.join("\n"));
-	assert.equal(text.split(" It needs `node")[0], "browser opens public https pages for web in a throwaway container on this Mac: none of your cookies, logins or files, and nothing on this Mac or your network, is reachable. Sending, booking, buying or changing anything needs your words naming the site, as the house's model reads them, in that run or in web's persona.md, which counts in every run when the site's address is written out there, sends you a notice when it acts in a run you did not start, and does not act again on a site within 6 days of an earlier run. A form your words do not cover is put to you on Approvals with exactly what the form sends, and the form goes only if you allow it there, once (in a run you did not start, only on a site your persona.md names); the page's own scripts can still send other things after the press, which the card does not show; while you are around the run waits up to 3 minutes for you, which can hold up other personas, and a card you allow later wakes the persona, and only the run it wakes can send it. A button the page's scripts handle is not put on a card, and passwords, payments and forms to another site or in a frame are refused. web can send anything it knows to any public site by opening a URL. After a page, a connection write asks you first, and the run cannot save skills or set a schedule; a memory note waits for your Keep.");
+	assert.equal(text.split(" It needs `node")[0], "browser opens public https pages for web in a throwaway container on this Mac: none of your cookies, logins or files, and nothing on this Mac or your network, is reachable. Sending, booking, buying or changing anything needs your words naming the site, as the house's model reads them, in that run or in web's persona.md, which counts in every run when the site's address is written out there, sends you a notice when it acts in a run you did not start, and does not act again on a site within 6 days of an earlier run. A form your words do not cover is put to you on Approvals with exactly what the form sends, and the form goes only if you allow it there, once, whichever run asked; the page's own scripts can still send other things after the press, which the card does not show; while you are around the run waits up to 3 minutes for you, which can hold up other personas, and a card you allow later wakes the persona, and only the run it wakes can send it. A button the page's scripts handle is put on a card that shows the step and what was typed, not what it sends, and a form it then sends may go to that site only; passwords, payments and forms to another site or in a frame are refused. web can send anything it knows to any public site by opening a URL. After a page, a connection write asks you first, and the run cannot save skills or set a schedule; a memory note waits for your Keep.");
 	assert.ok(text.includes("It needs `node src/cli.ts browser setup` once on this Mac; the Setup page shows whether it is ready."));
 	assert.ok(!text.includes("oc still reads"));
 	assert.ok(check("web", body("browser, oc"), "r", null, { catalog: await localCatalog() }).some((x) => x.endsWith("oc still reads from outside, from this Mac.")));
@@ -907,3 +907,79 @@ test("the approvals list puts a browser card a run waits on before every other k
 	await rt.close();
 });
 
+
+// ---- a click card, through the runtime: a button the page's scripts handle ----
+
+/** A demo page: a Name field and a "Schedule" button with no form of its own, whose script sends a form to `to` when it is pressed. */
+function scriptPage(f: ReturnType<typeof fake>, to: string) {
+	const node = (nodeId: string, role: string, name: string, childIds: string[], backendDOMNodeId?: number) => ({ nodeId, ignored: false, role: { value: role }, name: { value: name }, childIds, ...(backendDOMNodeId ? { backendDOMNodeId } : {}) });
+	fs.writeFileSync(
+		path.join(f.dir, "spec.json"),
+		JSON.stringify({
+			pages: { "https://example.com/": { title: "Demo", url: "https://example.com/", text: "Book a demo.", links: [], ax: [node("1", "RootWebArea", "Demo", ["2", "3"]), node("2", "textbox", "Name", [], 22), node("3", "button", "Schedule", [], 24)] } },
+			nodes: { 22: { box: [10, 50, 200, 24], inspect: { tag: "input", type: "text" } }, 24: { box: [10, 130, 80, 24], inspect: { tag: "button", type: "button" } } },
+			submitOn: { 24: { method: "POST", url: to, reason: "formSubmissionPost", body: "name=Ana", contentType: "application/x-www-form-urlencoded" } },
+		}),
+	);
+}
+
+for (const [what, to, goes] of [["to the same site goes", "https://www.example.com/schedule", true], ["to another site is stopped", "https://other.example/schedule", false]] as const) {
+	test(`a click card: a script button refused in a run another persona started is put on a card; his Allow wakes the persona, the click goes once with no check, and a form the page then sends ${what}`, async () => {
+		const f = fake();
+		scriptPage(f, to);
+		const h = makeHouse({ web: persona("Fresh.", "  session: fresh\n  tools: [browser]\n"), chief: persona("Chief.") });
+		message(h, "web", "Book the demo at example.com, name Ana", "chief");
+		const results: ToolResult[][] = [];
+		const batch = (ctx: Parameters<FauxResponseFactory>[0]) => {
+			const last = ctx.messages.findLastIndex((m) => m.role === "assistant");
+			return ctx.messages.slice(last + 1).filter((m) => m.role === "toolResult").map((m) => {
+				const r = m as unknown as { toolName: string; isError: boolean; content: { type: string; text?: string }[] };
+				return { name: r.toolName, isError: r.isError, text: r.content.map((c) => c.text ?? "").join("") };
+			});
+		};
+		const calls = (list: [string, JsonObject][]): FauxResponseFactory => async () => fauxAssistantMessage(list.map(([n, a], i) => fauxToolCall(n, a, { id: `c${i}-${Math.random()}` })), { stopReason: "toolUse" });
+		const steps: [string, JsonObject][] = [OPEN, ["browser", { action: "snapshot" }], ["browser", { action: "fill", ref: "e1", text: "Ana" }], ["browser", { action: "click", ref: "e2" }]];
+		const { rt } = await openRuntime(
+			h,
+			[
+				calls(steps),
+				// The checker, on persona.md's words: no.
+				async () => fauxAssistantMessage([fauxText(JSON.stringify({ terms: [], run: false, why: "persona.md says nothing of booking" }))]),
+				async (ctx) => (results.push(batch(ctx)), fauxAssistantMessage([fauxText("It waits for Alex.")])),
+				calls(steps),
+				async (ctx) => (results.push(batch(ctx)), fauxAssistantMessage([fauxText("Done.")])),
+			],
+			f.opts,
+		);
+		rt.start();
+		await until(() => results.length === 1, 15_000, "the first run's results");
+		await until(() => rt.active.size === 0, 10_000, "the first run to end");
+		assert.match(results[0][3].text, /^Not done: Alex's words do not cover this step .* card (browser_[0-9A-Z]{26}) asks Alex for later\./);
+		assert.deepEqual(log(f, "sent.log").filter((l) => l.startsWith("POST")), [], "nothing was sent");
+		const [card] = await cardsOf(rt);
+		assert.ok(card, "a card");
+		assert.deepEqual(card.click, { action: "click", option: null });
+		assert.deepEqual([card.control.label, card.site, card.form.fields.map((x) => [x.label, x.value, x.by])], ["Schedule", "example.com", [["Name", "Ana", "persona"]]]);
+		const notice = delivered(h, "alex").find((m) => m.meta.id === `browser-card-${card.id}`)!;
+		assert.match(notice.body, /web asks you to let it take a step on example\.com/);
+		assert.ok(!notice.body.includes("Schedule") && !notice.body.includes("Ana"), "no page text and no value in the notice");
+		assert.equal((await rt.answerApproval(card.id, { decision: "once", hash: card.hash, sends: card.sends })).status, 200);
+		await until(() => results.length === 2, 20_000, "the woken run's results");
+		await until(() => rt.active.size === 0, 10_000, "the woken run to end");
+		assert.match(results[1][3].text, new RegExp(`\\[browser\\] Alex allowed exactly this step once, on card ${card.id}\\.`));
+		assert.equal(log(f, "input.log").filter((l) => l.startsWith("mouse mousePressed")).length, 1, "pressed once, in the woken run");
+		const done = JSON.parse(fs.readFileSync(path.join(h.runsDir(), "proposals", "browser", "done", `${card.id}.json`), "utf8")) as BrowserCard;
+		if (goes) {
+			assert.deepEqual(log(f, "sent.log").filter((l) => l.startsWith("POST")), [`POST ${to}`]);
+			assert.equal(done.decision, "sent");
+			assert.ok(!delivered(h, "alex").some((m) => m.meta.id === `browser-card-end-${card.id}`), "a step that went as allowed is quiet");
+		} else {
+			assert.deepEqual(log(f, "sent.log").filter((l) => l.startsWith("POST")), [], "the other site got nothing");
+			assert.match(results[1][3].text, /The browser stopped it, so the form was not sent/);
+			assert.equal(done.decision, "stopped");
+			assert.ok(delivered(h, "alex").some((m) => m.meta.id === `browser-card-end-${card.id}`), "he is told it did not go as he expected");
+		}
+		await rt.close();
+		assert.deepEqual(await f.ours(), []);
+	});
+}

@@ -4,7 +4,7 @@ import { S } from "./state.js";
 import { disclose, h } from "./dom.js";
 import { time } from "./time.js";
 import { avatar, nameLink, who } from "./people.js";
-import { KIND, plural } from "./status.js";
+import { kindLabel, plural } from "./status.js";
 import { clamped } from "./markdown.js";
 import { filesView } from "./files.js";
 import { hopLine } from "./messages.js";
@@ -116,7 +116,7 @@ function feedItem(m) {
       h("div", { class: "head" },
         h("span", { class: "name" }, m.from === S.owner.id ? "You" : nameLink(m.from)),
         h("span", {}, "to ", m.to === S.owner.id ? "you" : nameLink(m.to)),
-        KIND[m.kind] ? h("span", {}, "· " + KIND[m.kind]) : null,
+        kindLabel(m) ? h("span", {}, "· " + kindLabel(m)) : null,
         time(m.created)),
       m.to !== S.owner.id && m.passed_on ? h("div", { class: "note muted" }, "You passed it on after the hop limit")
         : m.rerouted_from ? h("div", { class: "note" }, hopLine(m))

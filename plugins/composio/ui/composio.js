@@ -98,6 +98,7 @@ export async function connect(kit, label) {
     const d = await api("connect", { method: "POST", body: JSON.stringify({ toolkit: kit.slug, origin: location.origin, ...(label ? { label } : {}) }) });
     S.links[d.account] = d.url;
     delete S.another[kit.slug];
+    signIn({ account: d.account, name: kit.name + (label ? " (" + label + ")" : "") });
     await loadStatus();
     startPolling();
   } catch (e) { S.msg[kit.slug] = e.message; }
@@ -135,6 +136,29 @@ export function askRemove(m) {
   });
 }
 
+// The sign-in, in the core's dialog: a link to the provider in a new tab, and the dialog stays until polling sees the account connected.
+// Escape only hides it (the section still lists the sign-in, with a way back here); Cancel ends the sign-in.
+const signInId = account => "composio:signin:" + account;
+export function signIn(p) {
+  const url = S.links[p.account];
+  if (!url || typeof C.confirm !== "function") return false;
+  C.confirm({
+    id: signInId(p.account),
+    title: "Sign in to " + p.name,
+    body: "Composio opens the sign-in in a new tab. Choose the account there and allow access.",
+    link: { href: url, label: "Continue to sign in" },
+    after: "Waiting for you to finish in the other tab. This closes by itself when the account is connected.",
+    cancel: "Cancel sign-in",
+    onCancel: () => forget(p),
+  });
+  return true;
+}
+// What polling found, in the dialog when the sign-in was still open there.
+function signInDone(account, title, body) {
+  if (typeof C.closeConfirm !== "function" || !C.closeConfirm(signInId(account))) return;
+  C.confirm({ id: signInId(account), title, body, confirm: "Done", cancel: null });
+}
+
 export async function forget(p) {
   delete S.links[p.account];
   try { await api("forget", { method: "POST", body: JSON.stringify({ account: p.account }) }); } catch (_) {}
@@ -152,8 +176,13 @@ async function pollEach() {
   for (const p of pending) {
     try {
       const d = await api("poll?account=" + encodeURIComponent(p.account));
-      if (d.state === "ready") { delete S.links[p.account]; S.msg[d.app] = d.app + " is added with " + d.tools + " tools, " + d.reads + " of them read-only. Give it to bots in the table above." + (d.warning ? " " + d.warning : ""); if (typeof C.refreshApps === "function") await C.refreshApps(); }
-      if (d.state === "failed") { delete S.links[p.account]; S.msg[p.slug] = d.why; }
+      if (d.state === "ready") {
+        delete S.links[p.account];
+        S.msg[d.app] = d.app + " is added with " + d.tools + " tools, " + d.reads + " of them read-only. Give it to bots in the table above." + (d.warning ? " " + d.warning : "");
+        signInDone(p.account, p.name + " is connected", S.msg[d.app]);
+        if (typeof C.refreshApps === "function") await C.refreshApps();
+      }
+      if (d.state === "failed") { delete S.links[p.account]; S.msg[p.slug] = d.why; signInDone(p.account, "The sign-in to " + p.name + " did not finish", d.why); }
     } catch (e) { if (e.status !== 404) S.msg[p.slug] = e.message; }   // 404: finished or cancelled elsewhere; the status says which
   }
   await loadStatus();
@@ -253,7 +282,8 @@ export function sectionView() {
     h("button", { class: "link", disabled: !!S.busy[m.app], onclick: () => askRemove(m) }, S.busy[m.app] ? "Removing…" : "Remove"),
     S.msg[m.app] ? h("div", { class: "sub", role: "status" }, S.msg[m.app]) : null))) : null;
   const pending = st.pending.map(p => h("div", { class: "cx-pending", role: "status" },
-    S.links[p.account] ? h("a", { class: "link", href: S.links[p.account], target: "_blank", rel: "noopener noreferrer" }, "Continue to sign in to " + p.name) : h("span", {}, "Waiting for the sign-in to " + p.name + " to finish"),
+    S.links[p.account] && typeof C.confirm === "function" ? h("button", { class: "btn primary", onclick: () => signIn(p) }, "Continue signing in to " + p.name)
+      : S.links[p.account] ? h("a", { class: "link", href: S.links[p.account], target: "_blank", rel: "noopener noreferrer" }, "Continue to sign in to " + p.name) : h("span", {}, "Waiting for the sign-in to " + p.name + " to finish"),
     h("span", { class: "sub" }, " This section notices when you are done. "),
     h("button", { class: "link", onclick: () => forget(p) }, "Cancel")));
   const search = h("input", { type: "search", class: "app-in cx-search", placeholder: "Search Composio's apps: Gmail, Notion, Linear…", value: S.search, "data-key": "composio:search", "aria-label": "Search Composio's apps", oninput: onSearch });

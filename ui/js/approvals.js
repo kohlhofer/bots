@@ -260,19 +260,20 @@ export function browserRow(a) {
     : a.state === "allowed" ? "Allowed until " + a.allowed_until + ". " + name + " sends it when it redoes the form."
     : a.state === "waiting" ? name + " waits for you until " + a.wait_at + ", then goes on without it."
     : BROWSER_LATER[a.why_later] ? BROWSER_LATER[a.why_later](name, a) : "";
+  const click = a.click || null;
   const consequence = a.state === "allowed" || sending ? null
     : a.sendable === false ? name + " is gone or has no browser any more; this card cannot be sent."
-    : a.state === "waiting" ? "Sends exactly this, once, now."
+    : a.state === "waiting" ? (click ? "Lets " + name + " take this step, once, now." : "Sends exactly this, once, now.")
     : name + " gets a message and does it again; if anything differs, you are asked again.";
   return h("section", { class: "prop" },
-    h("div", { class: "title" }, avatar(a.persona), h("span", {}, name + " wants to send a form on ", h("span", { class: "mono" }, a.site))),
+    h("div", { class: "title" }, avatar(a.persona), h("span", {}, name + (click ? " wants to take a step on " : " wants to send a form on "), h("span", { class: "mono" }, a.site))),
     h("div", { class: "facts" },
       h("span", {}, "asked ", time(a.asked_at)),
       a.asked_line ? h("span", {}, a.asked_line) : null),
     state ? h("p", { class: "reason" }, state) : null,
     a.older ? h("p", { class: "muted", style: "font-size:14px" }, "Asked " + a.asked_day + "; prices and dates may have changed.") : null,
     a.site_ascii ? h("div", { class: "error-line" }, "Lookalike letters: the address is " + a.site_ascii + ". Check it is the site you mean.") : null,
-    h("h3", {}, "What it sends, exactly"),
+    click ? browserClickView(a, name, by) : [h("h3", {}, "What it sends, exactly"),
     h("div", { class: "goes" },
       h("div", {}, "Button “" + a.control.label + "”"),
       a.form.fields.map(f => h("div", {},
@@ -281,7 +282,7 @@ export function browserRow(a) {
         f.shown != null && f.shown !== f.value ? h("span", { class: "muted" }, " (“" + f.shown + "”)") : null,
         h("span", { class: "mono" }, "  (" + f.name + ")"),
         h("span", { class: "muted" }, " · " + by(f)))),
-      h("div", {}, "Goes to ", h("span", { class: "mono" }, a.form.to), " (" + a.form.method + ")")),
+      h("div", {}, "Goes to ", h("span", { class: "mono" }, a.form.to), " (" + a.form.method + ")"))],
     h("h3", {}, "Why you are asked"),
     h("p", { class: "reason" }, a.reason),
     a.words ? [h("h3", {}, "What you asked"), h("pre", {}, a.words)] : null,
@@ -290,8 +291,27 @@ export function browserRow(a) {
     h("div", { class: "actions" },
       sending ? null
         : a.state === "allowed" ? h("button", { class: "btn", onclick: e => answer("reject", e) }, "Cancel")
-        : [a.sendable === false ? null : h("button", { class: "btn primary", onclick: e => answer("once", e) }, a.state === "waiting" ? "Send now" : "Allow once"), h("button", { class: "btn", onclick: e => answer("reject", e) }, "Refuse")],
+        : [a.sendable === false ? null : h("button", { class: "btn primary", onclick: e => answer("once", e) }, a.state === "waiting" ? (click ? "Allow now" : "Send now") : "Allow once"), h("button", { class: "btn", onclick: e => answer("reject", e) }, "Refuse")],
       h("a", { href: runLink(a.run, a.asked_at), class: "link" }, "See the run")));
+}
+
+// A step on a control the page's scripts handle: what it presses, where, and what the persona entered on the site. What goes out is the scripts' to choose, and the card says so.
+function browserClickView(a, name, by) {
+  const step = a.click.action === "select" ? "Choose “" + (a.click.option || "") + "” in “" + a.control.label + "”"
+    : a.click.action === "press" ? "Press the key " + a.control.label
+    : "Press “" + a.control.label + "”";
+  return [
+    h("h3", {}, "The step"),
+    h("div", { class: "goes" },
+      h("div", {}, step, h("span", { class: "muted" }, " (" + a.control.role + ")")),
+      h("div", {}, "On ", h("span", { class: "mono" }, a.form.to)),
+      a.form.fields.length ? [h("div", { class: "muted" }, "What " + name + " entered on " + a.site + ":"),
+        a.form.fields.map(f => h("div", {},
+          h("span", { class: "muted" }, f.label + "  "),
+          h("span", { class: "mono val" }, f.value === "" ? "(empty)" : f.value),
+          f.name ? h("span", { class: "mono" }, "  (" + f.name + ")") : null,
+          h("span", { class: "muted" }, " · " + by(f))))] : h("div", { class: "muted" }, name + " entered nothing on " + a.site + ".")),
+    h("p", { class: "reason" }, "The page’s own scripts decide what this sends, and bots cannot show it. Allow lets " + name + " take exactly this step once, with exactly these values; a form the page then sends may go to " + a.site + " only.")];
 }
 
 // A line a persona wants added to the profile every persona sees: the exact line, why, who asked and
@@ -539,10 +559,36 @@ export function approvalLine(a) {
   if (a.kind === "git") return "Add the git connection " + a.name;
   if (a.kind === "mcp") return "Run " + a.server + "/" + a.tool;
   if (a.kind === "note") return "Keep a note for " + who(a.persona);
-  if (a.kind === "browser") return (a.state === "waiting" ? "Waiting for you until " + a.wait_at + ": a form on " : "Send a form on ") + a.site;
+  if (a.kind === "browser") return (a.state === "waiting" ? "Waiting for you until " + a.wait_at + ": " + (a.click ? "a step on " : "a form on ") : a.click ? "Allow a step on " : "Send a form on ") + a.site;
   if (a.kind === "script") return (a.stale ? "Out of date: " : "") + (a.job_only ? "Add a job for" : a.new ? "Install" : "Replace") + " script " + a.name;
   if (a.kind === "limit") return a.limit === "continue" ? "Continue a run that stopped" : "Paused until " + clock(new Date(a.until));
   return a.action === "delete" ? "Delete " + who(a.target) : a.new ? "Create " + a.target : "Change " + who(a.target) + "’s persona";
+}
+
+// One card, whatever its kind.
+function cardRow(a) {
+  return a.kind === "mcp" ? mcpRow(a) : a.kind === "browser" ? browserRow(a) : a.kind === "script" ? scriptRow(a) : a.kind === "limit" ? limitRow(a) : a.kind === "about" ? aboutRow(a) : a.kind === "app" ? appCardRow(a) : a.kind === "git" ? gitCardRow(a) : a.kind === "port" ? portRow(a) : a.kind === "note" ? noteRow(a) : proposalRow(a);
+}
+
+// A card folded to one line (who, what, when) until it is opened: some are long (a diff, a form, a script). A browser card whose run waits for
+// the answer now is drawn open, since it has minutes. What is open stays open across renders, on the Approvals page and in the chat alike.
+// A few words of what the card is about, so two cards of one kind tell apart while folded: the note, the call's arguments, the reason given.
+function cardHint(a) {
+  const t = a.kind === "note" || a.kind === "about" ? a.line : a.kind === "mcp" ? a.args_text : a.kind === "limit" ? a.summary : a.reason;
+  const one = String(t || "").replace(/\s+/g, " ").trim();
+  return one.length > 120 ? one.slice(0, 119) + "…" : one;
+}
+
+export function cardView(a, opts = {}) {
+  if (a.kind === "browser" && a.state === "waiting") return cardRow(a);
+  const hint = cardHint(a);
+  const line = h("span", { class: "card-line" },
+    a.persona && !opts.inChat ? avatar(a.persona) : null,
+    h("span", { class: "card-what" },
+      h("span", {}, (a.persona && !opts.inChat ? who(a.persona) + ": " : "") + approvalLine(a)),
+      hint ? h("span", { class: "card-hint" }, hint) : null),
+    a.asked_at ? h("span", { class: "card-when" }, time(a.asked_at)) : null);
+  return disclose("card:" + a.id, "card-fold", line, cardRow(a));
 }
 
 export function approvalsView() {
@@ -551,6 +597,6 @@ export function approvalsView() {
     : "Nothing waits on you.") }), h("main", {},
     S.flash ? h("div", { class: "error-line" }, S.flash) : null,
     S.note ? h("p", { class: "muted", style: "font-size:14px" }, S.note) : null,
-    S.approvals.map(a => a.kind === "mcp" ? mcpRow(a) : a.kind === "browser" ? browserRow(a) : a.kind === "script" ? scriptRow(a) : a.kind === "limit" ? limitRow(a) : a.kind === "about" ? aboutRow(a) : a.kind === "app" ? appCardRow(a) : a.kind === "git" ? gitCardRow(a) : a.kind === "port" ? portRow(a) : a.kind === "note" ? noteRow(a) : proposalRow(a)),
+    S.approvals.map(cardView),
     grantsView()));
 }

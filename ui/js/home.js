@@ -8,7 +8,7 @@ import { soon } from "./data.js";
 import { focusOnRender, rerender as render } from "./late.js";
 import { clock, soonAt, time, today, ulidDay } from "./time.js";
 import { avatar, who } from "./people.js";
-import { canReply, FAILED_PREFIX, firstLine, isFailedNotice, KIND, ownerOf, plural, runOwner, runWho, stateOf, statusWord, unreadFailures, unreadNotices } from "./status.js";
+import { canReply, FAILED_PREFIX, firstLine, isFailedNotice, ownerOf, plural, runOwner, runWho, stateOf, statusWord, unreadFailures, unreadNotices, kindLabel } from "./status.js";
 import { clamped } from "./markdown.js";
 import { filesView } from "./files.js";
 import { composer } from "./composer.js";
@@ -118,7 +118,7 @@ function messageRow(m, owner) {
     h("div", {},
       h("div", { class: "head" }, m.done ? null : h("span", { class: "dot" }),
         h("span", { class: "name" }, owner && m.from !== "bots" ? h("a", { href: "#/p/" + encodeURIComponent(owner) }, who(m.from)) : who(m.from)),
-        m.from === "bots" && owner ? h("span", {}, "about ", h("a", { href: "#/p/" + encodeURIComponent(owner) }, who(owner))) : KIND[m.kind] ? h("span", {}, KIND[m.kind]) : null, time(m.created),
+        m.from === "bots" && owner ? h("span", {}, "about ", h("a", { href: "#/p/" + encodeURIComponent(owner) }, who(owner))) : kindLabel(m) ? h("span", {}, kindLabel(m)) : null, time(m.created),
         notice ? dismissButton(m, "Dismiss the notice: " + firstLine(m.body).slice(0, 80)) : null),
       hopLine(m) ? h("div", { class: "muted" }, hopLine(m)) : null,
       clamped(m.id, m.body, 2),

@@ -10,6 +10,7 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDe
 	private var window: NSWindow?
 	private var web: WKWebView?
 	private var signedIn = false
+	private var signingIn = false
 	private var wanted: String?
 
 	init(client: Client) {
@@ -22,6 +23,8 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDe
 		NSApp.activate(ignoringOtherApps: true)
 		w.makeKeyAndOrderFront(nil)
 		if let hash { wanted = hash }
+		// Signed in with a page that never loaded (bots restarted under it) is not signed in: start again.
+		if signedIn, web?.url == nil { signedIn = false }
 		if signedIn {
 			go()
 			return
@@ -49,7 +52,9 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDe
 	}
 
 	private func signIn() async {
-		guard let web else { return }
+		guard let web, !signingIn else { return }
+		signingIn = true
+		defer { signingIn = false }
 		if let url = await client.signInURL() {
 			signedIn = true
 			web.load(URLRequest(url: url))
@@ -76,6 +81,34 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDe
 				}
 			}
 		}
+	}
+
+	func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
+		failed(error)
+	}
+
+	func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
+		failed(error)
+	}
+
+	/** A load that bots did not answer (it was restarting, or stopped) leaves the page explaining that, not white, and signs in again on
+	 *  the next Open bots or when bots answers again (retry). */
+	private func failed(_ error: any Error) {
+		guard !Self.interrupted(error) else { return }
+		signedIn = false
+		web?.loadHTMLString(Self.notAnswering(port: client.place.port), baseURL: nil)
+	}
+
+	/** Bots answers again (Watch): a visible window that is not signed in signs in, so it does not wait for Open bots. */
+	func retry() {
+		guard let window, window.isVisible, !signedIn, !signingIn else { return }
+		Task { await signIn() }
+	}
+
+	/** A load that ended because another took its place (a click, a hash change, a link sent to the browser) is no failure. */
+	static func interrupted(_ error: any Error) -> Bool {
+		let e = error as NSError
+		return (e.domain == NSURLErrorDomain && e.code == NSURLErrorCancelled) || (e.domain == "WebKitErrorDomain" && e.code == 102)
 	}
 
 	func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
@@ -111,7 +144,7 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDe
 	static func notAnswering(port: Int) -> String {
 		"""
 		<!doctype html><meta charset="utf-8"><style>body{font:15px -apple-system,sans-serif;margin:15vh auto;max-width:34em;padding:0 2em;color:#333}@media(prefers-color-scheme:dark){body{background:#1c1b1a;color:#ddd}}code{background:#8882;padding:1px 4px;border-radius:4px}</style>
-		<h2>bots is not answering</h2><p>Nothing answers on this Mac at port \(port) yet. If you just installed it, wait a few seconds and choose Open bots again from the menu bar.</p>
+		<h2>bots is not answering</h2><p>Nothing answers on this Mac at port \(port) yet. This window signs in by itself once bots answers; if you just installed it or bots is restarting, that takes a few seconds.</p>
 		<p>Otherwise, in Terminal, <code>bots service status</code> says whether it runs, and its log is <code>~/Library/Logs/bots.log</code>.</p>
 		"""
 	}

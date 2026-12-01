@@ -1,4 +1,7 @@
-// Approval cards for browser steps. A form the checker refused (a click on a plain native submit button, in the main frame) can be
+// Approval cards for browser steps. A click the checker refused on a control the page's scripts handle (a button, or a choice outside a
+// form) can be put on a card too: it shows the control, the page and what the persona typed or chose on that site, says that the page's
+// scripts decide what goes out, and binds the click (the control's label and every value the persona entered there), not what is sent.
+// A form the checker refused (a click on a plain native submit button, in the main frame) can be
 // put on a card on the Approvals page: the card freezes exactly what the browser would send, every value of it, hidden ones
 // included, and the owner sends it or refuses it. A card he sent lets exactly that form go once, under a grant that binds every value;
 // anything else, a changed value included, is a new card. Everything a page or the persona controls is untrusted here: on the card it
@@ -78,7 +81,10 @@ export type BrowserCard = {
 	/** Where the page was: its origin and path. */
 	page: string;
 	control: { role: string; label: string };
+	/** A form card: what the browser would send. A click card: `to` is the page (origin and path) and `fields` what the persona typed or chose on the site. */
 	form: { method: "POST" | "GET"; to: string; fields: CardField[] };
+	/** A click card: a control the page's scripts handle. What it sends is the scripts' to choose; the card binds the click and the values entered. */
+	click?: { action: string; option?: string };
 	reason: CardReason;
 	/** For `repeat`: when it was done before. */
 	repeat?: string;
@@ -138,6 +144,11 @@ export function allowanceKey(i: KeyInput): string {
 	return sha256(canonical({ persona: i.persona, site: i.site, action: "click", control: [i.control.role, i.control.label], method: i.method.toUpperCase(), to, fields: i.fields.map((f) => [f.name, f.sha, f.hidden]) }));
 }
 
+/** A click on a control the page's scripts handle, read again: the persona, the site, the step, the control and the option, and every value the persona typed or chose on the site (by the field, its name and the value's hash). The page's path is left out, as for a form. */
+export function clickKey(i: { persona: string; site: string; action: string; control: { role: string; label: string }; option?: string; entered: { field: string; name?: string; value: string; chosen?: boolean }[] }): string {
+	return sha256(canonical({ persona: i.persona, site: i.site, action: `click:${i.action}`, control: [i.control.role, i.control.label], option: i.option ?? null, entered: i.entered.map((e) => [e.field, e.name ?? null, sha256(e.value), e.chosen === true]) }));
+}
+
 /** The same form, whatever its button says: the same `sent` key, or (a card or record made before that was kept) the same every-value key. The page controls the label, so the label never decides it. */
 export const sameForm = (a: { key?: string; sent?: string }, b: { key?: string; sent?: string }): boolean => (a.sent !== undefined && a.sent === b.sent) || (a.key !== undefined && a.key === b.key);
 
@@ -161,7 +172,7 @@ export function shownForm(c: BrowserCard): { method: string; to: string; fields:
 }
 /** What a card's button sends back besides the card's hash: a hash of the fields as they were shown. A page that does not send it is an older page, and is refused. */
 export const sendsHash = (c: BrowserCard): string => sha256(canonical(shownForm(c)));
-const cardHashOf = (c: Pick<BrowserCard, "id" | "persona" | "host" | "page" | "control" | "form" | "key">): string => sha256(canonical({ id: c.id, persona: c.persona, host: c.host, page: c.page, control: c.control, form: c.form, key: c.key }));
+const cardHashOf = (c: Pick<BrowserCard, "id" | "persona" | "host" | "page" | "control" | "form" | "key" | "click">): string => sha256(canonical({ id: c.id, persona: c.persona, host: c.host, page: c.page, control: c.control, form: c.form, key: c.key, ...(c.click ? { click: c.click } : {}) }));
 
 // ---- when he is probably there, and how long a run may wait ----
 
@@ -189,11 +200,13 @@ export function reasonText(c: Pick<BrowserCard, "reason" | "site" | "persona" | 
 export const domainOf = (c: Pick<BrowserCard, "site" | "site_ascii">): string => line(c.site_ascii && c.site_ascii !== c.site ? c.site_ascii : c.site, 100);
 export const cardNotices = {
 	/** A card that nothing waits for. */
-	later: (c: BrowserCard, name: (id: string) => string) => `${line(name(c.persona), 60)} asks you to send a form on ${domainOf(c)}; your words do not cover it, so nothing was sent. Send it or refuse it on the Approvals page (card ${c.id}).`,
+	later: (c: BrowserCard, name: (id: string) => string) => (c.click ? `${line(name(c.persona), 60)} asks you to let it take a step on ${domainOf(c)}; your words do not cover it, so nothing was pressed. Allow it or refuse it on the Approvals page (card ${c.id}).` : `${line(name(c.persona), 60)} asks you to send a form on ${domainOf(c)}; your words do not cover it, so nothing was sent. Send it or refuse it on the Approvals page (card ${c.id}).`),
 	/** A card a run waits on, until `until`. */
-	waiting: (c: BrowserCard, name: (id: string) => string, until: number) => `${line(name(c.persona), 60)} asks you to send a form on ${domainOf(c)}; it waits until ${clock(until)}, then goes on without it. Send it or refuse it on the Approvals page (card ${c.id}).`,
+	waiting: (c: BrowserCard, name: (id: string) => string, until: number) => `${line(name(c.persona), 60)} asks you to ${c.click ? "let it take a step" : "send a form"} on ${domainOf(c)}; it waits until ${clock(until)}, then goes on without it. ${c.click ? "Allow" : "Send"} it or refuse it on the Approvals page (card ${c.id}).`,
 	/** The press went, and what came after is not what he saw or not known. */
 	end: (c: BrowserCard, name: (id: string) => string) => `${line(name(c.persona), 60)} pressed the form you sent on card ${c.id} on ${domainOf(c)}; it may not have gone as you saw it; check ${domainOf(c)}.`,
+	/** A click he allowed was taken, and the browser stopped what the page then sent, or what happened is not known. */
+	clickEnd: (c: BrowserCard, name: (id: string) => string) => `${line(name(c.persona), 60)} took the step you allowed on card ${c.id} on ${domainOf(c)}; it may not have gone as you expected; check ${domainOf(c)}.`,
 	interrupted: (c: BrowserCard, name: (id: string) => string) => `${line(name(c.persona), 60)}'s form on card ${c.id} on ${domainOf(c)} may or may not have been sent: bots restarted while it was pressed. Check ${domainOf(c)}.`,
 	/** The same form went out on his words or on another card, so this card was closed. */
 	superseded: (c: BrowserCard, name: (id: string) => string) => `${line(name(c.persona), 60)} already sent this form on ${domainOf(c)}; card ${c.id} was closed and nothing more will be sent from it.`,
@@ -219,6 +232,14 @@ export const wakeId = (card: string): string => `browser-result-${card}`;
 export const CARD_ID = /^browser_[0-9A-Z]{26}$/;
 /** The wake message's body: no label and no value the page set; what the persona typed or chose, by the field's name. */
 export function wakeBody(c: BrowserCard, owner: Owner): string {
+	if (c.click) {
+		const typed = c.form.fields.map((f) => `- ${line(f.name || f.label, LABEL_MAX)}: ${line(f.by === "chosen" ? (f.shown ?? f.value) : f.value, 200)}`);
+		return [
+			`${cap(owner.name)} allowed, once, the step you were refused on ${domainOf(c)}. It holds until ${stamp(c.allow_until!)}, and only in this run.`,
+			`Open the site again, do the steps up to it, enter exactly the values below, and take the same step on the same control. If the control or any value differs, nothing is allowed from this card and ${owner.name} is asked again. A form the page then sends may go to ${domainOf(c)} only.`,
+			...(typed.length ? ["", "What you typed or chose:", ...typed] : []),
+		].join("\n");
+	}
 	const mine = c.form.fields.filter((f) => !f.hidden && f.by !== "page");
 	const rest = c.form.fields.length - mine.length;
 	const lines = mine.map((f) => `- ${line(f.name, LABEL_MAX)}: ${line(f.by === "chosen" ? (f.shown ?? f.value) : f.value, 200)}`);
@@ -255,6 +276,8 @@ export function browserCardJson(c: BrowserCard, name: (id: string) => string, ow
 		site_ascii: c.site_ascii && c.site_ascii !== c.site ? line(c.site_ascii, 100) : null,
 		control: { role: line(c.control.role, 40), label: line(c.control.label, LABEL_MAX) },
 		form,
+		/** A click card: the step and the option chosen; null for a form card. */
+		click: c.click ? { action: line(c.click.action, 20), option: c.click.option === undefined ? null : line(c.click.option, LABEL_MAX) } : null,
 		reason: reasonText(c, name),
 		words: c.words === undefined ? null : escapeControls(c.words).slice(0, WORDS_MAX),
 		wait_until: c.wait_until ?? null,
@@ -370,6 +393,7 @@ export function isCard(c: unknown): c is BrowserCard {
 	if (!isObject(control) || !isStr(control.role) || !isStr(control.label)) return false;
 	if (!isObject(form) || (form.method !== "POST" && form.method !== "GET") || !isStr(form.to) || !Array.isArray(form.fields)) return false;
 	for (const f of form.fields) if (!isObject(f) || !isStr(f.label) || !isStr(f.name) || !isStr(f.type) || !isStr(f.value) || typeof f.hidden !== "boolean" || !(f.by === "persona" || f.by === "chosen" || f.by === "page") || !optional(f.shown, isStr)) return false;
+	if (!optional(c.click, (k) => isObject(k) && isStr(k.action) && optional(k.option, isStr))) return false;
 	if (!isStr(c.reason) || !REASONS.includes(c.reason)) return false;
 	if (!isObject(origin) || !isStr(origin.from) || !isNum(origin.hop) || !isStr(origin.quote) || !optional(origin.senders, (s) => Array.isArray(s) && s.every(isStr)) || !optional(origin.after, isStr) || !optional(origin.via, isStr)) return false;
 	if (!optional(c.sent, isStr) || !optional(c.repeat, isStr) || !optional(c.words, isStr) || !optional(c.note, isStr) || !optional(c.pressed_by, isStr) || !optional(c.decided_at, isStr)) return false;
@@ -430,6 +454,8 @@ export type FileInput = {
 	key: string;
 	/** `sentKey` of the form: the same form under any label. */
 	sent?: string;
+	/** A click card (a control the page's scripts handle). */
+	click?: { action: string; option?: string };
 	/** The run waits for him until then (epoch ms); absent: nothing waits. */
 	wait_until?: number;
 	why_later?: BrowserCard["why_later"];
@@ -547,6 +573,7 @@ return readDir(dir, since, (n) => {
 			origin: i.origin,
 			key: i.key,
 			...(i.sent !== undefined ? { sent: i.sent } : {}),
+			...(i.click ? { click: i.click } : {}),
 			asked_ms: now,
 			asked_at: localIso(now),
 			...(i.wait_until !== undefined ? { wait_until: i.wait_until } : {}),
@@ -720,7 +747,8 @@ return readDir(dir, since, (n) => {
 		const end = endOf(outcome, sent);
 		try {
 		this.finish(found.card, end);
-		if (end !== "sent") this.env.notice(cardNotices.end(found.card, this.env.name), `browser-card-end-${id}`, found.card.persona);
+		// A click he allowed was pressed: what the scripts sent was never shown, so "pressed" and "sent" are the ends he expects. Anything else is told.
+		if (end !== "sent" && !(found.card.click && end === "pressed")) this.env.notice(found.card.click ? cardNotices.clickEnd(found.card, this.env.name) : cardNotices.end(found.card, this.env.name), `browser-card-end-${id}`, found.card.persona);
 		} catch (err) {
 		// A press that went and could not be written down is not left `pressing`: it may or may not have gone, and he is told so.
 		this.env.log(`ERROR browser card ${id}: ${(err as Error).message}`);

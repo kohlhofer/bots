@@ -27,7 +27,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 		item.menu = menu
 		menu.delegate = self
 		self.item = item
-		watch.changed = { [weak self] in self?.refresh() }
+		watch.changed = { [weak self] in
+			guard let self else { return }
+			self.refresh()
+			if self.watch.answered { self.page.retry() }
+		}
 		if place.installed {
 			watch.start()
 			page.show()

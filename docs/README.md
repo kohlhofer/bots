@@ -28,6 +28,7 @@ One file per area. Each says what bots does there and where it stops. New here: 
 - [Shell](shell.md): the sandboxed shell, on the computer, in a container and in a workspace that keeps its files.
 - [Browser](browser.md): the browser a persona can use, and its checks.
 - [Voice](voice.md): talk to a persona by voice, the `voice:` block and what a spoken request may do.
+- [Agents](agents.md): let another agent, such as Claude Code, ask your bots for things over MCP with a token of its own.
 - [Composio](composio.md): Composio's catalogue of apps in the Apps tab, the `composio:` block, and what Connect makes.
 - [Testing](testing.md): what the tests cover and how to run the opt-in ones.
 - [Threat model](threat-model.md): what each control stops, what it does not, and what is yours to do.

@@ -5,6 +5,7 @@
 import type { Context } from "@earendil-works/chord";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
+import type { IncomingMessage, ServerResponse } from "node:http";
 
 /**
  * What a call does, as its plugin declares it, defined by what the core does with it. "read": it may run in any run, including scheduled and
@@ -18,9 +19,9 @@ export type Effect = "read" | "write";
  * The version of this API. A plugin may say which it needs (`Plugin.api`); one that needs a newer one than this bots has is refused with a
  * sentence instead of failing on a missing hook. 1: tools, config, start, pages, apps, providers. 2: opt-ins, house hooks, plugin messages,
  * the run's messages and hop, page routes, badges and events. 3: config.settings, a setting's fields on the Settings page. 4: HouseHooks.recall,
- * a ranking of recall's documents by meaning.
+ * a ranking of recall's documents by meaning. 5: PluginService.open, a route the plugin authenticates itself, and RelayOpts.agent.
  */
-export const PLUGIN_API = 4;
+export const PLUGIN_API = 5;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -140,7 +141,19 @@ export type PluginMessage = {
 };
 
 /** A request a model heard or read on the owner's behalf (speech, for voice), relayed to a persona. It is never the owner's words: the persona's run is untrusted and told so. */
-export type RelayOpts = { readonly session: string; readonly thread?: string; /** A reply this session delivered earlier came from a run that read outside text. */ readonly tainted?: boolean; /** ... or browsed. */ readonly browsed?: boolean };
+export type RelayOpts = {
+	readonly session: string;
+	readonly thread?: string;
+	/** A reply this session delivered earlier came from a run that read outside text. */
+	readonly tainted?: boolean;
+	/** ... or browsed. */
+	readonly browsed?: boolean;
+	/**
+	 * An agent passed the request on in writing (API 5), not a voice model from speech: its name as the owner gave it (letters and digits first,
+	 * at most 40 characters). The persona is told who passed it on and that it is not the owner's words; the request keeps its lines, up to 16,000 characters.
+	 */
+	readonly agent?: string;
+};
 
 /** What a change of an app answers: done, or the Apps page's own refusal with its HTTP status. */
 export type PluginAppAnswer = { readonly ok: true } | { readonly ok: false; readonly status: number; readonly error: string };
@@ -228,6 +241,13 @@ export type PluginService = {
 	route?(req: PluginRequest): PluginReply | Promise<PluginReply>;
 	/** A WebSocket for the plugin's pages: POST /api/plugins/<plugin>/socket/ticket, then a socket to /api/plugins/<plugin>/socket with the ticket. */
 	socket?: { /** The largest frame in bytes, at most 1 MB. */ readonly maxPayload?: number; accept(s: PluginSocket): void };
+	/**
+	 * Answers any method at /plugins/<plugin>/<path> (API 5), for another program rather than the page: the bearer token does not guard it, and the
+	 * plugin checks who is asking itself. The core has checked the Host (one the house allows), refused a request that carries an Origin (a web
+	 * page's), and read a POST's body as JSON of at most 1 MB (`body`; a body that is not JSON is refused before this). The plugin writes the
+	 * whole response to `res`; a throw before it did is a 500. Nothing the plugin writes is checked for the bearer token: use holdsToken.
+	 */
+	open?(req: IncomingMessage, res: ServerResponse, ctx: { readonly path: string; readonly body?: unknown }): void | Promise<void>;
 	/** At shutdown: close what it opened. */
 	close?(): void;
 };

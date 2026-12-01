@@ -101,4 +101,6 @@ export function firstLine(s) { return (s || "").split("\n").map(x => x.trim()).f
 export const plural = (n, one, many) => n + " " + (n === 1 ? one : (many || one + "s"));
 
 export const canReply = m => m.from !== "bots" && m.from !== S.owner.id && !m.from.startsWith("worker:");
-export const KIND = { goal: "goal", question: "asks you", notice: "notice", "worker-report": "worker report", "build-report": "build report", "workspace-job": "background command", schedule: "schedule", feedback: "feedback", job: "script output", voice: "asked by voice" };
+const KIND = { goal: "goal", question: "asks you", notice: "notice", "worker-report": "worker report", "build-report": "build report", "workspace-job": "background command", schedule: "schedule", feedback: "feedback", job: "script output", voice: "asked by voice" };
+// What kind of message it is, in a few words, or nothing: a request an agent passed on over MCP comes as a voice message that names the agent.
+export const kindLabel = m => (m.kind === "voice" && m.voice && typeof m.voice.agent === "string" ? "asked by " + m.voice.agent : KIND[m.kind]);

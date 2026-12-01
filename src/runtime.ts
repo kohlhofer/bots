@@ -36,12 +36,12 @@ import { ConvDoc, IndexDoc, RunDoc, type ConvInfo, type EndReason, type IndexEnt
 import { Bus } from "./events.ts";
 import { hashText } from "./persona.ts";
 import { readPersonaForEdit } from "./persona-edit.ts";
-import { House, parse, PERSONA, render, TOKEN, ulid, writeAtomic, writeConfined, type Message, type Meta, type UiMeta, type VoiceMeta } from "./house.ts";
+import { AGENT_NAME, House, parse, PERSONA, render, TOKEN, ulid, writeAtomic, writeConfined, type Message, type Meta, type UiMeta, type VoiceMeta } from "./house.ts";
 import { escapeControls, truncateBytes } from "./text.ts";
 import { REPORT } from "./tools/files.ts";
 import { castMessageId, castMessageText, castReport } from "./cast.ts";
 import { ADMIN, CORE_OPT_INS, effectiveRunsOn, loadAll, parsePersona, type Loaded, type LoadCache, type McpCheck, type Persona } from "./persona.ts";
-import { cleanAsked, isVoice, voiceBody } from "./voice-ask.ts";
+import { cleanAgentAsked, cleanAsked, isVoice, voiceBody } from "./voice-ask.ts";
 import { actionBody, actionId, actionRecord, answered, checkValues, findMessage, isUiAction, openSurfaces, openTitles, pruneSurfaces, readSurface, shownBy, surfaceView, unfinishedAnswers, valuesFromUi, writeSurface, SURFACE_ID, type SurfaceFile, type Values } from "./surface.ts";
 import { buildPrompt, continuePrompt, isFeedback, isJobOutput, restartNote, compactFocus, memorySection, memoryTail, schedulesSection, steerPrompt, upkeepPrompt } from "./prompt.ts";
 import { contextTokens, savedNotes, sessionNotes } from "./session.ts";
@@ -1587,23 +1587,24 @@ export class Runtime {
 	 * `session` names the voice session, and `tainted` and `browsed` say that a reply the session spoke earlier came from a run that read outside text or browsed.
 	 * A saved secret in the request is replaced before anything is written.
 	 */
-	voiceAsk(persona: string, asked: string, opts: { session: string; thread?: string; tainted?: boolean; browsed?: boolean }): { ok: true; id: string; thread: string } | { ok: false; error: string } {
+	voiceAsk(persona: string, asked: string, opts: { session: string; thread?: string; tainted?: boolean; browsed?: boolean; agent?: string }): { ok: true; id: string; thread: string } | { ok: false; error: string } {
 		if (this.closing) return { ok: false, error: "bots is shutting down" };
 		if (!this.house.isPersona(persona)) return { ok: false, error: `${persona} is not a persona of this house` };
 		const loadError = this.personas.errors.get(persona);
 		if (loadError !== undefined) return { ok: false, error: `${persona} has an error in persona.md: ${loadError}` };
 		if (!TOKEN.test(opts.session) || (opts.thread !== undefined && !TOKEN.test(opts.thread))) return { ok: false, error: "bad session or thread id" };
-		let text = cleanAsked(asked);
+		if (opts.agent !== undefined && !AGENT_NAME.test(opts.agent)) return { ok: false, error: "bad agent name" };
+		let text = opts.agent ? cleanAgentAsked(asked) : cleanAsked(asked);
 		for (const name of this.broker.config.connections.keys()) text = this.broker.redact(name, text);
 		if (!text) return { ok: false, error: "the request is empty" };
 		const id = ulid(this.now());
 		const at = new Date(this.now()).toISOString();
-		const voice: VoiceMeta = { session: opts.session, asked: text, ...(opts.tainted || opts.browsed ? { tainted: true as const } : {}), ...(opts.browsed ? { browsed: true as const } : {}) };
+		const voice: VoiceMeta = { session: opts.session, asked: text, ...(opts.tainted || opts.browsed ? { tainted: true as const } : {}), ...(opts.browsed ? { browsed: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) };
 		const thread = opts.thread ?? id;
-		this.house.write({ id, from: "bots", to: persona, thread, hop: 0, created: at, kind: "voice", voice }, voiceBody(text, this.house.owner));
+		this.house.write({ id, from: "bots", to: persona, thread, hop: 0, created: at, kind: "voice", voice }, voiceBody(text, this.house.owner, opts.agent));
 		this.bus.emitBots("message.created", persona, null, { id, from: "bots", to: persona, thread, kind: "voice" });
 		this.markSeen(id);
-		this.log(`EVENT voice-asked ${persona} ${id}`);
+		this.log(opts.agent ? `EVENT agent-asked ${persona} ${id} by ${opts.agent}` : `EVENT voice-asked ${persona} ${id}`);
 		this.kick();
 		return { ok: true, id, thread };
 	}
@@ -1635,10 +1636,10 @@ export class Runtime {
 	}
 
 	/** The title of the surface a run was woken by his answer on, or undefined: the failure notice names it (the message is in done/ by then). */
-	private answeredTitle(key: string, run: { origin?: { via?: string }; messages: string[] }): string | { spoken: string } | undefined {
+	private answeredTitle(key: string, run: { origin?: { via?: string }; messages: string[] }): string | { spoken: string; agent?: string } | undefined {
 		if (run.origin?.via === "voice") {
-			const asked = this.house.readDone(key, run.messages).find(isVoice)?.meta.voice?.asked;
-			return asked === undefined ? undefined : { spoken: asked };
+			const v = this.house.readDone(key, run.messages).find(isVoice)?.meta.voice;
+			return v === undefined ? undefined : { spoken: v.asked, ...(v.agent ? { agent: v.agent } : {}) };
 		}
 		if (run.origin?.via !== "surface") return undefined;
 		return this.house.readDone(key, run.messages).find(isUiAction)?.meta.ui?.title;

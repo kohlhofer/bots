@@ -50,3 +50,10 @@ import Testing
 	try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0).write(to: place.agent)
 	#expect(Service.environment(place, base: ["HOME": home.path, "PATH": "/usr/bin"]) == ["HOME": home.path, "PATH": "/usr/bin", "BOTS_PORT": "7900", "BOTS_HOUSE": "/h"])
 }
+
+@Test @MainActor func aLoadAnotherTookOverIsNoFailureButARefusedConnectionIs() {
+	#expect(PageWindow.interrupted(NSError(domain: NSURLErrorDomain, code: NSURLErrorCancelled)))
+	#expect(PageWindow.interrupted(NSError(domain: "WebKitErrorDomain", code: 102)))
+	#expect(!PageWindow.interrupted(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost)))
+	#expect(!PageWindow.interrupted(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)))
+}

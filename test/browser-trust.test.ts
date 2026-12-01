@@ -1368,17 +1368,62 @@ test("the judge: each refusal that can become a card says why with one of four r
 	assert.equal(unread.cards.list().length, 0);
 });
 
-test("the judge: in a run Alex did not start a card is made only for a site persona.md names, written out; otherwise the refusal stands", async () => {
-	const without = cardJudge({}, { trusted: false });
-	assert.ok(!(await without.judge.judge(FORM_STEP(), CARD_META, undefined)).run);
-	assert.equal(without.cards.list().length, 0);
-	assert.match(refusal(await cardJudge({}, { trusted: false }).judge.judge(FORM_STEP(), CARD_META, undefined)), /Tell Alex with bots_send what you would press/);
-	const named = cardJudge({}, { trusted: false, body: "Check the bookings page on tasca.pt every Friday." });
-	assert.ok(!(await named.judge.judge(FORM_STEP(), CARD_META, undefined)).run);
-	assert.equal(named.cards.list().length, 1);
-	const other = cardJudge({}, { trusted: false, body: "Check the bookings page on example.com every Friday." });
-	await other.judge.judge(FORM_STEP(), CARD_META, undefined);
-	assert.equal(other.cards.list().length, 0);
+test("the judge: a run Alex did not start may ask him on a card too, whatever persona.md names; the caps still hold", async () => {
+	for (const body of [undefined, "Check the bookings page on example.com every Friday.", "Check the bookings page on tasca.pt every Friday."]) {
+		const t = cardJudge({}, { trusted: false, ...(body !== undefined ? { body } : {}) });
+		const j = await t.judge.judge(FORM_STEP(), CARD_META, undefined);
+		assert.ok(!j.run);
+		assert.equal(t.cards.list().length, 1, String(body));
+		assert.match(refusal(j), /card browser_[0-9A-Z]{26} asks Alex for later/);
+	}
+});
+
+// ---- click cards: a control the page's scripts handle ----
+
+const CLICK_STEP = (over: Partial<CheckStep> = {}) => step({ effect: "unknown", form: undefined, control: { role: "button", label: "Schedule a demo now", tag: "button", type: "button" }, page: "https://www.tasca.pt/demo?session=abc", entered: [{ site: "www.tasca.pt", field: "First name", name: "first", value: "Ana" }, { site: "www.tasca.pt", field: "Time", value: "Thursday 4pm", chosen: true }], ...over });
+const CLICK_META: StepMeta = { bindHash: "h", fields: [], entered: true };
+
+test("click cards: a click the page's scripts handle, refused in a run Alex did not start, is put on a card with the control, the page and what the persona entered on the site; nothing of what goes out is claimed", async () => {
+	const t = cardJudge({}, { trusted: false });
+	const j = await t.judge.judge(CLICK_STEP(), CLICK_META, undefined);
+	assert.ok(!j.run);
+	assert.match(refusal(j), /card browser_[0-9A-Z]{26} asks Alex for later/);
+	const [card] = t.cards.list();
+	assert.deepEqual(card.click, { action: "click" });
+	assert.deepEqual([card.control.label, card.form.to, card.site], ["Schedule a demo now", "https://www.tasca.pt/demo", "tasca.pt"]);
+	assert.deepEqual(card.form.fields.map((f) => [f.label, f.name, f.value, f.by]), [["First name", "first", "Ana", "persona"], ["Time", "", "Thursday 4pm", "chosen"]]);
+	assert.match(t.notices.find(([, id]) => id === `browser-card-${card.id}`)![0], /asks you to let it take a step on tasca\.pt/);
+	// A choice outside a form is a click card too; one inside a form, and a link or a dialog, are not.
+	const choice = cardJudge();
+	await choice.judge.judge(step({ action: "select", effect: "choice", form: undefined, choice: { field: "Time", to: "Thursday 4pm", inForm: false } }), CLICK_META, undefined);
+	assert.deepEqual(choice.cards.list()[0]?.click, { action: "select", option: "Thursday 4pm" });
+	const dialog = cardJudge();
+	await dialog.judge.judge(step({ action: "accept_dialog", effect: "dialog", form: undefined, dialog: { type: "confirm", message: "Sure?" } }), CLICK_META, undefined);
+	assert.equal(dialog.cards.list().length, 0);
+});
+
+test("click cards: Alex's Allow lets exactly that click through once in the run its wake started, with a grant to the same site; a changed label or a changed value is checked again", async () => {
+	const t = cardJudge({ answers: [NO, NO, NO, NO, NO, NO] }, { trusted: false });
+	await t.judge.judge(CLICK_STEP(), CLICK_META, undefined);
+	const id = t.cards.list()[0].id;
+	allow(t.cards, id);
+	const wake = t.house.scan("ops").messages.find((m) => m.meta.id === wakeId(id))!;
+	assert.match(wake.body, /allowed, once, the step you were refused on tasca\.pt/);
+	assert.ok(!wake.body.includes("Schedule a demo now"), "no page text in the wake");
+	assert.ok(!(await t.judge.judge(CLICK_STEP(), CLICK_META, undefined)).run, "not in the run that asked");
+	t.messages.push(wakeId(id));
+	// Another label, or another value typed: not this card, so it is refused (the same step was refused on this site in this run).
+	assert.ok(!(await t.judge.judge(CLICK_STEP({ control: { role: "button", label: "Delete account", tag: "button", type: "button" } }), CLICK_META, undefined)).run);
+	assert.ok(!(await t.judge.judge(CLICK_STEP({ entered: [{ site: "www.tasca.pt", field: "First name", name: "first", value: "Eve" }, { site: "www.tasca.pt", field: "Time", value: "Thursday 4pm", chosen: true }] }), CLICK_META, undefined)).run);
+	assert.equal(t.cards.read(id)!.card.state, "allowed", "the card waits for the click it names");
+	const j = await t.judge.judge(CLICK_STEP(), CLICK_META, undefined);
+	assert.ok(j.run);
+	assert.equal(j.run && j.site, "tasca.pt");
+	j.commit();
+	j.settle("done", false);
+	assert.equal(t.cards.read(id)!.card.decision, "pressed");
+	assert.equal(t.notices.filter(([, nid]) => nid === `browser-card-end-${id}`).length, 0, "a press he allowed is quiet");
+	assert.ok(!(await t.judge.judge(CLICK_STEP(), CLICK_META, undefined)).run, "spent");
 });
 
 test("the judge: the run his Allow woke finds the form with a value the page changed: the card is closed with a notice, the persona is told, and no new card is made", async () => {
@@ -1606,7 +1651,7 @@ test("the judge: a card he allowed holds its form: the run that goes on is told 
 	assert.equal(t.cards.list().length, 1);
 });
 
-test("the judge: a run an Allow woke may card a changed form on that card's site only; another site still needs persona.md to name it", async () => {
+test("the judge: a run an Allow woke may card a changed form on that card's site, and one on another site too, as any run may", async () => {
 	const t = cardJudge({}, { trusted: false, messages: ["M5001"] });
 	const seed = t.cards.file({ persona: "ops", run: "r0", host: "www.tasca.pt", page: "https://www.tasca.pt/", control: { role: "button", label: "Reserve" }, method: "POST", to: "https://www.tasca.pt/bookings", fields: [], reason: "words", origin: { from: "alex", hop: 0, quote: "x" }, key: "seed" });
 	assert.ok("card" in seed);
@@ -1616,8 +1661,8 @@ test("the judge: a run an Allow woke may card a changed form on that card's site
 	assert.ok(!here.run && /card browser_[0-9A-Z]{26}/.test(refusal(here)), "a changed form on the card's site is carded");
 	const elsewhere = await t.judge.judge(FORM_STEP({ site: "www.other.pt", page: "https://www.other.pt/r", form: { ...FORM_STEP().form!, to: "https://www.other.pt/bookings" } }), CARD_META, undefined);
 	assert.ok(!elsewhere.run);
-	assert.doesNotMatch(refusal(elsewhere), /card browser_/, "another site is a plain refusal");
-	assert.deepEqual(t.cards.list().map((c) => c.host).sort(), ["www.tasca.pt", "www.tasca.pt"]);
+	assert.match(refusal(elsewhere), /card browser_/, "another site is carded too");
+	assert.deepEqual(t.cards.list().map((c) => c.host).sort(), ["www.other.pt", "www.tasca.pt", "www.tasca.pt"]);
 });
 
 test("the judge: a card he took back, or one that is closed, between his Send and the press says so to the persona, nothing is pressed, and the persona is not told the record failed", async () => {

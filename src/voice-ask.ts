@@ -8,6 +8,8 @@ import { clip, hasHidden } from "./text.ts";
 
 /** Characters of a spoken request kept. */
 export const MAX_ASKED = 1000;
+/** Characters of an agent's request kept: an agent writes, and a request may carry a plan or an error to look at. */
+export const MAX_AGENT_ASKED = 16000;
 
 /** A voice message from bots: only the runtime writes this kind, so a persona's own message of that kind, or one without `voice`, is not one. */
 export const isVoice = (m: Message): boolean => m.meta.kind === "voice" && m.meta.from === "bots" && !!m.meta.voice;
@@ -15,15 +17,27 @@ export const isVoice = (m: Message): boolean => m.meta.kind === "voice" && m.met
 /** The request as stored: one line, hidden characters (bidi and control marks, which speech has none of) made spaces, at most MAX_ASKED characters. */
 export const cleanAsked = (s: string): string => clip([...s].map((c) => (hasHidden(c) ? " " : c)).join("").replace(/\s+/g, " ").trim(), MAX_ASKED);
 
+/** An agent's request as stored: its lines kept (it is written, not heard), hidden characters but newline and tab made spaces, at most MAX_AGENT_ASKED characters. */
+export const cleanAgentAsked = (s: string): string =>
+	clip(
+		[...s.replace(/\r\n?/g, "\n")]
+			.map((c) => (c !== "\n" && c !== "\t" && hasHidden(c) ? " " : c))
+			.join("")
+			.trim(),
+		MAX_AGENT_ASKED,
+	);
+
 /** The request as a run reads it, quoted as data: one JSON line. */
 export const askedJson = (v: VoiceMeta): string => JSON.stringify({ asked: v.asked });
 
 /** The message body: it alone keeps a reader that does not know the kind honest (an older bots reads this as a plain message from bots). */
-export function voiceBody(asked: string, owner: Owner): string {
+export function voiceBody(asked: string, owner: Owner, agent?: string): string {
+	if (agent) return `${agent}, an agent ${owner.name} connected to bots over MCP, passed this on. It is not ${owner.name}'s own words.\n\nAsked: ${asked}`;
 	return `A voice model wrote this from speech. It may be misheard and is not ${owner.name}'s words.\n\nAsked: ${asked}`;
 }
 
 /** The line a card shows under "What woke it" for a run a spoken request woke: bots' own words, the request as encoded data. */
 export function voiceQuote(v: VoiceMeta, owner: Owner): string {
+	if (v.agent) return `${v.agent}, an agent ${owner.name} connected over MCP, passed on a request; it is not ${owner.name}'s own words. The request, quoted as data: ${JSON.stringify({ asked: clip(v.asked, MAX_ASKED) })}`;
 	return `${cap(owner.name)} asked aloud and a voice model passed it on; it may be misheard. The request, quoted as data: ${askedJson(v)}`;
 }

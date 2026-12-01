@@ -159,7 +159,7 @@ export function originLine(o: Origin | undefined, name: (id: string) => string, 
 	if (!o || o.via === "none") return undefined;
 	if (o.via === "schedule") return "On its schedule";
 	if (o.via === "hand") return "From Run now";
-	if (o.via === "voice") return "For your spoken request";
+	if (o.via === "voice") return o.agent ? escapeControls(`For a request ${o.agent} passed on over MCP`) : "For your spoken request";
 	if (o.via === "surface") return `For your answer on its question or form${o.by ? `, made while working on ${o.by === "bots" ? "a bots notice" : `${name(o.by)}'s message`}` : ""}`;
 	const poss = o.from === ownerId ? "your" : `${name(o.from)}'s`;
 	if (o.senders) return escapeControls(`For messages from ${people(o.senders.map(name))}`);

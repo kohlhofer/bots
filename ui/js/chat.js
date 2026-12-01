@@ -7,7 +7,7 @@ import { runLink, toBottom } from "./router.js";
 import { api } from "./net.js";
 import { ago, clock, dayLabel, time } from "./time.js";
 import { avatar, nameLink, who } from "./people.js";
-import { firstLine, KIND, modelWords, plural, runningRun, runsPaused, runTask, stateOf, statusWord, taskName, taskVerb, workingOn } from "./status.js";
+import { firstLine, modelWords, plural, runningRun, runsPaused, runTask, stateOf, statusWord, taskName, taskVerb, workingOn, kindLabel } from "./status.js";
 import { clamped, md } from "./markdown.js";
 import { stepsView, stepText } from "./steps.js";
 import { filesView } from "./files.js";
@@ -17,6 +17,7 @@ import { composer } from "./composer.js";
 import { hopLine, passButton, sendTo } from "./messages.js";
 import { barView, compactionItem, divider, kTokens, stopButton, withBar } from "./widgets.js";
 import { pluginSections } from "./plugins.js";
+import { cardView, needsApproval } from "./approvals.js";
 
 let fbOpen = null;           // the reply whose "Not right…" field is open
 
@@ -180,7 +181,7 @@ function threadItems(id) {
       out.push(h("div", { class: "msg them", id: m.surface_view ? "m-" + m.id : null },
         lastWho === id ? h("span") : avatar(id),
         h("div", {},
-          h("div", { class: "who" }, lastWho === id ? null : h("span", {}, who(id)), KIND[m.kind] ? h("span", { class: "k" }, KIND[m.kind]) : null),
+          h("div", { class: "who" }, lastWho === id ? null : h("span", {}, who(id)), kindLabel(m) ? h("span", { class: "k" }, kindLabel(m)) : null),
           m.rerouted_from ? h("div", { class: m.passed_on ? "note muted" : "note accent" }, hopLine(m))
             : m.note ? h("div", { class: "note accent" }, m.note) : null,
           surface || md(m.body),
@@ -203,7 +204,7 @@ function threadItems(id) {
         avatar(m.from, "sm"),
         h("div", {},
           h("div", { class: "who" }, m.from === id ? [who(id), " wrote to ", h("b", {}, nameLink(other))] : [h("b", {}, nameLink(other)), " wrote to " + who(id)],
-            KIND[m.kind] ? " · " + KIND[m.kind] : "", " · ", time(m.created)),
+            kindLabel(m) ? " · " + kindLabel(m) : "", " · ", time(m.created)),
           clamped(m.id, m.body, 2),
           filesView(m))));
       lastWho = "";
@@ -313,10 +314,20 @@ export function personaView(id) {
     err ? h("div", { class: "error-line" }, "persona.md has an error: " + err) : null,
     p && p.warnings.length ? p.warnings.map(w => h("div", { class: "error-line" }, w)) : null,
     p ? pluginSections("chat", id) : null,
+    cardsView(id),
     h("div", { class: "thread" },
       items.length ? items : h("div", { class: "empty", style: "text-align:center;padding:40px 0" }, "No messages yet. Say hello."),
       working),
     dock));
+}
+
+// The cards of this persona that wait on the owner, folded as on the Approvals page, above the thread; answered there or here alike.
+function cardsView(id) {
+  const cards = (S.approvals || []).filter(a => a.persona === id && needsApproval(a));
+  if (!cards.length) return null;
+  return h("section", { class: "chat-cards", "aria-label": "Waiting on you" },
+    h("div", { class: "chat-cards-h" }, plural(cards.length, "card") + " waiting on you", h("a", { class: "link", href: "#/approvals" }, "All approvals")),
+    cards.map(a => cardView(a, { inChat: true })));
 }
 
 // ---- a persona's goal: set by Alex, judged after each round, ended here ----

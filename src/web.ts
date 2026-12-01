@@ -609,6 +609,8 @@ const SECRET_BODY_MAX = 16 * 1024;
 const SECRET_BODY_MAX_FILE = 144 * 1024;
 /** A definition and its name: at most this many bytes. */
 const APP_BODY_MAX = 64 * 1024;
+/** The largest body a plugin's open route takes (PluginService.open). */
+const OPEN_BODY_MAX = 1024 * 1024;
 /** Keychain operations the Settings page may start in a window: each spawns `security`, and it can prompt on screen. */
 const SECRET_OPS = 20;
 /** How long a secret's body may take to arrive: the lock is claimed only after it, so a stalled client holds nothing. */
@@ -1173,6 +1175,27 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		if (method === "POST" && route === "/api/signin") return signIn(req, res);
 		const appFile = method === "GET" ? APP_FILES[route] : undefined;
 		if (appFile) return sendFile(req, res, path.join(UI_DIR, appFile.file), appFile.type, { "x-content-type-options": "nosniff", ...(appFile.headers ?? {}) });
+		// A plugin's open route (PluginService.open) is for another program, an agent's MCP client: the plugin checks who asks. Never a web page's request.
+		if (route.startsWith("/plugins/")) {
+			if (req.headers.origin !== undefined) return error(res, 403, "this address takes no request from a web page");
+			if (!rt || !plugins) return error(res, 503, "starting");
+			let body: unknown;
+			if (method === "POST") {
+				let raw: Buffer;
+				try {
+					raw = await readRaw(req, OPEN_BODY_MAX, 30_000);
+				} catch (err) {
+					return error(res, (err as { status?: number }).status ?? 400, (err as Error).message);
+				}
+				try {
+					body = raw.length ? JSON.parse(raw.toString("utf8")) : undefined;
+				} catch {
+					return error(res, 400, "the body must be JSON");
+				}
+			}
+			if (await plugins.open(req, res, route, body)) return;
+			return error(res, 404, "not found");
+		}
 		const open = method === "GET" && (route === "/" || route === "/api/status" || route === "/oauth/callback" || asset !== undefined || route === "/favicon.ico");
 		if (!open) {
 			const auth = req.headers.authorization ?? "";

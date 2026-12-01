@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { between, uiFile } from "./ui-source.ts";
 import { browserCardJson, valueLine, type BrowserCard } from "../src/browser-card.ts";
 import { sha as sha256 } from "../src/browser-veto.ts";
-import { findAll, fire, mod, pageText, settle, startPage } from "./ui-dom.ts";
+import { findAll, fire, mod, pageText, persona, settle, startPage } from "./ui-dom.ts";
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 const cardOf = (over: Partial<BrowserCard> = {}): BrowserCard => ({
@@ -324,4 +324,53 @@ test("a held note offers keeping the persona's notes from now on, sent as always
 	fire(findAll(view, (n) => n.tag === "button" && pageText(n).trim() === "Keep")[0], "click", { currentTarget: { disabled: false } });
 	for (let i = 0; i < 20 && !page.calls.some((c) => c.method === "POST"); i++) await settle();
 	assert.deepEqual(page.calls.find((c) => c.method === "POST")!.body, { decision: "once", hash: "h9", always: true });
+});
+
+test("a click card shows the step, the page and what the persona entered, says the page's scripts decide what it sends, and never claims what goes out", async (t) => {
+	const { rowOf } = await rows(t);
+	const click = cardOf({ click: { action: "click" }, control: { role: "button", label: "Schedule a demo now" }, form: { method: "GET", to: "https://www.tasca.pt/demo", fields: [{ label: "First name", name: "first", type: "text", value: "Ana", hidden: false, by: "persona" }, { label: "Time", name: "", type: "select", value: "Thursday 4pm", hidden: false, by: "chosen" }] } });
+	const text = pageText(rowOf(jsonOf(click)));
+	assert.match(text, /ops wants to take a step on\s+tasca\.pt/);
+	assert.match(text, /Press “Schedule a demo now”\s+\(button\)/);
+	assert.match(text, /On\s+https:\/\/www\.tasca\.pt\/demo/);
+	assert.match(text, /First name\s+Ana\s+\(first\)\s+· typed by ops/);
+	assert.match(text, /Time\s+Thursday 4pm\s+· chosen by ops/);
+	assert.match(text, /The page’s own scripts decide what this sends, and bots cannot show it\./);
+	assert.match(text, /a form the page then sends may go to tasca\.pt only/);
+	assert.doesNotMatch(text, /What it sends, exactly|Goes to/);
+	assert.deepEqual(buttonsOf(rowOf(jsonOf(click))), ["Allow once", "Refuse"]);
+	assert.deepEqual(buttonsOf(rowOf(jsonOf({ ...click, state: "waiting", wait_until: click.asked_ms + 60_000 }))), ["Allow now", "Refuse"]);
+	const choice = pageText(rowOf(jsonOf(cardOf({ click: { action: "select", option: "Thursday 4pm" }, control: { role: "combobox", label: "Time" }, form: { method: "GET", to: "https://www.tasca.pt/demo", fields: [] } }))));
+	assert.match(choice, /Choose “Thursday 4pm” in “Time”/);
+	assert.match(choice, /ops entered nothing on tasca\.pt\./);
+});
+
+test("cards are folded to one line until opened, on the Approvals page and in the persona's chat, and a browser card whose run waits now is drawn open", async (t) => {
+	await startPage(t);
+	const { S } = await mod("state");
+	const ap = await mod("approvals");
+	const { personaView } = await mod("chat");
+	S.owner = { id: "alex", name: "Alex" };
+	S.personas = [persona()];
+	S.messages = [];
+	const script = { kind: "limit", id: "s1", persona: "ops", limit: "hour", until: "2026-11-30T11:00:00Z", runs: 9, run: "r1", run_started: "2026-11-30T10:00:00Z", asked_at: "2026-11-30T10:00:00Z" };
+	const other = { kind: "limit", id: "n1", persona: "chief", limit: "hour", until: "2026-11-30T11:00:00Z", runs: 9, run: "r2", run_started: "2026-11-30T10:00:00Z", asked_at: "2026-11-30T10:00:00Z" };
+	S.approvals = [script, other];
+	const fold = ap.cardView(script);
+	assert.equal(fold.tag, "details");
+	assert.ok(!fold.attrs.open, "folded by default");
+	assert.match(pageText(findAll(fold, (n) => n.tag === "summary")[0]), /Ops: Paused until/);
+	assert.equal(findAll(ap.approvalsView(), (n) => n.tag === "details" && n.attrs.class === "card-fold").length, 2);
+	const note = ap.cardView({ kind: "note", id: "n9", persona: "ops", asked_at: "2026-11-30T10:00:00Z", line: "Prefers   short replies\nbefore 9 AM.", why: "untrusted", origin: { from: "chief", hop: 0, quote: "x" }, hash: "h" });
+	assert.match(pageText(findAll(note, (n) => n.tag === "summary")[0]), /Keep a note for Ops\s+Prefers short replies before 9 AM\./, "the folded line says what the note is");
+	const chat = personaView("ops");
+	const cards = findAll(chat, (n) => n.attrs.class === "chat-cards")[0];
+	assert.ok(cards, "the chat shows its persona's cards");
+	assert.match(pageText(cards), /1 card waiting on you/);
+	assert.match(pageText(cards), /Paused until/);
+	assert.equal(findAll(cards, (n) => n.tag === "details").length, 1, "another persona's card is not in this chat");
+	S.approvals = [];
+	assert.equal(findAll(personaView("ops"), (n) => n.attrs.class === "chat-cards").length, 0, "no section with nothing waiting");
+	const waiting = ap.cardView(jsonOf(cardOf({ state: "waiting" })));
+	assert.notEqual(waiting.tag, "details", "a card whose run waits now is open");
 });

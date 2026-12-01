@@ -5,7 +5,7 @@
 
 import { rerender } from "./late.js";
 import { h, icon } from "./dom.js";
-import { ask } from "./dialog.js";
+import { ask, dismissDialog } from "./dialog.js";
 import { route } from "./router.js";
 import { api } from "./net.js";
 import { time } from "./time.js";
@@ -51,8 +51,10 @@ export function contextFor(p, persona = null) {
     owner: () => ({ id: S.owner.id, name: S.owner.name }),
     // The personas, as the page lists them: id, name and the tools (and opt-ins) each holds.
     personas: () => S.personas.map(x => Object.freeze({ id: x.id, name: who(x.id), tools: Object.freeze([...((x.bots && x.bots.tools) || [])]) })),
-    // The page's own confirm dialog: {title, body, confirm, cancel, danger, run}; what run throws is shown in it.
+    // The page's own dialog: {id, title, body, confirm, cancel, danger, run} asks first, and what run throws is shown in it;
+    // {link: {href, label}, after, onCancel} holds a step in another tab. closeConfirm(id) closes it when that step is done.
     confirm: opts => ask(opts),
+    closeConfirm: id => dismissDialog(id),
     // The apps table of the page's Settings tab read again, for a page that added or removed one of its apps.
     refreshApps: async () => { await loadConnections(); rerender(); },
     api: (path, opts) => api(base + String(path).replace(/^\/+/, ""), opts),

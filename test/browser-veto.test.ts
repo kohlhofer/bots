@@ -231,3 +231,27 @@ test("the sentences are the plan's, word for word", () => {
 	assert.equal(MAX_STOPPED_STEPS, 3);
 	assert.equal(capSentence(LEGACY_OWNER), "Not done: pages tried to send a form after 3 of your steps in this run, and the browser stopped each one. Nothing was pressed. Clicking, typing, choosing and keys are off for the rest of this run; open, read, snapshot and screenshot still work. Tell Alex with bots_send what you were trying to do, and on which site.");
 });
+
+// ---- a site grant: a click Alex allowed on a card, on a control the page's scripts handle ----
+
+const siteGrant: Grant = { kind: "site", tab: "t1", frameId: "F1", loaderId: "L1", site: "example.com", until: 10_000, bindHash: "h" };
+const scriptForm = (over: Over = {}): Over => ({ anyTouched: true, reason: "formSubmissionPost", loaderId: "L1", grant: siteGrant, now: 1000, site: "example.com", p: { method: "POST", url: "https://www.example.com/schedule", postData: "{}", contentType: "application/json" }, ...over });
+
+test("decide 3: a site grant lets one form the page sends after the allowed click go to the same site, in the tab's main frame and document, within its time; another site is stopped", () => {
+	assert.deepEqual(verdict(scriptForm()), { act: "continue", grantUsed: true });
+	// Its method and fields are the scripts' (the card says so): a GET form to the site goes too.
+	assert.deepEqual(verdict(scriptForm({ reason: "formSubmissionGet", p: { method: "GET", url: "https://example.com/s?q=1" } })), { act: "continue", grantUsed: true });
+	const stopped = (over: Over, what: string) => assert.deepEqual(picks(verdict(scriptForm(over))), abort("form"), what);
+	stopped({ site: "other.example", p: { method: "POST", url: "https://other.example/schedule" } }, "another site");
+	stopped({ site: "?", p: { method: "POST", url: "data:," } }, "an address with no site");
+	stopped({ site: undefined }, "a site the host did not compute");
+	stopped({ p: { method: "POST", url: "https://www.example.com/schedule", frameId: "F2" } }, "another frame");
+	stopped({ loaderId: "L2" }, "another document");
+	stopped({ now: 20_000 }, "after its time");
+	stopped({ p: { method: "POST", url: "https://www.example.com/schedule", urlCut: true } }, "an address cut short");
+	assert.deepEqual(picks(verdict(scriptForm({ tab: { id: "t2", own: 0, popupFirst: false } }))), abort("form"), "another tab");
+	// A 307 hop of the granted request to another origin is stopped, as for a form grant (the caller passes its origin).
+	assert.deepEqual(picks(verdict({ hop: true, hopOf: "https://www.example.com", anyTouched: true, p: { method: "POST", url: "https://evil.example/x" } })), abort("redirect"));
+	// A form grant's rules are unchanged by the site field.
+	assert.deepEqual(verdict(post(SENT, { site: "example.com" })), { act: "continue", grantUsed: true });
+});

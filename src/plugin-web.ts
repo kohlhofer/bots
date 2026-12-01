@@ -104,6 +104,26 @@ export class PluginWeb {
 	}
 
 	/**
+	 * /plugins/<plugin>/<path>, which no bearer token guards (PluginService.open): the caller has checked the Host and the Origin and read the body.
+	 * False when the URL is not one or the plugin has no such route, so the caller answers 404.
+	 */
+	async open(req: http.IncomingMessage, res: http.ServerResponse, route: string, body: unknown): Promise<boolean> {
+		const m = /^\/plugins\/([a-z][a-z0-9-]{0,31})\/(.*)$/.exec(route);
+		const service = m ? this.running.get(m[1])?.service : undefined;
+		if (!m || !service?.open) return false;
+		try {
+			await service.open(req, res, { path: m[2], ...(body !== undefined ? { body } : {}) });
+		} catch (err) {
+			this.log(`ERROR plugin ${m[1]}: open route ${m[2]} failed: ${String((err as Error)?.message ?? err).split("\n")[0]}`);
+			if (!res.headersSent) {
+				res.writeHead(500, { "content-type": "application/json", "cache-control": "no-store" });
+				res.end(JSON.stringify({ error: `${m[1]} could not answer` }));
+			} else if (!res.writableEnded) res.end();
+		}
+		return true;
+	}
+
+	/**
 	 * /api/plugins/<plugin>/... after the bearer token: the socket's ticket, or the plugin's own route. Undefined when the URL is not a plugin's,
 	 * so the caller answers 404. `readBody` is called by the caller only for a POST.
 	 */

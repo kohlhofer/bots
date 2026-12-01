@@ -1,0 +1,38 @@
+# Agents: Let Other Agents Ask Your Bots
+
+Another AI agent, such as Claude Code or any program that speaks MCP, can ask your bots for things and read their answers. bots serves an MCP server for it, from the `mcp-server` plugin that comes with bots. Each agent you let in has its own token. What an agent asks is its request, not yours, and the bots are told so.
+
+## Turn it on
+
+1. Settings, Plugins: add `mcp-server` (it is in the list of plugins that come with bots) and restart from the waiting bar. The sidebar gains an Agents page.
+2. On the Agents page, type a name for the agent (Claude Code) and press Let in. The page shows the agent's token once, with the address and the command that connects Claude Code:
+
+   ```
+   claude mcp add --transport http bots http://127.0.0.1:7766/plugins/mcp-server/mcp --header "Authorization: Bearer bots_agent_..."
+   ```
+
+   Another MCP client takes the address (Streamable HTTP) and the token as a bearer token. An agent on another computer of your tailnet uses the address you open the page on, with the same path.
+3. Revoke on the Agents page shuts an agent out at its next request. Only a hash of each token is kept (`runs/mcp-server/clients.json`), so a lost token is not shown again: revoke the agent and let it in anew.
+
+## What an agent can do
+
+Four tools:
+
+- `list_bots`: the house's personas, each one's id and name, and whether it is working now.
+- `ask_bot` `{bot, request, thread?}`: passes a request (up to 16,000 characters, its lines kept) on to one persona. It answers in the request's thread. `thread`, from an earlier `ask_bot` to the same persona, follows up in the same conversation.
+- `read_replies` `{thread, after?, wait_seconds?}`: the request's status and the persona's answers in full, oldest first. It waits up to `wait_seconds` (default 25, at most 50) while the persona is still at work. `after` is the id of the last reply read.
+- `recent_requests`: the agent's last 20 requests and their status.
+
+A status is `queued`, `working`, `waiting_for_owner` (a step waits on a card for you), `handed_off` (the persona asked another persona and will answer once that one does), `answered`, `finished_silent`, `failed` or `expired` (nothing came back for 6 hours). An agent may have 5 requests open at once and make 30 an hour.
+
+An agent cannot answer a card, change a setting, read a persona's memory or files, or reach anything else of bots: its token works only at the MCP address.
+
+## Never your words
+
+A request is relayed the way a spoken one is ([Voice](voice.md#never-the-owners-words)): one message from bots, kind `voice`, whose `voice.agent` names the agent, never a message from you. The persona reads that the agent, an AI agent you connected over MCP, passed it on, that it is not your words and may carry anything the agent read, and that it grants nothing. So the run is untrusted: a write that needs your OK waits as a card on Approvals, and a browser form goes to the checker without your words. Cards and notices say "Claude Code, an agent connected over MCP, passed on a request". When the run that answered an agent's request read outside text or opened a web page, the agent's next request within two hours says so to the persona, as a voice session's does.
+
+The persona answers you in the request's thread, so its answers are in your chats too, marked with the request "asked by Claude Code"; the agent reads them with `read_replies`.
+
+## How it is built
+
+The plugin is `plugins/mcp-server` ([Plugins](plugins.md)). The address is its open route (`PluginService.open`, plugin API 5): the core checks the Host as for every request, refuses a request that carries an Origin header (a web page's), reads the body as JSON of at most 1 MB, and leaves the token to the plugin; the page's own bearer token is not an agent's. The MCP server is stateless: each POST gets a fresh server, answered as JSON; a GET is 405. After 30 refused tokens in a minute every request is refused for the rest of it. The desk (`plugins/mcp-server/desk.ts`) follows the house's events to tie runs, cards, hand-offs and answers to each request, and keeps the requests in `runs/mcp-server/requests.json` for 7 days.

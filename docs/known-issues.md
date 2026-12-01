@@ -29,6 +29,7 @@ The one working list of what bots does not do or does only partly: bugs, limits 
 - [Linux](#linux)
 - [Surfaces](#surfaces)
 - [Voice](#voice)
+- [Agents over MCP](#agents-over-mcp)
 - [Home](#home)
 - [Before upgrading Node, srt or the browser image](#before-upgrading-node-srt-or-the-browser-image)
 - [Dependencies](#dependencies)
@@ -200,6 +201,7 @@ The one working list of what bots does not do or does only partly: bugs, limits 
 - Cross-site (out-of-process) frames are not handled: a snapshot walks `Page.getFrameTree` and asks the page's own session for each frame's tree, which works because every cross-site frame seen in this headless shell (8 real pages, a local test) was in the same process. A frame that is out of process would show as a line with its URL and few or no controls. The walk fallback for a page of 15,000 elements or more lists the main frame only.
 - Typing is free, and a page's scripts can send what is typed before any submit; the description tells the persona so. Nothing takes it back.
 - `link` and `form` are read from markup, and a click or submit handler can do something else, such as a `fetch` with any data. Every refusal's effect line says "unless the page's scripts handle it instead".
+- A click card (a step on a control the page's scripts handle) binds the click, not what it sends: the control's role and label and every value the persona entered on the site must be as the owner saw them, and one form navigation it causes may go to the same registrable domain only. What the scripts send by `fetch`, XHR, a beacon or a WebSocket is not paused and goes wherever they send it, as after any step; a booking widget that posts to a third-party scheduler by `fetch` works, and one that navigates a form to another site is stopped. Its method and fields are not bound, and the card has no screenshot. Any run may now file a card, a run the owner did not start too; the caps (3 a run, 5 waiting per persona, 6 a day) are what bounds a persona steered into asking for many.
 - A window of a few milliseconds remains between the last inspect and the press. A page can also move a node under the pointer on `mousedown`; the runtime moves the pointer first and reads what is under it, hit-tests again between press and release, still releases (a press cannot be taken back) and says in the result that what the click reached is not known.
 - `back` and `forward` onto a page reached by a submitted form are refused, although `Page.navigateToHistoryEntry` was measured to send no request (it lands on an error page): the refusal keeps any history move from ever sending a form again, at the cost of a refused move that would have been harmless.
 - A key press names no control in its refusal (the focused element's label is not read); it says the tag.
@@ -211,7 +213,7 @@ The one working list of what bots does not do or does only partly: bugs, limits 
 - Space and Enter at a focusable span inside a button, a link or a form did not submit or follow in Chromium (measured), and a key at the focused element is nevertheless read as the control around it (a button or link that holds it), which fails closed.
 - A page that raises dialogs without end is closed after the fifth in a row (or a third within a step): its tab is sent to a blank page, or closed when a page opened it, and a tab whose navigation will not commit (measured: a dialog raised while the page was being replaced is not dismissable, and the navigation then never commits) is replaced by a new tab with a new id.
 - The size guard weighs every attribute at 3 bytes a character (`href`, `src`, `style`, `data-*` were measured as not carried in the answer, but a page chooses its attributes): a page with megabytes of `data:` URIs or inline data in attributes is shown as an outline although its tree would be small.
-- Browser cards: five unanswered cards (waiting or later) block new cards for that persona until the owner answers, since an unanswered card has no clock; the wake message lists fields by the page's own `name`, which a model may not map to the labels it sees; three waits in a row can hold a concurrency-1 house for about 9 minutes; a hostile page on a site persona.md names can use up the day's six cards.
+- Browser cards: five unanswered cards (waiting or later) block new cards for that persona until the owner answers, since an unanswered card has no clock; the wake message lists fields by the page's own `name`, which a model may not map to the labels it sees; three waits in a row can hold a concurrency-1 house for about 9 minutes; a hostile page, on any site now that any run may file a card, can use up the day's six cards.
 - Browser cards: `BrowserCards` (`src/browser-card.ts`) duplicates the store helpers of `src/approval.ts` (read, write, finish, the done folder); a later change should share them.
 
 ## Scripts and jobs
@@ -425,6 +427,16 @@ The one working list of what bots does not do or does only partly: bugs, limits 
 - A request that made a card counts toward the three open for half an hour, so three cards the owner has not answered block voice for that long. Answers that wait never expire and are not dropped when the reply is read in the chat, so one from yesterday can be spoken when the next session starts.
 - Rolling back to code from before voice while a run a voice message woke is going: the older code refuses to steer the owner's typed message only into a run a surface woke, so that message is steered into the untrusted voice run until the run ends.
 - A voice message sent by a build from before voice reads as an ordinary message from bots whose body says a voice model wrote it; an older build drops `voice` and keeps the kind.
+
+## Agents over MCP
+
+- The agents' MCP server (docs/agents.md) has been checked with the MCP SDK's own client and plain HTTP, not yet with Claude Code itself.
+- The address is plain http on 127.0.0.1, or the tailnet name Tailscale Serve gives. The agent's token goes in a header; on any other network it would travel in the clear, so the page names only those two.
+- A run's tie to a request is followed from events while bots runs: what a run read is in memory, so after a restart the runs of earlier requests count as having read outside text, and an agent's next request within two hours is marked so. A request whose run was going during a restart may stay `working` until it expires after 6 hours; its answer is still in the chat.
+- An agent's requests are answered in your chats like any request that is not yours: a busy agent fills Home's unread. There is no setting to keep them out.
+- An agent cannot pick which of a persona's tools to use or attach a file, and it reads only answers to its own requests, not a persona's other messages.
+- The server is stateless: no notification tells an agent that an answer came; `read_replies` waits up to 50 seconds and is called again.
+- Going back to a release from before the plugin API 5 refuses the plugin at load (`it needs plugin API 5`), which stops the start until it is removed on Settings, Plugins. An agent's message read by an older build loses the agent's name and reads as a spoken request.
 
 ## Home
 

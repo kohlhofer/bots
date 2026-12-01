@@ -72,7 +72,10 @@ export type UiMeta = {
 };
 
 /** A spoken request: the voice session it came from, what the voice model passed on as the request, and whether a reply that session delivered came from a run that read outside text or browsed. */
-export type VoiceMeta = { session: string; asked: string; tainted?: true; browsed?: true };
+export type VoiceMeta = { session: string; asked: string; tainted?: true; browsed?: true; /** Set when an agent passed it on over MCP (plugins/mcp-server), not a voice model: the agent's name as the owner gave it. */ agent?: string };
+
+/** An agent's name as the owner gives it on the Agents page: a word or a few, letters and digits first. */
+export const AGENT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u;
 
 export type Meta = {
 	id: string;
@@ -102,7 +105,7 @@ export type Meta = {
 	/** A plugin's message for work the owner asked for: the owner's priority, outside the rate, no more trusted (limits.ts isApprovalResult). */
 	owned?: true;
 	/** On a `mcp-result` from bots: who a gated call was for and how it ended (prompt.ts mcpResultFrame). */
-	origin?: { from: string; thread?: string; quote: string; card: string; tool: string; outcome: string; /** Only when the run that asked was woken by an answer on a surface: that, and whose message the question was made on. */ via?: "surface" | "voice"; by?: string; /** On `via: "voice"`: what the voice session had read. */ browsed?: boolean; tainted?: boolean };
+	origin?: { from: string; thread?: string; quote: string; card: string; tool: string; outcome: string; /** Only when the run that asked was woken by an answer on a surface: that, and whose message the question was made on. */ via?: "surface" | "voice"; by?: string; /** On `via: "voice"`: what the voice session had read. */ browsed?: boolean; tainted?: boolean; /** On `via: "voice"`: the agent that passed the request on over MCP, when not a voice model. */ agent?: string };
 	/** On a persona's message to the owner that shows a surface (src/surface.ts): its id. The body is the plain-text fallback older code shows. */
 	surface?: string;
 	/** On a `ui-action` from bots: what the owner did on a surface. Only the runtime writes it (src/surface.ts answerSurface). */
@@ -162,7 +165,7 @@ export function parseUi(raw: unknown): UiMeta | undefined {
 /** The `voice` of a voice message, or undefined when any part is not the shape src/voice-ask.ts writes: such a message is read as a plain one from bots. */
 export function parseVoice(raw: unknown): VoiceMeta | undefined {
 	if (!isObj(raw) || !isStr(raw.session) || !TOKEN.test(raw.session) || !isStr(raw.asked)) return undefined;
-	return { session: raw.session, asked: raw.asked, ...(raw.tainted === true ? { tainted: true as const } : {}), ...(raw.browsed === true ? { browsed: true as const } : {}) };
+	return { session: raw.session, asked: raw.asked, ...(raw.tainted === true ? { tainted: true as const } : {}), ...(raw.browsed === true ? { browsed: true as const } : {}), ...(isStr(raw.agent) && AGENT_NAME.test(raw.agent) ? { agent: raw.agent } : {}) };
 }
 
 /** The retired Rust daemon's message parse, with its defaults: id = file stem, hop 0, thread = id, to = the inbox owner. */
@@ -199,7 +202,7 @@ export function parse(text: string, stem: string, owner: string): { meta: Meta; 
 	}
 	const o = raw.origin as Record<string, unknown> | undefined;
 	if (o && typeof o === "object" && ["from", "quote", "card", "tool", "outcome"].every((k) => typeof o[k] === "string"))
-		meta.origin = { from: String(o.from), ...(typeof o.thread === "string" ? { thread: o.thread } : {}), quote: String(o.quote), card: String(o.card), tool: String(o.tool), outcome: String(o.outcome), ...(o.via === "surface" || o.via === "voice" ? { via: o.via } : {}), ...(o.via === "surface" && typeof o.by === "string" ? { by: o.by } : {}), ...(o.via === "voice" && o.browsed === true ? { browsed: true } : {}), ...(o.via === "voice" && o.tainted === true ? { tainted: true } : {}) };
+		meta.origin = { from: String(o.from), ...(typeof o.thread === "string" ? { thread: o.thread } : {}), quote: String(o.quote), card: String(o.card), tool: String(o.tool), outcome: String(o.outcome), ...(o.via === "surface" || o.via === "voice" ? { via: o.via } : {}), ...(o.via === "surface" && typeof o.by === "string" ? { by: o.by } : {}), ...(o.via === "voice" && o.browsed === true ? { browsed: true } : {}), ...(o.via === "voice" && o.tainted === true ? { tainted: true } : {}), ...(o.via === "voice" && typeof o.agent === "string" && AGENT_NAME.test(o.agent) ? { agent: o.agent } : {}) };
 	if (typeof raw.surface === "string" && SURFACE_ID.test(raw.surface)) meta.surface = raw.surface;
 	const ui = parseUi(raw.ui);
 	if (ui) meta.ui = ui;

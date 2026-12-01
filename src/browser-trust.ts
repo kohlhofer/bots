@@ -10,7 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { domainToASCII, domainToUnicode } from "node:url";
 import { canonical } from "./approval.ts";
-import { allowanceKey, clock, present, sameForm, waitFor, WORDS_MAX, type BrowserCard, type BrowserCards, type CardField, type CardReason } from "./browser-card.ts";
+import { allowanceKey, clickKey, clock, present, sameForm, waitFor, WORDS_MAX, type BrowserCard, type BrowserCards, type CardField, type CardReason } from "./browser-card.ts";
 import { MAX_CHECKS, MAX_ENTRIES, effectLine, oneLine, sentences, type Effect, type FormEntry, type FormRead } from "./browser-page.ts";
 import { where } from "./browser-veto.ts";
 import type { Origin } from "./gate.ts";
@@ -241,6 +241,11 @@ export function sendsOf(entries: FormEntry[], entered: Entered[]): { sends: Send
 }
 
 /** The entries of a form as a card holds them: whole, hidden ones included, with who put each value there. A choice is the persona's only when the option sent the value it had when it was chosen, not just the label. */
+/** What the persona typed or chose on the site, as a click card shows it. */
+export function enteredFields(entered: Entered[]): CardField[] {
+	return entered.map((e) => ({ label: e.field, name: e.name ?? "", type: e.chosen ? "select" : "text", value: e.value, hidden: false, by: e.chosen ? ("chosen" as const) : ("persona" as const) }));
+}
+
 export function cardFieldsOf(entries: FormEntry[], entered: Entered[]): CardField[] {
 	return entries.map((e) => {
 		const hit = entered.find((x) => (x.name !== undefined && x.name !== "" ? x.name === e.name : x.field === e.label) && (x.value === e.value || (x.chosen === true && x.value === e.shown)));
@@ -432,6 +437,15 @@ export const sameSite = (a: string, b: string): boolean => {
 };
 
 const isName = (site: string): boolean => !site.startsWith("?") && !/^[\d.]+$/.test(site) && !site.includes(":") && site.includes(".");
+/** The site of an address's host, as `siteOf` has it, or "" when it cannot be read. */
+export function siteOfUrl(url: string): string {
+	try {
+		return siteOf(normHost(new URL(url).host));
+	} catch {
+		return "";
+	}
+}
+
 /** The registrable domain of a host as written, IDN decoded and lower case (`le-bistro.fr`); empty for an address that is no name. */
 export function siteDomain(host: string): string {
 	const site = siteOf(host);
@@ -758,7 +772,7 @@ export type StepMeta = {
 	entries?: FormEntry[];
 };
 /** The judge's answer: the step may run (with the line the result carries, `commit` to be called right before the press and throwing when the record of it cannot be kept, and `settle` for how it ended), or it may not, in the sentence the persona gets. */
-export type Judged = { run: true; line: string; /** The grant binds every value of the form, hidden ones included (a card sent exactly what he saw). */ exact?: boolean; commit(): void; settle(outcome: Outcome, sent: boolean): void } | { run: false; sentence: string };
+export type Judged = { run: true; line: string; /** The grant binds every value of the form, hidden ones included (a card sent exactly what he saw). */ exact?: boolean; /** A click he allowed on a card: one form navigation it causes may go to this site (the registrable domain). */ site?: string; commit(): void; settle(outcome: Outcome, sent: boolean): void } | { run: false; sentence: string };
 /** `src/browser.ts` asks this of every step that could send or change something. Anything it throws is a refusal; the answer is never run as it comes. */
 export type Judge = {
 	judge(step: CheckStep, meta: StepMeta, signal?: AbortSignal): Promise<Judged>;
@@ -806,6 +820,7 @@ export const startedBy = (run: ReturnType<JudgeEnv["run"]>, name: (id: string) =
 	if (run.goal && run.goal.round > 1) return "a goal's later round";
 	if (run.continues) return "a Continue";
 	if (run.origin?.via === "schedule") return "a scheduled run";
+	if (run.origin?.via === "voice" && run.origin.agent) return `a request ${run.origin.agent} passed on over MCP${run.origin.browsed ? ", after reading the web" : run.origin.tainted ? ", after reading outside text" : ""}`;
 	if (run.origin?.via === "voice") return `your spoken request, as a voice model heard it${run.origin.browsed ? ", after reading the web" : run.origin.tainted ? ", after reading outside text" : ""}`;
 	if (run.origin?.via === "surface") return `your answer on its question or form${run.origin.by ? `, made while working on ${run.origin.by === "bots" ? "a bots notice" : `a message from ${name(run.origin.by)}`}` : ""}${run.origin.browsed ? ", after reading the web" : run.origin.tainted ? ", after reading outside text" : ""}`;
 	if (run.origin && run.origin.from !== "bots" && run.origin.from !== ownerId) return `a message from ${name(run.origin.from)}`;
@@ -881,7 +896,9 @@ export function makeJudge(env: JudgeEnv): Judge {
 			// A form of a plain native submit, read whole: it can be put on a card. Its key is every value, hidden ones included.
 			const cards = env.cards;
 			const form = step.effect === "form" && step.form !== undefined && meta.entries !== undefined ? step.form : undefined;
-			const cardKey = cards && form ? allowanceKey({ persona: env.persona.id, site, control: { role: step.control.role, label: step.control.label }, method: form.method, to: form.to, fields: meta.fields }) : undefined;
+			// A click on a control the page's scripts handle (a button, a choice outside a form): it can be put on a card that binds the click and what the persona entered on the site, not what the scripts send.
+			const click = cards && !form && step.form === undefined && (step.effect === "unknown" || (step.effect === "choice" && step.choice?.inForm !== true)) ? { action: step.action, ...(step.choice?.to !== undefined && step.effect === "choice" ? { option: step.choice.to } : {}) } : undefined;
+			const cardKey = cards && form ? allowanceKey({ persona: env.persona.id, site, control: { role: step.control.role, label: step.control.label }, method: form.method, to: form.to, fields: meta.fields }) : click ? clickKey({ persona: env.persona.id, site, action: step.action, control: { role: step.control.role, label: step.control.label }, ...(click.option !== undefined ? { option: click.option } : {}), entered: step.entered }) : undefined;
 			const me = { runId: run.runId, messages: run.messages };
 			/** The commit records of other runs that the repeat rule can still see, and every record of this run. */
 			const readKept = (): CommitRecord[] => readCommits(env.house, { since: env.now() - COMMITS_KEPT_MS, run: run.runId });
@@ -940,6 +957,8 @@ export function makeJudge(env: JudgeEnv): Judge {
 					run: true,
 					line: line_,
 					exact: true,
+					// A click card lets one form the page then sends go to this site, and nowhere else.
+					...(card.click ? { site } : {}),
 					commit() {
 						// Read again right before the press: he may have taken it back since.
 						if (!cards!.press(card.id, me, true)) throw new CardGone(goneSentence(card.id));
@@ -987,11 +1006,8 @@ export function makeJudge(env: JudgeEnv): Judge {
 			const pendingSentence = (p: BrowserCard) => (p.state === "allowed" ? (cards!.changed(p.id, run.messages) ? S.cardChanged(p.id) : S.cardWaitsWake(p.id)) :p.state === "live" || p.state === "pressing" ? S.cardSendingNow(p.id) : S.cardPending(shownSite, p.id));
 			/** `refuse`, or a card when one can be made: when he is probably there and the run has time, the run waits for his answer. */
 			const cardOr = async (reason: CardReason, verdict: Decision["verdict"], why: string, d: Partial<Decision> = {}, sentence?: string, repeat?: string): Promise<Judged> => {
-				if (!cards || !form || cardKey === undefined || meta.entries === undefined) return refuse(verdict, why, d, sentence);
-				// In a run he did not start, a card is made only for a site persona.md names, written out; a run his Allow woke is his.
-				const standing = env.body?.() ?? env.persona.body;
-				const woke = cards.wokenBy(env.persona.id, run.messages);
-				if (run.trusted !== true && !(woke && siteOf(woke.host) === site) && !names(standing, host, false)) return refuse(verdict, why, d, sentence);
+				// Any run may ask him on a card, within the caps: his Allow is what lets the step go.
+				if (!cards || cardKey === undefined || (form ? meta.entries === undefined : !click)) return refuse(verdict, why, d, sentence);
 				const said = effectLine(effect, step.control.label, step.choice?.to);
 				const already = pendingCard();
 				if (already) {
@@ -1008,9 +1024,10 @@ export function makeJudge(env: JudgeEnv): Judge {
 					host,
 					page: where(step.page),
 					control: { role: step.control.role, label: step.control.label },
-					method: form.method,
-					to: form.to,
-					fields: cardFieldsOf(meta.entries, step.entered),
+					method: form ? form.method : "GET",
+					to: form ? form.to : where(step.page),
+					fields: form ? cardFieldsOf(meta.entries!, step.entered) : enteredFields(step.entered),
+					...(click ? { click } : {}),
 					reason,
 					...(repeat !== undefined ? { repeat } : {}),
 					...(words.newest ? { words: cut(words.newest.text, WORDS_MAX, "…") } : {}),

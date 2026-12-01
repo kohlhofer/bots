@@ -76,11 +76,11 @@ What this does not stop, in [known issues, container shell](known-issues.md#cont
 
 **What it is.** Headless Chromium in a throwaway Apple `container` VM with no network interface, reaching only what a proxy allows. A form is sent only when the owner's own words cover it or the owner approves a card ([Browser](browser.md)).
 
-**It stops.** "A page that exploits Chromium is inside a VM with no network interface and reaches only what the proxy allows, which is the public internet." A native form submission is held unless the owner's words cover it or a card is approved; a page's scripts can still send typed text by `fetch` or a beacon. The checker that decides whether the owner's words cover a step is a model and can be wrong: "The checker is the house's local model and can be wrong." ([known issues](known-issues.md#browser-and-checker))
+**It stops.** "A page that exploits Chromium is inside a VM with no network interface and reaches only what the proxy allows, which is the public internet." A native form submission is held unless the owner's words cover it or a card is approved; a page's scripts can still send typed text by `fetch` or a beacon. The checker that decides whether the owner's words cover a step is a model and can be wrong: "The checker is the house's local model and can be wrong." ([known issues](known-issues.md#browser-and-checker)) A step on a control the page's scripts handle that the checker refuses can be put on a click card, by any run: the owner sees the control, the page and what the persona entered on the site, is told the scripts decide what goes out, and an Allow lets that exact click (same label, same values) go once in the woken run, with one form navigation it causes let through to the same site only. What the scripts send themselves is not bound by it.
 
 **You are responsible for.** What the persona knows. "What it does not stop: anything the persona knows can be sent to any public site, in a URL or through a page" ([Browser](browser.md)). Typing is free, and a page's scripts can send what is typed before any submit.
 
-What this does not stop, in [known issues, browser and checker](known-issues.md#browser-and-checker): the checker's limits, a grant that binds names and visible values but not hidden ones, a step whose page sends by `fetch`, and the navigation veto's open cases.
+What this does not stop, in [known issues, browser and checker](known-issues.md#browser-and-checker): the checker's limits, a grant that binds names and visible values but not hidden ones, a step whose page sends by `fetch` (a click card included: the owner allows the click, not what it sends), and the navigation veto's open cases.
 
 ## Scripts and jobs
 
@@ -155,6 +155,22 @@ What this does not stop, in [known issues, web API and token](known-issues.md#we
 **You are responsible for.** The voice server: it holds the model's session, hears every word spoken, and its key is the one `voice.key_file` names. Who can open the page: a token holder on loopback or an allowed Host can start a session and talk to the persona. Using https for a phone (a browser only gives a page the microphone over https), and the persona you point voice at: a request it hears is as untrusted as a message from another persona, and what that persona may do on its own is what a spoken request may do.
 
 What this does not stop, in [known issues, voice](known-issues.md#voice): anything the open microphone hears is heard as the owner while a conversation is on (a television, a radio, another person, a video on the same phone) and can start a request, whose protections are the request said back and shown on the page as an "Asked …" line, the untrusted run and the caps; a speaker that lags more than half a second behind the bridge's estimate (AirPlay, a cast, some Bluetooth) feeding the end of a reply back; the voice model being steered by words it reads back (a persona's reply that carries web text is quoted to it through `check_tasks`, and it can then write a `start_task` of its own on the owner's next real turn, which the model is told to say back to the owner in its own words, which a small model may do badly and which is no protection: the "Asked …" line on the page shows the request, but in hands-free the owner may not be looking at the page, so it is not a certain confirmation; the request is marked as made after reading outside text and its run is untrusted, but the gate cannot tell the model's words from the owner's), a voice server that holds the session for another client, and the phone check that has not been made.
+
+## Agents over MCP
+
+**What it is.** The `mcp-server` plugin serves an MCP server another agent (Claude Code, any MCP client) uses to ask a persona for something and read its answer ([Agents](agents.md)). It is off until the owner adds the plugin, and an agent reaches it only with a token the owner made for it on the Agents page.
+
+**It stops.**
+
+- An agent's request raising a run's trust: it is relayed as a message from `bots`, kind `voice`, naming the agent, so `isTrusted` is false for it and any batch it is in, the browser checker reads the owner's own messages only, and every card its run makes says the agent passed on a request. The persona is told the request may carry anything the agent read. A run that read outside text or browsed marks the agent's next request within two hours.
+- An agent doing more than ask and read: its token reaches only `/plugins/mcp-server/mcp`. It cannot answer a card, change a setting, read memory, files or other messages, or steer a run, and the page's bearer token is not accepted there.
+- A web page reaching the address: a request with an Origin header is refused before the plugin sees it, and the Host must be one the house allows, as for every request.
+- Guessing a token: a token is 24 random bytes, only its SHA-256 is stored (mode 600), and after 30 refused tokens in a minute every request waits out the minute. Revoke takes effect at the next request.
+- One agent flooding the house: 5 open requests and 30 an hour per agent, at most 16,000 characters each, a body of at most 1 MB.
+
+**You are responsible for.** Which agents you let in, and keeping each token where only that agent reads it (Claude Code keeps it in its own config file). An agent that reads the web or other people's text can pass their words on: a persona treats them as another persona's, and what that persona may do on its own is what an agent's request may do. The address is plain http on loopback or behind Tailscale Serve: do not expose the port elsewhere.
+
+What this does not stop, in [known issues, agents](known-issues.md#agents-over-mcp): an agent you let in being steered by what it read into asking a persona for something, within what that persona may do unasked.
 
 ## Not a control
 

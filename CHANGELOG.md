@@ -2,6 +2,16 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.5.0
+
+- Cards fold to one line (who, what, a few words of it, when) until you open them, and each bot's chat shows the cards it is waiting on you for, above the conversation. A browser card whose run is waiting for you right now stays open.
+- Other agents can ask your bots for things. Add the `mcp-server` plugin on Settings, Plugins; its Agents page lets an agent such as Claude Code in with a token of its own and gives the command that connects it. The agent can list your bots, ask one, and read the answer. What it asks is never taken as your words: anything that needs your OK waits on a card, and the answers show in your chats, marked with the agent's name.
+- Bots.app no longer shows a blank window when bots was restarting as it opened: it says bots is not answering and signs in by itself once it is back.
+- The Apps switch works for a persona whose `bots.mcp` list is written one item per line.
+- Signing in to a Composio app happens in the page's own dialog.
+- A download through a container's or the browser's network path no longer loses its last bytes when the site closes the connection early.
+- A persona whose browser step was refused on a button the page's own scripts handle (a booking widget's time slot, a Schedule button) now asks you on a card, like it does for a form. The card shows the step, the page and what the persona typed there, and says the page's scripts decide what it sends; Allow lets that one step go once, and a form the page then sends may go only to the same site. Any run may ask you on a card now, also one another persona started.
+
 ## 0.4.0
 
 - You can comment on a task on the Board while it waits, is ready, is under way or is in review. The persona on it gets the comment: with the task if it has not started, and before it can finish the task if it is already working.

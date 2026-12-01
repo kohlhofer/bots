@@ -26,13 +26,15 @@ export class EditRefused extends Error {
 
 const FORM = "Its setup is written in a way this page cannot change without touching other lines. Ask Admin to make the change.";
 const TOOL = /^[a-z][a-z0-9_]*$/;
+/** A block list of plain items as its span runs: from right after `key:` to the end of its last item's line, with no comment anywhere. */
+const blockOf = (item: string) => `[ \\t]*\\r?\\n(?:[ \\t]+-[ \\t]+${item}[ \\t]*\\r?\\n)+`;
 /** What the span being replaced may hold: a flow list of plain tool names on any number of lines, or nothing, or a bare null. */
 const OLD_SPAN = /^(?:\[\s*(?:[A-Za-z_][A-Za-z0-9_]*(?:\s*,\s*[A-Za-z_][A-Za-z0-9_]*)*\s*,?\s*)?\]|~|null|Null|NULL)?$/;
 /** A `bots.mcp` entry this page writes back as a plain scalar: a server name, then optionally `/` and a tool or a glob. */
 const MCP_ENTRY = /^[A-Za-z0-9_][A-Za-z0-9_.-]*(?:\/[A-Za-z0-9_.*-]+)?$/;
 const MCP_ITEM = "[A-Za-z0-9_][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.*-]+)?";
-/** What the span of `bots.mcp` may hold: a flow list of plain entries, or nothing, or a bare null. */
-const OLD_MCP_SPAN = new RegExp(`^(?:\\[\\s*(?:${MCP_ITEM}(?:\\s*,\\s*${MCP_ITEM})*\\s*,?\\s*)?\\]|~|null|Null|NULL)?$`);
+/** What the span of `bots.mcp` may hold: a flow list of plain entries, a block list of them, or nothing, or a bare null. */
+const OLD_MCP_SPAN = new RegExp(`^(?:\\[\\s*(?:${MCP_ITEM}(?:\\s*,\\s*${MCP_ITEM})*\\s*,?\\s*)?\\]|${blockOf(MCP_ITEM)}|~|null|Null|NULL)?$`);
 
 /** One splice: the characters `start` to `end` of the whole file are replaced by `insert`. Offsets are UTF-16 indices, as a JS string has them. */
 export type Splice = { start: number; end: number; insert: string };
@@ -99,8 +101,13 @@ function planListSplice(raw: string, key: "tools" | "mcp", tools: readonly strin
 	if (value === null) throw refuse(`${key}-form`);
 	const [a, b] = value.range!;
 	if (YAML.isSeq(value)) {
-		if (!value.flow) throw refuse(`${key}-block`);
-		return { start: prefix + a, end: prefix + b, insert: flow(tools) };
+		if (value.flow) return { start: prefix + a, end: prefix + b, insert: flow(tools) };
+		if (key !== "mcp") throw refuse(`${key}-block`);
+		// A block list of bots.mcp (as Admin writes it) becomes a flow list on the key's own line: from right after the colon to the end of its last item's line. The
+		// verification refuses any span but plain items (a comment among them would be lost) and checks every other byte.
+		const colon = raw.indexOf(":", prefix + (toolsPair.key as Node).range![1]);
+		if (colon < 0 || colon >= prefix + a || !raw.slice(prefix + a, prefix + b).endsWith("\n")) throw refuse(`${key}-block`);
+		return { start: colon + 1, end: prefix + b, insert: ` ${flow(tools)}${eol}` };
 	}
 	if (!isNullScalar(value)) throw refuse(`${key}-form`);
 	if (a !== b) return { start: prefix + a, end: prefix + b, insert: flow(tools) };
