@@ -93,7 +93,7 @@ Run these on the tree you are about to publish, not on the history.
    ```
 
    It must end with bots answering on the port, and `bots version` naming the new tag.
-6. Look again at the copyright holder in `LICENSE`, and retake `docs/images/home.png` and `home-dark.png` when Home has changed (a scratch house, an owner named Sam, notices dismissed, 1280 by 800 at 2x, scaled to 1600 wide).
+6. Look again at the copyright holder in `NOTICE`, and retake `docs/images/home.png` and `home-dark.png` when Home has changed (a scratch house, an owner named Sam, notices dismissed, 1280 by 800 at 2x, scaled to 1600 wide).
 
 ## Publishing
 

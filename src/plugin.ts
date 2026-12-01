@@ -154,7 +154,7 @@ export function personaShellWrites(houseRoot: string): string[] {
 	return out;
 }
 
-const firstLine = (e: unknown): string => String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300);
+export const firstLine = (e: unknown): string => String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300);
 
 /** Why an import failed: its first line, and for a syntax error the file and line node puts first in its stack. */
 function importError(e: unknown): string {
@@ -311,8 +311,9 @@ function optInProblem(o: unknown): string | undefined {
 function configProblem(c: unknown): string | undefined {
 	if (c === undefined) return undefined;
 	if (!c || typeof c !== "object" || Array.isArray(c)) return "config must be { key, parse }";
-	const { key, parse, settings, ...rest } = c as Record<string, unknown>;
-	if (Object.keys(rest).length) return `config takes key, parse and settings, not ${Object.keys(rest).join(", ")}`;
+	const { key, parse, settings, place, ...rest } = c as Record<string, unknown>;
+	if (Object.keys(rest).length) return `config takes key, parse, settings and place, not ${Object.keys(rest).join(", ")}`;
+	if (place !== undefined && place !== "general" && place !== "model") return "config.place must be general or model";
 	if (typeof key !== "string" || !CONFIG_KEY.test(key)) return "config.key must be a-z, 0-9 and _, at most 32, starting with a letter";
 	if (CORE_KEYS.has(key)) return `config.key ${key} is a bots.yaml key of the core`;
 	if (typeof parse !== "function") return "config.parse must be a function";
@@ -321,10 +322,12 @@ function configProblem(c: unknown): string | undefined {
 	const ats = settings.map((f) => (f && typeof f === "object" ? (f as Record<string, unknown>).at : undefined));
 	if (ats.includes(undefined) && settings.length > 1) return "config.settings: a field without at is the key's own value, and the only field";
 	if (new Set(ats).size !== ats.length) return "config.settings: two fields have the same at";
+	const kinds = settings.map((f) => (f && typeof f === "object" ? (f as Record<string, unknown>).kind : undefined));
+	for (const k of ["server", "key_file"]) if (kinds.filter((x) => x === k).length > 1) return `config.settings: at most one field is a ${k}, since the page pairs it with the model`;
 	return settings.map(settingProblem).find(Boolean);
 }
 
-const SETTING_KINDS = new Set(["int", "duration", "text", "yesno", "choice", "persona"]);
+const SETTING_KINDS = new Set(["int", "duration", "text", "yesno", "choice", "persona", "server", "key_file", "model"]);
 
 /** The problem with one of `config.settings` (PluginSetting), or undefined. */
 function settingProblem(f: unknown, i: number): string | undefined {
@@ -334,7 +337,7 @@ function settingProblem(f: unknown, i: number): string | undefined {
 	if (Object.keys(rest).length) return `config.settings ${name} takes at, label, kind, help, min, choices, default and required, not ${Object.keys(rest).join(", ")}`;
 	if (at !== undefined && (typeof at !== "string" || !CONFIG_KEY.test(at))) return `config.settings ${name}: at must be a-z, 0-9 and _, at most 32, starting with a letter`;
 	if (!oneLine(label, 40)) return `config.settings ${name}: label must be one plain line of 1 to 40 characters`;
-	if (typeof kind !== "string" || !SETTING_KINDS.has(kind)) return `config.settings ${name}: kind must be int, duration, text, yesno, choice or persona`;
+	if (typeof kind !== "string" || !SETTING_KINDS.has(kind)) return `config.settings ${name}: kind must be int, duration, text, yesno, choice, persona, server, key_file or model`;
 	if (help !== undefined && !oneLine(help, 200)) return `config.settings ${name}: help must be one plain line of at most 200 characters`;
 	if (min !== undefined && (kind !== "int" || !Number.isInteger(min))) return `config.settings ${name}: min is a whole number, for an int`;
 	if (kind === "choice" ? !Array.isArray(choices) || !choices.length || choices.some((c) => !Array.isArray(c) || c.length !== 2 || typeof c[0] !== "string" || !c[0] || !oneLine(c[1], 80)) : choices !== undefined)
@@ -369,8 +372,9 @@ function pagesProblem(p: Record<string, unknown>, real: string): string | undefi
 		if (Object.keys(rest).length) return `a page takes id, label, module, styles, place, alias and icon, not ${Object.keys(rest).join(", ")}`;
 		if (icon !== undefined && (typeof icon !== "string" || !PAGE_ID.test(icon))) return `page ${String(id)}: icon must be the name of one of the page's icons`;
 		if (alias !== undefined && (typeof alias !== "string" || !PAGE_ID.test(alias) || CORE_VIEWS.has(alias))) return `page ${String(id)}: alias must be a-z, 0-9 and -, and not one of the page's own views`;
-		if (place !== undefined && place !== "sidebar" && place !== "apps" && place !== "home" && place !== "chat") return `page ${String(id)}: place is "sidebar", "apps", "home" or "chat"`;
+		if (place !== undefined && place !== "sidebar" && place !== "apps" && place !== "home" && place !== "chat" && place !== "settings") return `page ${String(id)}: place is "sidebar", "apps", "home", "chat" or "settings"`;
 		if ((place === "home" || place === "chat") && (alias !== undefined || icon !== undefined)) return `page ${String(id)}: a section on Home or in the chat has no alias or icon`;
+		if (place === "settings" && (alias !== undefined || icon !== undefined)) return `page ${String(id)}: a Settings tab has no alias or icon`;
 		if (place === "apps" && p.apps !== true) return `page ${String(id)}: only a plugin that adds apps (apps: true) has a page in Apps`;
 		if (typeof id !== "string" || !PAGE_ID.test(id) || ids.has(id)) return "a page's id must be a-z, 0-9 and -, at most 32, and not repeat";
 		ids.add(id);

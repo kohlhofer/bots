@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Op } from "./config-edit.ts";
 import { providers } from "./providers.ts";
 import type { PluginSetting } from "./plugin-api.ts";
+import { formatDuration, type Config } from "./config.ts";
 
 export type LimitField = { key: string; label: string; kind: "int" | "duration"; min: number; help: string };
 
@@ -22,16 +23,34 @@ export const LIMITS: readonly LimitField[] = [
 	{ key: "build_timeout", label: "Longest build", kind: "duration", min: 1, help: "How long a build may run, like 90m or 2h." },
 ];
 
-/** A plugin's setting where the page writes it: `id` is its dotted path in bots.yaml (`tasks_daily`, `voice.persona`), the name `set` takes. */
-export type PluginField = PluginSetting & { readonly plugin: string; readonly key: string; readonly path: readonly string[]; readonly id: string };
+/** A limit's value in a parsed bots.yaml, as the page shows it: a number, or a length of time such as 15m. */
+export function limitValue(c: Pick<Config, "concurrency" | "hopLimit" | "runsPerHour" | "turns" | "timeoutMs" | "maxMessagesPerRun" | "memoryChars" | "buildsDaily" | "buildTimeoutMs">, key: string): number | string {
+	switch (key) {
+		case "concurrency": return c.concurrency;
+		case "hop_limit": return c.hopLimit;
+		case "runs_per_hour": return c.runsPerHour;
+		case "turns": return c.turns;
+		case "timeout": return formatDuration(c.timeoutMs);
+		case "max_messages_per_run": return c.maxMessagesPerRun;
+		case "memory_chars": return c.memoryChars;
+		case "builds_daily": return c.buildsDaily;
+		default: return formatDuration(c.buildTimeoutMs);
+	}
+}
 
-/** The settings the loaded plugins declare (PluginConfig.settings), in load order. A plugin that is off or not added has none here. */
-export function pluginFields(active: readonly { name: string; plugin: { config?: { key: string; settings?: readonly PluginSetting[] } } }[]): PluginField[] {
+/** A plugin's setting where the page writes it: `id` is its dotted path in bots.yaml (`tasks_daily`, `voice.persona`), the name `set` takes. */
+export type PluginField = PluginSetting & { readonly plugin: string; readonly key: string; readonly path: readonly string[]; readonly id: string; readonly place: "general" | "model" };
+
+/**
+ * The settings the plugins declare (PluginConfig.settings), in order: the loaded ones, and a bundled one the page offers while its key is absent.
+ * A plugin that is off or not added has none here.
+ */
+export function pluginFields(active: readonly { name: string; plugin: { config?: { key: string; settings?: readonly PluginSetting[]; place?: "general" | "model" } } }[]): PluginField[] {
 	return active.flatMap((a) => {
 		const c = a.plugin.config;
 		return (c?.settings ?? []).map((f) => {
 			const path = f.at ? [c!.key, f.at] : [c!.key];
-			return { ...f, plugin: a.name, key: c!.key, path, id: path.join(".") };
+			return { ...f, plugin: a.name, key: c!.key, path, id: path.join("."), place: c!.place ?? "general" };
 		});
 	});
 }
@@ -43,6 +62,16 @@ export function settingProblem(f: PluginSetting, v: unknown, personas: readonly 
 	if (typeof v !== "string" || !v.trim() || /[\r\n]/.test(v) || v.length > 500) return `${f.label} must be one line of text.`;
 	if (f.kind === "choice" && !f.choices?.some(([c]) => c === v.trim())) return `${f.label} must be one of ${f.choices?.map(([c]) => c).join(", ")}.`;
 	if (f.kind === "persona" && !personas.includes(v.trim())) return `${f.label} must be one of the house's personas.`;
+	if (f.kind === "server") {
+		let u: URL;
+		try {
+			u = new URL(v.trim());
+		} catch {
+			return `${f.label} must be an address such as http://127.0.0.1:1234/v1.`;
+		}
+		if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password || u.search || u.hash) return `${f.label} must be an http or https address with no user name, password, query or fragment.`;
+	}
+	if (f.kind === "key_file" && (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(v.trim()) || ["token", "connections.json", "store.key"].includes(v.trim().toLowerCase()))) return `${f.label} must be a plain file name in ~/.config/bots/, not token, connections.json or store.key.`;
 	return undefined;
 }
 

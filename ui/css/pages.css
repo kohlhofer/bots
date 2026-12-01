@@ -638,6 +638,8 @@ textarea.app-in { resize: vertical; font-family: var(--mono); font-size: 13px; }
 .set-card .btn { background: var(--bg); }
 .set-card .btn:hover:not(:disabled) { background: var(--tint-2); }
 .set-card .btn.primary { background: var(--brand); color: var(--on-brand); }
+.set-card .btn.danger { background: var(--accent); color: var(--on-accent); }
+.set-card .btn.danger:hover:not(:disabled) { background: var(--accent); opacity: .88; }
 .set-card .about-text { background: var(--bg); margin-top: 14px; min-height: 44vh; }
 .set-empty { padding: 18px 20px; }
 .set-empty p { margin: 0; }

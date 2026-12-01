@@ -19,7 +19,7 @@ export type ToolEnv = {
 	client: { id: string; name: string };
 	owner: { id: string; name: string };
 	bots(): Bot[];
-	/** Notes a request the agent made, for the Agents page. */
+	/** Notes a request the agent made, for the Agents tab. */
 	used(asked: boolean): void;
 };
 

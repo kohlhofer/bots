@@ -217,6 +217,22 @@ test("an app card says what Admin asks for, and Add it adds the server from the 
 	assert.deepEqual(posts[3].body, { decision: "once", hash: "h1" });
 });
 
+test("a settings card shows each change from and to, the warnings and why; Stage it posts the card to the Settings route, never the approvals one", async (t) => {
+	const { page, S, ap } = await rows(t);
+	const card = { kind: "settings", id: "set_01J00000000000000000000000", from: "admin", from_name: "Admin", run: "", lines: [{ key: "concurrency", label: "Runs at once", from: 1, to: 2 }, { key: "voice.id", label: "Voice: Voice model", from: null, to: "rt-1" }], warnings: ["Voice would talk to voice.example.com. Stage it only if you know that server."], why: "Alex asked for two runs at once.", hash: "h1", asked_at: "2026-12-01T10:00:00+01:00" };
+	S.approvals = [card];
+	assert.equal(ap.approvalLine(card), "Change Runs at once, Voice: Voice model");
+	const view = ap.approvalsView();
+	const text = pageText(view).replace(/\s+/g, " ");
+	for (const s of ["Runs at once: 1 → 2", "Voice: Voice model: not set → rt-1", "Voice would talk to voice.example.com", "Alex asked for two runs at once."]) assert.ok(text.includes(s), `${s} in ${text}`);
+	page.on("POST", "/api/settings/card", () => ({ staged: true }));
+	const stage = findAll(view, (n) => n.tag === "button" && pageText(n).trim() === "Stage it")[0];
+	fire(stage, "click", { currentTarget: { disabled: false } });
+	for (let i = 0; i < 50 && !page.calls.some((c) => c.path === "/api/settings/card"); i++) await settle();
+	const posts = page.calls.filter((c) => c.method === "POST");
+	assert.deepEqual(posts.map((c) => [c.path, c.body]), [["/api/settings/card", { id: "set_01J00000000000000000000000", hash: "h1" }]]);
+});
+
 test("a git card shows what a shell could reach and takes the token: Add it writes the card's connection, stores the token, then approves", async (t) => {
 	const { page, S, ap } = await rows(t);
 	const card = { kind: "git", id: "git_01J00000000000000000000000", from: "admin", from_name: "Admin", name: "sites-git", url: "https://github.com/acme", reach: "git fetch and push for every repository of acme that the token you type reaches", description: "The site repos", why: "For Webmaster.", hash: "h1", asked_at: "2026-11-27T10:00:00+01:00" };

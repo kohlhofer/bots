@@ -6,6 +6,8 @@
 // the messages move to done/. The finalizer waits for the submission to settle, writes the final record and notices,
 // then commits `reported` (which frees the slot). A crash anywhere in between is picked up at startup from RunDoc.
 import { answerApp, appCardJson, appCardNotice, readPendingApps, type AppCardEnv } from "./app-card.ts";
+import { answerSettings, readPendingSettings, settingsCardJson, settingsCardNotice, type SettingsCardEnv } from "./settings-card.ts";
+import { bundledOffers, offered as offeredNow, settingFields } from "./settings-offers.ts";
 import { answerGit, GIT_CARD_ID, gitCardJson, gitCardNotice, readPendingGit, type GitCardEnv } from "./git-card.ts";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
@@ -635,6 +637,13 @@ export class Runtime {
 				added: (c) => {
 					this.notice(gitCardNotice(c, this.displayName), `git-card-${c.id}`, c.persona);
 					this.bus.emitBots("approval.added", c.persona, c.run, { id: c.id, kind: "git" });
+				},
+			},
+			settingsCards: {
+				...this.settingsCardEnv(),
+				added: (c) => {
+					this.notice(settingsCardNotice(c, this.displayName), `settings-card-${c.id}`, c.persona);
+					this.bus.emitBots("approval.added", c.persona, c.run, { id: c.id, kind: "settings" });
 				},
 			},
 			model: this.opts.model.modelId,
@@ -3498,7 +3507,7 @@ export class Runtime {
 			}
 		});
 		const scripts = readPendingScriptCards(this.house).map((c) => scriptCardJson(this.house, c, this.displayName, this.now(), this.config));
-		return [...browser.filter((c) => c.state === "waiting"), ...scripts, ...readPending(this.house).map((p) => toJson(this.house, p, this.queue.isRunning(p.target))), ...readPendingCards(this.house).map((c) => cardJson(c, this.displayName, this.house.owner.id)), ...browser.filter((c) => c.state !== "waiting"), ...readPendingAbout(this.house).map((c) => aboutCardJson(c, this.displayName, this.house.owner.id)), ...readPendingApps(this.house).map((c) => appCardJson(c, this.displayName)), ...readPendingGit(this.house).map((c) => gitCardJson(c, this.displayName)), ...readPendingPorts(this.house).map((c) => portCardJson(c, this.displayName)), ...limits, ...readPendingNotes(this.house).map((c) => noteJson(c, this.displayName, this.house.owner.id))];
+		return [...browser.filter((c) => c.state === "waiting"), ...scripts, ...readPending(this.house).map((p) => toJson(this.house, p, this.queue.isRunning(p.target))), ...readPendingCards(this.house).map((c) => cardJson(c, this.displayName, this.house.owner.id)), ...browser.filter((c) => c.state !== "waiting"), ...readPendingAbout(this.house).map((c) => aboutCardJson(c, this.displayName, this.house.owner.id)), ...readPendingApps(this.house).map((c) => appCardJson(c, this.displayName)), ...readPendingSettings(this.house).map((c) => settingsCardJson(c, this.displayName)), ...readPendingGit(this.house).map((c) => gitCardJson(c, this.displayName)), ...readPendingPorts(this.house).map((c) => portCardJson(c, this.displayName)), ...limits, ...readPendingNotes(this.house).map((c) => noteJson(c, this.displayName, this.house.owner.id))];
 	}
 
 	/** The standing grants, newest first, as the Approvals page lists them. */
@@ -3608,6 +3617,11 @@ export class Runtime {
 				decision,
 				body,
 			);
+		// A settings card is staged from the Settings page's own route (POST /api/settings/card), never approved here.
+		if (/^set_[0-9A-Z]{26}$/.test(id)) {
+			if (decision === "once") return { status: 409, body: { error: "press Stage it on the card: a settings change is staged from your own device, then applied on the Settings page" } };
+			return answerSettings(this.settingsAnswerEnv(), id, "reject", body);
+		}
 		if (/^app_[0-9A-Z]{26}$/.test(id))
 			return answerApp(
 				{
@@ -3674,6 +3688,28 @@ export class Runtime {
 		}
 		const archived = await this.applyDelete(p);
 		return { status: 200, body: { ok: true, archived_to: archived } };
+	}
+
+	/** What a settings card reads: the plugin settings the Settings page writes, offered ones among them, and the house's personas. */
+	settingsCardEnv(): SettingsCardEnv {
+		return {
+			house: this.house,
+			now: this.now,
+			log: this.log,
+			view: async () => {
+				await bundledOffers();
+				return { fields: settingFields(this.plugins, this.config.pluginsOff), off: new Set(offeredNow(this.plugins, this.config.pluginsOff).map((o) => o.name)), personas: [...this.personas.personas.keys()] };
+			},
+		};
+	}
+
+	private settingsAnswerEnv() {
+		return { house: this.house, now: this.now, log: this.log, emit: (type: string, persona: string, run: string, data: unknown) => this.bus.emitBots(type, persona, run, data), tell: (t: string, nid: string) => this.tell(ADMIN, t, nid) };
+	}
+
+	/** The Settings route staged a settings card's change: the card is answered, and the admin told. */
+	settingsCardStaged(id: string): { status: number; body: unknown } {
+		return answerSettings(this.settingsAnswerEnv(), id, "staged");
 	}
 
 	/** What an app card is checked against: the apps there are, the mcp.json servers, and the bots that can be given a server. */

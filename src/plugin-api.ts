@@ -19,9 +19,11 @@ export type Effect = "read" | "write";
  * The version of this API. A plugin may say which it needs (`Plugin.api`); one that needs a newer one than this bots has is refused with a
  * sentence instead of failing on a missing hook. 1: tools, config, start, pages, apps, providers. 2: opt-ins, house hooks, plugin messages,
  * the run's messages and hop, page routes, badges and events. 3: config.settings, a setting's fields on the Settings page. 4: HouseHooks.recall,
- * a ranking of recall's documents by meaning. 5: PluginService.open, a route the plugin authenticates itself, and RelayOpts.agent.
+ * a ranking of recall's documents by meaning. 5: PluginService.open, a route the plugin authenticates itself, and RelayOpts.agent. 6: a page's
+ * place "settings", a Settings tab of its own. 7: config.place "model" and the setting kinds "server", "key_file" and "model", for a key that
+ * names a model of its own on an OpenAI-compatible server (a voice model, an embedding model).
  */
-export const PLUGIN_API = 5;
+export const PLUGIN_API = 7;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -98,6 +100,11 @@ export type PluginConfig = {
 	readonly key: string;
 	/** The fields of the key the Settings page shows and changes, on the General tab under the plugin's name (API 3). The rest of the key stays by hand. */
 	readonly settings?: readonly PluginSetting[];
+	/**
+	 * Where the settings are drawn: "general" (the default), or "model", the Model tab after the house's model, for a key that names a model of its own
+	 * (API 7). A plugin bundled with bots whose key is absent is offered there too, off, so filling in its required fields turns it on.
+	 */
+	readonly place?: "general" | "model";
 	parse(raw: unknown, ctx: { readonly file: string; /** The house's model block, for a setting that defaults to the model's server. */ readonly model?: { readonly id: string; readonly baseUrl: string; readonly keyFile?: string } }): unknown;
 };
 
@@ -110,8 +117,13 @@ export type PluginSetting = {
 	readonly at?: string;
 	/** One plain line, at most 40 characters. */
 	readonly label: string;
-	/** "int" a whole number (at least `min`), "duration" a length such as 15m or 2h, "text" one line, "yesno" a switch, "choice" one of `choices`, "persona" one of the house's personas (its id). */
-	readonly kind: "int" | "duration" | "text" | "yesno" | "choice" | "persona";
+	/**
+	 * "int" a whole number (at least `min`), "duration" a length such as 15m or 2h, "text" one line, "yesno" a switch, "choice" one of `choices`,
+	 * "persona" one of the house's personas (its id). API 7: "server" an OpenAI-compatible server's address ending at /v1 (empty: the house model's),
+	 * "key_file" a file name in ~/.config/bots/ that holds that server's key (the page saves a pasted key into it), "model" a model id the page can
+	 * list from the plugin's "server" field (or the house model's server) with its "key_file".
+	 */
+	readonly kind: "int" | "duration" | "text" | "yesno" | "choice" | "persona" | "server" | "key_file" | "model";
 	/** One plain line, at most 200 characters. */
 	readonly help?: string;
 	/** For "int": the least it may be; absent, 0. */
@@ -260,10 +272,11 @@ export type PluginPage = {
 	readonly styles?: readonly string[];
 	/**
 	 * Where it shows: "sidebar" (the default); "apps", a section of Settings' Apps tab under its table, for a plugin that adds apps; "home", a
-	 * section of Home after what needs you; "chat", a section of each persona's chat above the thread, with `ctx.persona` (API 3). A section is
-	 * drawn under the page's label only when its view returns something, and has no address, alias or icon of its own.
+	 * section of Home after what needs you; "chat", a section of each persona's chat above the thread, with `ctx.persona` (API 3); "settings", a
+	 * Settings tab of its own before System, for a plugin's own settings (API 6). A section is drawn under the page's label only when its view
+	 * returns something, and has no address, alias or icon of its own; a Settings tab has no alias or icon either.
 	 */
-	readonly place?: "sidebar" | "apps" | "home" | "chat";
+	readonly place?: "sidebar" | "apps" | "home" | "chat" | "settings";
 	/** A short address of its own, `#/<alias>[/...]`, that opens the page with the rest of the path: for a page that was the core's (the Board's #/board). Never one of the page's own views. */
 	readonly alias?: string;
 	/** The sidebar's icon for it: one of the page's own icon names (board, page, ...; ui/js/dom.js). Default page. */

@@ -22,11 +22,13 @@ test("repository, bugs and homepage name one GitHub project, and the package sta
 	});
 	assert.equal(new Set(found).size, 1, `the three links name ${found.join(", ")}`);
 	assert.equal(pkg.private, true);
-	assert.equal(pkg.license, "MIT");
+	assert.equal(pkg.license, "Apache-2.0");
 });
 
-test("the license file is MIT and names a holder", () => {
+test("the license file is Apache 2.0 and the notice names a holder", () => {
 	const text = fs.readFileSync(path.join(ROOT, "LICENSE"), "utf8");
-	assert.match(text, /^MIT License\n/);
-	assert.match(text, /^Copyright \(c\) 2026 \S.*$/m);
+	assert.match(text, /^\s*Apache License\n\s*Version 2\.0, January 2004\n/);
+	assert.match(text, /END OF TERMS AND CONDITIONS/);
+	const notice = fs.readFileSync(path.join(ROOT, "NOTICE"), "utf8");
+	assert.match(notice, /^Copyright 2026 \S.*$/m);
 });

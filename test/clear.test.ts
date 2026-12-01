@@ -214,7 +214,7 @@ test("what a read is: the core read tools, MCP and connection reads by the gate,
 		origin: (n: string) => (n === "n8n_get_rows" ? { server: "n8n", tool: "get_rows" } : n === "n8n_run" ? { server: "n8n", tool: "run" } : undefined),
 	};
 	const read = readClass(gate, "mcp_call", "connection_call");
-	assert.deepEqual([...CLEARABLE_TOOLS].sort(), ["bots_docs", "bots_persona_options", "build_status", "list_files", "mcp_search", "read_file", "recall", "task_list"]);
+	assert.deepEqual([...CLEARABLE_TOOLS].sort(), ["bots_docs", "bots_persona_options", "bots_settings_read", "build_status", "list_files", "mcp_search", "read_file", "recall", "task_list"]);
 	for (const t of [...CLEARABLE_TOOLS, "bots_skill_read", "bots_persona_read"]) assert.ok(read(t, {}), t);
 	for (const t of ["shell", "browser", "write_file", "build", "bots_spawn", "kb_search"]) assert.ok(!read(t, {}), t);
 	assert.ok(read("mcp_call", { tool: "n8n/get_workflow_details", arguments: {} }));

@@ -17,8 +17,9 @@ const change = (r: Awaited<ReturnType<typeof rig>>, set: Record<string, unknown>
 test("the General tab gets each loaded plugin's settings: the value in the file, the running one and the default", async () => {
 	const r = await rig({ yaml: BASE + "tasks_daily: 30\n", plugins: [DIAL, TASKS_DIR] });
 	try {
-		const ps = (await r.get()).body.edit.fields.plugins;
-		assert.deepEqual(ps.map((p: { plugin: string }) => p.plugin), ["dial", "tasks"]);
+		const all = (await r.get()).body.edit.fields.plugins;
+		const ps = all.filter((p: { on: boolean }) => p.on);
+		assert.deepEqual(ps.map((p: { plugin: string; place: string }) => [p.plugin, p.place]), [["dial", "general"], ["tasks", "general"]]);
 		const dial = ps[0].fields;
 		assert.deepEqual(dial.map((f: { id: string }) => f.id), ["dial.level", "dial.loud", "dial.tone", "dial.name", "dial.who"]);
 		assert.deepEqual([dial[0].file, dial[0].default, dial[3].file, dial[3].required], [null, 3, "one", true]);
@@ -74,7 +75,9 @@ test("a value of the wrong kind, one the plugin's parse refuses, or a required f
 test("a plugin that is not loaded has no settings on the page and its key cannot be set from it", async () => {
 	const r = await rig({ yaml: "# the house\nconcurrency: 1\n", plugins: [] });
 	try {
-		assert.deepEqual((await r.get()).body.edit.fields.plugins, []);
+		// Only the bundled plugins with a model of their own are offered while their key is absent, off and on the Model tab.
+		const ps = (await r.get()).body.edit.fields.plugins;
+		assert.deepEqual(ps.map((p: { plugin: string; on: boolean; place: string }) => [p.plugin, p.on, p.place]), [["voice", false, "model"], ["embeddings", false, "model"]]);
 		assert.equal((await change(r, { tasks_daily: 5 })).status, 400);
 	} finally {
 		await r.close();
@@ -105,5 +108,56 @@ test("a persona field takes one of the house's personas", async () => {
 		assert.match(readCandidate(r.root)!.text, /who: "?ops"?/);
 	} finally {
 		await r.close();
+	}
+});
+
+const MODEL = "# the house\nconcurrency: 1\nmodel:\n  base_url: http://127.0.0.1:1234/v1\n  id: m\n";
+
+test("an offered bundled plugin is turned on by saving its required fields: its block is staged, and its own parse judges it", async () => {
+	const r = await rig({ yaml: MODEL, plugins: [], personas: { ops: persona("Ops.", "") } });
+	try {
+		const voice = (await r.get()).body.edit.fields.plugins.find((p: { plugin: string }) => p.plugin === "voice");
+		assert.deepEqual(voice.fields.map((f: { id: string; kind: string }) => [f.id, f.kind]), [["voice.id", "model"], ["voice.base_url", "server"], ["voice.key_file", "key_file"], ["voice.persona", "persona"]]);
+		const a = await change(r, { "voice.id": "rt-1", "voice.persona": "ops" });
+		assert.equal(a.status, 200, JSON.stringify(a.body));
+		assert.match(readCandidate(r.root)!.text, /voice:\n  id: "?rt-1"?\n  persona: "?ops"?\n/);
+		assert.equal(r.yaml(), MODEL, "bots.yaml waits for Apply");
+		// The rest of the block stays out of reach, and a value the plugin's parse refuses is refused with its sentence.
+		const bad = await change(r, { "voice.base_url": "http://127.0.0.1:8000/v1/realtime" });
+		assert.equal(bad.status, 400);
+		assert.match(bad.body.error, /must be the server's root/);
+	} finally {
+		await r.close();
+	}
+});
+
+test("a plugin's own server and key are checked as the house model's: an address, a plain file name, and no key over plain http to another computer", async () => {
+	const r = await rig({ yaml: MODEL, plugins: [] });
+	try {
+		const cases: [Record<string, unknown>, RegExp][] = [
+			[{ "embeddings.id": "e", "embeddings.base_url": "ftp://x/v1" }, /Server must be an http or https address/],
+			[{ "embeddings.id": "e", "embeddings.key_file": "../token" }, /Key must be a plain file name/],
+			[{ "embeddings.id": "e", "embeddings.key_file": "token" }, /Key must be a plain file name/],
+			[{ "embeddings.id": "e", "embeddings.base_url": "http://192.168.1.9:1234/v1", "embeddings.key_file": "emb_key" }, /sent over plain http/],
+		];
+		for (const [set, why] of cases) {
+			const a = await change(r, set);
+			assert.equal(a.status, 400, JSON.stringify(set));
+			assert.match(a.body.error, why, JSON.stringify(set));
+		}
+		const ok = await change(r, { "embeddings.id": "e", "embeddings.base_url": "https://emb.example.com/v1", "embeddings.key_file": "emb_key" });
+		assert.equal(ok.status, 200, JSON.stringify(ok.body));
+		assert.match(readCandidate(r.root)!.text, /embeddings:\n  id: "?e"?\n  base_url: "?https:\/\/emb\.example\.com\/v1"?\n  key_file: "?emb_key"?\n/);
+	} finally {
+		await r.close();
+	}
+});
+
+test("a plugin turned off is not offered, and one already loaded is shown as on", async () => {
+	const off = await rig({ yaml: MODEL + `plugins_off: [${path.join(import.meta.dirname, "..", "plugins", "voice")}]\n`, plugins: [] });
+	try {
+		assert.deepEqual((await off.get()).body.edit.fields.plugins.map((p: { plugin: string }) => p.plugin), ["embeddings"]);
+	} finally {
+		await off.close();
 	}
 });

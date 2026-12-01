@@ -63,7 +63,7 @@ export const SAVE_TOOLS = ["bots_remember", "bots_rewrite_memory", "recall", "bo
  * connection reads the gate lists let through (readClass in src/clear.ts, which keptWork and the elision of old results share). An unlisted MCP
  * call, a plugin, shell, browser or build call counts as work kept.
  */
-export const READ_ONLY_TOOLS = ["read_file", "list_files", "recall", "bots_skill_read", "bots_persona_read", "bots_persona_options", "task_list", "build_status", "mcp_search", "bots_docs"];
+export const READ_ONLY_TOOLS = ["read_file", "list_files", "recall", "bots_skill_read", "bots_persona_read", "bots_persona_options", "bots_settings_read", "task_list", "build_status", "mcp_search", "bots_docs"];
 
 /** Marks a blocked call in the transcript, which is how the run record learns the run was stopped. */
 export const STOPPED = "this run's context is full";

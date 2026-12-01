@@ -19,11 +19,12 @@ import type { ScriptCard } from "../script-card.ts";
 import { check, checkDelete, file, MAX_PENDING, proposedNotice, readPending, readProposal, sendersWarning, sha256, what, writePending, type Proposal } from "../proposal.ts";
 import { localIso } from "../records.ts";
 import { proposeApp, type AppCardEnv } from "../app-card.ts";
+import { proposeSettings, settingsNow, settingsText, type SettingsCardEnv } from "../settings-card.ts";
 import { escapeControls } from "../text.ts";
 import type { BrowserEnv } from "./browser.ts";
 import { caller, text, type ToolEnv } from "./common.ts";
 
-export type AdminEnv = BrowserEnv & { notice(text: string, id: string, about?: string): void; proposed(p: Proposal): void; cardAdded?(c: McpCard): void; scriptCardAdded?(c: ScriptCard): void; /** Where an app card is made: absent, the admin has no bots_app_propose to call (a test). */ appCards?: AppCardEnv; /** Where a git card is made; absent in a test, as appCards. */ gitCards?: GitCardEnv };
+export type AdminEnv = BrowserEnv & { notice(text: string, id: string, about?: string): void; proposed(p: Proposal): void; cardAdded?(c: McpCard): void; scriptCardAdded?(c: ScriptCard): void; /** Where an app card is made: absent, the admin has no bots_app_propose to call (a test). */ appCards?: AppCardEnv; /** Where a git card is made; absent in a test, as appCards. */ gitCards?: GitCardEnv; /** Where a settings card is made and the settings are read; absent in a test, as appCards. */ settingsCards?: SettingsCardEnv };
 
 /** A proposal's bots.mcp names are checked as the runtime checks persona.md: against the MCP config, when readable. */
 const mcpCheckOf = (env: ToolEnv): McpCheck => {
@@ -248,7 +249,38 @@ export function adminTools(env: AdminEnv) {
 		},
 	});
 
-	return { read, options, propose, del, app, git };
+	const settingsRead = defineTool({
+		name: "bots_settings_read",
+		description: `The settings ${env.house.owner.name} can change on the Settings page, as the next start reads them: the name, the limits, the model and the plugins' settings (the voice model, the embedding model), with the names bots_settings_propose takes. Never a key.`,
+		parameters: obj({}),
+		replay: "safe",
+		execute: async (_args, api, context) => {
+			const c = await caller(api as never, context);
+			if (c.conv.kind !== "persona" || c.conv.persona !== ADMIN) return text("Not available: only the admin reads the settings.");
+			if (!env.settingsCards) return text("Not available here.");
+			return text(settingsText(await settingsNow(env.settingsCards), env.house.owner.name));
+		},
+	});
+
+	const settingsPropose = defineTool({
+		name: "bots_settings_propose",
+		description: `Ask ${env.house.owner.name} to change settings the Settings page changes, on a card: the name, a limit, the model's keys, or a plugin's setting such as the voice or embedding model. Read bots_settings_read first for the names and what they are now. ${cap(env.house.owner.name)} stages it from the card and applies it with a restart; nothing changes before. You never set or see a key: a key_file names a file ${env.house.owner.name} fills. Use it only when ${env.house.owner.name} asks for the change. End your turn after proposing.`,
+		parameters: obj({
+			set: opt({ type: "object", additionalProperties: true, description: "Settings by their dotted names (owner.name, concurrency, voice.id, embeddings.base_url, ...): text, a number, yes/no, or null to leave the field out. May be left out when model is given." } as never),
+			model: opt({ type: "object", additionalProperties: true, description: "Keys of the default model's entry (id, thinking, context_window, max_tokens, images, base_url, key_file, ...), or null to leave one out. May be left out." } as never),
+			why: str({ description: `One line: why, in ${env.house.owner.name}'s words where there are some.` }),
+		}),
+		replay: "safe",
+		execute: async ({ set, model, why }, api, context) => {
+			const c = await caller(api as never, context);
+			if (c.conv.kind !== "persona" || c.conv.persona !== ADMIN) return text("Not available: only the admin proposes settings.");
+			if (!env.settingsCards) return text("Not proposed: settings cards are not available here.");
+			const map = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
+			return text(await proposeSettings(env.settingsCards, api, context, c.run?.runId ?? "", { set: map(set), model: map(model), why: String(why ?? "") }));
+		},
+	});
+
+	return { read, options, propose, del, app, git, settingsRead, settingsPropose };
 }
 
 /** The catalogue the admin reads before proposing: the persona.md format, opt-in tools and MCP servers with their tools. */

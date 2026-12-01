@@ -78,4 +78,4 @@ New here? [Getting Started](docs/getting-started.md) is one page from install to
 
 ## License
 
-bots is made by [Field Bureau and Werkstatt LLC](https://fieldbw.com) and released under the MIT license ([LICENSE](LICENSE)).
+bots is made by [Field Bureau and Werkstatt LLC](https://fieldbw.com) and released under the Apache License 2.0 ([LICENSE](LICENSE), [NOTICE](NOTICE)).

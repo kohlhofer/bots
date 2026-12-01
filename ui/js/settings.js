@@ -11,7 +11,7 @@ import { clock } from "./time.js";
 import { hue, who } from "./people.js";
 import { barView, card, kTokens, row, withBar } from "./widgets.js";
 import { appsSection, pluginAppsSection } from "./apps.js";
-import { appsTabHref, appsTabOf, appsTabs } from "./plugins.js";
+import { appsTabHref, appsTabOf, appsTabs, appsTabSection, settingsTabs } from "./plugins.js";
 import { REVIEW_LINE, reviewSection } from "./review.js";
 import { ABOUT_LINE, aboutSection } from "./about.js";
 
@@ -49,10 +49,12 @@ const TABS = [
   ["review", "Review", REVIEW_LINE],
   ["system", "System", "Who can open this page, updates, and this computer"],
 ];
-// A plugin that adds apps (Composio) has a tab of its own after MCP & APIs, while it is loaded: its id is "plugin:<plugin>/<page>".
+// A plugin that adds apps (Composio) has a tab of its own after MCP & APIs, and a plugin's page placed in Settings (Agents) one before System,
+// while the plugin is loaded: its id is "plugin:<plugin>/<page>".
 const tabsNow = () => {
   const out = [...TABS];
   out.splice(out.findIndex(t => t[0] === "apps") + 1, 0, ...appsTabs().map(p => ["plugin:" + p.plugin + "/" + p.id, p.label, "The apps " + p.label + " adds", appsTabHref(p)]));
+  out.splice(out.findIndex(t => t[0] === "system"), 0, ...settingsTabs().map(p => ["plugin:" + p.plugin + "/" + p.id, p.label, p.label, appsTabHref(p)]));
   return out;
 };
 const tabOf = r => {
@@ -81,7 +83,8 @@ function pageBody(tab) {
   if (tab === "apps") return [cardOf([appsSection()].flat(), "MCP & APIs")];
   if (tab.startsWith("plugin:")) {
     const p = appsTabOf(route());
-    return [p ? cardOf(pluginAppsSection(p).flat(), p.label) : h("p", { class: "setup-note" }, "No tab here: the plugin that has it is not loaded, or it is off.")];
+    if (!p) return [h("p", { class: "setup-note" }, "No tab here: the plugin that has it is not loaded, or it is off.")];
+    return [cardOf(p.place === "settings" ? [appsTabSection(p)] : pluginAppsSection(p).flat(), p.label)];
   }
   if (tab === "about") return [cardOf(aboutSection(), "About you")];
   return reviewSection().map((part, i) => cardOf(part, i ? "Week" : "Cast"));
@@ -100,10 +103,11 @@ export function settingsView() {
     return withBar(bar, h("main", { class: "set-page" }, S.settingsError ? h("div", { class: "error-line" }, "Could not load the settings: " + S.settingsError) : h("p", { class: "sub" }, "Loading…")));
   }
   let body;
-  if (tab === "model") body = [cardOf(modelSection(d.model, e), "Model")];
+  const placed = where => (e && e.fields && e.fields.plugins || []).filter(p => (p.place || "general") === where);
+  if (tab === "model") body = [cardOf(modelSection(d.model, e), "Model"), ...placed("model").map(p => cardOf(pluginSettingsSection(e, p), cap(p.plugin)))];
   else if (tab === "plugins") body = pluginsSection(d.plugins, e);
   else if (tab === "system") body = [e ? cardOf(accessSection(e), "Who can open this page") : null, cardOf(updatesSection(d), "Updates"), cardOf(pushSection(), "Notifications"), cardOf(computerSection(d.computer), "This computer")];
-  else body = e && e.fields ? [cardOf(youSection(e), "You"), cardOf(limitsSection(e), "Limits"), ...(e.fields.plugins || []).map(p => cardOf(pluginSettingsSection(e, p), cap(p.plugin)))] : [h("p", { class: "setup-note" }, "These settings could not be read: " + plainReason(e && e.why_not))];
+  else body = e && e.fields ? [cardOf(youSection(e), "You"), cardOf(limitsSection(e), "Limits"), ...placed("general").map(p => cardOf(pluginSettingsSection(e, p), cap(p.plugin)))] : [h("p", { class: "setup-note" }, "These settings could not be read: " + plainReason(e && e.why_not))];
   return withBar(bar, h("main", { class: "set-page" },
     ...top,
     h("p", { class: "set-lede" }, "A change waits at the top of this page until you apply it. Everything else lives in bots.yaml in your house folder."),
@@ -449,6 +453,10 @@ function openForm(which) {
   else if (f && which.startsWith("plugin:")) {
     const p = (f.plugins || []).find(x => "plugin:" + x.plugin === which);
     ed.form = p ? Object.fromEntries(p.fields.map(x => [x.id, x.kind === "yesno" ? (x.file == null ? x.default === true : x.file === true) : x.file == null ? "" : String(x.file)])) : {};
+    // A key file is a choice first (none, or the house model's when there is no server of its own) and a file second.
+    // A required persona starts on the first one, as its list shows it.
+    for (const x of p ? p.fields : []) if (x.kind === "persona" && x.required && !ed.form[x.id] && S.personas.length) ed.form[x.id] = S.personas[0].id;
+    for (const x of p ? p.fields : []) if (x.kind === "key_file") { ed.form["pick:" + x.id] = x.file == null ? "none" : "file"; if (x.file == null) ed.form[x.id] = p.plugin + "_key"; }
   }
   render();
   if (f && which === "model") afterModelOpen(f.model);
@@ -698,37 +706,98 @@ const settingWords = (x, v) => v == null ? null : x.kind === "yesno" ? (v ? "Yes
 // The house's personas as a choice, and the one set now even when it is not one of them (a typo by hand): the page shows it rather than hide it.
 const labelled = (el, label) => { el.setAttribute("aria-label", label); return el; };
 const personaChoices = now => [...(now && !S.personas.some(q => q.id === now) ? [[now, now + " (no such persona)"]] : []), ...S.personas.map(q => [q.id, who(q.id)])];
+// A plugin's model on its own server: what an empty server or key means, in words. `server` is the server field's value (null: the house model's).
+const serverOf = (p, pick) => { const s = p.fields.find(x => x.kind === "server"); return s ? pick(s) : null; };
+const emptyWords = (x, server) => x.kind === "server" ? "The house model's server" : x.kind === "key_file" ? (server ? "None" : "The house model's key") : null;
 function pluginSettingsSection(e, p) {
   const which = "plugin:" + p.plugin;
+  const req = p.fields.find(x => x.required && (x.kind === "model" || x.kind === "text")) || p.fields.find(x => x.required);
   const out = [head(cap(p.plugin), canEdit(e) && ed.open !== which ? editLink(which) : null)];
+  if (p.place === "model" && p.line) out.push(h("p", { class: "setup-note" }, p.line));
+  if (p.on === false) out.push(h("p", { class: "setup-note" }, "Off. " + (p.fields.some(x => x.file != null) ? "It turns on when you apply the waiting change." : canEdit(e) ? "Press Edit and choose " + (req ? "the " + req.label.toLowerCase() : "its settings") + " to turn it on; it starts when bots restarts." : "It turns on once its settings are in bots.yaml.")));
   if (ed.open !== which) {
+    // An off plugin with nothing staged is the note alone.
+    if (p.on === false && p.fields.every(x => x.file == null)) return out;
     for (const x of p.fields) {
       const now = x.running == null ? x.default : x.running, then = x.file == null ? x.default : x.file;
-      out.push(row(x.label, now == null ? h("span", { class: "muted" }, "Not set") : settingWords(x, now), x.running == null && x.default != null ? h("span", { class: "sub" }, " (the default)") : null, String(now) === String(then) ? null : h("span", { class: "sub after" }, "→ " + (then == null ? "not set" : settingWords(x, then)) + " after restart"), x.help ? help(x.help) : null));
+      const empty = emptyWords(x, serverOf(p, s => s.running));
+      out.push(row(x.label, now == null ? h("span", { class: "muted" }, empty || "Not set") : x.kind === "model" || x.kind === "server" || x.kind === "key_file" ? mono(String(now)) : settingWords(x, now), x.running == null && x.default != null ? h("span", { class: "sub" }, " (the default)") : null, String(now) === String(then) ? null : h("span", { class: "sub after" }, "→ " + (then == null ? (emptyWords(x, serverOf(p, s => s.file)) || "not set") : settingWords(x, then)) + " after restart"), x.help && p.on !== false ? help(x.help) : null));
     }
     return out;
   }
   for (const x of p.fields) {
+    if (x.kind === "server" || x.kind === "key_file" || x.kind === "model") { out.push(modelFieldRow(p, x)); continue; }
     const input = x.kind === "yesno" ? h("label", { class: "chk" }, h("input", { type: "checkbox", checked: !!ed.form[x.id], "data-key": key(x.id), onchange: ev => { ed.form[x.id] = ev.target.checked; } }), " " + x.label)
       : x.kind === "choice" || x.kind === "persona" ? labelled(pickOf(x.id, [...(x.required ? [] : [["", x.default != null ? "The default (" + settingWords(x, x.default) + ")" : "Not set"]]), ...(x.kind === "persona" ? personaChoices(ed.form[x.id]) : x.choices)]), x.label)
       : field(x.id, { inputmode: x.kind === "int" ? "numeric" : "text", placeholder: x.default != null ? String(x.default) : "", "aria-label": x.label });
     out.push(row(x.label, input, x.help ? help(x.help) : null, !x.required && x.kind !== "yesno" && x.kind !== "choice" && x.kind !== "persona" ? help("Empty uses " + (x.default != null ? "the default." : "nothing.")) : null));
   }
-  out.push(...formActions(() => {
+  out.push(...formActions(async () => {
     const set = {};
     for (const x of p.fields) {
       const v = ed.form[x.id];
       if (x.kind === "yesno") { if (v !== (x.file == null ? x.default === true : x.file === true)) set[x.id] = !!v; continue; }
+      if (x.kind === "key_file" && ed.form["pick:" + x.id] !== "file") { if (x.file != null) set[x.id] = null; continue; }
       const t = String(v == null ? "" : v).trim();
       if (t === (x.file == null ? "" : String(x.file))) continue;
       if (!t) { if (x.required) { ed.msg = x.label + " cannot be left empty."; render(); return; } set[x.id] = null; continue; }
       if (x.kind === "int") { if (!/^\d+$/.test(t)) { ed.msg = x.label + " must be a whole number."; render(); return; } set[x.id] = Number(t); }
       else set[x.id] = t;
     }
+    if (!(await savePluginKey(p))) return;
     if (!Object.keys(set).length) { closeForm(); return; }
     stage("/api/settings/change", { set });
   }));
   return out;
+}
+
+// A plugin's own server, its key, and its model with List models, as the house model's form draws them.
+function modelFieldRow(p, x) {
+  const f = ed.form, note = x.help ? help(x.help) : null;
+  const server = p.fields.find(y => y.kind === "server"), keyF = p.fields.find(y => y.kind === "key_file");
+  const ownServer = server && String(f[server.id] || "").trim();
+  if (x.kind === "server") return row(x.label, field(x.id, { placeholder: "Empty: the house model's server", "aria-label": x.label }), note);
+  if (x.kind === "key_file") {
+    const pick = f["pick:" + x.id];
+    return row(x.label, pickOf("pick:" + x.id, [["none", ownServer ? "None: the server does not ask for one" : "The house model's key"], ["file", "A key, kept in a file only you can read"]]),
+      pick === "file" ? [
+        h("input", { type: "password", class: "app-in", value: f["paste:" + x.id] || "", autocomplete: "off", placeholder: f["saved:" + x.id] ? "Saved. Paste again to replace it." : "Paste the key", "aria-label": x.label + ": paste the key", "data-key": key("paste:" + x.id), oninput: ev => { f["paste:" + x.id] = ev.target.value; } }),
+        help("bots saves it in ~/.config/bots/" + (String(f[x.id] || "").trim() || "…") + ", readable only by you, and never shows it again. Leave it empty to keep the file as it is."),
+        h("details", {}, h("summary", { class: "muted" }, "File name"), field(x.id, { "aria-label": x.label + " file name" }))] : null, note);
+  }
+  const listed = ed.listed;
+  const pick = listed && listed.length ? pickOf(x.id, [...(listed.some(y => y.id === f[x.id]) ? [] : [[f[x.id] || "", f[x.id] ? f[x.id] + " (typed)" : "Choose a model…"]]), ...listed.map(y => [y.id, y.id])]) : null;
+  return row(x.label, pick || field(x.id, { "aria-label": x.label }),
+    h("div", { class: "actions" }, h("button", { class: "btn", type: "button", disabled: ed.busy || ed.listing, onclick: () => listPluginModels(p, server, keyF) }, ed.listing ? "Asking the server…" : listed ? "List again" : "List models")),
+    ed.listMsg ? h("div", { class: "error-line", role: "status" }, ed.listMsg) : null, note);
+}
+
+// Saves a key pasted into a plugin's key field into its file, before List models or Save use it. True when there was nothing to save or it saved.
+async function savePluginKey(p) {
+  const x = p.fields.find(y => y.kind === "key_file");
+  const f = ed.form;
+  const pasted = x && f["pick:" + x.id] === "file" ? String(f["paste:" + x.id] || "").trim() : "";
+  if (!pasted) return true;
+  try { await post("/api/settings/model/key", { file: String(f[x.id] || "").trim(), key: pasted }); f["paste:" + x.id] = ""; f["saved:" + x.id] = true; return true; }
+  catch (err) { ed.msg = err.message; render(); return false; }
+}
+
+// Lists the models of the plugin's server, or of the house model's server with its key when the plugin has none of its own.
+async function listPluginModels(p, server, keyF) {
+  const f = ed.form, m = S.settings && S.settings.model;
+  const own = server && String(f[server.id] || "").trim();
+  const base = own || (m && m.configured && !m.hosted ? m.base_url : "");
+  if (!base) { ed.listMsg = "Type the server's address first: the house model is not on a server bots can ask."; render(); return; }
+  const file = keyF && f["pick:" + keyF.id] === "file" ? String(f[keyF.id] || "").trim() : !own && m && m.key && m.key.source !== "none" ? m.key.file : null;
+  ed.listing = true; ed.listMsg = ""; render();
+  try {
+    if (await savePluginKey(p)) {
+      const r = await post("/api/settings/model/list", { base_url: base, key_file: file || null });
+      ed.listed = r.models;
+      if (!r.models.length) ed.listMsg = "The server lists no models.";
+    }
+  } catch (err) { ed.listMsg = err.message; ed.listed = null; }
+  ed.listing = false; render();
 }
 
 // ---- Model ----

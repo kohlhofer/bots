@@ -403,6 +403,46 @@ function appCardRow(a) {
       a.run ? h("a", { href: runLink(a.run, a.asked_at), class: "link" }, "See the run") : null));
 }
 
+// Admin asks to change settings. Stage it does what the Settings page's Save does, from this card (only from your own device), then the
+// change waits on the Settings page for Apply and restart like any other; Refuse answers the card.
+const settingWord = v => v === null || v === undefined ? "not set" : v === true ? "yes" : v === false ? "no" : String(v);
+function settingsCardRow(a) {
+  const stageIt = async (btn, confirm) => {
+    btn.disabled = true;
+    try {
+      await api("/api/settings/card", { method: "POST", body: JSON.stringify({ id: a.id, hash: a.hash, ...(confirm ? { confirm: true } : {}) }) });
+      S.flash = ""; S.note = "Staged. It waits on the Settings page until you apply it with a restart.";
+    } catch (err) {
+      if (err.data && err.data.needs_confirm && !confirm) {
+        if (window.confirm("This removes a line of bots.yaml that has a comment on it: " + (err.data.comments_lost || []).join(" ") + "\nStage it anyway?")) return stageIt(btn, true);
+      } else S.flash = "Could not stage " + who(a.from) + "’s card: " + err.message;
+    }
+    soon("approvals", "status");
+  };
+  const refuse = async e => {
+    const reason = prompt("Reason to give " + who(a.from) + " (optional)");
+    if (reason === null) return;
+    e.currentTarget.disabled = true;
+    try { await api("/api/approvals/" + encodeURIComponent(a.id), { method: "POST", body: JSON.stringify({ decision: "reject", message: reason || undefined }) }); S.flash = ""; }
+    catch (err) { S.flash = "Could not answer " + who(a.from) + "’s card: " + err.message; }
+    soon("approvals", "status");
+  };
+  return h("section", { class: "prop" },
+    h("div", { class: "title" }, avatar(a.from), h("span", {}, who(a.from) + " asks to change ", h("b", {}, a.lines.length === 1 ? a.lines[0].label : a.lines.length + " settings"))),
+    h("div", { class: "facts" }, h("span", {}, "asked ", time(a.asked_at))),
+    h("h3", {}, "The change"),
+    h("ul", {}, a.lines.map(l => h("li", {}, h("b", {}, l.label + ":"), " ", h("span", { class: "mono" }, settingWord(l.from)), " → ", h("span", { class: "mono" }, settingWord(l.to))))),
+    a.warnings.map(w => h("div", { class: "error-line" }, w)),
+    h("h3", {}, "Why"),
+    h("p", { class: "reason" }, a.why),
+    h("p", { class: "muted" }, "Stage it puts the change on the Settings page, as your own Save there would; nothing runs differently until you apply it there with a restart. It works from this computer or your own devices on your tailnet."),
+    h("div", { class: "actions" },
+      h("button", { class: "btn primary", onclick: e => stageIt(e.currentTarget, false) }, "Stage it"),
+      h("button", { class: "btn", onclick: refuse }, "Refuse"),
+      h("a", { href: "#/settings", class: "link" }, "Open Settings"),
+      a.run ? h("a", { href: runLink(a.run, a.asked_at), class: "link" }, "See the run") : null));
+}
+
 // Admin asks for a git connection a shell can use. The card shows what a shell could reach; Add writes it and stores the token typed here.
 function gitCardRow(a) {
   const field = secretField("Token for " + a.name, "git-card:" + a.id);
@@ -556,6 +596,7 @@ export function needsApproval(a) { return !(a.kind === "browser" && a.state !== 
 export function approvalLine(a) {
   if (a.kind === "about") return "Add a line to About you";
   if (a.kind === "app") return "Add the MCP server " + a.name;
+  if (a.kind === "settings") return "Change " + (a.lines.length > 2 ? a.lines.length + " settings" : a.lines.map(l => l.label).join(", "));
   if (a.kind === "git") return "Add the git connection " + a.name;
   if (a.kind === "mcp") return "Run " + a.server + "/" + a.tool;
   if (a.kind === "note") return "Keep a note for " + who(a.persona);
@@ -567,14 +608,14 @@ export function approvalLine(a) {
 
 // One card, whatever its kind.
 function cardRow(a) {
-  return a.kind === "mcp" ? mcpRow(a) : a.kind === "browser" ? browserRow(a) : a.kind === "script" ? scriptRow(a) : a.kind === "limit" ? limitRow(a) : a.kind === "about" ? aboutRow(a) : a.kind === "app" ? appCardRow(a) : a.kind === "git" ? gitCardRow(a) : a.kind === "port" ? portRow(a) : a.kind === "note" ? noteRow(a) : proposalRow(a);
+  return a.kind === "mcp" ? mcpRow(a) : a.kind === "browser" ? browserRow(a) : a.kind === "script" ? scriptRow(a) : a.kind === "limit" ? limitRow(a) : a.kind === "about" ? aboutRow(a) : a.kind === "app" ? appCardRow(a) : a.kind === "git" ? gitCardRow(a) : a.kind === "settings" ? settingsCardRow(a) : a.kind === "port" ? portRow(a) : a.kind === "note" ? noteRow(a) : proposalRow(a);
 }
 
 // A card folded to one line (who, what, when) until it is opened: some are long (a diff, a form, a script). A browser card whose run waits for
 // the answer now is drawn open, since it has minutes. What is open stays open across renders, on the Approvals page and in the chat alike.
 // A few words of what the card is about, so two cards of one kind tell apart while folded: the note, the call's arguments, the reason given.
 function cardHint(a) {
-  const t = a.kind === "note" || a.kind === "about" ? a.line : a.kind === "mcp" ? a.args_text : a.kind === "limit" ? a.summary : a.reason;
+  const t = a.kind === "note" || a.kind === "about" ? a.line : a.kind === "mcp" ? a.args_text : a.kind === "limit" ? a.summary : a.kind === "settings" ? a.why : a.reason;
   const one = String(t || "").replace(/\s+/g, " ").trim();
   return one.length > 120 ? one.slice(0, 119) + "…" : one;
 }

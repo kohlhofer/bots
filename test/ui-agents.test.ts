@@ -63,3 +63,29 @@ test("Let in shows the token once with the address and the Claude Code command; 
 	assert.ok(sent.some(([p]) => p === "clients/C1/revoke"));
 	assert.doesNotMatch(pageText(ag.view(ctx)), /Codex/);
 });
+
+test("Agents is a Settings tab of its own, before System, while the plugin is loaded: the page alone, no apps table, and its 0.5.0 address lands there", async (t) => {
+	const { page } = await startPage(t);
+	const { S } = await mod("state");
+	const { route } = await mod("router");
+	const plugins = await mod("plugins");
+	const { settingsNav, settingsView } = await mod("settings");
+	plugins.setImporter(async () => ({ view: (ctx: { h: (...a: unknown[]) => unknown }) => ctx.h("p", {}, "the agents let in") }));
+	const navNames = () => findAll(settingsNav(), (n) => n.tag === "a").map((a) => pageText(a).trim());
+	S.pages = [];
+	assert.ok(!navNames().includes("Agents"), "no Agents tab while the plugin is not loaded");
+	S.pages = [{ plugin: "mcp-server", id: "agents", label: "Agents", module: "agents.js", styles: [], place: "settings" }];
+	assert.deepEqual(plugins.sidebarPages(), [], "it is not in the sidebar");
+	const names = navNames();
+	assert.deepEqual(names.slice(-2), ["Agents", "System"], "its tab comes right before System");
+	assert.equal(findAll(settingsNav(), (n) => n.tag === "a" && pageText(n).trim() === "Agents")[0].attrs.href, "#/settings/plugin/mcp-server/agents");
+
+	page.location.hash = "#/plugin/mcp-server/agents";
+	assert.deepEqual(route(), { view: "apps", plugin: "mcp-server", page: "agents" }, "the sidebar page's old address opens the tab");
+	assert.equal(page.location.hash, "#/settings/plugin/mcp-server/agents");
+
+	await plugins.loadAppsTab(route());
+	const text = pageText(settingsView());
+	assert.match(text, /the agents let in/);
+	assert.doesNotMatch(text, /The services the bots use/, "no apps table or its intro on a plugin's own settings tab");
+});

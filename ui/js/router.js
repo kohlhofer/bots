@@ -17,13 +17,18 @@ export function route() {
   // Settings is the house's page, in tabs. Apps, About you and Review are tabs of it that keep their own view, so what loads and refreshes them is unchanged.
   // Settings once had one section, Connections, which became Apps; Apps, About you and Review were pages of their own: those old addresses still land there.
   if (p[0] === "settings" && p[1] === "connections") { location.replace("#/settings/apps"); return { view: "apps" }; }
-  // A plugin that adds apps has a tab of its own (plugins.js appsTabs): the Apps view, for the plugin's apps and its page.
+  // A plugin that adds apps has a tab of its own (plugins.js appsTabs), as has a page placed in Settings (settingsTabs): the Apps view, for the plugin's apps and its page.
   if (p[0] === "settings" && p[1] === "plugin" && p[2] && p[3]) return { view: "apps", plugin: decodeURIComponent(p[2]), page: decodeURIComponent(p[3]) };
   if (p[0] === "settings" && OWN_VIEW_TABS.includes(p[1])) return { view: p[1] };
   if (p[0] === "settings") return { view: "settings", tab: ["model", "plugins", "system"].includes(p[1]) ? p[1] : "general" };
   if (OWN_VIEW_TABS.includes(p[0])) { location.replace("#/settings/" + p[0]); return { view: p[0] }; }
   // A plugin's page (ui/js/plugins.js). Voice was the core's own page at #/voice before it was a plugin: that old address still lands there.
   // The rest of the path is the page's own (a task on the Board: #/plugin/tasks/board/<id>).
+  // A page that became a Settings tab (Agents was a sidebar page in 0.5.0) is opened there from its old address.
+  if (p[0] === "plugin" && p[1] && p[2] && (S.pages || []).some(x => (x.place === "settings" || x.place === "apps") && x.plugin === decodeURIComponent(p[1]) && x.id === decodeURIComponent(p[2]))) {
+    location.replace("#/settings/plugin/" + p[1] + "/" + p[2]);
+    return { view: "apps", plugin: decodeURIComponent(p[1]), page: decodeURIComponent(p[2]) };
+  }
   if (p[0] === "plugin" && p[1] && p[2]) return { view: "plugin", plugin: decodeURIComponent(p[1]), page: decodeURIComponent(p[2]), path: rest(p.slice(3)) };
   if (p[0] === "voice") { location.replace("#/plugin/voice/talk"); return { view: "plugin", plugin: "voice", page: "talk" }; }
   if (p[0] === "feed") return { view: "feed", kind: p[1] || "all" };

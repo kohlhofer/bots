@@ -4,15 +4,15 @@ Another AI agent, such as Claude Code or any program that speaks MCP, can ask yo
 
 ## Turn it on
 
-1. Settings, Plugins: add `mcp-server` (it is in the list of plugins that come with bots) and restart from the waiting bar. The sidebar gains an Agents page.
-2. On the Agents page, type a name for the agent (Claude Code) and press Let in. The page shows the agent's token once, with the address and the command that connects Claude Code:
+1. Settings, Plugins: add `mcp-server` (it is in the list of plugins that come with bots) and restart from the waiting bar. Settings gains an Agents tab, before System.
+2. On Settings, Agents, type a name for the agent (Claude Code) and press Let in. The tab shows the agent's token once, with the address and the command that connects Claude Code:
 
    ```
    claude mcp add --transport http bots http://127.0.0.1:7766/plugins/mcp-server/mcp --header "Authorization: Bearer bots_agent_..."
    ```
 
-   Another MCP client takes the address (Streamable HTTP) and the token as a bearer token. An agent on another computer of your tailnet uses the address you open the page on, with the same path.
-3. Revoke on the Agents page shuts an agent out at its next request. Only a hash of each token is kept (`runs/mcp-server/clients.json`), so a lost token is not shown again: revoke the agent and let it in anew.
+   Another MCP client takes the address (Streamable HTTP) and the token as a bearer token. An agent on another computer of your tailnet uses the address you open bots on, with the same path.
+3. Revoke on the Agents tab shuts an agent out at its next request. Only a hash of each token is kept (`runs/mcp-server/clients.json`), so a lost token is not shown again: revoke the agent and let it in anew.
 
 ## What an agent can do
 
@@ -35,4 +35,4 @@ The persona answers you in the request's thread, so its answers are in your chat
 
 ## How it is built
 
-The plugin is `plugins/mcp-server` ([Plugins](plugins.md)). The address is its open route (`PluginService.open`, plugin API 5): the core checks the Host as for every request, refuses a request that carries an Origin header (a web page's), reads the body as JSON of at most 1 MB, and leaves the token to the plugin; the page's own bearer token is not an agent's. The MCP server is stateless: each POST gets a fresh server, answered as JSON; a GET is 405. After 30 refused tokens in a minute every request is refused for the rest of it. The desk (`plugins/mcp-server/desk.ts`) follows the house's events to tie runs, cards, hand-offs and answers to each request, and keeps the requests in `runs/mcp-server/requests.json` for 7 days.
+The plugin is `plugins/mcp-server` ([Plugins](plugins.md)). The Agents tab is its page placed in Settings (plugin API 6), and the address its open route (`PluginService.open`, plugin API 5): the core checks the Host as for every request, refuses a request that carries an Origin header (a web page's), reads the body as JSON of at most 1 MB, and leaves the token to the plugin; the page's own bearer token is not an agent's. The MCP server is stateless: each POST gets a fresh server, answered as JSON; a GET is 405. After 30 refused tokens in a minute every request is refused for the rest of it. The desk (`plugins/mcp-server/desk.ts`) follows the house's events to tie runs, cards, hand-offs and answers to each request, and keeps the requests in `runs/mcp-server/requests.json` for 7 days.

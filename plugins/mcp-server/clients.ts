@@ -1,4 +1,4 @@
-// The agents the owner let in: each has a name the bots see ("Claude Code") and a token of its own, made on the Agents page and shown once.
+// The agents the owner let in: each has a name the bots see ("Claude Code") and a token of its own, made on the Agents tab of Settings and shown once.
 // Only a hash of the token is kept (runs/mcp-server/clients.json), so the file gives no one a way in, and revoking one deletes its line.
 // A token is never the page's bearer token: an agent holds a token that reaches the MCP endpoint and nothing else.
 import { createHash, randomBytes } from "node:crypto";

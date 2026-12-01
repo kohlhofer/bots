@@ -178,6 +178,37 @@ test("a plugin's settings are a card of their own on General: the default when i
 	assert.deepEqual(s.post("/api/settings/change").map((c) => c.body), [{ set: { tasks_daily: 8 } }, { set: { "dial.name": "two", "dial.who": "news" } }], "the switch left as it was is not sent");
 });
 
+test("a plugin's own model is a card on the Model tab: off until its model is chosen, listed from the house model's server, and a pasted key goes to its file first", async (t) => {
+	const f = (id: string, label: string, kind: string, over: Any = {}) => ({ id, label, kind, help: null, min: null, choices: null, default: null, required: false, file: null, running: null, ...over });
+	const PLUGINS = [
+		{ plugin: "tasks", on: true, place: "general", line: "", fields: [f("tasks_daily", "Tasks a day", "int", { default: 20 })] },
+		{ plugin: "embeddings", on: false, place: "model", line: "Search by meaning.", fields: [f("embeddings.id", "Embedding model", "model", { required: true }), f("embeddings.base_url", "Server", "server"), f("embeddings.key_file", "Key", "key_file")] },
+	];
+	const s = await shell(t, () => settings({ fields: { ...settings().edit.fields, plugins: PLUGINS } }));
+	s.page.on("POST", "/api/settings/model/list", () => ({ models: [{ id: "nomic-embed", context: null, tools: null }, { id: "qwen3", context: null, tools: true }] }));
+	s.page.on("POST", "/api/settings/model/key", () => ({ saved: true, file: "emb_key" }));
+	s.page.on("POST", "/api/settings/change", () => ({ staged: true }));
+	assert.doesNotMatch(s.text(), /Embedding model/, "not on General");
+	await s.tab("model");
+	assert.match(s.text(), /Embeddings Edit Search by meaning\. Off\. Press Edit and choose the embedding model to turn it on/);
+	assert.doesNotMatch(s.text(), /The house model's server/, "an off card with nothing staged is its note alone");
+	const card = findAll(s.root, (n) => n.tag === "section" && n.attrs["aria-label"] === "Embeddings")[0];
+	fire(findAll(card, (n) => n.tag === "button" && pageText(n).trim() === "Edit")[0], "click");
+	await settle();
+	await s.press("List models");
+	assert.deepEqual(s.post("/api/settings/model/list").map((c) => c.body), [{ base_url: "http://127.0.0.1:11434/v1", key_file: null }], "the house model's server, with its key (none here)");
+	const pick = findAll(s.root, (n) => n.tag === "select" && n.kids.some((o: Any) => o.attrs.value === "nomic-embed"))[0];
+	fire(pick, "change", { target: { value: "nomic-embed" } });
+	await settle();
+	s.type("Server", "https://emb.example.com/v1");
+	fire(findAll(s.root, (n) => n.tag === "select" && n.kids.some((o: Any) => o.attrs.value === "file"))[0], "change", { target: { value: "file" } });
+	await settle();
+	s.type("Key: paste the key", "sk-1");
+	await s.press("Save");
+	assert.deepEqual(s.post("/api/settings/model/key").map((c) => c.body), [{ file: "embeddings_key", key: "sk-1" }]);
+	assert.deepEqual(s.post("/api/settings/change").map((c) => c.body), [{ set: { "embeddings.id": "nomic-embed", "embeddings.base_url": "https://emb.example.com/v1", "embeddings.key_file": "embeddings_key" } }]);
+});
+
 test("a value that waits for a restart is shown beside the one running", async (t) => {
 	const lim = LIMITS.map((l) => (l.key === "concurrency" ? { ...l, file: 3 } : l));
 	const s = await shell(t, () => settings({ fields: { ...settings().edit.fields, limits: lim, owner: { explicit: "Sam", file: "Sam", running: "Alex", fallback: "Alex", legacy: true } } }));
@@ -450,9 +481,10 @@ test("the page's code never reads the address, takes a key anywhere but the mode
 	const mine = src.slice(src.indexOf("// ---- Changing things ----"), src.indexOf("// For tests: no check made, none on its way, no form open."));
 	assert.ok(mine.length > 2000);
 	assert.ok(!/\blocation\b/.test(mine), "no plugin form is ever filled from the address");
-	// One key box, the model's, which posts to its own route and is never drawn with a value the server sent.
-	assert.equal(mine.match(/type: "password"/g)?.length, 1);
+	// Two key boxes, the model's and a plugin's model's, each posting to the key route and never drawn with a value the server sent.
+	assert.equal(mine.match(/type: "password"/g)?.length, 2);
 	assert.match(mine, /type: "password", class: "app-in", value: f\.key_paste \|\| ""/);
+	assert.match(mine, /type: "password", class: "app-in", value: f\["paste:" \+ x\.id\] \|\| ""/);
 	assert.ok(!/innerHTML|insertAdjacentHTML|document\.write/.test(mine));
 	const settings = src.slice(src.indexOf("// The Settings page:"), src.indexOf("// For tests: no check made, none on its way, no form open."));
 	assert.ok(!/—/.test(settings), "no em dash in the page's words");

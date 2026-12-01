@@ -1,5 +1,5 @@
 // An MCP server in bots (docs/agents.md): another agent, Claude Code or any MCP client, connects with a token of its own and asks the bots
-// for things. The owner lets an agent in on the Agents page, which shows its token once; the agent's MCP client sends it as a bearer token to
+// for things. The owner lets an agent in on the Agents tab of Settings, which shows its token once; the agent's MCP client sends it as a bearer token to
 // /plugins/mcp-server/mcp, a route the plugin authenticates itself (PluginService.open, API 5). A request is relayed to the persona as the
 // agent's (ServiceEnv.relay with `agent`): from bots, never the owner's words, so the run is untrusted and anything the owner must approve
 // waits as a card. The plugin is added from Settings, Plugins; it has no bots.yaml key.
@@ -35,7 +35,7 @@ function authenticate(req: IncomingMessage, res: ServerResponse, r: Running): { 
 	const client = auth.startsWith("Bearer ") ? r.clients.check(auth.slice(7).trim()) : undefined;
 	if (!client) {
 		r.failures.push(now);
-		reply(res, 401, { error: "missing or unknown agent token: let the agent in on bots' Agents page and use the token it shows" }, { "www-authenticate": 'Bearer realm="bots"' });
+		reply(res, 401, { error: "missing or unknown agent token: let the agent in on Settings, Agents in bots and use the token it shows" }, { "www-authenticate": 'Bearer realm="bots"' });
 		return undefined;
 	}
 	return { id: client.id, name: client.name };
@@ -106,7 +106,7 @@ function service(env: ServiceEnv, house: HouseEnv) {
 export const plugin: Plugin = {
 	name: "mcp-server",
 	description: "Let other agents, such as Claude Code, ask your bots for things over MCP, each with a token of its own.",
-	api: 5,
+	api: 6,
 	house(e: HouseEnv) {
 		houses.set(e.work, e);
 		return {};
@@ -117,7 +117,7 @@ export const plugin: Plugin = {
 		return service(env, house);
 	},
 	ui: "ui",
-	pages: [{ id: "agents", label: "Agents", module: "agents.js", styles: ["agents.css"], icon: "plug" }],
+	pages: [{ id: "agents", label: "Agents", module: "agents.js", styles: ["agents.css"], place: "settings" }],
 };
 
 export default plugin;

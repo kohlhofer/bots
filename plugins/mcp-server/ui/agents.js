@@ -1,6 +1,7 @@
-// The Agents page: which other agents (Claude Code, any MCP client) may ask the bots for things, each with a token of its own. Letting one in
-// shows its token once, with the address and the command that connects Claude Code; Revoke shuts it out at its next request. A plugin page
-// (docs/plugins.md): it imports nothing of the core and draws with the context it is handed.
+// The Agents tab of Settings: which other agents (Claude Code, any MCP client) may ask the bots for things, each with a token of its own. Letting
+// one in shows its token once, with the address and the command that connects Claude Code; Revoke shuts it out at its next request. A plugin page
+// placed in Settings (docs/plugins.md): the tab draws its card and title, so it has no bar; it imports nothing of the core and draws with the
+// context it is handed.
 
 let C = null;
 const h = (...a) => C.h(...a);
@@ -22,7 +23,7 @@ export function resetForTest() { Object.assign(S, fresh()); }
 
 export function view(ctx) {
   C = ctx;
-  return ctx.withBar(ctx.barView({ title: "Agents" }), h("main", { class: "page ag-page" }, body()));
+  return h("div", { class: "ag-page" }, body());
 }
 
 export async function load(ctx) {

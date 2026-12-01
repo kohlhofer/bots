@@ -26,7 +26,7 @@ export function setImporter(fn) { importer = fn; }
 const keyOf = p => p.plugin + "/" + p.id;
 const fileUrl = (plugin, name) => "/ui/plugins/" + plugin + "/" + name;
 
-// The pages the sidebar lists; a page placed in Apps is a Settings tab instead (appsTabs), and one placed on Home or in the chat a section there (pluginSections).
+// The pages the sidebar lists; a page placed in Apps or Settings is a Settings tab instead (settingsTabs), and one placed on Home or in the chat a section there (pluginSections).
 export const sidebarPages = () => (S.pages || []).filter(p => !p.place || p.place === "sidebar");
 // The page a route names, from what the house listed; null when it lists none such (the plugin is not loaded, or its page is off).
 export const pageOf = r => sidebarPages().find(p => p.plugin === r.plugin && p.id === r.page) || null;
@@ -38,7 +38,7 @@ export function contextFor(p, persona = null) {
   const base = "/api/plugins/" + p.plugin + "/";
   const r = route();
   const here = r.view === "plugin" && r.plugin === p.plugin && r.page === p.id;
-  const home = p.alias ? "#/" + p.alias : pageHref(p);
+  const home = p.place === "apps" || p.place === "settings" ? appsTabHref(p) : p.alias ? "#/" + p.alias : pageHref(p);
   return Object.freeze({
     plugin: p.plugin,
     page: p.id,
@@ -153,7 +153,10 @@ export function pluginBack(r) {
 // The tab draws the table of that plugin's apps, then the page, without the bar: its module loaded the first time it is drawn, then drawn
 // with view(ctx) like a page. Its load(ctx) runs each time its tab is opened (loadAppsTab).
 export const appsTabs = () => (S.pages || []).filter(p => p.place === "apps");
-export const appsTabOf = r => r.plugin ? appsTabs().find(p => p.plugin === r.plugin && p.id === r.page) || null : null;
+// A page placed in Settings (place "settings") is a Settings tab of its own before System, at the same kind of address: the page alone, for a
+// plugin's own settings (the mcp-server plugin's Agents). Both kinds are the Apps view in the router, so the address means one thing before the pages load.
+export const settingsTabs = () => (S.pages || []).filter(p => p.place === "settings");
+export const appsTabOf = r => r.plugin ? (S.pages || []).find(p => (p.place === "apps" || p.place === "settings") && p.plugin === r.plugin && p.id === r.page) || null : null;
 export const appsTabHref = p => "#/settings/plugin/" + encodeURIComponent(p.plugin) + "/" + encodeURIComponent(p.id);
 export function appsTabSection(p) {
   const e = loaded.get(keyOf(p));

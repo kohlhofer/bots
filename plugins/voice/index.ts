@@ -11,13 +11,16 @@ export function voicePlugin(opts: VoiceOpts = {}): Plugin {
 	return {
 		name: "voice",
 		description: "Talk to a persona by voice from the web page, through a realtime voice model.",
-		api: 3,
+		api: 7,
 		config: {
 			key: "voice",
-			// The page changes who answers and which voice model; the server, its key and the rest of the block stay by hand (docs/voice.md).
+			// The whole block is on the Settings page's Model tab (docs/voice.md); with no block there, filling it in turns voice on.
+			place: "model",
 			settings: [
+				{ at: "id", label: "Voice model", kind: "model", required: true, help: "A realtime model's id, as its server lists it." },
+				{ at: "base_url", label: "Server", kind: "server", help: "The voice server's address, ending at /v1. Empty: the house model's server." },
+				{ at: "key_file", label: "Key", kind: "key_file", help: "The file in bots' config folder that holds the voice server's key." },
 				{ at: "persona", label: "Persona that answers", kind: "persona", required: true, help: "Spoken requests go to this persona." },
-				{ at: "id", label: "Voice model", kind: "text", required: true, help: "The realtime model's id, as its server lists it." },
 			],
 			parse: (raw, ctx) => parseVoiceBlock(raw, ctx.file, ctx.model),
 		},

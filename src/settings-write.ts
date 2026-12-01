@@ -14,7 +14,7 @@ import { formatDuration, parseConfig, readConfigText, resolveSpec, type Config }
 import { fingerprint, foldersOf, offers, resolveChoice, specFor, stableDir, type Folders } from "./plugin-folder.ts";
 import { tilde } from "./settings.ts";
 import { escapeControls } from "./text.ts";
-import { changeLabels, changeOps, changedKeys, CORE_PAGE_MODEL_KEYS, deepKeys, LIMITS, modelOps, pageKey, pluginFields, SWITCH_DROPS, switchOps, type ModelAt, type PluginField } from "./settings-fields.ts";
+import { limitValue, changeLabels, changeOps, changedKeys, CORE_PAGE_MODEL_KEYS, deepKeys, LIMITS, modelOps, pageKey, SWITCH_DROPS, switchOps, type ModelAt, type PluginField } from "./settings-fields.ts";
 import { DEFAULT_KIND, PROVIDER_DIRS, providerFor, providers } from "./providers.ts";
 import { catalogModels } from "./catalog.ts";
 import { readSignIn, realLogin, signInFile, SignIns } from "./signin.ts";
@@ -24,7 +24,9 @@ import { unified } from "./diff.ts";
 import { KEY_OVER_HTTP, keyOverPlainHttp, listModels, resolveModel } from "./model.ts";
 import { ensureOwnDir } from "./secret-file.ts";
 import { judgePlugins, type PluginsJson } from "./plugin-cli.ts";
-import { bundledOn, claimable, claimRefusal, startRefusal } from "./plugin.ts";
+import { bundledOn, claimable, claimRefusal, firstLine, startRefusal } from "./plugin.ts";
+import { readSettingsCard, settingsCardHash } from "./settings-card.ts";
+import { bundledOffers, offered as offeredNow, settingFields, type Offer } from "./settings-offers.ts";
 import { CORE_OPT_INS } from "./persona.ts";
 import { headSha, type Runtime } from "./runtime.ts";
 import { CHECKOUT, realOr } from "./shell-box.ts";
@@ -275,10 +277,31 @@ export function settingsWrites(h: Helpers) {
 		return same ? (startRefusal(cfg, r.personas.personas, r.plugins.catalog, CORE_OPT_INS) ?? claimsOf(cfg, r)) : undefined;
 	}
 
-	/** A key of the candidate that no loaded plugin claims, or a claimed key its plugin refuses: the start would refuse it too. */
+	/** A key of the candidate that no loaded plugin claims, or a claimed key its plugin refuses: the start would refuse it too. An offered plugin's key is checked by its own parse, as its start will. */
 	function claimsOf(cfg: Config, r: Runtime): string | undefined {
 		const why = claimRefusal(claimable(cfg), r.plugins);
-		return why ? plain(why) : undefined;
+		if (why) return plain(why);
+		const c = claimable(cfg);
+		for (const o of offered(r)) {
+			const raw = cfg.extra?.[o.plugin.config.key];
+			if (raw === undefined || raw === null) continue;
+			try {
+				o.plugin.config.parse(raw, { file: c.file, ...(c.model ? { model: c.model } : {}) });
+			} catch (err) {
+				return plain(firstLine(err));
+			}
+		}
+		// A plugin's own server gets its key only over https or on this computer, as the house model's does.
+		for (const pf of plugged(r).filter((f) => f.kind === "server")) {
+			const block = cfg.extra?.[pf.key] as Record<string, unknown> | undefined;
+			const kf = plugged(r).find((f) => f.kind === "key_file" && f.plugin === pf.plugin);
+			const at = (f: PluginField) => f.path.slice(1).reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), block);
+			const url = block && at(pf), file = kf && block ? at(kf) : undefined;
+			try {
+				if (typeof url === "string" && typeof file === "string" && keyOverPlainHttp({ baseUrl: url, keyFile: file })) return `${pf.label}: ${KEY_OVER_HTTP}. Use an https address, or no key.`;
+			} catch {}
+		}
+		return undefined;
 	}
 
 	/** What the page's edits start from: the staged candidate when there is a fresh one, else bots.yaml. A candidate made from a file that has changed since is stale. */
@@ -309,8 +332,11 @@ export function settingsWrites(h: Helpers) {
 		return both ? changeLabels(both[0], both[1], plugged(r)) : [];
 	}
 
-	/** The settings of the plugins that run now: the page writes these, and only while their plugin is loaded. */
-	const plugged = (r: Runtime): PluginField[] => pluginFields(r.plugins.active);
+	const ready = async (): Promise<void> => void (await bundledOffers());
+	const offered = (r: Runtime): Offer[] => offeredNow(r.plugins, r.config.pluginsOff);
+
+	/** The settings the page writes: the plugins that run now, and the bundled ones it offers. */
+	const plugged = (r: Runtime): PluginField[] => settingFields(r.plugins, r.config.pluginsOff);
 
 	/** A sentence when `text` differs from `current` in a key this page does not write (bind, port, allowed_hosts, mcp_config, model.compat ...), else undefined. */
 	function outsideThePage(r: Runtime, current: string, text: string): string | undefined {
@@ -426,19 +452,7 @@ export function settingsWrites(h: Helpers) {
 			return { error: from.cand ? `The staged changes would not start: ${plain((err as Error).message)}. Discard them to go on.` : `bots.yaml does not read as it is: ${plain((err as Error).message)}`, fields: null };
 		}
 		const raw = (YAML.parse(from.text) ?? {}) as Record<string, unknown> & { owner?: { name?: unknown } };
-		const value = (c: Config, key: string): number | string => {
-			switch (key) {
-				case "concurrency": return c.concurrency;
-				case "hop_limit": return c.hopLimit;
-				case "runs_per_hour": return c.runsPerHour;
-				case "turns": return c.turns;
-				case "timeout": return formatDuration(c.timeoutMs);
-				case "max_messages_per_run": return c.maxMessagesPerRun;
-				case "memory_chars": return c.memoryChars;
-				case "builds_daily": return c.buildsDaily;
-				default: return formatDuration(c.buildTimeoutMs);
-			}
-		};
+		const value = limitValue;
 		const s = cfg.model;
 		const fallback = cfg.owner.why === "legacy" ? "Alex" : "the owner";
 		return {
@@ -485,8 +499,13 @@ export function settingsWrites(h: Helpers) {
 		};
 		const byPlugin = new Map<string, PluginField[]>();
 		for (const f of plugged(r)) byPlugin.set(f.plugin, [...(byPlugin.get(f.plugin) ?? []), f]);
+		const offers = new Set(offered(r).map((o) => o.name));
 		return [...byPlugin].map(([plugin, fs]) => ({
 			plugin,
+			// Off: a bundled plugin whose key is absent; saving its required fields turns it on at the restart.
+			on: !offers.has(plugin),
+			place: fs[0]!.place,
+			line: escapeControls(([...r.plugins.active, ...offered(r)].find((a) => a.name === plugin)?.plugin.description ?? "").slice(0, 300)),
 			fields: fs.map((f) => ({ id: f.id, label: f.label, kind: f.kind, help: f.help ?? null, min: f.min ?? null, choices: f.choices ?? null, default: f.default ?? null, required: !!f.required, file: at(cfg.extra, f), running: at(r.config.extra, f) })),
 		}));
 	}
@@ -659,8 +678,38 @@ export function settingsWrites(h: Helpers) {
 		});
 	}
 
+	/** The edits for a model block from the page (or a settings card): the default model's entry, key by key; {kind} moves it to another provider. A string is why not. */
+	function modelBlockOps(text: string, given: Record<string, unknown>): Op[] | string {
+		let explicit = new Set<string>();
+		let now: Record<string, unknown> = {};
+		let at: ModelAt = { path: ["model"], kind: DEFAULT_KIND };
+		try {
+			const cfg = parseConfig(text, config.house, process.env);
+			at = modelAt(cfg);
+			const m = entryRaw((YAML.parse(text) ?? {}) as Record<string, unknown>, at);
+			if (m) explicit = new Set(Object.keys(m));
+			const s = cfg.model;
+			const p = s && providerFor(s.kind);
+			if (s) now = { ...(p ? p.values(endpointOf(s)) : {}), id: s.id, thinking: s.thinking, context_window: s.contextWindow, max_tokens: s.maxTokens, images: s.images };
+		} catch {}
+		// {kind} moves the entry to another provider: the old one's keys go, and the new one's fields are written whole.
+		const block = { ...given };
+		const want = block.kind === undefined ? at.kind : typeof block.kind === "string" ? block.kind.trim() : "";
+		delete block.kind;
+		if (!providerFor(want)) return `kind must be one of ${providers().map((p) => p.kind).join(", ")}.`;
+		let ops: Op[] | string;
+		if (want !== at.kind) {
+			const moved = switchOps(explicit, want, at, DEFAULT_KIND);
+			const core = new Set([...explicit].filter((k) => (CORE_PAGE_MODEL_KEYS as readonly string[]).includes(k)));
+			const rest = modelOps(block, core, {}, { ...at, kind: want });
+			ops = typeof rest === "string" ? rest : [...moved, ...rest];
+		} else ops = modelOps(block, explicit, now, at);
+		return ops;
+	}
+
 	async function handle(r: Runtime, req: http.IncomingMessage, res: Res, method: string, route: string): Promise<boolean> {
 		if (method !== "POST") return false;
+		await ready();
 		if (route === "/api/settings/restart") {
 			await restart(r, req, res);
 			return true;
@@ -680,6 +729,30 @@ export function settingsWrites(h: Helpers) {
 			});
 			return true;
 		}
+		// POST /api/settings/card {id, hash, confirm?}: the owner stages an admin's settings card from it, as their own save on this page would; the
+		// card is answered only once the change is staged. The card's values meet the same checks as the forms' (changeOps, modelBlockOps, stage).
+		if (route === "/api/settings/card") {
+			await guarded(r, req, res, ["id", "hash", "confirm"], async (b) => {
+				if (typeof b.id !== "string" || !/^set_[0-9A-Z]{26}$/.test(b.id)) return { status: 400, body: { error: "id must be a settings card's id." } };
+				if (b.confirm !== undefined && typeof b.confirm !== "boolean") return { status: 400, body: { error: "confirm must be true or false." } };
+				const found = readSettingsCard(r.house, b.id);
+				if (!found || found.done) return { status: 404, body: { error: `no pending settings card ${b.id}` } };
+				const c = found.card;
+				if (settingsCardHash(c) !== c.hash) return { status: 409, body: { error: "the card was altered after it was made; refuse it and ask again" } };
+				if (b.hash !== c.hash) return { status: 409, body: { error: "this card is not the one you saw; reload the page and look again" } };
+				const from = base();
+				if ("error" in from) return { status: 409, body: from };
+				const set = changeOps(c.set, plugged(r), [...r.personas.personas.keys()]);
+				if (typeof set === "string") return { status: 400, body: { error: set } };
+				const model = Object.keys(c.model).length ? modelBlockOps(from.text, c.model) : [];
+				if (typeof model === "string") return { status: 400, body: { error: model } };
+				const ops = [...set, ...model];
+				const out = ops.length ? await stage(r, ops, b.confirm === true) : { status: 200, body: { staged: !!from.cand, already: true } };
+				if (out.status === 200) r.settingsCardStaged(c.id);
+				return out;
+			});
+			return true;
+		}
 		// POST /api/settings/model {block: {base_url, id, key_file, thinking, context_window, max_tokens, images}, confirm?}: the model block, key by key.
 		if (route === "/api/settings/model") {
 			await guarded(r, req, res, ["block", "confirm"], async (b) => {
@@ -687,30 +760,7 @@ export function settingsWrites(h: Helpers) {
 				if (b.confirm !== undefined && typeof b.confirm !== "boolean") return { status: 400, body: { error: "confirm must be true or false." } };
 				const from = base();
 				if ("error" in from) return { status: 409, body: from };
-				let explicit = new Set<string>();
-				let now: Record<string, unknown> = {};
-				let at: ModelAt = { path: ["model"], kind: DEFAULT_KIND };
-				try {
-					const cfg = parseConfig(from.text, config.house, process.env);
-					at = modelAt(cfg);
-					const m = entryRaw((YAML.parse(from.text) ?? {}) as Record<string, unknown>, at);
-					if (m) explicit = new Set(Object.keys(m));
-					const s = cfg.model;
-					const p = s && providerFor(s.kind);
-					if (s) now = { ...(p ? p.values(endpointOf(s)) : {}), id: s.id, thinking: s.thinking, context_window: s.contextWindow, max_tokens: s.maxTokens, images: s.images };
-				} catch {}
-				// {kind} moves the entry to another provider: the old one's keys go, and the new one's fields are written whole.
-				const block = { ...(b.block as Record<string, unknown>) };
-				const want = block.kind === undefined ? at.kind : typeof block.kind === "string" ? block.kind.trim() : "";
-				delete block.kind;
-				if (!providerFor(want)) return { status: 400, body: { error: `kind must be one of ${providers().map((p) => p.kind).join(", ")}.` } };
-				let ops: Op[] | string;
-				if (want !== at.kind) {
-					const moved = switchOps(explicit, want, at, DEFAULT_KIND);
-					const core = new Set([...explicit].filter((k) => (CORE_PAGE_MODEL_KEYS as readonly string[]).includes(k)));
-					const rest = modelOps(block, core, {}, { ...at, kind: want });
-					ops = typeof rest === "string" ? rest : [...moved, ...rest];
-				} else ops = modelOps(block, explicit, now, at);
+				const ops = modelBlockOps(from.text, b.block as Record<string, unknown>);
 				if (typeof ops === "string") return { status: 400, body: { error: ops } };
 				if (!ops.length) return { status: 200, body: { staged: !!from.cand, already: true, version: from.fileSha, candidate: from.cand?.candidate_sha ?? null, changes: from.cand ? labelsOf(r, from.cand.text) : [] } };
 				return stage(r, ops, b.confirm === true);
@@ -834,7 +884,7 @@ export function settingsWrites(h: Helpers) {
 		return false;
 	}
 
-	return { handle, editView, guarded, validate, refusal, updateState };
+	return { handle, editView, guarded, validate, refusal, updateState, ready };
 }
 
 /** Where the page writes the default model: the `model:` block, or its entry of `models:`. */

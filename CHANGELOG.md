@@ -2,6 +2,13 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.6.0
+
+- bots is now under the Apache License 2.0 instead of MIT. The copyright line moved to a NOTICE file.
+- Admin can change settings for you on request. It reads what Settings shows and proposes a change on a card that lists each setting from and to; Stage it puts the change on the Settings page, where you apply it with a restart as usual.
+- Settings, Model now has the voice model and the embedding model beside the house's model, each with its server, its key and List models. A house without them can turn voice and search by meaning on there.
+- Agents moved from the sidebar into Settings, as a tab before System. A link to its old address opens the tab.
+
 ## 0.5.0
 
 - Cards fold to one line (who, what, a few words of it, when) until you open them, and each bot's chat shows the cards it is waiting on you for, above the conversation. A browser card whose run is waiting for you right now stays open.

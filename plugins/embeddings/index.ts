@@ -172,13 +172,15 @@ export function embeddingsPlugin(opts: EmbedOpts = {}): Plugin {
 	return {
 		name: "embeddings",
 		description: "Search by meaning: recall also finds what was said in other words, with an embedding model of your choice.",
-		api: 4,
+		api: 7,
 		config: {
 			key: "embeddings",
+			// On the Settings page's Model tab; with no block there, filling in the model turns search by meaning on.
+			place: "model",
 			settings: [
-				{ at: "id", label: "Embedding model", kind: "text", required: true, help: "The model's id, as its server lists it, for example Qwen3-Embedding-0.6B or nomic-embed-text." },
-				{ at: "base_url", label: "Server", kind: "text", help: "An OpenAI-compatible server's address ending at /v1. Empty: the house model's server." },
-				{ at: "key_file", label: "Key file", kind: "text", help: "A file name in ~/.config/bots/ holding the server's key. Empty with no server: the model's key." },
+				{ at: "id", label: "Embedding model", kind: "model", required: true, help: "The model's id, as its server lists it, for example Qwen3-Embedding-0.6B or nomic-embed-text." },
+				{ at: "base_url", label: "Server", kind: "server", help: "An OpenAI-compatible server's address ending at /v1. Empty: the house model's server." },
+				{ at: "key_file", label: "Key", kind: "key_file", help: "The file in bots' config folder that holds the server's key." },
 				{ at: "query_prefix", label: "Query prefix", kind: "text", help: "Put before every search, for models that want an instruction there (Qwen3-Embedding, E5)." },
 			],
 			parse: (raw, ctx) => parseEmbeddingsBlock(raw, ctx.file, ctx.model),

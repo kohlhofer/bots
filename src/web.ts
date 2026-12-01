@@ -1228,6 +1228,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		if (method === "GET" && route === "/api/model") return json(res, 200, { configured: r.modelConfigured, ...(r.modelView ?? {}) }, { "cache-control": "no-store" });
 
 		// GET /api/settings: the Settings page, read only: the model (never its key), the plugins and a little of this computer. A plugin's own check runs on each read.
+		if (method === "GET" && route === "/api/settings") await settings.ready();
 		if (method === "GET" && route === "/api/settings") return json(res, 200, { ...r.settingsSetup(), edit: settings.editView(r, req), update: await settings.updateState(r, false) }, { "cache-control": "no-store" });
 		// GET /api/update[?check=1]: what version runs and, when asked, the latest release (src/release.ts). Asking is the owner's press; nothing asks at start.
 		if (method === "GET" && route === "/api/update") return json(res, 200, await settings.updateState(r, url.searchParams.get("check") === "1"), { "cache-control": "no-store" });
