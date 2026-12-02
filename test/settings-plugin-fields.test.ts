@@ -75,9 +75,9 @@ test("a value of the wrong kind, one the plugin's parse refuses, or a required f
 test("a plugin that is not loaded has no settings on the page and its key cannot be set from it", async () => {
 	const r = await rig({ yaml: "# the house\nconcurrency: 1\n", plugins: [] });
 	try {
-		// Only the bundled plugins with a model of their own are offered while their key is absent, off and on the Model tab.
+		// Only the bundled plugins with settings are offered while their key is absent, off: two on the Model tab, the digest on General.
 		const ps = (await r.get()).body.edit.fields.plugins;
-		assert.deepEqual(ps.map((p: { plugin: string; on: boolean; place: string }) => [p.plugin, p.on, p.place]), [["voice", false, "model"], ["embeddings", false, "model"]]);
+		assert.deepEqual(ps.map((p: { plugin: string; on: boolean; place: string }) => [p.plugin, p.on, p.place]), [["voice", false, "model"], ["embeddings", false, "model"], ["digest", false, "general"]]);
 		assert.equal((await change(r, { tasks_daily: 5 })).status, 400);
 	} finally {
 		await r.close();
@@ -131,6 +131,20 @@ test("an offered bundled plugin is turned on by saving its required fields: its 
 	}
 });
 
+test("the digest is turned on from Settings by saving When: its block is staged, and a bad cron is refused with its parse's sentence", async () => {
+	const r = await rig({ yaml: MODEL, plugins: [] });
+	try {
+		const bad = await change(r, { "digest.at": "every sunday" });
+		assert.equal(bad.status, 400);
+		assert.match(bad.body.error, /digest\.at is not a cron expression/);
+		const ok = await change(r, { "digest.at": "0 9 * * 1" });
+		assert.equal(ok.status, 200, JSON.stringify(ok.body));
+		assert.match(readCandidate(r.root)!.text, /digest:\n  at: "?0 9 \* \* 1"?\n/);
+	} finally {
+		await r.close();
+	}
+});
+
 test("a plugin's own server and key are checked as the house model's: an address, a plain file name, and no key over plain http to another computer", async () => {
 	const r = await rig({ yaml: MODEL, plugins: [] });
 	try {
@@ -156,7 +170,7 @@ test("a plugin's own server and key are checked as the house model's: an address
 test("a plugin turned off is not offered, and one already loaded is shown as on", async () => {
 	const off = await rig({ yaml: MODEL + `plugins_off: [${path.join(import.meta.dirname, "..", "plugins", "voice")}]\n`, plugins: [] });
 	try {
-		assert.deepEqual((await off.get()).body.edit.fields.plugins.map((p: { plugin: string }) => p.plugin), ["embeddings"]);
+		assert.deepEqual((await off.get()).body.edit.fields.plugins.map((p: { plugin: string }) => p.plugin), ["embeddings", "digest"]);
 	} finally {
 		await off.close();
 	}

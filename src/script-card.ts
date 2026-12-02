@@ -21,6 +21,7 @@ import { localIso } from "./records.ts";
 import { escapeControls } from "./text.ts";
 import { type Owner } from "./owner.ts";
 import { dropAnswered } from "./pending-cards.ts";
+import { markPersonaWrite } from "./persona-edits.ts";
 
 /** The most cards one persona may have waiting. */
 export const MAX_PENDING_SCRIPT_CARDS = 3;
@@ -557,7 +558,9 @@ export function applyScriptCard(house: House, c: ScriptCard, limits: LimitDefaul
 	const stillBad = problem(c.name);
 	if (stillBad) return { outcome: "partial", note: `job ${c.job.id} was not added: ${stillBad}` };
 	try {
-		writeDurable(path.join(house.personaDir(c.persona), "persona.md"), withJob(persona.text, c.persona, jobEntry(c.name, c.job), house.owner, limits).text);
+		const withIt = withJob(persona.text, c.persona, jobEntry(c.name, c.job), house.owner, limits).text;
+		markPersonaWrite(house, c.persona, withIt);
+		writeDurable(path.join(house.personaDir(c.persona), "persona.md"), withIt);
 	} catch (err) {
 		return { outcome: "partial", note: `job ${c.job.id} was not added: ${(err as Error).message}` };
 	}

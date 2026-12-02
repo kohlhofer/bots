@@ -58,7 +58,7 @@ export function boardHost(house: House, o: { hopLimit?: number; daily?: number; 
 		log: o.log ?? (() => {}),
 		personas: () => {
 			const l = loadAll(house.root);
-			return [...[...l.personas.values()].map((p) => ({ id: p.id, name: p.id, tools: [...p.tools], broken: false, admin: p.id === "admin" })), ...[...l.errors.keys()].map((id) => ({ id, name: id, tools: [], broken: true, admin: id === "admin" }))];
+			return [...[...l.personas.values()].map((p) => ({ id: p.id, name: p.id, tools: [...p.tools], broken: false, admin: p.id === "admin", schedules: [...p.schedule] })), ...[...l.errors.keys()].map((id) => ({ id, name: id, tools: [], broken: true, admin: id === "admin", schedules: [] }))];
 		},
 		mail: {
 			send: (m) => {

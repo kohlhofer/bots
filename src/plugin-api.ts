@@ -21,9 +21,10 @@ export type Effect = "read" | "write";
  * the run's messages and hop, page routes, badges and events. 3: config.settings, a setting's fields on the Settings page. 4: HouseHooks.recall,
  * a ranking of recall's documents by meaning. 5: PluginService.open, a route the plugin authenticates itself, and RelayOpts.agent. 6: a page's
  * place "settings", a Settings tab of its own. 7: config.place "model" and the setting kinds "server", "key_file" and "model", for a key that
- * names a model of its own on an OpenAI-compatible server (a voice model, an embedding model).
+ * names a model of its own on an OpenAI-compatible server (a voice model, an embedding model). 8: HouseEnv.runs, the house's run records, and
+ * PluginPersona.schedules, the cron expressions a persona runs on.
  */
-export const PLUGIN_API = 7;
+export const PLUGIN_API = 8;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -367,7 +368,34 @@ export type PluginOptIn = {
 };
 
 /** A persona as a plugin's house hooks see it. */
-export type PluginPersona = { readonly id: string; readonly name: string; readonly tools: readonly string[]; /** Its persona.md has an error: it is there, and its messages wait. */ readonly broken: boolean; readonly admin: boolean };
+export type PluginPersona = {
+	readonly id: string;
+	readonly name: string;
+	readonly tools: readonly string[];
+	/** Its persona.md has an error: it is there, and its messages wait. */
+	readonly broken: boolean;
+	readonly admin: boolean;
+	/** The cron expressions it runs on: persona.md's `bots.schedule` and its own schedule.json's repeating entries (API 8). */
+	readonly schedules: readonly string[];
+};
+
+/** One run as its record says (API 8): what started it and how it ended. Read only; a persona's own records are runs/YYYY-MM-DD/<id>.json. */
+export type PluginRunRecord = {
+	readonly id: string;
+	/** The persona, or for a worker's run its parent. */
+	readonly persona: string;
+	readonly worker: boolean;
+	/** Why it ran: `cron` (a schedule), `message`, the owner's id, `manual`, `upkeep`, `reflect`, `continue`, `worker`, `build`. */
+	readonly triggers: readonly string[];
+	readonly status: "running" | "succeeded" | "failed" | "timeout" | "interrupted" | "stopped";
+	/** ISO time. */
+	readonly started: string;
+	readonly outcome: string | null;
+	/** How many times its conversation was summarized in it. */
+	readonly compactions: number;
+	/** Its context filled up and its tools were stopped. */
+	readonly contextStopped: boolean;
+};
 
 /** A message a plugin writes: always from bots, of one of the kinds it declared (or `notice`, to the owner only). */
 export type PluginMail = {
@@ -395,6 +423,8 @@ export type HouseEnv = PluginEnv & {
 	/** `<house>/runs/<plugin>`: the plugin's own files, made when missing. A persona cannot write there. */
 	readonly dataDir: string;
 	personas(): readonly PluginPersona[];
+	/** The records of runs that started at or after `since` (epoch ms), oldest first, at most the last 60 days (API 8). */
+	runs(since: number): readonly PluginRunRecord[];
 	readonly mail: PluginMail;
 	/** Tells the page something changed: an event `<plugin>.<type>` on the page's stream, which the plugin's pages get (`event(ctx, e)`). */
 	emit(type: string, data?: unknown): void;

@@ -27,6 +27,13 @@ test("the index lists the readable files, the start first, without the index or 
 	assert.deepEqual(docs.map((d) => d.name), [START, "runs"]);
 	assert.match(docsIndex(docs), /- runs: how a run goes\./);
 	assert.equal(docsIndex(loadDocs(path.join(dir, "missing"))), "No docs are installed with this copy of bots.");
+	assert.match(docsIndex(docs, "bots 0.6.0 (commit abc1234)"), /^The docs of the bots you run in, as installed\. .*\nThey came with the code that runs now, bots 0\.6\.0 \(commit abc1234\): where a doc and a tool's own description disagree, the tool is right/);
+});
+
+test("the stamp names this checkout's version and commit", async () => {
+	const { docsStamp } = await import("../src/tools/manual.ts");
+	const { packageVersion } = await import("../src/release.ts");
+	assert.match(docsStamp(), new RegExp(`^bots ${packageVersion().replace(/\./g, "\\.")}( \\((commit [0-9a-f]{7,}|release v\\S+)\\))?$`));
 });
 
 test("an outline, a search and an open by id; an unknown one is undefined", () => {

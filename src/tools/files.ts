@@ -5,8 +5,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { Context } from "@earendil-works/chord";
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
-import { obj, opt, str } from "@earendil-works/pi-schema";
-import { confine, listConfined, readConfined, writeConfined } from "../house.ts";
+import { int, obj, opt, str } from "@earendil-works/pi-schema";
+import { confine, listConfined, openConfined, readConfined, writeConfined } from "../house.ts";
 import { escapeControls, HIDDEN } from "../text.ts";
 import { caller, text, type ToolEnv } from "./common.ts";
 
@@ -43,6 +43,34 @@ function readText(env: ToolEnv, shown: string): string {
 	return readConfined(env.house, shown, MAX_FILE).toString("utf8");
 }
 
+/**
+ * At most MAX_FILE bytes of a file from byte `from`, with a line naming where to read on when more follows. A start inside a
+ * UTF-8 character moves on to the next one; an end inside one stops before it, so the cursor is always a character boundary.
+ */
+export function readFrom(env: ToolEnv, shown: string, from: number): string {
+	const { fd, st } = openConfined(env.house, shown);
+	try {
+		if (from >= st.size) return `(${shown} has ${st.size} bytes; nothing from byte ${from}.)`;
+		const buf = Buffer.alloc(Math.min(MAX_FILE, st.size - from) + 4);
+		const n = fs.readSync(fd, buf, 0, buf.length, from);
+		let start = 0;
+		while (start < n && (buf[start] & 0xc0) === 0x80) start++;
+		let end = Math.min(n, MAX_FILE);
+		if (from + end < st.size) while (end > start && (buf[end] & 0xc0) === 0x80) end--;
+		const next = from + end;
+		const body = buf.subarray(start, end).toString("utf8");
+		return next < st.size ? `${body}\n[cut at byte ${next} of ${st.size}; to read on, call read_file with the same path and from: ${next}]` : body;
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
+function openSize(env: ToolEnv, shown: string): number {
+	const { fd, st } = openConfined(env.house, shown);
+	fs.closeSync(fd);
+	return st.size;
+}
+
 function checkContent(content: string): void {
 	if (Buffer.byteLength(content) > MAX_FILE) throw new Error(`the content is over ${MAX_FILE} bytes`);
 	const hidden = content.replace(/\r\n/g, "\n").match(HIDDEN);
@@ -52,12 +80,16 @@ function checkContent(content: string): void {
 export function fileTools(env: ToolEnv) {
 	const readFile = defineTool({
 		name: "read_file",
-		description: "Read a text file in work/, the shared folder. Paths are relative to work/.",
-		parameters: obj({ path: str({ description: "Path inside work/, e.g. ops/status.md" }) }),
+		description: "Read a text file in work/, the shared folder. Paths are relative to work/. A file over 256 KB, or a read with from, comes in parts: the cut line says where to read on.",
+		parameters: obj({
+			path: str({ description: "Path inside work/, e.g. ops/status.md" }),
+			from: opt(int({ minimum: 0, description: "The byte a cut says to read on from." })),
+		}),
 		replay: "safe",
-		execute: async ({ path: rel }, api, context) => {
+		execute: async ({ path: rel, from }, api, context) => {
 			const { shown } = await resolve(env, api, context, rel, false);
-			return text(readText(env, shown));
+			if (from === undefined && openSize(env, shown) <= MAX_FILE) return text(readText(env, shown));
+			return text(readFrom(env, shown, from ?? 0));
 		},
 	});
 

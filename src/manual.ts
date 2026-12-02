@@ -73,9 +73,9 @@ export function parseDoc(name: string, md: string, summary = ""): DocFile {
 const words = (s: string) => s.toLowerCase().match(/[a-z0-9_.-]{2,}/g) ?? [];
 
 /** The list a call with nothing asked returns: every file, its summary, and how to go on. */
-export function docsIndex(docs: DocFile[]): string {
+export function docsIndex(docs: DocFile[], stamp?: string): string {
 	if (!docs.length) return "No docs are installed with this copy of bots.";
-	const lines = [`The docs of the bots you run in, as installed. Start with ${START}. topic gives a file's outline, query searches every file, open reads one paragraph.`, ""];
+	const lines = [`The docs of the bots you run in, as installed. Start with ${START}. topic gives a file's outline, query searches every file, open reads one paragraph.`, ...(stamp ? [`They came with the code that runs now, ${stamp}: where a doc and a tool's own description disagree, the tool is right, and the doc is a bug worth telling the owner.`] : []), ""];
 	for (const d of docs) lines.push(`- ${d.name}: ${d.summary || d.title}`);
 	return lines.join("\n");
 }

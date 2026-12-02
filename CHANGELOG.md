@@ -2,6 +2,15 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.0
+
+- A tool result too long for one call is no longer lost past the cut. The whole result is kept in the persona's `work/results/` folder for a week, and the cut line says where it is and where to read on: `read_file` takes `from` and reads a long file in parts.
+- `bots_persona_options` lists each MCP server on one line with its count of tools; ask it with `server` for that server's tools.
+- The docs a persona reads through `bots_docs` say which version of bots they came with, and a tool's own description wins where the two disagree.
+- When a persona.md is changed by hand or by another program, also while bots was stopped, Admin is told once the edit has settled, so it reads the file again before proposing a change.
+- A weekly digest: add the `digest` plugin on Settings, General (or `digest: {}` in bots.yaml) and every Sunday at 18:00 you get a notice with each bot's runs of the week, how they ended, how often the conversation was summarized or the context filled up, and the schedules that have not fired for a while. The time and the quiet period are settings. Take the block out before going back to an older release.
+- Plugins get API 8: a plugin can read the house's run records and each persona's schedules.
+
 ## 0.6.0
 
 - bots is now under the Apache License 2.0 instead of MIT. The copyright line moved to a NOTICE file.

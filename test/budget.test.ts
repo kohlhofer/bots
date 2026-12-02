@@ -75,12 +75,24 @@ test("a result that would cross the stop line is cut to what is left, with detai
 	const { results, rec, logs } = await run(house, (RUN_STOP_TOKENS - 4600) * 4, [["read_file", { path: "big.txt" }]]);
 	assert.ok(!logs.some((l) => /stop line/.test(l)), "no warning for a run that starts under the line");
 	assert.ok(results[0].text.length < 64_000, `kept ${results[0].text.length}`);
-	assert.match(results[0].text, /\[cut: this run's context is nearly full; read less at a time\]/);
 	const [cut] = rec.cut_results!;
+	assert.match(results[0].text, new RegExp(`\\[cut: this run's context is nearly full; read less at a time\\. To read on, call read_file with the same path and from: ${cut.kept}\\]$`), "a read names the byte it stopped at");
 	assert.equal(cut.tool, "read_file");
 	assert.equal(cut.why, "context");
 	assert.ok(cut.kept < cut.total);
 	assert.equal(rec.context_stopped, undefined, "nothing was blocked");
+});
+
+test("any other result cut at the context's edge is kept whole in work/results/, and the cut line names the file", async () => {
+	const house = makeHouse({ p: persona("P.") });
+	for (let i = 0; i < 400; i++) fs.writeFileSync(path.join(house.root, "work", `${String(i).padStart(4, "0")}-${"n".repeat(150)}.txt`), "");
+	const { results, rec } = await run(house, (RUN_STOP_TOKENS - 4600) * 4, [["list_files", {}]]);
+	const m = results[0].text.match(/The whole result \(\d+ KB\) is in work\/(results\/p\/\S+\.txt): to read on, call read_file with that path and from: (\d+)\]$/);
+	assert.ok(m, results[0].text.slice(-300));
+	assert.equal(Number(m[2]), rec.cut_results![0].kept, "from is where the part shown stops");
+	const kept = fs.readFileSync(path.join(house.root, "work", m[1]), "utf8");
+	assert.equal(Buffer.byteLength(kept), rec.cut_results![0].total, "the file holds the whole result");
+	assert.ok(kept.includes("0399-"), "with its tail");
 });
 
 test("the budget of the legacy window is the numbers this house has always run with", () => {
@@ -203,4 +215,18 @@ test("a run whose context filled and that only read ends failed with a notice th
 	assert.equal(first.status, "succeeded");
 	assert.equal(first.context_stopped, true);
 	assert.match(prompts[0], /Your last run did not finish \(its context filled before it finished\)/);
+});
+
+test("the bound bots cuts a result to is the harness's own, by bytes and by lines, with room for the cut line", async () => {
+	const { HARNESS_LIMITS, overLimits, cutLine } = await import("../src/tools/index.ts");
+	const pi = await import(new URL("../node_modules/@earendil-works/pi-durable/dist/truncate.js", import.meta.url).href);
+	assert.deepEqual(HARNESS_LIMITS, { maxBytes: pi.DEFAULT_MAX_BYTES, maxLines: pi.DEFAULT_MAX_LINES }, "pi-durable moved its bound");
+	assert.equal(overLimits("x".repeat(50 * 1024), undefined, 400), undefined, "exactly at the bound fits");
+	const bytes = overLimits("é".repeat(40_000), undefined, 400)!;
+	assert.ok(Buffer.byteLength("é".repeat(bytes)) <= 50 * 1024 - 400 && Buffer.byteLength("é".repeat(bytes + 1)) > 50 * 1024 - 400 - 2, `${bytes} characters`);
+	const lines = "a\n".repeat(3000);
+	const kept = lines.slice(0, overLimits(lines, undefined, 400));
+	assert.equal(kept.split("\n").length - 1, 1998, "two lines left for the cut line");
+	assert.equal(overLimits("x".repeat(100), { maxBytes: 50 }, 10), 40, "a tool's own bound holds");
+	assert.equal(cutLine("size", { file: "results/p/r-c.txt", total: 70_000, from: 51_000 }), "\n[cut: longer than one tool call returns. The whole result (69 KB) is in work/results/p/r-c.txt: to read on, call read_file with that path and from: 51000]");
 });

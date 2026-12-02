@@ -4,9 +4,10 @@
 // defense in depth.
 import type { Context } from "@earendil-works/chord";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
-import { defineExtension, GenerationTask, hook, section, ToolTask, type JsonObject, type PromptInput, type ToolRegistration } from "@earendil-works/pi-durable";
+import { defineExtension, GenerationTask, hook, section, ToolTask, type HookApi, type JsonObject, type PromptInput, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { ConvInfo } from "../docs.ts";
 import { ConvDoc, RunDoc, type RunState } from "../docs.ts";
+import { keepResult } from "../kept-results.ts";
 import { readDetails, requestCard } from "../approval.ts";
 import { GRANT_PER_HOUR, recordUse, useGrant, type Call, type Grant } from "../grants.ts";
 import { CALL_CHECKS_PER_RUN, checkCall } from "../call-check.ts";
@@ -401,27 +402,43 @@ export function botsExtension(env: AdminEnv) {
 				afterTool: async (call, result, api, context) => {
 					const output = result.output;
 					if (!output) return undefined;
-					const run = (await api.snapshot(RunDoc, api.conversationId, context))?.current;
-					if (!run || run.reported || run.triggers.includes("upkeep")) return undefined;
 					const text = output.map((c) => (c.type === "text" ? c.text : "")).join("");
-					// The result is not in the context yet: it counts at its estimate times the calibration, and the credit is for the context with it in.
-					const view = await env.contextOf(api.conversationId);
-					const pending = estimateTextTokens(text);
-					const base = sizeOf(view);
-					const size = sizeOf(view, pending);
-					// The credit of the context with the result in can fall to 0 once its own size is counted (the waiver is for a context that stays past the line): the larger of the two holds.
-					const held = Math.max(credit(view, run, base), credit(view, run, size));
-					const under = base - held;
-					// A result of a tool that may not run past the stop line is measured to that line, never to the margin above it; a saving tool may use the margin.
-					const room = SAVE_TOOLS.includes(call.name) ? roomAt(under, env.budget) : Math.max(0, env.budget.stop - under);
-					if (size - base <= room) return undefined;
-					const suffix = "\n[cut: this run's context is nearly full; read less at a time]";
-					const fits = Math.floor(room / calibrationOf(view));
-					// With a credit the round-end waiver needs the context strictly under the stop line: the cut counts its own suffix and a token for the rounding, at the estimator's 3.5 characters a token. With none the cut keeps filling the room by four characters a token, which lands just past the line, so the next call is blocked as it always was.
-					const kept = text.slice(0, held > 0 ? Math.max(0, Math.floor((fits - 1 - estimateTextTokens(suffix)) * 3.5)) : fits * 4);
+					// The harness bounds what a tool returns after this hook (50 KB or 2,000 lines unless the tool sets its own) and drops the rest
+					// unseen: a longer result is cut here first, so the cut line can say where the rest is.
+					const limits = (all[call.name] ?? env.mcp?.tool(call.name))?.outputLimits;
+					let limit = limits?.retain === "tail" ? undefined : overLimits(text, limits, LONGEST_LINE);
+					let why: "size" | "context" = "size";
+					const run = (await api.snapshot(RunDoc, api.conversationId, context))?.current;
+					if (run && !run.reported && !run.triggers.includes("upkeep")) {
+						// The result is not in the context yet: it counts at its estimate times the calibration, and the credit is for the context with it in.
+						const view = await env.contextOf(api.conversationId);
+						const shown = limit === undefined ? text : text.slice(0, limit) + "x".repeat(LONGEST_LINE);
+						const base = sizeOf(view);
+						const size = sizeOf(view, estimateTextTokens(shown));
+						// The credit of the context with the result in can fall to 0 once its own size is counted (the waiver is for a context that stays past the line): the larger of the two holds.
+						const held = Math.max(credit(view, run, base), credit(view, run, size));
+						const under = base - held;
+						// A result of a tool that may not run past the stop line is measured to that line, never to the margin above it; a saving tool may use the margin.
+						const room = SAVE_TOOLS.includes(call.name) ? roomAt(under, env.budget) : Math.max(0, env.budget.stop - under);
+						if (size - base > room) {
+							const fits = Math.floor(room / calibrationOf(view));
+							// With a credit the round-end waiver needs the context strictly under the stop line: the cut counts its own line (at its longest) and a token for the rounding, at the estimator's 3.5 characters a token. With none the cut keeps filling the room by four characters a token, which lands just past the line, so the next call is blocked as it always was.
+							const chars = held > 0 ? Math.max(0, Math.floor((fits - 1 - Math.ceil(LONGEST_LINE / 3.5)) * 3.5)) : fits * 4;
+							if (limit === undefined || chars < limit) [limit, why] = [chars, "context"];
+						}
+					}
+					if (limit === undefined) return undefined;
+					const kept = cutAt(text, limit);
+					const args = (call.arguments ?? {}) as { path?: unknown; from?: unknown };
+					const reading = call.name === "read_file" && typeof args.path === "string";
+					// A read_file's result is the file's bytes from `from`, so its line names the next byte; anything else is kept whole in work/results/.
+					const conv = reading ? undefined : ((await api.snapshot(ConvDoc, api.conversationId, context)) ?? {});
+					const who = conv?.kind === "worker" ? `worker-${conv.worker}` : conv?.persona;
+					const saved = reading || !who ? undefined : keepResult(env.house, who, run?.runId ?? "norun", call.id, text);
+					const cut = { total: Buffer.byteLength(text), kept: Buffer.byteLength(kept), why };
+					const line = cutLine(why, reading ? { from: (typeof args.from === "number" ? args.from : 0) + cut.kept } : saved ? { file: saved, total: cut.total, from: cut.kept } : {});
 					const others = output.filter((c) => c.type !== "text");
-					const cut = { total: Buffer.byteLength(text), kept: Buffer.byteLength(kept), why: "context" };
-					return { ...result, output: [{ type: "text", text: `${kept}${suffix}` }, ...others], details: { ...(result.details as object), bots_cut: cut } };
+					return { ...result, output: [{ type: "text", text: `${kept}${line}` }, ...others], details: { ...(result.details as object), bots_cut: cut } };
 				},
 			}),
 			// At the end of a round past the clear line: the oldest large read results are replaced by stubs in one durable write, placed at the round's boundary, before the next request.
@@ -449,4 +466,53 @@ export function botsExtension(env: AdminEnv) {
 		],
 	});
 	return { extension, toolsFor, toolNames, coreNames, isRead };
+}
+
+/** The harness's bound on a tool's output when the tool sets none (pi-durable's DEFAULT_MAX_BYTES and DEFAULT_MAX_LINES; a test holds them equal). */
+export const HARNESS_LIMITS = { maxBytes: 50 * 1024, maxLines: 2000 };
+/** Room kept for the cut line: longer than any line cutLine writes, in characters and in bytes (it is ASCII apart from the path). */
+const LONGEST_LINE = 400;
+
+/**
+ * How many characters of `text` fit the harness's bound with a cut line of `reserve` after them, or undefined when the whole text fits.
+ * Counted as the harness counts: UTF-8 bytes, and lines as newlines plus one.
+ */
+export function overLimits(text: string, limits: { maxBytes?: number; maxLines?: number } | undefined, reserve: number): number | undefined {
+	const maxBytes = limits?.maxBytes ?? HARNESS_LIMITS.maxBytes;
+	const maxLines = limits?.maxLines ?? HARNESS_LIMITS.maxLines;
+	const bytes = Buffer.byteLength(text);
+	let lines = 1;
+	for (let i = text.indexOf("\n"); i >= 0 && lines <= maxLines; i = text.indexOf("\n", i + 1)) lines++;
+	if (bytes <= maxBytes && lines <= maxLines) return undefined;
+	// The lines first: the text up to the newline that leaves room for the cut line's own two.
+	let end = text.length;
+	if (lines > maxLines) {
+		let n = 0;
+		for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) if (++n === maxLines - 2) {
+			end = i + 1;
+			break;
+		}
+	}
+	// Then the bytes: a UTF-8 character is at most 4 bytes and a UTF-16 unit at least 1, so walk down from a safe guess.
+	let chars = Math.min(end, Math.max(0, maxBytes - reserve));
+	while (chars < end && Buffer.byteLength(text.slice(0, chars + 1024)) <= maxBytes - reserve) chars += 1024;
+	while (chars > 0 && Buffer.byteLength(text.slice(0, chars)) > maxBytes - reserve) chars -= Math.max(1, Math.ceil((Buffer.byteLength(text.slice(0, chars)) - (maxBytes - reserve)) / 4));
+	return Math.min(chars, end);
+}
+
+/** The first `chars` characters, never ending in half of a surrogate pair. */
+function cutAt(text: string, chars: number): string {
+	const c = text.charCodeAt(chars - 1);
+	return text.slice(0, c >= 0xd800 && c <= 0xdbff ? chars - 1 : chars);
+}
+
+/**
+ * The line a cut result ends with: why it was cut, and where to read the rest. A read_file names the byte to read on from in the same
+ * file; any other result names the file in work/results/ (src/kept-results.ts) that holds it whole, and the byte where this part stops.
+ */
+export function cutLine(why: "size" | "context", at: { from?: number; file?: string; total?: number }): string {
+	const head = why === "context" ? "\n[cut: this run's context is nearly full; read less at a time." : "\n[cut: longer than one tool call returns.";
+	if (at.file) return `${head} The whole result (${Math.ceil(at.total! / 1024)} KB) is in work/${at.file}: to read on, call read_file with that path and from: ${at.from}]`;
+	if (at.from !== undefined) return `${head} To read on, call read_file with the same path and from: ${at.from}]`;
+	return `${head}]`;
 }

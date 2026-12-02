@@ -84,7 +84,10 @@ test("a result that arrives with the context below the clear line but over it wi
 	const pending = 17_000;
 	assert.ok(planClear(view, sizeOf(view, pending), b, isRead), "a credit with the result in");
 	const h = hooksOf(() => view);
-	assert.equal(await h.afterTool("d".repeat(Math.round(pending * 3.5))), undefined, "the result arrives whole: the round's end clears the room");
+	// 59.5 KB is past what one call returns, so it is cut for that, never for the context: the round's end clears the room.
+	const out = await h.afterTool("d".repeat(Math.round(pending * 3.5)));
+	assert.equal(out?.details.bots_cut.why, "size", "not cut for the context");
+	assert.ok(Buffer.byteLength(out.output[0].text) <= 50 * 1024);
 });
 
 test("the size the clear is planned at is calibrated: raw under the clear line and calibrated over it clears", async () => {

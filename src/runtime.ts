@@ -103,7 +103,7 @@ import { RUNS_ON_LABEL, runsOnView, setRunsOn as changeRunsOn, type RunsOnEnv } 
 import { BrowserCards, browserCardJson, CARD_ID } from "./browser-card.ts";
 import { findRecord, folder as workerFolder, folderFiles, readRequest, readRequests, removeRequest, REPORT_BYTES, reportBody, workerPrompt } from "./worker.ts";
 import { processLog } from "./log.ts";
-import { CONTEXT_FULL, CONTEXT_PARTIAL, REPORTED, reportedFailure, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, recordPath, senderTail, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
+import { CONTEXT_FULL, CONTEXT_PARTIAL, REPORTED, pluginRuns, reportedFailure, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, recordPath, senderTail, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
 import { compactionMarker, toTranscript, type TxMessage } from "./transcript.ts";
 import { botsExtension, reservedNames } from "./tools/index.ts";
 import { bundledOn, claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginMessage, pluginSpecs, startRefusal, unloadedRefusal, type Installed, type PluginLoad } from "./plugin.ts";
@@ -112,6 +112,7 @@ import { clearPluginPaths, realOr, setPluginPaths, within } from "./shell-box.ts
 import { Houses } from "./plugin-house.ts";
 import { keptOn } from "./tasks-plugin.ts";
 import { cap } from "./owner.ts";
+import { checkPersonaEdits, editNotice, markPersonaWrite } from "./persona-edits.ts";
 
 const context = BACKGROUND_CONTEXT;
 /** Tool rounds for runs that are no persona's own turn: workers, upkeep and the weekly review. */
@@ -577,9 +578,10 @@ export class Runtime {
 			now: this.now,
 			log: this.log,
 			personas: () => [
-				...[...this.personas.personas.values()].map((p) => ({ id: p.id, name: this.displayName(p.id), tools: [...p.tools], broken: false, admin: p.id === ADMIN })),
-				...[...this.personas.errors.keys()].map((id) => ({ id, name: id, tools: [], broken: true, admin: id === ADMIN })),
+				...[...this.personas.personas.values()].map((p) => ({ id: p.id, name: this.displayName(p.id), tools: [...p.tools], broken: false, admin: p.id === ADMIN, schedules: this.schedulesOf(p.id, p.schedule) })),
+				...[...this.personas.errors.keys()].map((id) => ({ id, name: id, tools: [], broken: true, admin: id === ADMIN, schedules: [] })),
 			],
+			runs: (since) => pluginRuns(this.house.runsDir(), since, this.now()),
 			emit: (type, data) => this.bus.emitBots(type, null, null, data),
 			written: (m) => this.bus.emitBots("message.created", m.to, null, { id: m.id, from: m.from, to: m.to, thread: m.thread, kind: m.kind ?? null }),
 		});
@@ -1093,6 +1095,15 @@ export class Runtime {
 		return loadAll(this.house.root, this.mcpCheck(), this.config, this.loadCache.cache);
 	}
 
+	/** The cron expressions a persona runs on, for the plugins (PluginPersona.schedules): persona.md's, then its own repeating entries. */
+	private schedulesOf(id: string, fromFile: readonly string[]): string[] {
+		let own: string[] = [];
+		try {
+			own = loadOwn(this.house.personaDir(id), this.now()).entries.flatMap((e) => (e.kind === "cron" ? [e.cron] : []));
+		} catch {}
+		return [...fromFile, ...own];
+	}
+
 	/** Reloads personas and turns inboxes into queue triggers, as the retired Rust daemon's sweep did. */
 	sweep(): void {
 		const loaded = this.loadPersonas();
@@ -1118,6 +1129,16 @@ export class Runtime {
 			for (const id of [...this.noticedErrors.keys()]) if (!loaded.errors.has(id)) this.noticedErrors.delete(id);
 			this.applyPersonas();
 			this.bus.emitBots("personas.changed", null, null, {});
+		}
+		// Admin hears of a persona.md changed outside bots (src/persona-edits.ts); a failure here must not stop the sweep.
+		try {
+			for (const e of checkPersonaEdits(this.house.root, this.now())) {
+				const at = this.house.personaDir(ADMIN);
+				this.tell(ADMIN, editNotice(e.id, e.kind), `edited-${e.id}-${ulid(this.now())}`);
+				this.log(`EVENT persona-edited ${e.id} ${e.kind}${fs.existsSync(at) ? "" : " (no admin to tell)"}`);
+			}
+		} catch (err) {
+			this.log(`ERROR persona edit check: ${(err as Error).message}`);
 		}
 		// A schedule pass that fails (a job, a fire that cannot be written) must not stop the inboxes, workers and builds from being read.
 		try {
@@ -4044,6 +4065,7 @@ export class Runtime {
 		} catch {}
 		if (now !== p.content) {
 			this.house.ensurePersona(p.target);
+			markPersonaWrite(this.house, p.target, p.content);
 			writeAtomic(target, p.content);
 		}
 		this.approved(p, `${cap(this.house.owner.name)} approved your proposal ${p.id}: ${proposalFile(p)} is written and loads within a few seconds.`);
@@ -4060,6 +4082,7 @@ export class Runtime {
 	private async archivePersona(t: string): Promise<string> {
 		const dest = archiveDest(this.house, t, this.now());
 		fs.mkdirSync(path.dirname(dest), { recursive: true });
+		markPersonaWrite(this.house, t, null);
 		fs.renameSync(this.house.personaDir(t), dest);
 		this.queue.forget(t);
 		forgetNoticed(this.house.runsDir(), t);

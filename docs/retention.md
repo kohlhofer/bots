@@ -33,6 +33,7 @@ Stop bots before you delete anything by hand, and keep a copy of what you remove
 | `runs/tool-changes.jsonl` and `runs/workers/` | Activity and workers | the audit trail | small | Not advised. |
 | `work/<persona>/browser/*.png` | messages may name them | a message that names one shows nothing | not measured | Only what no message names. |
 | `work/uploads/` | the upload sweep | | | See below. |
+| `work/results/<persona>/` | a cut result's line names its file | reading on past a cut | one file per cut result | Yes; files over 7 days old go at that persona's next cut. |
 | `~/Library/Logs/bots.log` (the launchd template's stdout and stderr) | the owner, by hand | nothing | 5.2 MB after 17 days | Yes. bots rotates it itself (below). |
 
 ## What is swept
@@ -43,6 +44,8 @@ bots removes these on its own, each time it starts, and logs every file:
 - Surface files in `runs/surfaces/`: 90 days after the surface was answered or expired.
 - `/tmp/bb-*` (a browser's socket folder) older than 24 hours, `/tmp/bs-*` (a container shell's) older than 60 minutes, and the sandbox's `srt-*.json` settings files with no marker, older than 60 minutes.
 - `personas/<id>/memory.history/` is cut to the newest 8, or to what is under 14 days old.
+
+And while it runs: `work/results/<persona>/` loses its files over 7 days old each time a result of that persona is cut ([Long results](house.md#long-results)).
 
 The log is the one store bots trims while it runs (`src/log.ts`). When its stdout is a regular file it can name (the launchd template's `~/Library/Logs/bots.log`, matched by inode, or what `/proc/self/fd/1` names on Linux), a log past 8 MB is copied to `bots.log.1`, replacing the copy before it, and cut to nothing in place, so the two stay under 16 MB. An ERROR or WARN line identical to one written in the last 10 minutes is counted instead of written, and the count is one line when the 10 minutes end. A journal (the systemd unit) or a terminal is never rotated: journald keeps its own limits. A stdout opened without append (a shell's `>`, not `>>`) is cut once, then rotation stops with a WARN until a restart.
 

@@ -112,6 +112,7 @@ export const BUNDLED: readonly { key: string; dir: string }[] = [
 	{ key: "voice", dir: path.join(CHECKOUT, "plugins", "voice") },
 	{ key: "composio", dir: path.join(CHECKOUT, "plugins", "composio") },
 	{ key: "embeddings", dir: path.join(CHECKOUT, "plugins", "embeddings") },
+	{ key: "digest", dir: path.join(CHECKOUT, "plugins", "digest") },
 ];
 
 /** What installPlugins and claimRefusal read of a config: its bots.yaml path, the keys the core does not know and the model block. */

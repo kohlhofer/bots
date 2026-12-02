@@ -157,6 +157,49 @@ test("read_file and edit_file refuse a FIFO in work/ at once instead of blocking
 	assert.equal(r[2].text, "plain\n", "a regular file still reads");
 });
 
+test("read_file: a file over what one call returns comes in parts whose cut lines chain back to the whole file; a small one reads whole", async () => {
+	const house = cast();
+	// Past 256 KB (the most one read takes) and with a two-byte character across the 50 KB bound of one call's result.
+	const big = Array.from({ length: 300 }, (_, i) => `${String(i).padStart(4, "0")} ${"é".repeat(400)}${"a".repeat(200)}\n`).join("");
+	fs.writeFileSync(path.join(house.root, "work", "big.txt"), big);
+	fs.writeFileSync(path.join(house.root, "work", "small.txt"), "small\n");
+	let from: number | undefined;
+	let got = "";
+	for (let i = 0; i < 20; i++) {
+		// A house each: one conversation that read every part would be compacted partway.
+		const h = cast();
+		fs.copyFileSync(path.join(house.root, "work", "big.txt"), path.join(h.root, "work", "big.txt"));
+		const [r] = await callTools(h, "example", [["read_file", from === undefined ? { path: "big.txt" } : { path: "big.txt", from }]]);
+		assert.ok(Buffer.byteLength(r.text) <= 50 * 1024, `part ${i} is within one call's bound`);
+		const m = r.text.match(/\n\[cut: [^\]]*call read_file with the same path and from: (\d+)\]$/);
+		got += m ? r.text.slice(0, m.index) : r.text;
+		if (!m) break;
+		from = Number(m[1]);
+	}
+	assert.equal(got, big, "the parts put together are the file");
+	const r = await callTools(house, "example", [
+		["read_file", { path: "small.txt" }],
+		["read_file", { path: "small.txt", from: 2 }],
+		["read_file", { path: "small.txt", from: 99 }],
+	]);
+	assert.equal(r[0].text, "small\n");
+	assert.equal(r[1].text, "all\n");
+	assert.equal(r[2].text, "(work/small.txt has 6 bytes; nothing from byte 99.)");
+});
+
+test("keepResult writes work/results/<who>/ and prunes files there older than a week", async () => {
+	const { keepResult, KEEP_DAYS } = await import("../src/kept-results.ts");
+	const house = cast();
+	const now = Date.now();
+	const old = keepResult(house, "example", "01RUN", "call/1", "old", now)!;
+	assert.equal(old, "results/example/01RUN-call-1.txt", "unsafe characters become -");
+	const stale = (now - (KEEP_DAYS + 1) * 86_400_000) / 1000;
+	fs.utimesSync(path.join(house.root, "work", old), stale, stale);
+	const fresh = keepResult(house, "example", "01RUN", "call2", "new", now)!;
+	assert.equal(fs.readFileSync(path.join(house.root, "work", fresh), "utf8"), "new");
+	assert.ok(!fs.existsSync(path.join(house.root, "work", old)), "the week-old one is gone");
+});
+
 test("the admin reads but does not write files; a call outside a conversation's tools is refused", async () => {
 	const house = cast();
 	const r = await callTools(house, "admin", [

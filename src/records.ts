@@ -10,6 +10,7 @@ import type { GoalMark } from "./goals.ts";
 import { writeAtomic } from "./house.ts";
 import { READ_ONLY_TOOLS, STOPPED } from "./budget.ts";
 import { clip, escapeControls, truncateBytes } from "./text.ts";
+import type { PluginRunRecord } from "./plugin-api.ts";
 
 export type Status = "running" | "succeeded" | "failed" | "timeout" | "interrupted" | "stopped";
 export type Tokens = { cache: { read: number; write: number }; input: number; output: number; reasoning: number };
@@ -459,4 +460,28 @@ export function summarize(entries: readonly EntryRecord[]): { summary: string | 
 		}
 	}
 	return { summary, tokens };
+}
+
+/** The records of runs started at or after `since`, oldest first, read from the date folders that can hold them (at most the last 60 days): HouseEnv.runs. */
+export function pluginRuns(runsDir: string, since: number, now: number): PluginRunRecord[] {
+	const from = Math.max(since, now - 60 * 86_400_000);
+	const first = localDate(from);
+	const out: PluginRunRecord[] = [];
+	for (const day of days(runsDir).filter((d) => d >= first).sort())
+		for (const r of readDay(runsDir, day)) {
+			const t = Date.parse(r.started);
+			if (!(t >= from)) continue;
+			out.push({
+				id: r.id,
+				persona: r.worker?.parent ?? r.persona,
+				worker: r.worker !== undefined,
+				triggers: [...r.triggers],
+				status: r.status,
+				started: r.started,
+				outcome: r.outcome,
+				compactions: r.compactions?.length ?? 0,
+				contextStopped: r.context_stopped === true,
+			});
+		}
+	return out.sort((a, b) => Date.parse(a.started) - Date.parse(b.started));
 }

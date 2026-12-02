@@ -347,11 +347,11 @@ export function guide(memoryChars: number, owner: Owner): Record<string, string>
 		bots_docs: "bots_docs(topic?, query?, open?): how bots itself works, as installed (runs, memory, skills, cards, your tools). Look it up before you guess or explain it.",
 		bots_persona_read: "bots_persona_read(persona?): with no persona, the cast and what each does; with one, its whole persona.md.",
 		bots_persona_propose: `bots_persona_propose(persona, content, reason): propose a complete new persona.md for ${n} to approve, then end your turn.`,
-		bots_persona_options: "bots_persona_options(): every key a persona.md may have, every tool and MCP server a persona can be given, with defaults and rules; read it before you propose.",
+		bots_persona_options: "bots_persona_options(server?): every key a persona.md may have, every tool and MCP server a persona can be given, with defaults and rules; read it before you propose. With server: that MCP server's tools.",
 		bots_persona_delete: `bots_persona_delete(persona, reason): propose deleting a persona, only when ${n} asked for it in a message in this run, then end your turn.`,
 		bots_spawn:
 			"bots_spawn(brief): hand one task to a worker, a fresh run on the same model that reads only work/ and writes only its own work/workers/<id>/; it cannot see personas/ or your memory and messages, and cannot message anyone. Spawn for long reading or writing over files in work/ that would crowd this run; do short work yourself. The brief must stand alone: the goal, every file to read by path, what to write where, and what to report. Its report comes back to you as a message (kind worker-report). One at a time.",
-		read_file: "read_file(path): read a text file in work/.",
+		read_file: "read_file(path, from?): read a text file in work/.",
 		write_file: "write_file(path, content): write (replace) a text file in work/.",
 		edit_file: "edit_file(path, old, new): replace one exact piece of text in a file in work/.",
 		list_files: "list_files(path?): list a folder in work/.",

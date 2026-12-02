@@ -217,7 +217,7 @@ function sessionModel(note = "the code is 7781", hold?: (ctx: Ctx) => Promise<vo
 const toolTexts = (ctx: Ctx) => ctx.messages.filter((m) => m.role === "toolResult").map((m) => textOf(m));
 
 test("past the threshold: a save turn with only the memory tools, then a compaction; the next run starts from the summary", async () => {
-	const house = makeHouse({ cont: persona("Cont.") }, "session_compact_tokens: 4800\n");
+	const house = makeHouse({ cont: persona("Cont.") }, "session_compact_tokens: 5200\n");
 	const { seen, steps } = sessionModel();
 	const { rt } = await openRuntime(house, steps, { settings: SMALL_KEEP });
 	rt.start();
@@ -234,7 +234,7 @@ test("past the threshold: a save turn with only the memory tools, then a compact
 	assert.equal(up.compactions?.length, 1);
 	assert.equal(up.compactions![0].reason, "manual");
 	assert.match(up.compactions![0].summary, /^SUMMARY-1/);
-	assert.ok(up.context_tokens! < 4800, `the context shrank: ${up.context_tokens}`);
+	assert.ok(up.context_tokens! < 5200, `the context shrank: ${up.context_tokens}`);
 	const turn = seen.find((c) => lastRole(c) === "toolResult" && lastUser(c).includes("You woke for: session upkeep"))!;
 	const [saved, sent] = toolTexts(turn).slice(-2);
 	assert.equal(saved, "Saved to memory.");

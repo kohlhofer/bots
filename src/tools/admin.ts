@@ -103,10 +103,10 @@ export function adminTools(env: AdminEnv) {
 	// Built from the code each call, so it always names what this runtime accepts.
 	const options = defineTool({
 		name: "bots_persona_options",
-		description: "Every key a persona.md may have, every tool and MCP server a persona can be given, with defaults and rules. Read it before you propose a change.",
-		parameters: obj({}),
+		description: "Every key a persona.md may have, every opt-in tool, MCP server and connection a persona can be given, with defaults and rules. Read it before you propose a change. MCP servers are listed by name with how many tools each has; pass server to list one server's tools.",
+		parameters: obj({ server: opt(str({ description: "An MCP server's name: list only its tools." })) }),
 		replay: "safe",
-		execute: async () => text(await personaOptions(env)),
+		execute: async ({ server }) => text(server === undefined ? await personaOptions(env) : await serverOptions(env, server)),
 	});
 
 	/** The shared path of propose and delete: memoized id, rerun finds its file, checks, pending file, notice. */
@@ -283,6 +283,20 @@ export function adminTools(env: AdminEnv) {
 	return { read, options, propose, del, app, git, settingsRead, settingsPropose };
 }
 
+/** One MCP server's tools, for bots_persona_options with server. */
+export async function serverOptions(env: ToolEnv, name: string): Promise<string> {
+	if (!env.mcp) return "MCP is not set up in this runtime.";
+	if (env.mcp.config.error) return `The MCP config cannot be read: ${env.mcp.config.error}.`;
+	const servers = await env.mcp.catalog(env.now());
+	const s = servers.find((x) => x.name === name);
+	if (!s) return `No MCP server ${JSON.stringify(escapeControls(name))}. Known: ${servers.map((x) => x.name).join(", ") || "none"}.`;
+	if (!s.up) return `${s.name} is unavailable now: ${s.why}; its tools cannot be listed.`;
+	const out = [`# ${s.name}'s tools (bots.mcp: ${s.name}/<tool>, or ${s.name} for all of them)`, ...(s.description ? [s.description] : [])];
+	if (!s.tools.length) out.push("It lists no tools.");
+	for (const t of s.tools) out.push(`- ${s.name}/${t.name}: ${t.description.replace(/\s+/g, " ").slice(0, 160)}`);
+	return out.join("\n");
+}
+
 /** The catalogue the admin reads before proposing: the persona.md format, opt-in tools and MCP servers with their tools. */
 export async function personaOptions(env: ToolEnv): Promise<string> {
 	const catalog = env.plugins?.catalog ?? new Map();
@@ -308,7 +322,7 @@ export async function personaOptions(env: ToolEnv): Promise<string> {
 		`  - workers: {daily: N, tools: [...]} lets the persona spawn workers; daily defaults to 5; ${helpers ? `worker tools may only be ${helpers} and must also be in tools` : "workers get only the file tools here, so there are no worker tools"}.`,
 		`  - jobs: a list of at most 10 scheduled scripts that run with no model, each {id, cron, script, to?, timeout?}: id a-z, 0-9 and _; cron as for schedule; script a bare file name from the house's scripts/ folder; to${env.house.owner.id === LEGACY_OWNER_ID ? " alex (default)" : ` is left out (default: the output goes to ${n})`} or persona (the output becomes a message to this persona, read as data); timeout default 5m, at most 15m. Only ${n} puts scripts there, or a persona with script_propose on a card ${n} approves, and a proposal that names one that is not there is refused. Scripts there now: ${(env.house ? listScripts(env.house.root) : []).join(", ") || "none"}.`,
 		`  - shell: {write: [paths], read: [paths], hosts: [names], env: [names], secrets: [names], connections: [names]}, used only while shell is in tools (with shell off the block is kept and ignored). Every shell command runs as ${n} in a sandbox that starts in work/, writes only work/, reads nothing in the home folder but work/, its own persona folder and git's config, and has no network, unless this widens it. write and read add folders (absolute or ~/, existing; never the house beyond work/, the bots code, ~/Library/LaunchAgents or a hidden folder of the home folder such as ~/.config or ~/.ssh); a written folder is also read. A .git deeper than the top of a written folder stays closed, and a .git's hooks and config always do. hosts adds hosts reached through the sandbox's proxy (github.com, *.example.com, 127.0.0.1:8199; an address or localhost needs its port). env passes these environment variables of the runtime (never OMLX_API_KEY or BOTS_*). secrets passes, per command, the file ~/.config/bots/secrets/<NAME> as environment variable NAME (${n} creates it, mode 600; the runtime's own environment holds no secret), for a token such as KNOWLEDGE_GITHUB_TOKEN. connections names api connections of connections.json that ${n} opened to a shell (a \`shell\` field in the definition): every command can then reach exactly what that field lists under the connection's base URL (git remotes of it work as written), with the credential added by the runtime and never shown to the shell, and with no card. List no folder whose files ${n} or a launchd job runs: what shell writes there runs later outside the sandbox.`,
-		`  - runs_on: where the persona's shell runs: mac (default; this Mac's sandbox, with the write, read and hosts above), container (a throwaway Linux container per command that sees work/ and the listed folders) or workspace (its own Linux container that keeps /ws between commands and runs, for clones, packages and builds; it sees /ws and work/ only, none of the listed folders). A container or workspace reaches any public https site, or only its connections' sites when shell.connections names some, and gets no shell.secrets. A card that changes it says what the move changes; ${n} can also move it on the persona's Setup page.`,
+		`  - runs_on: where the persona's shell runs: mac (default; this Mac's sandbox, with the write, read and hosts above), container (a throwaway Linux container per command that sees work/ and the listed folders) or workspace (its own Linux container that keeps /ws between commands and runs, for clones, packages and builds; it sees /ws and work/ only, none of the listed folders). A container or workspace reaches any public https site, or only its connections' sites when shell.connections names some; shell.secrets come to it per command as on the Mac, and a command that holds one reaches only the listed hosts. A card that changes it says what the move changes; ${n} can also move it on the persona's Setup page.`,
 		`- Reserved ids: ${RESERVED.join(", ")}. Your own file, ${ADMIN}, gets no tools, MCP or workers.`,
 		"- Every persona always has the house tools (messages, memory, recall, its own schedules, its own skills and problem record, files in work/); they are not listed.",
 		"- Skills: every persona learns its own, playbooks it saves with bots_skill_save and reads with bots_skill_read; no persona.md key is needed (bots.skills is ignored). A skill is text: it never gives a tool or a permission.",
@@ -323,10 +337,8 @@ export async function personaOptions(env: ToolEnv): Promise<string> {
 	else {
 		const servers = await env.mcp.catalog(env.now());
 		if (!servers.length) out.push(`None configured in ${env.mcp.config.file}.`);
-		for (const s of servers) {
-			out.push(`- ${s.name}${s.description ? `: ${s.description}` : ""}${s.up ? "" : ` (unavailable now: ${s.why}; its tools cannot be listed)`}`);
-			for (const t of s.tools) out.push(`  - ${s.name}/${t.name}: ${t.description.replace(/\s+/g, " ").slice(0, 160)}`);
-		}
+		else out.push("Each server's tools are a call away: bots_persona_options with server: <name>. Name single tools in bots.mcp where you can.");
+		for (const s of servers) out.push(`- ${s.name}${s.description ? `: ${s.description}` : ""}${s.up ? ` (${s.tools.length} ${s.tools.length === 1 ? "tool" : "tools"})` : ` (unavailable now: ${s.why}; its tools cannot be listed)`}`);
 	}
 	out.push("", "# Connections (bots.connections)");
 	const cfg = env.broker?.config;

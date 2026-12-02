@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { MAX_PLUGIN_DATA, PERSONA, TOKEN, type House, type Message, type Meta } from "./house.ts";
-import type { HouseEnv, HouseHooks, PluginEnv, PluginOwnMessage, PluginPersona } from "./plugin-api.ts";
+import type { HouseEnv, HouseHooks, PluginEnv, PluginOwnMessage, PluginPersona, PluginRunRecord } from "./plugin-api.ts";
 import type { Active } from "./plugin.ts";
 
 type Hooked = { name: string; kinds: ReadonlySet<string>; hooks: HouseHooks };
@@ -17,6 +17,7 @@ export type HouseSide = {
 	now(): number;
 	log(line: string): void;
 	personas(): readonly PluginPersona[];
+	runs(since: number): readonly PluginRunRecord[];
 	/** Tells the page: `<plugin>.<type>`. */
 	emit(type: string, data: unknown): void;
 	/** A message was written: the page hears it as any other. */
@@ -76,6 +77,7 @@ export class Houses {
 			hopLimit: side.hopLimit,
 			dataDir,
 			personas: () => side.personas(),
+			runs: (since: number) => side.runs(since),
 			emit: (type: string, data?: unknown) => side.emit(`${a.name}.${type}`, data ?? null),
 			mail: Object.freeze({
 				send: (m: Parameters<HouseEnv["mail"]["send"]>[0]) => {

@@ -121,13 +121,13 @@ function renders(ALEX: Owner): Record<string, string> {
 }
 
 const PINS: Record<string, string> = {
-	"guide": "76a451bd6fca5894a1829d02dcc54c5b020de465012911ac6a6eecadf9146088",
-	"houseFresh": "9d717904b925cd04b28bf1dd2d3037e9c88bb801d61a8e9cb898c848012df54c",
-	"houseContinuous": "c38015eb2a29cf88c490ce3d1a423445395947859e14e037bfc71634e58c541e",
-	"houseMac": "98dfdf65a6651b678644ef91417c4a62e470220468fe91aa3eebdeffd705d415",
-	"houseContainer": "f86a8659f924a102c370b48e098f60d3752ce8b17405e7b0dc9ab1b279307c0b",
-	"houseNoShell": "b9fee71d02f2337b1c76b634ba83426cc7e6274966a95f91c56861688baa3e49",
-	"worker": "65b06c9af4e79eccd9483c6843807198fef6be0d12738ca4e64c784e1339012c",
+	"guide": "5062dbc009d9fd28caede518207ecee5cc6073ffd49064e409cb5fc99a4a10d0",
+	"houseFresh": "cb1ccfcd598cd220ab8a301e79ee3194da69c65a7041d882a025b02987933b3e",
+	"houseContinuous": "bbc5e050370bbedef0ef67a81994aa915c834a786d6bac237f5ee4309ade8e73",
+	"houseMac": "44abe42dd535e8b149e5cd764e61635e3eaa70052051cc8c76450558c90d52f8",
+	"houseContainer": "9abef3056a2c1f02664628fb738928ffe2e868043dff3d86d4c3d4ced71ecfa2",
+	"houseNoShell": "22320aada4db07e72a63133fa43bb41170953429a89425f86ddb606ae605dbc6",
+	"worker": "68631b658b0da46a763c0464930260086c4d14a76b5ec58664f0c96fefbd2f95",
 	"JOB_FRAME": "1bdcc5b52855b37da661733dc5b7620fbe09b1348a2c1f297a4ca18cf8e5220d",
 	"FEEDBACK_FRAME": "ab9e6b83f74fff58510c763fd9abe818497dbfaf82ec82934d310ecaec16946e",
 	"FEEDBACK_FRAME_NO_SAVE": "074b525b57e1fd16dba78630ca1d2d82de4da8ecfe4f1cf965a4abcb2cd32990",
@@ -170,13 +170,13 @@ const PINS: Record<string, string> = {
 
 /** A house with no name set: the owner is "the owner", the id `owner`. */
 const PINS_NEW: Record<string, string> = {
-	"guide": "ba8a4b10e5cebe8a1b571621d8c8e24877cef1ca700e486e70367db490c90d86",
-	"houseFresh": "f8e776da1b6c5d0547a330cfd708ef1f93b11cc82ecd0d7f9d8e366a9582f1ae",
-	"houseContinuous": "40978acc1c87e4bee8d9fe6eadfd4742cb24627486ded2aa4925192db5d9cd06",
-	"houseMac": "75e6191236e35e74dd171eb03916d3b1b76ec06a0258b94b4ffd0ee927f9c618",
-	"houseContainer": "6a9199983186061e547f614190077e28c3686cbfd6f881587a30e7138487e54b",
-	"houseNoShell": "26e988ea64ccc239156c7f7f60d75e27b1c80e3efc0ccac1d09471e54cd5b898",
-	"worker": "6c90ccefb79873ef11679d6c981b1c0dbf10edf2b5d265b6a56170e50357aa10",
+	"guide": "c96e76304a02ecdb9eb37a6469cbd4d700330e07fcaaae4107ae6252c41b23ea",
+	"houseFresh": "03f51ec73a70720863705e19639a1d5100ab20b0c1741361a22edf92a5f716e9",
+	"houseContinuous": "e3a8ea7f73ae80c0c031bda9ea237ca23aee969b64a938c17f55bc6899288674",
+	"houseMac": "c49dde80edefa93fc2aad9d9444d9efa91cf510d3f43d98b2a585d7fce6e4bee",
+	"houseContainer": "0862f9803ff7b47f37cb8b787c2e81e06c87eae1054a5cdc0b2685ab5c65bc72",
+	"houseNoShell": "cbcde93ede31b9b8149ea4aec81b820e0f59b12439c3e11093ede5fc77dd6c52",
+	"worker": "89f9770880ea4ea55faeb8bf2cfba820af4079691c1b373b77397296e0bf6117",
 	"JOB_FRAME": "0c6c3f3d6ead04a16c94406f405ff03929cbaead6dd70190e36cb0e608d999fc",
 	"FEEDBACK_FRAME": "ebd01b0e923458a8b2145fe4f389bd84e72a8240507820f8670c6c081eaffc92",
 	"FEEDBACK_FRAME_NO_SAVE": "a69350d012ff0a090d70fc562ebdddde4d2c79ca98bbade25eec3b15c75317df",
@@ -335,9 +335,9 @@ async function rendered(house: House): Promise<{ persona: string; worker: string
 }
 
 const RENDERED_PINS: Record<string, { persona: string; worker: string }> = {
-	"Alex": { persona: "98397b5f4fa54a17e4fcf15b97455a74fc7f4ce6068d3ebbc24d8dd793e5761e", worker: "70e4c641fa4d46ad5a25ce4790bd726d76e4deafd3bbd329f7133e96b7a0aed4" },
-	"the owner": { persona: "299ae9706b5577d8635046a10415eef0e7cba1ef7900e5986484bcce896ce6ba", worker: "9819d76bd3605e4204ea57efd938472ce4fb163a809028e09bc62f104c41926b" },
-	"Sam": { persona: "88b9ae2a8187907bed103f295fa91ab6a4e7a07be64c3bf1ffed8fe2f39b08c6", worker: "65f2913be868dcb06773e155d31c0173fb7a3bf203ab91c116c4b6804c507f77" },
+	"Alex": { persona: "b50f37afc8dab9eb1c9f499e838f33273331a53fa5f5d0a9e98258d38d8b121f", worker: "8ef09e9edc016e3cb44a2630a5dc32a05cfb7977d571d4b404151d010b707350" },
+	"the owner": { persona: "3e01151fa8768dbb15b2db213f0b785b568c2b72be70315bf29311720873b666", worker: "558aaba12045fc6205391089fe42dd561cb9bfa89f9462db69be7a9e25caac38" },
+	"Sam": { persona: "8b1fc3a4dd4d2bd566427933b75cf612a3b9d1c3f6777ad7c6749981a72dac33", worker: "2ae40e59fd92175ea8e151082098523ec309464649b8e82d2fdac7a43a1d22f5" },
 };
 
 for (const [label, owner, yaml, legacy] of [["Alex", ALEX, "", true], ["the owner", THE_OWNER, "", false], ["Sam", SAM, "owner:\n  name: Sam\n", false]] as const) {
@@ -354,9 +354,9 @@ for (const [label, owner, yaml, legacy] of [["Alex", ALEX, "", true], ["the owne
 /** What a persona that holds shell and build is told on a Linux computer: pinned beside the Mac's, which does not move. */
 const linuxHouse = (owner: Owner) => houseSection(owner, [...all], 16000, undefined, "fresh", shell, ["Connection github."], "mac", localGuides(owner), { shell: NOT_HERE.linux.shell, build: NOT_HERE.linux.build });
 const LINUX_PINS: Record<string, string> = {
-	"Alex": "784a68613b2c87a77273483f3d4fbdf81813fa1a7f1c4329984b49ef9afeee2f",
-	"the owner": "ee9706c9670bcce3c6dc540a46819dfbe78ec9ef6f004ae8c50b595f44792dbf",
-	"Sam": "8e6998f50f762efd6f10a65aa2e34a360fda329ecac2d6ef14b4f5d81113b81a",
+	"Alex": "887de9d016221a43f012275dac50dc2cfba1484a718d3bb965c2b547fc34518a",
+	"the owner": "0cb4522c3556aebb85860530e0ceddddd51bb77735555cea6d094d54353b84b8",
+	"Sam": "7eac95a1af5c160ea7505db4bedc49f5d271d8eea4b4f73c6182c2e93592fcbf",
 };
 for (const [label, owner] of [["Alex", ALEX], ["the owner", THE_OWNER], ["Sam", SAM]] as const) {
 	test(`the house section of a persona whose shell and build cannot run here is pinned for ${label}, and a container shell is told the same`, () => {

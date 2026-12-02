@@ -164,3 +164,28 @@ test("the docs name every core tool, every persona.md key under bots: and every 
 	assert.deepEqual([...BOTS_KEYS].filter((n) => !named(n)), [], "persona.md bots: keys the docs never name");
 	assert.deepEqual([...CORE_KEYS].filter((n) => !named(n)), [], "bots.yaml keys the docs never name");
 });
+
+test("a tool's signature in the docs or a guide line names only parameters the tool has", async () => {
+	const { botsExtension } = await import("../src/tools/index.ts");
+	const { installPlugins, loadPlugins, pluginEnv } = await import("../src/plugin.ts");
+	const os = await import("node:os");
+	const owner = { id: "owner", name: "the owner", named: false, why: "new" };
+	const dirs = fs.readdirSync(path.join(ROOT, "plugins")).map((d) => path.join(ROOT, "plugins", d)).filter((d) => fs.existsSync(path.join(d, "index.ts")));
+	const plugins = installPlugins(await loadPlugins(dirs, os.tmpdir()), pluginEnv({ owner, root: os.tmpdir() } as never, () => {}, Date.now), reservedNames([]));
+	const env = { house: { owner, root: os.tmpdir() }, plugins, personas: () => ({ personas: new Map(), errors: new Map() }), gate: { isGated: () => true, isWrite: () => true, isConnection: () => false }, log: () => {} };
+	const { extension } = botsExtension(env as never);
+	const params = new Map<string, Set<string>>();
+	for (const t of (extension.tools ?? []) as readonly { name: string; parameters?: { properties?: object } }[]) params.set(t.name, new Set(Object.keys(t.parameters?.properties ?? {})));
+	assert.ok(params.has("read_file") && params.has("task_create"), "the core's tools and the plugins' are both checked");
+	const sources = [...docs, "src/prompt.ts", ...all.filter((f) => f.startsWith("plugins/") && f.endsWith(".ts"))];
+	const wrong: string[] = [];
+	for (const f of sources)
+		// In code only a string that starts with the signature, as a guide line does; a function of the same name is not one.
+		for (const m of text(f).matchAll(f.endsWith(".md") ? /\b([a-z][a-z0-9_]*)\(([^()`"]*)\)/g : /["`]([a-z][a-z0-9_]*)\(([^()`"]*)\)/g)) {
+			const known = params.get(m[1]);
+			if (!known) continue;
+			for (const arg of m[2].split(",").map((a) => /^\s*([a-z_][a-z0-9_]*)/.exec(a)?.[1]).filter((a): a is string => !!a))
+				if (!known.has(arg)) wrong.push(`${f}: ${m[1]}(${m[2]}) names ${arg}, which ${m[1]} does not take (it takes ${[...known].join(", ") || "nothing"})`);
+		}
+	assert.deepEqual(wrong, []);
+});

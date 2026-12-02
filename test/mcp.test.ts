@@ -360,8 +360,8 @@ test("a server that is down: no tools, one WARN, the persona runs and is told", 
 	assert.deepEqual(m.describe(["jira"]).down, [{ name: "jira", why: "not in (test)" }]);
 });
 
-test("bots_persona_options lists every opt-in tool, the format and each MCP server's tools, from the code", async () => {
-	const { personaOptions } = await import("../src/tools/admin.ts");
+test("bots_persona_options lists every opt-in tool, the format and each MCP server by name, and with server one server's tools, from the code", async () => {
+	const { personaOptions, serverOptions } = await import("../src/tools/admin.ts");
 	const { CORE_OPT_INS } = await import("../src/persona.ts");
 	const { installPlugins, loadPlugins, pluginEnv } = await import("../src/plugin.ts");
 	const { reservedNames } = await import("../src/tools/index.ts");
@@ -379,9 +379,16 @@ test("bots_persona_options lists every opt-in tool, the format and each MCP serv
 	assert.match(text, /^Frontmatter between --- lines has three keys, name, description and bots; any other key fails the load\./m);
 	assert.doesNotMatch(text, /^- mode:/m, "retired keys are not on the menu");
 	assert.match(text, /^- Skills: every persona learns its own, .* no persona\.md key is needed/m);
-	assert.match(text, /^- n8n: n8n on the server$/m);
-	assert.match(text, /^ {2}- n8n\/\S+: /m);
+	assert.match(text, /^- n8n: n8n on the server \(\d+ tools?\)$/m, "a server is one line with its count");
+	assert.doesNotMatch(text, /^ {2}- n8n\/\S+: /m, "its tools are a call away");
+	assert.match(text, /^Each server's tools are a call away: bots_persona_options with server: <name>\./m);
+	assert.doesNotMatch(text, /gets no shell\.secrets/, "secrets come to a container and a workspace");
+	const one = await serverOptions({ ...base, mcp, plugins }, "n8n");
+	assert.match(one, /^# n8n's tools \(bots\.mcp: n8n\/<tool>, or n8n for all of them\)\nn8n on the server\n/);
+	assert.match(one, /^- n8n\/\S+: /m);
+	assert.match(await serverOptions({ ...base, mcp, plugins }, "jira"), /^No MCP server "jira"\. Known: n8n\.$/);
 	assert.match(await personaOptions(base), /MCP is not set up/);
+	assert.equal(await serverOptions(base, "n8n"), "MCP is not set up in this runtime.");
 	await mcp.close();
 });
 

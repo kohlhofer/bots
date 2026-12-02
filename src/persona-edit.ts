@@ -8,6 +8,7 @@ import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
 import { split, type House } from "./house.ts";
 import type { Persona, RunsOn } from "./persona.ts";
+import { markPersonaWrite } from "./persona-edits.ts";
 import { sha256, yamlNodes } from "./proposal.ts";
 import { comments, readPersonaFile, writeDurable } from "./script-card.ts";
 
@@ -350,6 +351,7 @@ export class FileChanged extends Error {}
  */
 export function writePersona(house: House, persona: string, text: string, sha: string): void {
 	const file = path.join(house.personaDir(persona), "persona.md");
+	markPersonaWrite(house, persona, text);
 	writeDurable(file, text, () => {
 		const now = readPersonaForEdit(house, persona);
 		if (now.kind !== "ok" || now.sha !== sha) throw new FileChanged("persona.md changed while it was being written");

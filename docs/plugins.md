@@ -1,6 +1,6 @@
 # Plugins: Extending bots
 
-**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 4. A plugin says which version it needs (`api: 4`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
+**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 8. A plugin says which version it needs (`api: 8`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
 
 A plugin is how bots grows without the core growing: trusted code you install that adds tools, and may own a bots.yaml key, add a house feature that runs on the house's own loop, run a service with routes and a socket, add pages to the web page, and (in this repo) provide models. Bots decides which persona gets a tool and enforces what the plugin declared. A plugin runs in the bots process as you, with your files and your Keychain; nothing here is a sandbox. Install only code you have read.
 
@@ -171,7 +171,8 @@ A feature that does its work as runs (a task is a message to its assignee, a rev
 
 - `config`: what its `config.parse` returned. `hopLimit`: the house's `hop_limit`.
 - `dataDir`: `<house>/runs/<plugin>`, its own files, made when missing (the tasks plugin keeps `runs/tasks/<id>.json` and `_boards.json` there).
-- `personas()`: each persona as `{id, name, tools, broken, admin}`; `broken` is one whose persona.md has an error (it is there, and its messages wait).
+- `personas()`: each persona as `{id, name, tools, broken, admin, schedules}`; `broken` is one whose persona.md has an error (it is there, and its messages wait); `schedules` (API 8) the cron expressions it runs on, persona.md's `bots.schedule` and its own schedule.json's repeating entries.
+- `runs(since)` (API 8): the records of runs that started at or after `since` (epoch ms), oldest first, at most the last 60 days, each `{id, persona, worker, triggers, status, started, outcome, compactions, contextStopped}`; a worker's run has its parent as `persona`. Read only. The digest plugin is the example.
 - `mail`: `send({id, to, kind, thread, hop, body, data?, authors?, owner?})` writes a message from bots into a persona's inbox or the owner's, of one of its kinds, or a `notice` to the owner. It writes each id once, so a send repeated after a crash writes nothing. `data` is its own JSON (at most 4 KB) and comes back on the message; `authors` are whose words the body carries, which a card the run makes names instead of bots; `owner: true` marks work the owner asked for, which runs at the owner's priority and outside the hourly rate and is no more trusted. `exists(box, id)` and `waiting(box, id)` say whether a message is there, and whether it still waits for a run.
 - `emit(type, data)`: an event `<plugin>.<type>` on the page's stream; the plugin's pages get it (`event(ctx, e)`), and the sidebar's counts are read again.
 
@@ -246,6 +247,7 @@ A plugin that declares `apps: true` (and has a `start`) adds apps to connections
 - 5: a service's `open` route, which the plugin authenticates itself, and `relay`'s `agent`.
 - 6: a page placed in Settings (`place: "settings"`), a tab of its own.
 - 7: `config.place` (`"model"`, the Model tab), and the setting kinds `server`, `key_file` and `model`.
+- 8: `runs(since)` in the house env, the house's run records, and `schedules` on each of `personas()`.
 
 A change that would break a plugin written for an earlier version (a field removed or changed in meaning) is named in the release's notes and in [Known Issues](known-issues.md) before it ships; the version only ever adds.
 
