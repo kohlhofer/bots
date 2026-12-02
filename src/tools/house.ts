@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { formatHits, OPEN_UNKNOWN, pageOpen } from "../recall.ts";
 import { checkAttachments } from "../attachments.ts";

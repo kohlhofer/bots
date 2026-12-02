@@ -297,9 +297,9 @@ const toolPin = (owner: Owner) =>
 	sha(localTools(owner).tools.filter((t) => t.plugin === "local-tools").map((t) => t.tool).flatMap((t) => [`${t.name}: ${t.description}`, `${t.name} parameters: ${JSON.stringify(t.parameters)}`, `${t.name} replay: ${t.replay}`]).join("\n"));
 
 const TOOL_PINS: Record<string, string> = {
-	"Alex": "15d14796e45fd0019708f9c9f623f0c992cdaec791ed7c063eb0445d376849bf",
-	"the owner": "b2d66ba094d5429a663a5dbba6675987a6c017b5a78d3964418cb6a937713f19",
-	"Sam": "3c83f6390965f4d30a3295b1ef6b3a2c0d1b48a4b7e0ebe9d339652037d71c4d",
+	"Alex": "d7f61fca317127437874687395f5af56be97f7d462d3f13d9c800ba50c3026b0",
+	"the owner": "5ba5191c92c2cc2ecc4e005692d8242acfde14255443ea9dbb43841324aa6bea",
+	"Sam": "e2768d00ce589ffb63a4cb39746e39188f6247058b51d0d5ac872b568ccf0b08",
 };
 
 for (const [label, owner] of [["Alex", ALEX], ["the owner", THE_OWNER], ["Sam", SAM]] as const) {
@@ -335,9 +335,9 @@ async function rendered(house: House): Promise<{ persona: string; worker: string
 }
 
 const RENDERED_PINS: Record<string, { persona: string; worker: string }> = {
-	"Alex": { persona: "b50f37afc8dab9eb1c9f499e838f33273331a53fa5f5d0a9e98258d38d8b121f", worker: "8ef09e9edc016e3cb44a2630a5dc32a05cfb7977d571d4b404151d010b707350" },
-	"the owner": { persona: "3e01151fa8768dbb15b2db213f0b785b568c2b72be70315bf29311720873b666", worker: "558aaba12045fc6205391089fe42dd561cb9bfa89f9462db69be7a9e25caac38" },
-	"Sam": { persona: "8b1fc3a4dd4d2bd566427933b75cf612a3b9d1c3f6777ad7c6749981a72dac33", worker: "2ae40e59fd92175ea8e151082098523ec309464649b8e82d2fdac7a43a1d22f5" },
+	"Alex": { persona: "33c5046a06257307f386d19fb427333f0a5106dc356784e31e33088c18679caa", worker: "1745569249b17c365333353f822c1de7a6af409c30017e5ce9eb47cda7d5f049" },
+	"the owner": { persona: "de83bfc74b138e17ef2e42a1de2bcb5ba7a1f391df6ebe6865d9de42604fe0a3", worker: "fa82f18714238afd5c3a798741262001d292b2d61a835d4db51f6a9074014c46" },
+	"Sam": { persona: "475420f9d6453d7e0ec4a6d8cc22e09b96a9cdeabcbd077a03e98dbd75c0078a", worker: "2bef5b2d678b8f4334298057b74c2457b4c165b6bd6fa34d0d338460254ed88e" },
 };
 
 for (const [label, owner, yaml, legacy] of [["Alex", ALEX, "", true], ["the owner", THE_OWNER, "", false], ["Sam", SAM, "owner:\n  name: Sam\n", false]] as const) {

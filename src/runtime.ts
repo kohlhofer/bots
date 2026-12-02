@@ -1510,7 +1510,7 @@ export class Runtime {
 				if (doc.current?.runId !== a.run.runId || doc.current.reported) return false;
 				let submission: SubmissionId;
 				try {
-					submission = await a.conv.submit(tx, { type: "input", requestId: `steer-${m.meta.id}`, content: images.length ? [{ type: "text", text: prompt }, ...images] : prompt, whenBusy: "steer", whenIdle: "reject", entry: { kind: "bots.steer", data: { run: a.run.runId, message: m.meta.id } } });
+					submission = await a.conv.admit(tx, { type: "input", requestId: `steer-${m.meta.id}`, content: images.length ? [{ type: "text", text: prompt }, ...images] : prompt, whenBusy: "steer", whenIdle: "reject", entry: { kind: "bots.steer", data: { run: a.run.runId, message: m.meta.id } } });
 				} catch (err) {
 					// The run just ended: nothing was written, and the message goes to the queue.
 					if (err instanceof ConversationIdle) return false;
@@ -2127,7 +2127,7 @@ export class Runtime {
 		// A fresh persona sees only this prompt and its memory, as an opencode session per run; a continuous one goes on.
 		if (!continuous) await conv.reset(undefined, context);
 		const run = await conv.commit(async (tx) => {
-			const submissionId = await conv.submit(tx, {
+			const submissionId = await conv.admit(tx, {
 				type: "input",
 				requestId: runId,
 				content: images.length ? [{ type: "text", text: prompt }, ...images] : prompt,
@@ -2234,7 +2234,7 @@ export class Runtime {
 		this.opts.faults?.beforeCommit?.(key);
 		if (!carryOn && persona.session === "fresh") await conv.reset(undefined, context);
 		const run = await conv.commit(async (tx) => {
-			const submissionId = await conv.submit(tx, { type: "input", requestId: card.id, content: images.length ? [{ type: "text", text: prompt }, ...images] : prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: runId, messages: [], continues: card.id } } });
+			const submissionId = await conv.admit(tx, { type: "input", requestId: card.id, content: images.length ? [{ type: "text", text: prompt }, ...images] : prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: runId, messages: [], continues: card.id } } });
 			const state: RunState = {
 				runId,
 				submissionId,
@@ -2422,7 +2422,7 @@ export class Runtime {
 		await this.configure(conv, { kind: "persona", persona: key }, persona, persona.body, MAX_TURNS);
 		this.opts.faults?.beforeCommit?.(key);
 		const run = await conv.commit(async (tx) => {
-			const submissionId = await conv.submit(tx, { type: "input", requestId: runId, content: prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: runId, upkeep: up.action } } });
+			const submissionId = await conv.admit(tx, { type: "input", requestId: runId, content: prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: runId, upkeep: up.action } } });
 			const state: RunState = { runId, submissionId, key, triggers: ["upkeep"], priority: "alex", messages: [], senders: [], hop: 0, replyThreads: {}, started: now, deadline: now + persona.timeoutMs };
 			(await tx.doc(RunDoc, conv.id)).current = state;
 			return state;
@@ -2464,7 +2464,7 @@ export class Runtime {
 		if (persona.session !== "continuous") await conv.reset(undefined, context);
 		const ids = fires.map((m) => m.meta.id);
 		const run = await conv.commit(async (tx) => {
-			const submissionId = await conv.submit(tx, { type: "input", requestId: runId, content: prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: runId, messages: ids, reflect: true } } });
+			const submissionId = await conv.admit(tx, { type: "input", requestId: runId, content: prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: runId, messages: ids, reflect: true } } });
 			const state: RunState = { runId, submissionId, key, triggers: ["reflect"], priority: "cron", messages: ids, senders: ["bots"], hop: 0, replyThreads: {}, started: now, deadline: now + persona.timeoutMs };
 			(await tx.doc(RunDoc, conv.id)).current = state;
 			return state;
@@ -2862,7 +2862,7 @@ export class Runtime {
 		const prompt = workerPrompt(id, parent.id, req.brief, tools, now);
 		const run = await conv.commit(async (tx) => {
 			// requestId is the worker's id: a crash between this commit and the next start finds the same submission.
-			const submissionId = await conv.submit(tx, { type: "input", requestId: id, content: prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: id, worker: id } } });
+			const submissionId = await conv.admit(tx, { type: "input", requestId: id, content: prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: id, worker: id } } });
 			const state: RunState = {
 				runId: id,
 				submissionId,

@@ -38,7 +38,7 @@ The front page says the code was written with Claude. After the first publish th
 
 Users install and update from GitHub releases, not from `main` ([Running](running.md#updating)). A release is:
 
-- `version` in `package.json` raised (semver: the minor number while it is 0.x, for anything a user would notice);
+- `version` in `package.json` raised (semver while it is 0.x: the patch number for most releases, the minor number for a large change a user has to act on);
 - `.node-version` naming the exact Node the release runs on (the installer and updates download it); raise it with the Node checks in [known issues](known-issues.md#before-upgrading-node-srt-or-the-browser-image);
 - a section in `CHANGELOG.md` for that version, in a user's words;
 - a tag `v<version>` on the public commit, and a published GitHub release of that tag (not a draft or a pre-release) whose notes are the CHANGELOG section. The installer and Check for updates read `releases/latest`, so a tag with no release is invisible to them.

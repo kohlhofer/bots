@@ -12,7 +12,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-export const DATA_FORMAT = 1;
+export const DATA_FORMAT = 2;
 
 export const FORMAT_FILE = "data-format.json";
 

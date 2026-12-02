@@ -3,7 +3,7 @@
 // admin conversation gets read_file and list_files only.
 import fs from "node:fs";
 import path from "node:path";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { int, obj, opt, str } from "@earendil-works/pi-schema";
 import { confine, listConfined, openConfined, readConfined, writeConfined } from "../house.ts";

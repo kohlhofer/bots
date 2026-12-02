@@ -1,7 +1,7 @@
 // What every bots tool shares: the house, the settings, the loaded personas, and who is calling (from the
 // conversation's ConvDoc and the run's RunDoc, both committed before the run's first request).
 import type { NoteCard } from "../notes.ts";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { ContextEdit, ContextView, DocumentReader, JsonObject } from "@earendil-works/pi-durable";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { Budget } from "../budget.ts";

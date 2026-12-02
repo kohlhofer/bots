@@ -3,7 +3,7 @@
 // marks, the verdict on the caps) is memoized before anything is written, and the file is written before the message that shows it, so a
 // crash between them is finished by the replay and never leaves two.
 import fs from "node:fs";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { arr, bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { ulid } from "../house.ts";

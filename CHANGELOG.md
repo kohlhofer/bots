@@ -2,6 +2,11 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.1
+
+- `oc` has a `links` command: `links <url> [words]` lists a page's links with their full addresses, optionally only those holding one of the words. A bot that needs a page's addresses no longer reads the whole page for them, which is a fraction of the tokens.
+- Pi Durable and its libraries are updated to 1.7.0 (from 1.5.0), along with the sandbox runtime, `ws` and `croner`. Pi 1.6 stores running tool calls in a newer form, so the house's data format is now 2: once this version has opened a house, 0.7.0 and older refuse it, and Go back to them is not offered.
+
 ## 0.7.0
 
 - A tool result too long for one call is no longer lost past the cut. The whole result is kept in the persona's `work/results/` folder for a week, and the cut line says where it is and where to read on: `read_file` takes `from` and reads a long file in parts.

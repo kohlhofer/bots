@@ -2,7 +2,7 @@
 // any release may change it, and the Pi Durable types it names (ToolRegistration, ToolExecutionApi) and chord's Context are part of it
 // while it is. Only type imports here, so a plugin outside this repo that imports from this file types-only needs nothing at runtime.
 // The loader, the installer and the core's own types are in src/plugin.ts; docs/plugins.md has the rules.
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
 import type { IncomingMessage, ServerResponse } from "node:http";

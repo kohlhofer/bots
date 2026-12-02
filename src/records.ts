@@ -3,7 +3,7 @@
 // submission and its transcript entries: written at dispatch (running), at the end, and again on recovery.
 import fs from "node:fs";
 import path from "node:path";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { Conversation, EntryId, EntryRecord, SubmissionRecord } from "@earendil-works/pi-durable";
 import type { RunState } from "./docs.ts";
 import type { GoalMark } from "./goals.ts";

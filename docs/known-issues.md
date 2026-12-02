@@ -266,7 +266,7 @@ The one working list of what bots does not do or does only partly: bugs, limits 
 - A ChatGPT sign-in made from a browser on another computer needs its last address pasted: the callback is on this computer's `127.0.0.1:1455`, which that browser cannot reach. Only one sign-in waits at a time, for ten minutes, and the port is shared with the Codex CLI: while that CLI signs in, bots' sign-in says the port is in use.
 - `kind: anthropic` and `kind: chatgpt` are new values of `kind`: code before them refuses a house whose model has one. Before going back to such a version, move the model to an OpenAI-compatible server on the Model tab.
 - A model outage keeps one id across restarts in `runs/model-outage.json`, so it makes one down notice and one up notice. The first restart into this code during an outage still repeats the down notice once.
-- With oMLX, a local model server, the prefix cache was seen to survive a 7-minute idle with the model unloaded (66,976 of 67,004 tokens cached). Hours apart, with several personas filling the SSD cache, is not measured; if it does not hold, every run re-prefills its session (about 800 tokens a second), and session_compact_tokens should come down to 30 to 40k or cron personas go fresh.
+- With oMLX, a local model server, the prefix cache was seen to survive a 7-minute idle with the model unloaded (66,976 of 67,004 tokens cached). Hours apart, measured on the live house over about 1,650 runs of 14 personas (December 2026): a persona's first request was a median 99% cached when its last run was under 6 hours before, and 22% cached after more than 6 hours (70% of those runs had under half cached). A miss keeps about 2,500 tokens, the start of the tool list every persona shares, and re-prefills the rest (about 800 tokens a second). The cause is the server's cache, not the prompt: the template puts the tools before the system text, and memory, the section that changes on most runs, sits after them. Bots cannot fix it; a larger oMLX SSD cache could.
 
 ## The owner
 
@@ -452,7 +452,7 @@ The one working list of what bots does not do or does only partly: bugs, limits 
 
 ## Dependencies
 
-- `npm audit` reports GHSA-mrhx-c7xc-m3w5 (zod before 4.6.6) in the zod 3.25.76 that `@anthropic-ai/sandbox-runtime` 0.0.81 installs under itself, with no fix available at the time of writing. From reading srt: its zod validates the settings file srt is started with (`dist/utils/config-loader.js`) and the messages of a decider client (`dist/sandbox/decider-client.js`). bots writes that settings file from its own code and has no decider (`grep -ri decider src` finds nothing), so no text a persona or a page wrote reaches that zod as far as this reading goes. The advisory's own text was not read when this line was written, so whether it applies at all is not known.
+- `npm audit` reports GHSA-mrhx-c7xc-m3w5 (zod before 4.6.6) in the zod 3.25.76 that `@anthropic-ai/sandbox-runtime` 0.0.83 installs under itself, with no fix available at the time of writing. From reading srt: its zod validates the settings file srt is started with (`dist/utils/config-loader.js`) and the messages of a decider client (`dist/sandbox/decider-client.js`). bots writes that settings file from its own code and has no decider (`grep -ri decider src` finds nothing), so no text a persona or a page wrote reaches that zod as far as this reading goes. The advisory's own text was not read when this line was written, so whether it applies at all is not known.
 
 ## Recall's index
 

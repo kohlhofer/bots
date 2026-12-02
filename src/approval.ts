@@ -5,7 +5,7 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { HookApi, JsonObject } from "@earendil-works/pi-durable";
 import type { RunState } from "./docs.ts";
 import type { Origin } from "./gate.ts";

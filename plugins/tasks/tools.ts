@@ -1,7 +1,7 @@
 // The task tools: a persona with `tasks` in bots.tools (the plugin's opt-in) creates, completes, blocks, comments, reviews and lists
 // tasks (board.ts does the work). Exactly once across a crash: what a call will write is memoized before the write, a rerun
 // finds its own id in the task file, and the reply is memoized after. Each call acts only on tasks the persona has a part in.
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { PluginEnv, PluginTool } from "../../src/plugin-api.ts";

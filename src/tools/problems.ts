@@ -2,7 +2,7 @@
 // fields are never a reason to refuse a save: the caller saves first, then this records the attempt or says in one line
 // why it did not. Exactly once across a crash: the plan (ids, time, the sentence) is memoized before any line is written,
 // and a line is appended only when its id is not in the file yet.
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { defineTool } from "@earendil-works/pi-durable";
 import { obj, oneOf, opt, str } from "@earendil-works/pi-schema";

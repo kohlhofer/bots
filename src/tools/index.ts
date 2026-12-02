@@ -2,7 +2,7 @@
 // conversation actually has), memory, schedules and skills sections fixed per context, and a beforeTool hook that blocks any call outside the conversation's own set. Each
 // conversation is configured with exactly toolsFor(...): the model is never offered anything else, and the hook is
 // defense in depth.
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { estimateTextTokens } from "@earendil-works/pi-ai/utils/estimate";
 import { defineExtension, GenerationTask, hook, section, ToolTask, type HookApi, type JsonObject, type PromptInput, type ToolRegistration } from "@earendil-works/pi-durable";
 import type { ConvInfo } from "../docs.ts";

@@ -9,7 +9,7 @@ import { test } from "node:test";
 import type { Host } from "../src/platform.ts";
 import { checkTool, command, description, type LinuxHost } from "../plugins/local-tools/checks.ts";
 import { readArticle } from "../plugins/local-tools/kb.ts";
-import { tokenize } from "../plugins/local-tools/oc.ts";
+import { linksOf, tokenize } from "../plugins/local-tools/oc.ts";
 import { installPlugins, loadPlugins, pluginEnv } from "../src/plugin.ts";
 import { reservedNames } from "../src/tools/index.ts";
 import { callTools, MAC_ONLY, makeHouse, persona } from "./helpers.ts";
@@ -121,6 +121,22 @@ test("check runs for a persona that opted in, and is refused to one that did not
 	assert.ok(r[4].isError);
 	const e = await callTools(house, "example", [["check", { what: "uptime" }]]);
 	assert.ok(e[0].isError, e[0].text);
+});
+
+test("oc links: the page's links from raw, images and script links out, made absolute, filtered by words", async () => {
+	const md = '[![photo](https://img/x.jpg)](/a)\n## [Big story about science](/wissen/one.html "t")\n[Home](/)\n[Again](/wissen/one.html)\n[Menu](javascript:void(0))\n![logo](/l.png)';
+	assert.equal(linksOf(md, [], "https://site.example/"), "Big story about science <https://site.example/wissen/one.html>\nHome <https://site.example/>");
+	assert.equal(linksOf(md, ["SCIENCE"]), "Big story about science </wissen/one.html>");
+	assert.equal(linksOf("no links here"), "");
+	const log = path.join(scratch, "oc-links.args");
+	fs.writeFileSync(path.join(scratch, "oc-links.mjs"), `import fs from "node:fs"; fs.writeFileSync(${JSON.stringify(log)}, process.argv.slice(2).join(" ")); console.log("[One](/one) [Two](/two)");`);
+	process.env.BOTS_OC_BIN = path.join(scratch, "oc-links.mjs");
+	const house = makeHouse({ news: persona("News.", "  tools: [oc]\n") });
+	const r = await callTools(house, "news", [["oc", { command: "links https://site.example/news two" }], ["oc", { command: "links nothing" }]]);
+	assert.equal(r[0].text, "Two <https://site.example/two>");
+	assert.match(r[1].text, /^No link on the page holds nothing\.$/);
+	assert.match(fs.readFileSync(log, "utf8"), /^raw --session bots-[0-9A-Z]{26}$/, "links with no address reads the open page through raw");
+	delete process.env.BOTS_OC_BIN;
 });
 
 test("oc: read verbs only, one only-cli session per run", async () => {

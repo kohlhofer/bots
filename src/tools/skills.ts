@@ -1,7 +1,7 @@
 // The skill tools: a persona saves, reads and deletes its own playbooks (src/skills.ts). Exactly once across a crash:
 // the change's id and the file as it was are memoized before the write, so a rerun writes the same text again and
 // logs the change once.
-import type { Context } from "@earendil-works/chord";
+import type { Context } from "@earendil-works/chord/context";
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import { ulid } from "../house.ts";
