@@ -280,7 +280,7 @@ export type PluginPage = {
 	readonly place?: "sidebar" | "apps" | "home" | "chat" | "settings";
 	/** A short address of its own, `#/<alias>[/...]`, that opens the page with the rest of the path: for a page that was the core's (the Board's #/board). Never one of the page's own views. */
 	readonly alias?: string;
-	/** The sidebar's icon for it: one of the page's own icon names (board, page, ...; ui/js/dom.js). Default page. */
+	/** The sidebar's icon for it: one of the page's own icon names (board, page, ...; web/shell/icons.ts). Default page. */
 	readonly icon?: string;
 };
 

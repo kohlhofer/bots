@@ -4,7 +4,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import { ADMIN_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, SURFACE_TOOLS } from "../src/tools/index.ts";
+import { ADMIN_TOOLS, DISPLAY_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, SURFACE_TOOLS } from "../src/tools/index.ts";
 import { callTools, delivered, makeHouse, openRuntime, persona } from "./helpers.ts";
 
 const cast = () =>
@@ -226,6 +226,8 @@ test("toolNames: the lists are named, and the order every persona's prompt head 
 	assert.deepEqual([...HOUSE_TOOLS], HOUSE);
 	const SURFACE = ["bots_ui_choice", "bots_ui_form"];
 	assert.deepEqual([...SURFACE_TOOLS], ["bots_ui_choice", "bots_ui_form"]);
+	// bots_show came after the two surface tools, so every name before it kept its place.
+	assert.deepEqual([...DISPLAY_TOOLS], ["bots_show"]);
 	assert.deepEqual([...FILE_TOOLS], ["read_file", "write_file", "edit_file", "list_files"]);
 	assert.deepEqual([...ADMIN_TOOLS], ["bots_persona_read", "bots_persona_options", "bots_persona_propose", "bots_persona_delete", "bots_app_propose", "bots_git_propose", "bots_settings_read", "bots_settings_propose"]);
 	assert.deepEqual(OPT_IN_GIVES.build, ["build_status"]);
@@ -233,11 +235,12 @@ test("toolNames: the lists are named, and the order every persona's prompt head 
 	assert.deepEqual(tools.toolNames({ kind: "persona", persona: "full" }, p("full")), [
 		...HOUSE,
 		...SURFACE,
+		"bots_show",
 		"read_file", "write_file", "edit_file", "list_files", "bots_spawn",
 		"oc", "kb_search", "vox", "check", "shell", "imagegen", "videogen", "build", "browser",
 		"build_status", "task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_list", "bots_script_propose",
 	]);
-	assert.deepEqual(tools.toolNames({ kind: "persona", persona: "admin" }, p("admin")), [...HOUSE, ...SURFACE, "bots_persona_read", "bots_persona_options", "bots_persona_propose", "bots_persona_delete", "bots_app_propose", "bots_git_propose", "bots_settings_read", "bots_settings_propose", "read_file", "list_files"]);
+	assert.deepEqual(tools.toolNames({ kind: "persona", persona: "admin" }, p("admin")), [...HOUSE, ...SURFACE, "bots_show", "bots_persona_read", "bots_persona_options", "bots_persona_propose", "bots_persona_delete", "bots_app_propose", "bots_git_propose", "bots_settings_read", "bots_settings_propose", "read_file", "list_files"]);
 	assert.deepEqual(tools.toolNames({ kind: "worker", worker: "w", parent: "full" }, p("full")), ["read_file", "write_file", "edit_file", "list_files", "oc"]);
 	await rt.close();
 });

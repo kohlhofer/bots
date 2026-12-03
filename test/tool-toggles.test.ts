@@ -14,7 +14,7 @@ import { localIso } from "../src/records.ts";
 import { sha256, writePending, type Proposal } from "../src/proposal.ts";
 import { readToolChanges, setTool, TOOL_INFO, type ToggleEnv } from "../src/tool-toggles.ts";
 import { listen } from "../src/web.ts";
-import { ADMIN_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, SURFACE_TOOLS } from "../src/tools/index.ts";
+import { ADMIN_TOOLS, DISPLAY_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, SURFACE_TOOLS } from "../src/tools/index.ts";
 import { boardIn, lastRole, makeHouse, openRuntime, persona, personaOfRequest, until } from "./helpers.ts";
 
 const TOKEN = "t".repeat(64);
@@ -81,7 +81,7 @@ test("GET setup: every opt-in has a row with its label, line and state, and ever
 		const gives = [...(Object.values(OPT_IN_GIVES).flat() as string[]), ...[...s.rt.plugins.catalog.values()].flatMap((d) => d.gives ?? [])];
 		const placed = [...tools.always, ...tools.rows.filter((r) => r.on && held.includes(r.tool)).map((r) => r.tool), ...gives.filter((g) => held.includes(g)), ...tools.by_admin.flatMap((g) => g.tools).filter((n) => n !== "oc" || !tools.rows.find((r) => r.tool === "oc")?.on)];
 		assert.deepEqual([...placed].sort(), [...held].sort(), "each held tool once");
-		assert.deepEqual(tools.always, [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...FILE_TOOLS]);
+		assert.deepEqual(tools.always, [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...DISPLAY_TOOLS, ...FILE_TOOLS]);
 		assert.deepEqual(tools.by_admin.map((g) => g.group), ["helpers", "connections"], "helpers: bots_spawn and the workers' tools; connection_call");
 		assert.deepEqual(tools.by_admin[0].tools, ["oc", "bots_spawn"]);
 		assert.deepEqual(tools.by_admin[1].tools, ["connection_call"]);
@@ -96,7 +96,7 @@ test("GET setup: the admin's every row is fixed, and a POST for it is 403", asyn
 		const { tools } = await s.setupOf("admin");
 		assert.deepEqual(tools.rows, []);
 		assert.equal(tools.fixed_note, "Admin's tools are fixed: it reads the personas and proposes changes for you to approve.");
-		assert.deepEqual(tools.always, [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...ADMIN_TOOLS, "read_file", "list_files"]);
+		assert.deepEqual(tools.always, [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...DISPLAY_TOOLS, ...ADMIN_TOOLS, "read_file", "list_files"]);
 		const r = await answer(await s.post("admin", { tool: "oc", on: true, hash: tools.hash }));
 		assert.equal(r.status, 403);
 		assert.equal(r.error, "Admin's tools are fixed.");

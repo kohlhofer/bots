@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import { findAll, fire, loadMain, mod, pageText, persona, pluginMod, settle, startPage } from "./ui-dom.ts";
+import { findAll, fire, mod, pageText, persona, pluginMod, settle, startPage, hostMod } from "./ui-dom.ts";
 
 const PAGE = { plugin: "voice", id: "talk", label: "Voice", module: "voice.js", styles: ["voice.css"] };
 const voiceFile = (name: string) => fs.readFileSync(path.join(import.meta.dirname, "..", "plugins", "voice", "ui", name), "utf8");
@@ -103,7 +103,7 @@ async function voicePage(t: Parameters<typeof startPage>[0], o: Opts = {}) {
 	t.after(() => v.resetForTest());
 	const late = await mod("late");
 	// The context the page hands a plugin's module: the core's helpers and the plugin's own API, files and socket.
-	v.useContext((await mod("plugins")).contextFor(PAGE));
+	v.useContext((await hostMod()).contextFor(PAGE));
 	FakeContext.all = []; FakeContext.stays = o.stay === true; FakeAudio.all = []; FakeNode.all = []; FakeSocket.all = [];
 	const tracks = o.tracks ?? { stopped: 0 };
 	const asked: unknown[] = [];
@@ -604,48 +604,18 @@ test("the socket closing under the page says so; leaving the page closes it and 
 
 // ---- the shell ----
 
-test("the sidebar has a Voice entry only when the house lists the page; the old #/voice lands on it, and the shell draws it through the plugin's module", async (t) => {
-	const started = await startPage(t);
-	const root = started.page.mountRoot();
-	const v = await pluginMod("voice", "voice.js");
-	v.resetForTest();
-	t.after(() => v.resetForTest());
-	(await mod("plugins")).setImporter(async () => v);
-	await loadMain();
-	const net = await mod("net");
-	const { S } = await mod("state");
-	const late = await mod("late");
-	net.setToken("t");
-	S.owner = { id: "alex", name: "Alex" };
-	S.personas = [persona()];
-	S.status = { running: [], pending: [], model: "ok" };
-	late.rerender();
-	const entry = () => findAll(root, (n) => n.tag === "a" && n.attrs.href === "#/plugin/voice/talk");
-	assert.equal(entry().length, 0, "no entry without a block");
-	S.pages = [PAGE];
-	late.rerender();
-	assert.equal(entry().length, 1);
-	const { route } = await mod("router");
-	started.page.location.hash = "#/voice";
-	assert.deepEqual(route(), { view: "plugin", plugin: "voice", page: "talk" });
-	assert.deepEqual(started.page.location.replaced, ["#/plugin/voice/talk"]);
-	started.page.on("GET", "/api/plugins/voice/status?check=1", () => ON);
-	await started.page.go("#/plugin/voice/talk");
-	await settle();
-	assert.deepEqual(v.V.check, ON, "the shell loaded the page's module, which asked its own route");
-	assert.match(pageText(root), /Requests go to Scout/);
-	assert.equal(findAll(started.page.document.documentElement, (n) => n.tag === "link" && n.attrs.href === "/ui/plugins/voice/voice.css").length, 1, "its stylesheet is linked once");
-});
+// The old #/voice landing on the Voice page, drawn through the plugin's module with its stylesheet once: web/plugins/Host.test.tsx.
 
 test("the personas list tells the page which plugin pages to show", async (t) => {
 	const p = await startPage(t);
-	const data = await mod("data");
+	const { QK } = await mod("data");
+	const { FETCH, refresh } = await mod("queries");
 	const { S } = await mod("state");
 	const net = await mod("net");
 	net.setToken("t");
 	for (const pages of [[PAGE], []]) {
 		p.page.on("GET", "/api/personas", () => ({ personas: [], errors: {}, owner: { id: "alex", name: "Alex" }, pages }));
-		await data.load(new Set(["personas"]));
+		await refresh(QK.personas, FETCH.personas);
 		assert.deepEqual(S.pages, pages);
 	}
 });
@@ -713,7 +683,6 @@ test("the module reaches no device at load, builds no blob: worklet, and the wor
 	const worklet = voiceFile("tap.js");
 	assert.match(worklet, /registerProcessor\("tap", Tap\)/);
 	assert.ok(!/^import |^export /m.test(worklet), "a worklet is a plain script");
-	void loadMain;
 	void settle;
 });
 

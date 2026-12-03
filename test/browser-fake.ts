@@ -29,6 +29,12 @@ const alive = (pid) => { try { process.kill(pid, 0); return true; } catch { retu
 const files = () => fs.readdirSync(dir).filter((f) => f.startsWith("c-") && f.endsWith(".json")).flatMap((f) => { try { return [JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"))]; } catch { return []; } });
 const opt = (f) => { const i = args.indexOf(f); return i >= 0 ? args[i + 1] : undefined; };
 // The stand-in for the runtime helper outlives the run that made it (it is detached, as the real one is) but not the folder of the test that owns it.
+// Every process of this fake ends once the test process that wrote it is gone, or after ten minutes, so a test that is killed
+// leaves none behind: the helper is detached, so its parent says nothing, and the test's pid is written in. It ends by SIGTERM,
+// so a run stops its guest first.
+const owner = ${process.pid};
+const born = Date.now();
+setInterval(() => { if (!alive(owner) || Date.now() - born > 600_000) process.kill(process.pid, "SIGTERM"); }, 200).unref();
 if (args[0] === "__runtime") { setInterval(() => { if (!fs.existsSync(dir)) process.exit(0); }, 200); }
 else {
 	fs.appendFileSync(path.join(dir, "argv.log"), JSON.stringify(args) + "\\n");

@@ -1,6 +1,7 @@
 // The house tools, ported from bots.js: messages and memory. Each writes files only, and each is exactly once across a
 // crash: what it will write (a message id, a memory line) is memoized, committed, before the write, and the write is
 // skipped when it is already there.
+import type { Block } from "../block.ts";
 import { holdNote, KEEPABLE, keepsNotes, recordAutoKept } from "../notes.ts";
 import { saveBlock } from "./save-rule.ts";
 import { createHash } from "node:crypto";
@@ -36,7 +37,7 @@ export async function sendMessage(
 	env: ToolEnv,
 	api: ToolExecutionApi,
 	context: Context,
-	input: { to: string; text: string; thread?: string; kind: string; attachments?: unknown; surface?: string; beforeWrite?: (meta: Meta) => void },
+	input: { to: string; text: string; thread?: string; kind: string; attachments?: unknown; surface?: string; block?: Block; beforeWrite?: (meta: Meta) => void },
 ): Promise<string> {
 	const c = await caller(api, context);
 	const me = personaOf(c);
@@ -74,6 +75,7 @@ export async function sendMessage(
 	if (to !== owner && c.run) meta.run = c.run.runId;
 	if (attachments.length) meta.attachments = attachments;
 	if (input.surface) meta.surface = input.surface;
+	if (input.block) meta.block = input.block;
 	if (env.house.exists(to, fixed.id)) {
 		env.log(`EVENT send-skip ${fixed.id} (already written by an earlier attempt)`);
 	} else {

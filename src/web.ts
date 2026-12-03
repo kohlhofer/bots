@@ -1,5 +1,5 @@
 // The JSON and SSE API and the web page, on node:http: every route of the retired Rust daemon. Every route checks the Host header;
-// every route except GET /, GET /api/status, GET /oauth/callback, GET /favicon.ico and the page's own files (GET /ui/css/*.css, GET /ui/js/*.js)
+// every route except GET /, GET /api/status, GET /oauth/callback, GET /favicon.ico and the page's own files (GET /ui/css/*.css, GET /ui/app/*.{js,css})
 // needs the bearer token from ~/.config/bots/token. GET /api/settings and POST /api/settings/model/check serve the Settings page. A connection's secret is
 // written only by the routes under /api/connections/:name/secrets, and a set only from a browser on this Mac.
 // The owner answers a surface (a question with buttons or a form a persona made, src/surface.ts) through GET /api/surfaces and

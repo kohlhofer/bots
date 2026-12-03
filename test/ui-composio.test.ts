@@ -55,27 +55,30 @@ test("Connect opens the sign-in in the page's dialog, which waits once the link 
 	};
 	cx.useContext({ h: dom.h, rerender: () => {}, api, confirm: dialog.ask, closeConfirm: dialog.dismissDialog });
 	const kit = { slug: "googlesheets", name: "Google Sheets", logo: "", description: "", categories: [], managed: true, noAuth: false, tools: 3, app: "composio-googlesheets" };
+	// The dialog as the page draws it (web/ui/Dialog.tsx), read from its state: its words, its main action and what happens next.
+	const shown = () => {
+		const d = dialog.currentDialog();
+		return d && { text: [d.title, ...d.body, d.opened && d.after ? d.after : "", d.link ? (d.opened ? "Open it again" : d.link.label) : d.confirm].join(" "), link: d.link, cancel: d.cancel };
+	};
 	await cx.connect(kit);
-	let v = dialog.dialogView();
-	assert.match(pageText(v), /Sign in to Google Sheets/);
-	const link = findAll(v, (n) => n.attrs.id === "dlg-go")[0];
-	assert.equal(link.tag, "a");
-	assert.deepEqual([link.attrs.href, link.attrs.target], ["https://connect.composio.dev/link/abc", "_blank"]);
-	assert.doesNotMatch(pageText(v), /Waiting for you/, "nothing waits until the link is pressed");
-	fire(link, "click");
-	v = dialog.dialogView();
-	assert.match(pageText(v), /Waiting for you to finish in the other tab/);
-	assert.match(pageText(v), /Open it again/);
+	let v = shown()!;
+	assert.match(v.text, /Sign in to Google Sheets/);
+	assert.equal(v.link.href, "https://connect.composio.dev/link/abc", "the main action is a link (a new tab: web/ui/Dialog.tsx)");
+	assert.doesNotMatch(v.text, /Waiting for you/, "nothing waits until the link is pressed");
+	dialog.linkOpened();
+	v = shown()!;
+	assert.match(v.text, /Waiting for you to finish in the other tab/);
+	assert.match(v.text, /Open it again/);
 
 	// The section's row opens it again, and polling that finds the account connected turns it into the result.
 	const row = findAll(cx.sectionView(), (n) => n.tag === "button" && /Continue signing in to Google Sheets/.test(pageText(n)))[0];
 	assert.ok(row, "the pending row is a button back to the dialog");
 	polled = { state: "ready", app: "composio-googlesheets", tools: 40, reads: 12 };
 	await cx.pollOnce();
-	v = dialog.dialogView();
-	assert.match(pageText(v), /Google Sheets is connected/);
-	assert.match(pageText(v), /composio-googlesheets is added with 40 tools, 12 of them read-only/);
-	assert.equal(findAll(v, (n) => n.attrs.id === "dlg-cancel").length, 0, "the result has only Done");
+	v = shown()!;
+	assert.match(v.text, /Google Sheets is connected/);
+	assert.match(v.text, /composio-googlesheets is added with 40 tools, 12 of them read-only/);
+	assert.equal(v.cancel, null, "the result has only Done");
 
 	// Cancel sign-in ends it at the server; Escape only hides it.
 	polled = { state: "waiting" };
@@ -83,8 +86,8 @@ test("Connect opens the sign-in in the page's dialog, which waits once the link 
 	assert.equal(dialog.closeDialog(), true);
 	assert.ok(!sent.includes("forget"), "Escape cancels nothing");
 	cx.signIn({ account: "ca_9", name: "Google Sheets" });
-	fire(findAll(dialog.dialogView(), (n) => n.attrs.id === "dlg-cancel")[0], "click");
+	dialog.cancelDialog();
 	await new Promise((r) => setImmediate(r));
 	assert.ok(sent.includes("forget"));
-	assert.equal(dialog.dialogView(), null);
+	assert.equal(shown(), null);
 });

@@ -145,5 +145,5 @@ test("a bad Always allow approves nothing: an argument the call does not have, o
 });
 
 test("the card's sentence names the same hourly cap as the gate", () => {
-	assert.ok(uiFile("js/approvals.js").includes(`const GRANT_HOUR = ${GRANT_PER_HOUR};`));
+	assert.ok(fs.readFileSync(new URL("../web/approvals/Approvals.tsx", import.meta.url), "utf8").includes(`const GRANT_HOUR = ${GRANT_PER_HOUR};`));
 });

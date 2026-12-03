@@ -36,6 +36,7 @@ import { skillTools } from "./skills.ts";
 import { problemTools } from "./problems.ts";
 import { reportTool } from "./report.ts";
 import { surfaceTools } from "./surface.ts";
+import { showTool } from "./show.ts";
 import { aboutTool } from "./about.ts";
 import { aboutSection, readAbout } from "../about.ts";
 import { docsTool } from "./manual.ts";
@@ -92,6 +93,8 @@ function governed(env: ToolEnv, declared: Declared, tool: ToolRegistration): Too
 export const HOUSE_TOOLS = ["bots_send", "bots_remember", "bots_ask", "bots_rewrite_memory", "bots_schedule_set", "bots_schedule_remove", "recall", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_about_propose", "bots_problem_outcome", "bots_report_failure", "bots_docs"] as const;
 /** The two tools that show the owner a question with buttons or a form in the chat (src/surface.ts): every persona holds them, the admin too, a worker never. */
 export const SURFACE_TOOLS = ["bots_ui_choice", "bots_ui_form"] as const;
+/** The tool that shows the owner a display block in the chat (src/block.ts): every persona holds it, the admin too, a worker never. */
+export const DISPLAY_TOOLS = ["bots_show"] as const;
 /** The file tools, on a persona's work folder and a worker's own; the admin gets only the reading two. */
 export const FILE_TOOLS = ["read_file", "write_file", "edit_file", "list_files"] as const;
 /** What only the admin holds. */
@@ -105,7 +108,7 @@ export const OPT_IN_GIVES = { build: ["build_status"], script_propose: ["bots_sc
  */
 export function reservedNames(servers: Iterable<string>): Reserved {
 	return {
-		names: new Set<string>([...HOUSE_TOOLS, ...SURFACE_TOOLS, ...FILE_TOOLS, ...ADMIN_TOOLS, ...CORE_OPT_INS, ...Object.values(OPT_IN_GIVES).flat(), "bots_spawn", "build_status", MCP_SEARCH, MCP_CALL, CONNECTION_CALL, "browser", "shell", "n8n"]),
+		names: new Set<string>([...HOUSE_TOOLS, ...SURFACE_TOOLS, ...DISPLAY_TOOLS, ...FILE_TOOLS, ...ADMIN_TOOLS, ...CORE_OPT_INS, ...Object.values(OPT_IN_GIVES).flat(), "bots_spawn", "build_status", MCP_SEARCH, MCP_CALL, CONNECTION_CALL, "browser", "shell", "n8n"]),
 		// A server name with a dot or other odd character reaches the model sanitised (mcp.ts toolName), so that prefix is reserved too.
 		prefixes: ["bots_", ...new Set([...servers].flatMap((s) => [`${s}_`, toolName(s, "")]))],
 	};
@@ -155,7 +158,7 @@ export function botsExtension(env: AdminEnv) {
 	const mt = mcpTools(env);
 	const scr = scriptTools(env);
 	const ui = surfaceTools(env);
-	const list: ToolRegistration[] = [h.send, h.remember, h.recall, m.ask, m.rewrite, m.scheduleSet, m.scheduleRemove, sk.save, sk.read, sk.del, pr.outcome, reportTool(env), f.readFile, f.writeFile, f.editFile, f.listFiles, shellTool(env), browserTool(env), a.read, a.options, a.propose, a.del, a.app, a.git, a.settingsRead, a.settingsPropose, spawnTool(env), bt.build, bt.status, mt.search, mt.call, connectionTool(env), scr.propose, ui.choice, ui.form] as ToolRegistration[];
+	const list: ToolRegistration[] = [h.send, h.remember, h.recall, m.ask, m.rewrite, m.scheduleSet, m.scheduleRemove, sk.save, sk.read, sk.del, pr.outcome, reportTool(env), f.readFile, f.writeFile, f.editFile, f.listFiles, shellTool(env), browserTool(env), a.read, a.options, a.propose, a.del, a.app, a.git, a.settingsRead, a.settingsPropose, spawnTool(env), bt.build, bt.status, mt.search, mt.call, connectionTool(env), scr.propose, ui.choice, ui.form, showTool(env)] as ToolRegistration[];
 	list.push(aboutTool(env) as ToolRegistration, docsTool(env) as ToolRegistration);
 	const all = Object.fromEntries(list.map((t) => [t.name, traced(env, t)])) as Record<string, ToolRegistration>;
 	/** What the core registers itself, before any plugin: a test holds reservedNames() to cover it. */
@@ -186,10 +189,11 @@ export function botsExtension(env: AdminEnv) {
 		];
 		if (conv.kind === "worker") return [...FILE_TOOLS, ...named(persona.workers?.tools ?? []).filter(workerMay)];
 		if (conv.kind !== "persona") return [];
-		if (persona.id === ADMIN) return [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...optIn([...ADMIN_TOOLS]), "read_file", "list_files"];
+		if (persona.id === ADMIN) return [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...DISPLAY_TOOLS, ...optIn([...ADMIN_TOOLS]), "read_file", "list_files"];
 		return [
 			...HOUSE_TOOLS,
 			...SURFACE_TOOLS,
+			...DISPLAY_TOOLS,
 			...FILE_TOOLS,
 			...optIn(persona.workers ? ["bots_spawn"] : []),
 			...named(persona.tools),

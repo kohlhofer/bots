@@ -1,0 +1,106 @@
+// State in plain words: who owes a reply, what a persona is doing, a run's status, and the small helpers those use.
+import { S } from "../data/cache.ts";
+import { isPersona, who } from "./people.ts";
+import { clock, soonAt } from "./time.ts";
+import type { Message, Persona, PersonaState, Run, Status, Task } from "./types.ts";
+
+/* eslint-disable @typescript-eslint/no-explicit-any */
+type Any = any;
+
+// One read state: a message is unread while it is in the owner's inbox. Opening a persona's chat reads what it sent and the notices about
+// it; a notice about no persona is read by its Dismiss on Home, and leaving that page reads nothing.
+export const canReply = (m: Message) => m.from !== "bots" && m.from !== S.owner.id && !m.from.startsWith("worker:");
+export const ownerOf = (m: Message): string | null => {
+	const id = m.from === "bots" ? m.about : canReply(m) ? m.from : null;
+	return id && isPersona(id) ? id : null;
+};
+export const unreadMessages = (): Message[] => (S.messages as Message[]).filter((m) => m.to === S.owner.id && !m.done);
+/** The runtime's note that a run did not succeed: its id is `run-failed-<run id>`. */
+export const FAILED_PREFIX = "run-failed-";
+export const isFailedNotice = (m: Message) => m.from === "bots" && m.id.startsWith(FAILED_PREFIX);
+// The system's notice that no model answers: while the health banner says the same, it is not also a notice.
+const isModelNotice = (m: Message) => m.from === "bots" && /^model-(none|down)-/.test(m.id);
+const bannerShown = () => !!S.status && S.status.model === "unreachable";
+/** What Home's Notices group lists and the rail's Home row counts: unread notices from Bots itself about no persona. */
+export const unreadNotices = () => unreadMessages().filter((m) => m.from === "bots" && !isFailedNotice(m) && !ownerOf(m) && !(isModelNotice(m) && bannerShown()));
+export const unreadFailures = () => unreadMessages().filter(isFailedNotice);
+
+/** The running run of a persona, from the status and today's records. */
+export function runningRun(id: string): Run | null {
+	const st = S.status as Any;
+	const a = st && st.running.find((x: Any) => x.persona === id);
+	if (!a) return null;
+	return (S.runs as Run[]).find((r) => r.id === a.run) || ({ id: a.run, persona: id, status: "running", started: null, triggers: [], consumed: [] } as unknown as Run);
+}
+export function runsPaused() {
+	const st = S.status as Status | null;
+	return !!st && st.model === "unreachable";
+}
+/** What the page says of a model that is not answering: its title, the health line and why. */
+export function modelWords(st: Status) {
+	const none = st.model_configured === false;
+	const ready = /^(no model key|the model's server (does not list|answered|refused))/.test(st.model_error || "");
+	const title = none ? "No model configured" : ready ? "Model not ready" : "Model unreachable";
+	const why = none ? (st.model_error || "").replace(/^no model configured: /, "").replace(/^./, (c) => c.toUpperCase()) : st.model_error || "";
+	return { title, line: title + " · runs wait", why };
+}
+export const TRIGGER: Record<string, string> = { alex: "your message", message: "a message", cron: "its schedule", manual: "Run now", worker: "a brief", reflect: "its weekly review" };
+
+/** The plugin work a run is on: its batch has a plugin's message from bots whose data names it; `href` is the plugin's page at that id. */
+export function runTask(r: Run | null): Task | null {
+	if (!r || (r.triggers || [])[0] !== "message") return null;
+	const m = (S.messages as Any[]).find((x) => (r.consumed || []).includes(x.id) && x.from === "bots" && x.plugin && x.data && typeof x.data.id === "string");
+	if (!m) return null;
+	const page = ((S.pages || []) as Any[]).find((p) => p.plugin === m.plugin && (!p.place || p.place === "sidebar"));
+	const d = m.data;
+	return {
+		id: d.id,
+		title: typeof d.title === "string" ? d.title : null,
+		verb: typeof d.verb === "string" ? d.verb : "working on",
+		what: typeof d.what === "string" ? d.what : "item",
+		href: page ? (page.alias ? "#/" + page.alias : "#/plugin/" + page.plugin + "/" + page.id) + "/" + encodeURIComponent(d.id) : undefined,
+		label: page ? page.label : undefined,
+	};
+}
+export const taskVerb = (task: Task) => task.verb + " ";
+export const taskName = (task: Task) => (task.title ? "the " + task.what + " “" + task.title + "”" : (/^[aeiou]/i.test(task.what) ? "an " : "a ") + task.what);
+export function workingOn(r: Run | null): string {
+	if (!r) return "working";
+	if (r.goal) return "on its goal, round " + r.goal.round + " of " + r.goal.of;
+	const t = (r.triggers || [])[0];
+	if (t === "alex") return "working on your message";
+	const task = runTask(r);
+	if (task) return taskVerb(task) + taskName(task);
+	if (t === "message") {
+		const m = (S.messages as Message[]).find((x) => (r.consumed || []).includes(x.id) && x.from !== "bots");
+		return m ? (m.from === S.owner.id ? "working on your message" : "working on " + who(m.from) + "’s message") : "working on a message";
+	}
+	if (t === "cron") return "on its scheduled run";
+	if (t === "manual") return "working (you pressed Run now)";
+	if (t === "reflect") return "on its weekly review";
+	return "working";
+}
+export function stateOf(p: Persona & { bots?: unknown }): PersonaState {
+	if (S.errors[p.id] && !p.bots) return { text: "persona.md has an error", hot: true };
+	if (p.running) return { text: workingOn(runningRun(p.id)), hot: true, busy: true };
+	if (p.pending) return runsPaused() ? { text: "waiting for the model", hot: true } : { text: "about to start" };
+	if (p.paused) return { text: "paused until " + clock(new Date(p.paused)), hot: true };
+	if (p.next_fire) return { text: "next run " + soonAt(p.next_fire) };
+	return { text: "idle" };
+}
+const STATUS: Record<string, string> = { running: "running", succeeded: "finished", failed: "failed", timeout: "timed out", interrupted: "interrupted", stopped: "stopped", context_full: "context full" };
+export const statusWord = (s: string) => STATUS[s] || s;
+/** A run's status as the Runs page and a run's bar show it: a run that stopped with its context full but kept work is partway. */
+export const runStatus = (r: { status: string; context_stopped?: boolean }) => (r.status === "succeeded" && r.context_stopped ? { text: "stopped partway (context full)", cls: "status-partial" } : { text: statusWord(r.status), cls: "status-" + r.status });
+/** Whose run it is: a worker's and a build's belong to the persona that started them. */
+export const runOwner = (r: Any): string => (r.worker ? r.worker.parent : r.build && r.build.persona ? r.build.persona : r.persona);
+export function runWho(r: Any): string { return r.worker ? who(r.worker.parent) + "’s worker" : r.build && r.build.persona ? who(r.build.persona) + "’s build" : who(r.persona); }
+export function firstLine(s: string | null | undefined) { return (s || "").split("\n").map((x) => x.trim()).find(Boolean) || ""; }
+export const plural = (n: number, one: string, many?: string) => n + " " + (n === 1 ? one : many || one + "s");
+const KIND: Record<string, string> = { goal: "goal", question: "asks you", notice: "notice", "worker-report": "worker report", "build-report": "build report", "workspace-job": "background command", schedule: "schedule", feedback: "feedback", job: "script output", voice: "asked by voice" };
+/** What kind of message it is, in a few words, or nothing: a request an agent passed on over MCP names the agent. */
+export const kindLabel = (m: Message & { voice?: { agent?: unknown } }) => (m.kind === "voice" && m.voice && typeof m.voice.agent === "string" ? "asked by " + m.voice.agent : KIND[m.kind ?? ""]);
+/** What counts as waiting on the owner: a browser card already sent waits for a persona, not the owner. */
+export function needsApproval(a: { kind?: string; state?: string }) { return !(a.kind === "browser" && a.state !== "waiting" && a.state !== "later"); }
+/** A count of tokens as the bar shows it: 12k. */
+export const kTokens = (n: number) => (n < 1000 ? String(n) : Math.round(n / 1000) + "k");

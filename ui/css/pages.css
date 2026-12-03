@@ -582,8 +582,9 @@ textarea.app-in { resize: vertical; font-family: var(--mono); font-size: 13px; }
 .pins .never { display: flex; align-items: center; gap: 6px; margin: 2px 0 4px 26px; color: var(--muted); font-size: 13px; }
 .pins .never input { flex: 1; max-width: 320px; font-size: 13px; padding: 3px 8px; border: 1px solid var(--rule); border-radius: 8px; background: transparent; color: var(--fg); }
 .grants ul { list-style: none; margin: 6px 0 0; padding: 0; }
-.grants li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 6px 0; font-size: 14px; overflow-wrap: anywhere; }
-.grants li .btn { margin-left: auto; }
+.grants li { display: flex; align-items: flex-start; gap: 10px; margin: 10px 0; font-size: 14px; line-height: 1.45; }
+.grants li .grant-text { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; padding-top: 3px; }
+.grants li .btn { flex: none; }
 .goes div { overflow-wrap: anywhere; }
 .goes .val { white-space: pre-wrap; }
 /* A script on a card: every byte shown and readable as itself; no collapsing, no sideways scroll, no ligatures. */

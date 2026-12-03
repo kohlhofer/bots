@@ -15,7 +15,7 @@ import { reflectPrompt } from "../src/reflect.ts";
 import { connectionTool } from "../src/tools/connections.ts";
 import { NOT_HERE } from "../src/platform.ts";
 import { installPlugins, loadPlugins, pluginEnv } from "../src/plugin.ts";
-import { ADMIN_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, reservedNames, SURFACE_TOOLS } from "../src/tools/index.ts";
+import { ADMIN_TOOLS, DISPLAY_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, reservedNames, SURFACE_TOOLS } from "../src/tools/index.ts";
 import { mcpTools } from "../src/tools/mcp.ts";
 import { callTools, LOCAL_TOOLS, makeHouse, message, openRuntime, persona, TASKS_DIR, until } from "./helpers.ts";
 import { taskFrame } from "../plugins/tasks/index.ts";
@@ -37,8 +37,8 @@ const NOW = new Date(2026, 10, 6, 12, 0).getTime();
 /** The opt-ins in the order the house section lists them: a literal, so moving a tool out of the core cannot move a byte of a prompt unseen. */
 const OPT_INS_THEN = ["oc", "kb_search", "vox", "check", "shell", "imagegen", "videogen", "build", "tasks", "script_propose", "browser"];
 /** The keys of guide() in the order they were taken: the pin hashes the JSON, so key order counts. */
-const GUIDE_ORDER = ["bots_send", "bots_remember", "recall", "bots_ask", "bots_ui_choice", "bots_ui_form", "bots_schedule_set", "bots_schedule_remove", "bots_rewrite_memory", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_problem_outcome", "bots_report_failure", "bots_about_propose", "bots_docs", "bots_persona_read", "bots_persona_propose", "bots_persona_options", "bots_persona_delete", "bots_spawn", "read_file", "write_file", "edit_file", "list_files", "check", "oc", "browser", "kb_search", "imagegen", "videogen", "vox", "shell", "build", "mcp_search", "mcp_call", "connection_call", "tasks", "task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_list", "bots_script_propose", "script_propose", "build_status"];
-const all = [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...FILE_TOOLS, ...ADMIN_TOOLS, "bots_spawn", ...OPT_INS_THEN, ...OPT_IN_GIVES.build, ...TASK_TOOLS, ...OPT_IN_GIVES.script_propose] as string[];
+const GUIDE_ORDER = ["bots_send", "bots_remember", "recall", "bots_ask", "bots_ui_choice", "bots_ui_form", "bots_show", "bots_schedule_set", "bots_schedule_remove", "bots_rewrite_memory", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_problem_outcome", "bots_report_failure", "bots_about_propose", "bots_docs", "bots_persona_read", "bots_persona_propose", "bots_persona_options", "bots_persona_delete", "bots_spawn", "read_file", "write_file", "edit_file", "list_files", "check", "oc", "browser", "kb_search", "imagegen", "videogen", "vox", "shell", "build", "mcp_search", "mcp_call", "connection_call", "tasks", "task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_list", "bots_script_propose", "script_propose", "build_status"];
+const all = [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...DISPLAY_TOOLS, ...FILE_TOOLS, ...ADMIN_TOOLS, "bots_spawn", ...OPT_INS_THEN, ...OPT_IN_GIVES.build, ...TASK_TOOLS, ...OPT_IN_GIVES.script_propose] as string[];
 const shell = { write: ["/srv/proj"], read: ["/srv/docs"], hosts: ["api.example.com"], env: ["TOKEN"], secrets: [], connections: ["github"] };
 const origin = (tool: string, outcome: string, from = "example") => ({ from, thread: "T1", quote: "q", card: "C1", tool, outcome });
 
@@ -121,11 +121,11 @@ function renders(ALEX: Owner): Record<string, string> {
 }
 
 const PINS: Record<string, string> = {
-	"guide": "5062dbc009d9fd28caede518207ecee5cc6073ffd49064e409cb5fc99a4a10d0",
-	"houseFresh": "cb1ccfcd598cd220ab8a301e79ee3194da69c65a7041d882a025b02987933b3e",
-	"houseContinuous": "bbc5e050370bbedef0ef67a81994aa915c834a786d6bac237f5ee4309ade8e73",
-	"houseMac": "44abe42dd535e8b149e5cd764e61635e3eaa70052051cc8c76450558c90d52f8",
-	"houseContainer": "9abef3056a2c1f02664628fb738928ffe2e868043dff3d86d4c3d4ced71ecfa2",
+	"guide": "f419ff81e25b95a1efc5a38af138c342adc9cda4f280b361c6789a9bcb86dc71",
+	"houseFresh": "e9b250e6b9c89bcdf3f4c90593f2f19fa8af8a03a4669460d946b26a4fbda18f",
+	"houseContinuous": "d0de2664d8817297f8d1266680d457738b9a919b05152a59ac50e2ac5cee7093",
+	"houseMac": "aed49418e792ea97944aaa01a632e218575046ad1f349a189ddb67625294ef0c",
+	"houseContainer": "067a64073ab06c8398e433efae821969b87fe478610dcb000877994fce189430",
 	"houseNoShell": "22320aada4db07e72a63133fa43bb41170953429a89425f86ddb606ae605dbc6",
 	"worker": "68631b658b0da46a763c0464930260086c4d14a76b5ec58664f0c96fefbd2f95",
 	"JOB_FRAME": "1bdcc5b52855b37da661733dc5b7620fbe09b1348a2c1f297a4ca18cf8e5220d",
@@ -170,11 +170,11 @@ const PINS: Record<string, string> = {
 
 /** A house with no name set: the owner is "the owner", the id `owner`. */
 const PINS_NEW: Record<string, string> = {
-	"guide": "c96e76304a02ecdb9eb37a6469cbd4d700330e07fcaaae4107ae6252c41b23ea",
-	"houseFresh": "03f51ec73a70720863705e19639a1d5100ab20b0c1741361a22edf92a5f716e9",
-	"houseContinuous": "e3a8ea7f73ae80c0c031bda9ea237ca23aee969b64a938c17f55bc6899288674",
-	"houseMac": "c49dde80edefa93fc2aad9d9444d9efa91cf510d3f43d98b2a585d7fce6e4bee",
-	"houseContainer": "0862f9803ff7b47f37cb8b787c2e81e06c87eae1054a5cdc0b2685ab5c65bc72",
+	"guide": "2e6d39fba2fa5276df020f1f5237bf3762dc14614d20ee808e472559e7a89acd",
+	"houseFresh": "9df815de62c597dfae791ca284461122dc63f91e9831f1e1532fa61eb50d154b",
+	"houseContinuous": "63f14436b502204aec16a35d625b7133a2a9d6a93ff9c774895738c54dd71ccf",
+	"houseMac": "ace0e73b29e559ef05e6999a18e887a6b9acd1abd96d80bf2c70463d0c50cb6d",
+	"houseContainer": "6291b77499fd3ecd5034531964a6a6c2649e44057bfdf2d530018270d191b068",
 	"houseNoShell": "cbcde93ede31b9b8149ea4aec81b820e0f59b12439c3e11093ede5fc77dd6c52",
 	"worker": "89f9770880ea4ea55faeb8bf2cfba820af4079691c1b373b77397296e0bf6117",
 	"JOB_FRAME": "0c6c3f3d6ead04a16c94406f405ff03929cbaead6dd70190e36cb0e608d999fc",
@@ -335,9 +335,9 @@ async function rendered(house: House): Promise<{ persona: string; worker: string
 }
 
 const RENDERED_PINS: Record<string, { persona: string; worker: string }> = {
-	"Alex": { persona: "33c5046a06257307f386d19fb427333f0a5106dc356784e31e33088c18679caa", worker: "1745569249b17c365333353f822c1de7a6af409c30017e5ce9eb47cda7d5f049" },
-	"the owner": { persona: "de83bfc74b138e17ef2e42a1de2bcb5ba7a1f391df6ebe6865d9de42604fe0a3", worker: "fa82f18714238afd5c3a798741262001d292b2d61a835d4db51f6a9074014c46" },
-	"Sam": { persona: "475420f9d6453d7e0ec4a6d8cc22e09b96a9cdeabcbd077a03e98dbd75c0078a", worker: "2bef5b2d678b8f4334298057b74c2457b4c165b6bd6fa34d0d338460254ed88e" },
+	"Alex": { persona: "927e7e479ed8153ca0f46d753edbb65bed938def7eeff87d9e6186c5f6431c93", worker: "1745569249b17c365333353f822c1de7a6af409c30017e5ce9eb47cda7d5f049" },
+	"the owner": { persona: "8b7444b41da9c69b2c10e42885c790dad5f491540e6cbf213506a30153ac16f2", worker: "fa82f18714238afd5c3a798741262001d292b2d61a835d4db51f6a9074014c46" },
+	"Sam": { persona: "092ce9af53ac535face3ed7732d9ae88f9549ceb160b1da3f9fc35e837927f1a", worker: "2bef5b2d678b8f4334298057b74c2457b4c165b6bd6fa34d0d338460254ed88e" },
 };
 
 for (const [label, owner, yaml, legacy] of [["Alex", ALEX, "", true], ["the owner", THE_OWNER, "", false], ["Sam", SAM, "owner:\n  name: Sam\n", false]] as const) {
@@ -354,9 +354,9 @@ for (const [label, owner, yaml, legacy] of [["Alex", ALEX, "", true], ["the owne
 /** What a persona that holds shell and build is told on a Linux computer: pinned beside the Mac's, which does not move. */
 const linuxHouse = (owner: Owner) => houseSection(owner, [...all], 16000, undefined, "fresh", shell, ["Connection github."], "mac", localGuides(owner), { shell: NOT_HERE.linux.shell, build: NOT_HERE.linux.build });
 const LINUX_PINS: Record<string, string> = {
-	"Alex": "887de9d016221a43f012275dac50dc2cfba1484a718d3bb965c2b547fc34518a",
-	"the owner": "0cb4522c3556aebb85860530e0ceddddd51bb77735555cea6d094d54353b84b8",
-	"Sam": "7eac95a1af5c160ea7505db4bedc49f5d271d8eea4b4f73c6182c2e93592fcbf",
+	"Alex": "a72b166347e44c3a93f9bc6c531b1f98ec82d5e01c30130a30ecace3a858b663",
+	"the owner": "472f3d6df3aa2cfea6ac2be763c2e1102855d3dce0cdb40d51f1e8c7b594e7a5",
+	"Sam": "940f4fb29e02589535485e434929b9d5fc9850f3611eef76ad60ba93104b592f",
 };
 for (const [label, owner] of [["Alex", ALEX], ["the owner", THE_OWNER], ["Sam", SAM]] as const) {
 	test(`the house section of a persona whose shell and build cannot run here is pinned for ${label}, and a container shell is told the same`, () => {

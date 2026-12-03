@@ -409,15 +409,7 @@ test("the origin line: each kind of start, one short line, hidden characters esc
 	assert.equal(JSON.stringify(limitJson({ kind: "continue", id: "limit_R", persona: "ops" } as ContinueCard, name, "alex")).includes("origin_line"), false);
 });
 
-test("the page refetches approvals on a run event, so an open continue card does not keep a stale promise", async (t) => {
-	const { page, timers } = await startPage(t);
-	const { onEvent } = await mod("events");
-	page.on("GET", /^\/api\//, () => ({ approvals: [], running: [], pending: [], personas: [], runs: [], messages: [] }));
-	page.location.hash = "#/approvals";
-	onEvent({ source: "bots", type: "run.started", persona: "ops", run: "R" });
-	await timers.run();
-	assert.ok(page.calls.some((c) => c.path === "/api/approvals"), "the approvals are read again");
-});
+// The page reads the approvals again on a run event, so an open continue card does not keep a stale promise: web/app/controller.test.tsx, "refreshes".
 
 test("Dismiss ends the card, marks the record and starts no run", async () => {
 	const { house, rt, card, logs } = await stopped();

@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
-import { test } from "node:test";
+import { type ChildProcess, spawn } from "node:child_process";
+import { after, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { KeychainError } from "../src/keychain.ts";
 import { fileStore, places, secretStore } from "../src/secret-file.ts";
@@ -129,24 +129,36 @@ test("two stores in one process write different slots and both read back (the fi
 	assert.equal(fs.statSync(key).size, 32);
 });
 
-/** Starts `n` processes that wait for a go file, then each set their own connection in `dir`: the first sets really race. */
+/** The race's children still running: killed when the file's tests end, however they end. */
+const racers = new Set<ChildProcess>();
+after(() => {
+	for (const c of racers) c.kill("SIGKILL");
+});
+
+/** Starts `n` processes that wait for a go file, then each set their own connection in `dir`: the first sets really race. A child
+ * that waits over 10 s, or whose parent (this test process) is gone, exits with 3 instead of waiting forever. */
 function race(dir: string, n: number, go: string): Promise<{ code: number | null; err: string }[]> {
 	const src = fileURLToPath(new URL("../src/secret-file.ts", import.meta.url));
 	const script = `
 		import fs from "node:fs";
 		const { fileStore } = await import(${JSON.stringify(src)});
-		const [dir, go, name] = process.argv.slice(1);
+		const [dir, go, name, parent] = process.argv.slice(1);
 		const store = fileStore({ dir });
-		while (!fs.existsSync(go)) await new Promise((r) => setTimeout(r, 1));
+		const until = Date.now() + 10_000;
+		while (!fs.existsSync(go)) {
+			if (String(process.ppid) !== parent || Date.now() > until) process.exit(3);
+			await new Promise((r) => setTimeout(r, 1));
+		}
 		await store.set(name, "secret", "value-of-" + name + "-padded-out");
 	`;
 	return Promise.all(
 		Array.from({ length: n }, (_, i) =>
 			new Promise<{ code: number | null; err: string }>((resolve) => {
-				const child = spawn(process.execPath, ["--input-type=module", "-e", script, dir, go, `c${i}`], { stdio: ["ignore", "ignore", "pipe"] });
+				const child = spawn(process.execPath, ["--input-type=module", "-e", script, dir, go, `c${i}`, String(process.pid)], { stdio: ["ignore", "ignore", "pipe"] });
+				racers.add(child);
 				let err = "";
 				child.stderr.on("data", (c) => (err += c));
-				child.on("close", (code) => resolve({ code, err }));
+				child.on("close", (code) => (racers.delete(child), resolve({ code, err })));
 				setTimeout(() => fs.writeFileSync(go, ""), 600 + i * 0).unref();
 			}),
 		),

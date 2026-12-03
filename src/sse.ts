@@ -2,7 +2,7 @@
 //
 // run.live carries the whole answer so far every 250 ms, so a page that stopped reading (a laptop asleep, a tab in the background on a
 // slow link) would hold an ever larger copy of every answer in this process's memory. A client whose unsent bytes pass SSE_MAX_BUFFERED
-// is dropped instead: its page reconnects (ui/js/events.js retries a stream that ends) and reloads what it shows.
+// is dropped instead: its page reconnects (web/lib/events.ts retries a stream that ends) and reloads what it shows.
 
 /** What a client may hold unsent before it is dropped. */
 export const SSE_MAX_BUFFERED = 1024 * 1024;

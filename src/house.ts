@@ -4,6 +4,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
+import { parseBlock, type Block } from "./block.ts";
 import { loadOwner, RESERVED, type Owner } from "./owner.ts";
 
 export const PERSONA = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -108,6 +109,8 @@ export type Meta = {
 	origin?: { from: string; thread?: string; quote: string; card: string; tool: string; outcome: string; /** Only when the run that asked was woken by an answer on a surface: that, and whose message the question was made on. */ via?: "surface" | "voice"; by?: string; /** On `via: "voice"`: what the voice session had read. */ browsed?: boolean; tainted?: boolean; /** On `via: "voice"`: the agent that passed the request on over MCP, when not a voice model. */ agent?: string };
 	/** On a persona's message to the owner that shows a surface (src/surface.ts): its id. The body is the plain-text fallback older code shows. */
 	surface?: string;
+	/** On a persona's message to the owner made with bots_show (src/block.ts): the display block the page draws. The body is its plain text. */
+	block?: Block;
 	/** On a `ui-action` from bots: what the owner did on a surface. Only the runtime writes it (src/surface.ts answerSurface). */
 	ui?: UiMeta;
 	/** On a `voice` message from bots: a spoken request a voice model wrote from the owner's speech (src/voice-ask.ts). Only the runtime writes it; it is never the owner's words. */
@@ -204,6 +207,9 @@ export function parse(text: string, stem: string, owner: string): { meta: Meta; 
 	if (o && typeof o === "object" && ["from", "quote", "card", "tool", "outcome"].every((k) => typeof o[k] === "string"))
 		meta.origin = { from: String(o.from), ...(typeof o.thread === "string" ? { thread: o.thread } : {}), quote: String(o.quote), card: String(o.card), tool: String(o.tool), outcome: String(o.outcome), ...(o.via === "surface" || o.via === "voice" ? { via: o.via } : {}), ...(o.via === "surface" && typeof o.by === "string" ? { by: o.by } : {}), ...(o.via === "voice" && o.browsed === true ? { browsed: true } : {}), ...(o.via === "voice" && o.tainted === true ? { tainted: true } : {}), ...(o.via === "voice" && typeof o.agent === "string" && AGENT_NAME.test(o.agent) ? { agent: o.agent } : {}) };
 	if (typeof raw.surface === "string" && SURFACE_ID.test(raw.surface)) meta.surface = raw.surface;
+	// A block that does not check is dropped: the body says the same in plain text.
+	const block = raw.block === undefined ? undefined : parseBlock(raw.block);
+	if (block) meta.block = block;
 	const ui = parseUi(raw.ui);
 	if (ui) meta.ui = ui;
 	const voice = parseVoice(raw.voice);

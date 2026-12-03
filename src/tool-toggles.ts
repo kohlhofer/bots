@@ -12,7 +12,7 @@ import { ADMIN, CORE_OPT_INS, effectiveRunsOn, loadPersona, optInNames, type Mcp
 import { EditRefused, FileChanged, readPersonaForEdit, readRefusal, withRunsOn, withTools, writePersona, type PersonaRead } from "./persona-edit.ts";
 import { runsOnSentences } from "./runs-on.ts";
 import { browserGrantLine, shellGrantLines, toolRiskLines } from "./proposal.ts";
-import { ADMIN_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, SURFACE_TOOLS } from "./tools/index.ts";
+import { ADMIN_TOOLS, DISPLAY_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, SURFACE_TOOLS } from "./tools/index.ts";
 
 export type CoreOptIn = (typeof CORE_OPT_INS)[number];
 
@@ -181,7 +181,7 @@ export function classifyTools(held: readonly string[], connectionCall: string, w
 	const byAdmin = { helpers: [...workerTools] as string[], connections: [] as string[], mcp: [] as string[] };
 	const gives = Object.entries(OPT_IN_GIVES);
 	for (const name of held) {
-		if ((HOUSE_TOOLS as readonly string[]).includes(name) || (SURFACE_TOOLS as readonly string[]).includes(name) || (FILE_TOOLS as readonly string[]).includes(name) || (ADMIN_TOOLS as readonly string[]).includes(name)) fixed.push(name);
+		if ((HOUSE_TOOLS as readonly string[]).includes(name) || (SURFACE_TOOLS as readonly string[]).includes(name) || (DISPLAY_TOOLS as readonly string[]).includes(name) || (FILE_TOOLS as readonly string[]).includes(name) || (ADMIN_TOOLS as readonly string[]).includes(name)) fixed.push(name);
 		else if ((CORE_OPT_INS as readonly string[]).includes(name) || catalog?.has(name)) (switches[name] ??= []).push(name);
 		else if (gives.some(([, g]) => (g as readonly string[]).includes(name))) {
 			const owner = gives.find(([, g]) => (g as readonly string[]).includes(name))![0];

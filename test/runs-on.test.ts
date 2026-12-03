@@ -99,7 +99,7 @@ test("the container's confirm sentence says when a run reaches only the listed s
 
 test("the Setup row's confirm heading is focusable by the page and shows no focus ring; no other element's outline is touched", () => {
 	const html = uiSource();
-	assert.ok(html.includes('h("p", { id: "runs-on-q", tabindex: "-1" }'));
+	assert.ok(html.includes('<p id="runs-on-q" tabIndex={-1}>'), "the question takes the focus the page moves to it (web/setup/Tools.tsx; drawn: web/setup/Setup.test.tsx)");
 	assert.ok(/^#runs-on-q \{ outline: none; \}$/m.test(html));
 });
 

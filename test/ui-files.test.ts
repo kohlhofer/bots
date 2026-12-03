@@ -19,14 +19,14 @@ after(() => fs.rmSync(scratch, { recursive: true, force: true }));
 
 test("uiAssets lists regular files with a plain name and the folder's own extension, and nothing else", () => {
 	const dir = path.join(scratch, "list");
-	for (const d of ["css", "js", "js/sub"]) fs.mkdirSync(path.join(dir, d), { recursive: true });
+	for (const d of ["css", "app", "app/sub"]) fs.mkdirSync(path.join(dir, d), { recursive: true });
 	const outside = path.join(scratch, "outside.js");
 	fs.writeFileSync(outside, "x");
-	for (const f of ["css/a.css", "js/b.js", "js/sub/c.js", "js/.h.js", "js/x.ts", "css/Up.CSS", "js/a.css", "css/b.js", "js/-x.js"]) fs.writeFileSync(path.join(dir, f), "x");
-	fs.symlinkSync(outside, path.join(dir, "js/link.js"));
-	assert.deepEqual([...uiAssets(dir).keys()].sort(), ["/ui/css/a.css", "/ui/js/b.js"]);
+	for (const f of ["css/a.css", "app/b.js", "app/sub/c.js", "app/.h.js", "app/x.ts", "css/Up.CSS", "app/a.css", "css/b.js", "app/-x.js", "app/X.js"]) fs.writeFileSync(path.join(dir, f), "x");
+	fs.symlinkSync(outside, path.join(dir, "app/link.js"));
+	assert.deepEqual([...uiAssets(dir).keys()].sort(), ["/ui/app/a.css", "/ui/app/b.js", "/ui/css/a.css"]);
 	assert.equal(uiAssets(dir).get("/ui/css/a.css")?.type, "text/css; charset=utf-8");
-	assert.equal(uiAssets(dir).get("/ui/js/b.js")?.type, "text/javascript; charset=utf-8");
+	assert.equal(uiAssets(dir).get("/ui/app/b.js")?.type, "text/javascript; charset=utf-8");
 });
 
 test("a ui folder with no css or js folder lists nothing, and does not throw", () => {
@@ -38,34 +38,34 @@ test("a ui folder with no css or js folder lists nothing, and does not throw", (
 
 test("a file a later deploy adds is served by the process already running: an asset-shaped miss lists that one folder again, at most once a second, and nothing else lists", () => {
 	const dir = path.join(scratch, "relist");
-	for (const d of ["css", "js"]) fs.mkdirSync(path.join(dir, d), { recursive: true });
+	for (const d of ["css", "app"]) fs.mkdirSync(path.join(dir, d), { recursive: true });
 	fs.writeFileSync(path.join(dir, "css/a.css"), "x");
 	const assets = uiAssets(dir);
 	const relist = newRelist(0);
 	assert.equal(findAsset(dir, assets, "/ui/css/a.css", relist, 5000)?.type, "text/css; charset=utf-8", "a listed file is a plain lookup");
 	assert.equal(relist.count, 0);
-	fs.writeFileSync(path.join(dir, "js/late.js"), "x");
+	fs.writeFileSync(path.join(dir, "app/late.js"), "x");
 	// A name that is not an asset's name, in the wrong folder, deeper, or built from the request lists nothing.
-	for (const miss of ["/ui/js/Late.js", "/ui/js/late.css", "/ui/css/late.js", "/ui/js/sub/late.js", "/ui/js/.late.js", "/ui/js/%2e%2e/late.js", "/ui/js/", "/ui/index.html", "/ui/js/late.js/x", "/ui/js/-late.js"]) {
+	for (const miss of ["/ui/app/Late.js", "/ui/app/late.ts", "/ui/css/late.js", "/ui/app/sub/late.js", "/ui/app/.late.js", "/ui/app/%2e%2e/late.js", "/ui/app/", "/ui/index.html", "/ui/app/late.js/x", "/ui/app/-late.js", "/ui/js/late.js"]) {
 		assert.equal(findAsset(dir, assets, miss, relist, 5000), undefined, miss);
 	}
 	assert.equal(relist.count, 0, "none of them made a listing");
-	assert.equal(findAsset(dir, assets, "/ui/js/late.js", relist, 5000)?.file, path.join(dir, "js/late.js"), "the file added after the list was made is served");
+	assert.equal(findAsset(dir, assets, "/ui/app/late.js", relist, 5000)?.file, path.join(dir, "app/late.js"), "the file added after the list was made is served");
 	assert.equal(relist.count, 1);
 	// The list is rate-limited: a second miss inside the second does not list again, one after it does.
-	fs.writeFileSync(path.join(dir, "js/later.js"), "x");
-	assert.equal(findAsset(dir, assets, "/ui/js/later.js", relist, 5500), undefined);
+	fs.writeFileSync(path.join(dir, "app/later.js"), "x");
+	assert.equal(findAsset(dir, assets, "/ui/app/later.js", relist, 5500), undefined);
 	assert.equal(relist.count, 1);
-	assert.ok(findAsset(dir, assets, "/ui/js/later.js", relist, 6100));
+	assert.ok(findAsset(dir, assets, "/ui/app/later.js", relist, 6100));
 	assert.equal(relist.count, 2);
 	// A file removed since is gone from the list when its folder is listed again; the other folder is untouched.
-	fs.rmSync(path.join(dir, "js/late.js"));
+	fs.rmSync(path.join(dir, "app/late.js"));
 	// A link added since is skipped by the same check as at start: it is listed by neither, and not served.
-	fs.symlinkSync(path.join(scratch, "outside.js"), path.join(dir, "js/linked-late.js"));
-	assert.equal(findAsset(dir, assets, "/ui/js/linked-late.js", relist, 8000), undefined, "a symlink added after start is not served");
-	assert.equal(assets.has("/ui/js/linked-late.js"), false);
-	assert.equal(findAsset(dir, assets, "/ui/js/nope.js", relist, 9500), undefined);
-	assert.equal(assets.has("/ui/js/late.js"), false);
+	fs.symlinkSync(path.join(scratch, "outside.js"), path.join(dir, "app/linked-late.js"));
+	assert.equal(findAsset(dir, assets, "/ui/app/linked-late.js", relist, 8000), undefined, "a symlink added after start is not served");
+	assert.equal(assets.has("/ui/app/linked-late.js"), false);
+	assert.equal(findAsset(dir, assets, "/ui/app/nope.js", relist, 9500), undefined);
+	assert.equal(assets.has("/ui/app/late.js"), false);
 	assert.equal(assets.has("/ui/css/a.css"), true);
 });
 
@@ -179,14 +179,14 @@ test("the page: / is open before a runtime is attached, with an ETag and a worki
 test("/ui/ opens only the list: anything else is 401 without the token and 404 with it, POST is 401, a foreign Host is 403, and a traversal reaches nothing", async () => {
 	const { web, call, raw } = await started(true);
 	try {
-		for (const p of ["/ui/js/nope.js", "/ui/index.html", "/ui/", "/ui/css/nope.css.map", "/ui/CSS/base.css"]) {
+		for (const p of ["/ui/app/nope.js", "/ui/index.html", "/ui/", "/ui/css/nope.css.map", "/ui/CSS/base.css"]) {
 			assert.equal((await call(p)).status, 401, p);
 			assert.equal((await call(p, { token: true })).status, 404, p);
 		}
 		const some = [...uiParts().js, ...uiParts().css][0];
-		assert.equal((await call(`/ui/${some ?? "js/main.js"}`, { method: "POST" })).status, 401);
+		assert.equal((await call(`/ui/${some ?? "app/app.js"}`, { method: "POST" })).status, 401);
 		assert.equal((await raw(some ? `/ui/${some}` : "/", false, { host: "evil.example:7799" })).status, 403);
-		for (const p of ["/ui/js/%2e%2e/%2e%2e/src/web.ts", "/ui/js/..%2f..%2fsrc%2fweb.ts"]) {
+		for (const p of ["/ui/app/%2e%2e/%2e%2e/src/web.ts", "/ui/app/..%2f..%2fsrc%2fweb.ts", "/ui/js/late.js"]) {
 			for (const token of [false, true]) {
 				const res = await raw(p, token);
 				assert.notEqual(res.status, 200, `${p} ${token}`);

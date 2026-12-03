@@ -1,4 +1,4 @@
-// A stand-in for the browser, small enough to read, for tests that import the page's own modules (ui/js) and call them.
+// A stand-in for the browser, small enough to read, for tests that import the page's plain modules (web/lib, web/data) and the plugins' page modules, and call them.
 // The real h() builds the elements; this file only gives it a `document` and the other globals the modules reach for.
 //
 // installPage() puts the stand-ins on globalThis (each saved with its own property descriptor, so navigator and
@@ -379,13 +379,31 @@ export function installPage(): Page {
 
 // ---- the page's modules ----
 
-const JS = path.join(import.meta.dirname, "..", "ui", "js");
+// The page's plain modules (web/lib, web/data, web/state, and the DOM helpers a plugin's page draws with, web/plugins/dom.ts), by the short
+// names the tests use. None draws with React, so node loads them as they are; the React pages are tested in Vitest (web/**/*.test.tsx).
+const WEB = path.join(import.meta.dirname, "..", "web");
+const MODULES: Record<string, string> = {
+	late: "lib/late.ts", net: "lib/net.ts", router: "lib/router.ts", time: "lib/time.ts", people: "lib/people.ts", status: "lib/status.ts", messages: "lib/messages.ts",
+	chat: "lib/chat.ts", conn: "lib/conn.ts", events: "lib/events.ts", dialog: "lib/dialog.ts", files: "lib/files.ts", data: "data/server.ts", queries: "data/queries.ts", ui: "state/ui.ts", dom: "plugins/dom.ts",
+};
 type Mod = Record<string, Any>;
 const cache = new Map<string, Promise<Mod>>();
-/** A page module by name ("dom", "setup", ...), imported as the page does; the modules are typed as any here because they are plain JavaScript. */
-export function mod(name: string): Promise<Mod> {
-	if (!cache.has(name)) cache.set(name, import(pathToFileURL(path.join(JS, name + ".js")).href));
-	return cache.get(name)!;
+const load = (rel: string): Promise<Mod> => {
+	if (!cache.has(rel)) cache.set(rel, import(pathToFileURL(path.join(WEB, rel)).href));
+	return cache.get(rel)!;
+};
+/** A page module by its short name. "state" is the cache's view and the page's own state together; "composer" and "markdown" are where those moved. Typed as any: the tests poke at them. */
+export async function mod(name: string): Promise<Mod> {
+	if (name === "state") return { ...(await load(MODULES.data)), ...(await load(MODULES.ui)) };
+	if (name === "composer") return load(MODULES.ui);
+	if (name === "markdown") return load(MODULES.dom);
+	if (!MODULES[name]) throw new Error("no page module " + name);
+	return load(MODULES[name]);
+}
+
+/** The plugins' host (web/plugins/host.ts): the context a plugin's module draws with, and the loader. Imported by URL, as the page's modules are, so the node tests' type checker stays out of web/. */
+export function hostMod(): Promise<Mod> {
+	return import(pathToFileURL(path.join(import.meta.dirname, "..", "web", "plugins", "host.ts")).href);
 }
 
 /** A plugin's page module (plugins/<plugin>/ui/<file>), imported as the page imports it; it is not one of the page's own, so resetPage does not reset it. */
@@ -395,8 +413,8 @@ export function pluginMod(plugin: string, file: string): Promise<Mod> {
 	return cache.get(key)!;
 }
 
-/** Every module of the page but the shell (main.js has effects of its own and is loaded by loadMain): read off the folder, so a new module with state is reset without being listed here. */
-const ALL = fs.readdirSync(JS).filter((f) => f.endsWith(".js") && f !== "main.js").map((f) => f.slice(0, -3)).sort();
+/** Every plain module with state of its own, reset between tests. */
+const ALL = Object.keys(MODULES);
 
 /** Puts every module's own state back to how a fresh page has it (the modules that keep any export a resetForTest) and wires render and forget to recorders. */
 export async function resetPage(): Promise<{ renders: unknown[][]; forgets: number }> {
@@ -429,11 +447,6 @@ export const persona = (over: Record<string, Any> = {}): Record<string, Any> => 
 	bots: { tools: [], runs_per_hour: 6, turns: 20, timeout_secs: 600, workers: null }, ...over,
 });
 
-let mains = 0;
-/** main.js, the one module with effects of its own, imported afresh (a new copy of it each time, over the shared modules) so its listeners land in the page just installed. The root element must be mounted first. */
-export function loadMain(): Promise<Mod> {
-	return import(pathToFileURL(path.join(JS, "main.js")).href + "?copy=" + ++mains);
-}
 
 /** A stream the fake fetch can answer /api/events with, and push frames into from the test. */
 export function eventStream(): { response: Response; send(frame: object): void; closed(): boolean } {

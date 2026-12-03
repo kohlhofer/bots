@@ -316,18 +316,7 @@ test("a voice message does not close an open surface, which an owner message doe
 
 // ---- the feed ----
 
-test("the feed shows a spoken request as 'asked by voice', from bots to the persona", async (t) => {
-	const { startPage, mod, pageText } = await import("./ui-dom.ts");
-	await startPage(t);
-	const { S } = await mod("state");
-	const { feedView } = await mod("feed");
-	S.owner = { id: "alex", name: "Alex" };
-	S.personas = [{ id: "chief", name: "Chief", description: "" }];
-	S.feed = [{ id: "v1", from: "bots", to: "chief", kind: "voice", body: voiceBody(VOICE.asked, ALEX), created: "2026-11-21T10:00:00" }];
-	const text = pageText(feedView() as never).replace(/\s+/g, " ");
-	assert.match(text, /bots to .*Chief.* · asked by voice/);
-	assert.match(text, /A voice model wrote this from speech/);
-});
+// That the feed shows a spoken request as 'asked by voice', from bots to the persona: web/feed/Feed.test.tsx.
 
 // ---- the rest of what a voice message must not do ----
 

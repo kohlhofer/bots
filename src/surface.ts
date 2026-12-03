@@ -98,7 +98,7 @@ export function secretTerm(s: string): string | undefined {
 }
 export const secretish = (s: string): boolean => secretTerm(s) !== undefined;
 
-/** The words on bots's own approval cards (ui/js/approvals.js and the run, script and browser cards). A button of a surface may not be one of them alone, and may not start with the ones that grant something. */
+/** The words on bots's own approval cards (web/approvals/Approvals.tsx and the run, script and browser cards). A button of a surface may not be one of them alone, and may not start with the ones that grant something. */
 const CARD_EXACT = new Set(["approve", "approve it", "approved", "allow", "allow once", "allow it", "allow always", "refuse", "deny", "reject", "decline", "keep going", "continue", "add it", "run it", "run it without knowing", "replace", "keep it", "dismiss"]);
 const CARD_STARTS = ["approve", "approved", "allow", "authorize", "authorise", "refuse", "deny", "reject", "decline", "run it"];
 const FILLER = /^(?:(?:yes|yeah|yep|ok|okay|sure|please|go ahead and)\b[\s,.:;!-]*)+/;

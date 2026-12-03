@@ -2,7 +2,7 @@
 // module (ui/js/plugins.js contextFor), at its alias #/board, from what its routes give (setDataForTest stands in for GET /api/plugins/tasks/tasks).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { byTag, findAll, mod, pageText, persona, pluginMod, startPage } from "./ui-dom.ts";
+import { byTag, findAll, mod, pageText, persona, pluginMod, startPage, hostMod } from "./ui-dom.ts";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -21,7 +21,7 @@ async function boardPage(t: Parameters<typeof startPage>[0], hash = "#/board") {
 	const board = await pluginMod("tasks", "board.js");
 	board.resetForTest();
 	t.after(() => board.resetForTest());
-	const ctx = async () => (await mod("plugins")).contextFor(PAGE);
+	const ctx = async () => (await hostMod()).contextFor(PAGE);
 	return { s, S, board, view: async () => board.view(await ctx()), ctx };
 }
 

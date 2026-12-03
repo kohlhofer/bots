@@ -107,32 +107,36 @@ test("a folder swapped once it is entered: the write lands in the real folder in
 	assert.equal(fs.readFileSync(path.join(outside, "secret.md"), "utf8"), "SECRET");
 });
 
-test("a shell flipping a folder between a real folder and a symlink all the while: no write lands outside, no read returns the secret", async () => {
+test("a shell flipping a folder between a real folder and a symlink all the while: no write lands outside, no read returns the secret", async (t) => {
 	const { h, work, outside } = house();
 	const stop = path.join(work, "..", "stop");
 	// The flipper: renames x aside, puts a symlink to the inbox in its place, then puts the folder back, until told to stop.
 	// A write that finds x missing makes a new folder x (inside work/); the flipper moves that one aside as x-made-<n>.
+	// It also stops by itself once this test process is gone (its parent changes) or after 60 s, so a failed assertion or
+	// a killed run never leaves it spinning; and the test kills it when it ends, however it ends.
 	const flipper = spawn(
 		process.execPath,
 		[
 			"-e",
-			`const fs = require("fs"); const [x, aside, target, stop] = process.argv.slice(1); let n = 0, tries = 0;
+			`const fs = require("fs"); const [x, aside, target, stop, parent] = process.argv.slice(1); let n = 0, tries = 0; const until = Date.now() + 60_000;
 			fs.writeSync(1, "ready\\n");
 			for (;;) {
 				try { fs.renameSync(x, aside); fs.symlinkSync(target, x); fs.unlinkSync(x); fs.renameSync(aside, x); n++; } catch {
 					try { const st = fs.lstatSync(x); if (st.isSymbolicLink()) fs.unlinkSync(x); else if (fs.existsSync(aside)) fs.renameSync(x, x + "-made-" + tries); } catch {}
 					try { if (fs.existsSync(aside) && !fs.existsSync(x)) fs.renameSync(aside, x); } catch {}
 				}
-				if (++tries % 64 === 0 && fs.existsSync(stop)) break;
+				if (++tries % 64 === 0 && (fs.existsSync(stop) || String(process.ppid) !== parent || Date.now() > until)) break;
 			}
 			fs.writeSync(1, "flips " + n + "\\n");`,
 			path.join(work, "x"),
 			path.join(work, "x-aside"),
 			outside,
 			stop,
+			String(process.pid),
 		],
 		{ stdio: ["ignore", "pipe", "inherit"] },
 	);
+	t.after(() => flipper.kill("SIGKILL"));
 	let out = "";
 	const exited = new Promise<void>((resolve) => flipper.on("exit", () => resolve()));
 	const ready = new Promise<void>((resolve, reject) => {

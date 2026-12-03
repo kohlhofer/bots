@@ -333,6 +333,7 @@ export function guide(memoryChars: number, owner: Owner): Record<string, string>
 		bots_ask: `bots_ask(question): ask ${owner.id} for a decision, then end your turn.`,
 		bots_ui_choice: `bots_ui_choice(question, options): when ${owner.id} must pick one of 2 to 8 known options, a yes or no too, ask with buttons, not a list in a message, then end your turn. Ask once: not again while it waits, and do not ask the same thing again after the answer.`,
 		bots_ui_form: `bots_ui_form(title, fields, submit): when you need 2 or more separate values from ${owner.id} (text, number, date), ask in one small form of just the values asked for, not a list in a message; one answer in words needs no form, and a pick of one option is bots_ui_choice. Then end your turn.`,
+		bots_show: `bots_show(block, text?): when you report numbers, compare options, lay out steps or list things you found for ${owner.id}, show them in one display block with a sentence of text, instead of a list or table in a message; reports and summaries are a block, a report a schedule asks for too. Never for a one-line answer, a single number, small talk or a question.`,
 		bots_schedule_set:
 			"bots_schedule_set(id, note, when): set one of your own schedules; when is a cron expression (minute hour day month weekday, at most 4 fires a day) or a local time YYYY-MM-DD HH:MM for once. The note comes back to you as a message when it fires. The same id again replaces it.",
 		bots_schedule_remove: "bots_schedule_remove(id): remove one of your own schedules.",

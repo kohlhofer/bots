@@ -16,6 +16,7 @@ One file per area. Each says what bots does there and where it stops. New here: 
 - [The House](house.md): the folders and files of a house, and attachments.
 - [Home](home.md): the page that shows what needs the owner.
 - [Surfaces](surfaces.md): the buttons and forms a persona shows in its chat.
+- [Display blocks](blocks.md): the cards, tables, steps and charts a persona shows in its chat with `bots_show`.
 - [Setup Page](setup-page.md): the per-persona page for what it can use.
 - [Settings Page](settings-page.md): the read-only page for the model, the plugins and this computer.
 - [The Page](ui.md): the web page's files, modules and layering.

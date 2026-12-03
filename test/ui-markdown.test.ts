@@ -3,7 +3,7 @@
 // GFM tables the metrics digests ship. The real md() runs over a fake document.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { uiSource, uiCss } from "./ui-source.ts";
+import { uiSource, uiCss, webSources } from "./ui-source.ts";
 import { findAll, fire, mod, persona, startPage } from "./ui-dom.ts";
 
 const tags = (n: unknown, tag: string) => findAll(n, (x) => x.tag === tag);
@@ -67,49 +67,11 @@ test("the markdown tables are styled with borders, like the chat", () => {
 // The home page composer sends its attachments the chat's way: the one composer uploads its files and hands the
 // work/ paths to its onSend, the home's of which gives them to sendTo, whose POST carries them as the message's
 // attachments (files arrive in work/ with the message, images on the run's prompt) — the same call as the chat's.
-test("the home page's send path includes its attachments, like the chat's", async (t) => {
-	const { page } = await startPage(t);
-	const { S } = await mod("state");
-	const { homeView } = await mod("home");
-	S.owner = { id: "alex", name: "Alex" };
-	S.personas = [persona()];
-	const uploaded = ["work/a b.png", "work/notes.md"];
-	let up = 0;
-	page.on("POST", "/api/files", () => ({ path: uploaded[up++ % 2] }));
-	page.on("POST", "/api/messages", () => ({ id: "m1" }));
-	const send = async (text: string, files: File[]) => {
-		const view = homeView();
-		const ta = tags(view, "textarea")[0];
-		const input = tags(view, "input").find((i) => i.attrs.type === "file")!;
-		if (files.length) { input.files = files; fire(input, "change"); }
-		ta.value = text;
-		fire(ta, "input");
-		await fire(findAll(view, (n) => n.attrs.class === "send")[0], "click");
-	};
-	await send("look", [new File(["x"], "a b.png", { type: "image/png" }), new File(["y"], "notes.md", { type: "text/markdown" })]);
-	const sent = () => page.calls.filter((c) => c.path === "/api/messages").map((c) => c.body);
-	assert.equal(sent()[0].thread, undefined, "home sends no thread");
-	assert.deepEqual(sent()[0], { to: "ops", text: "look", attachments: ["work/a b.png", "work/notes.md"] }, "the uploaded paths go to the message, in the order they were attached");
-	assert.equal(page.location.hash, "#/p/ops", "and the page goes to the conversation");
-	await send("plain", []);
-	assert.equal(sent()[1].attachments, undefined, "a message without files carries no attachments field");
-});
+// The home page's send path with its attachments: web/home/Home.test.tsx.
 
-test("both chat directions render their bodies through md", async (t) => {
-	await startPage(t);
-	const { S } = await mod("state");
-	const { personaView } = await mod("chat");
-	S.owner = { id: "alex", name: "Alex" };
-	S.personas = [persona()];
-	S.feedback.ops = [];
-	S.messages = [
-		{ id: "a", from: "alex", to: "ops", body: "**mine**", kind: "message", created: "2026-11-13T10:00:00" },
-		{ id: "b", from: "ops", to: "alex", body: "**theirs**", kind: "message", created: "2026-11-13T10:01:00" },
-		{ id: "c", from: "alex", to: "ops", body: "> what it said\n\nnote **x**", kind: "feedback", created: "2026-11-13T10:02:00" },
-	];
-	const view = personaView("ops");
-	assert.deepEqual(findAll(view, (n) => n.attrs.class === "bubble").flatMap((b) => tags(b, "strong")).map((s) => s.textContent), ["mine", "x"], "Alex's messages render their body as markdown, a feedback note too");
-	assert.equal(findAll(view, (n) => n.attrs.class === "fbquote").length, 1, "and the reply a feedback message quotes is set off by a rule");
-	assert.deepEqual(findAll(view, (n) => n.attrs.class === "msg them").flatMap((b) => tags(b, "strong")).map((s) => s.textContent), ["theirs"], "the persona's messages use the same rendering");
-	assert.equal((uiSource().match(/md\(m\.body\)/g) ?? []).length, 2, "nothing else renders a message body");
+test("a message body is drawn by markdown in two places only, the chat's two directions (their rendering: web/chat/Chat.test.tsx)", () => {
+	const legacy = (uiSource().match(/md\(m\.body\)/g) ?? []).length;
+	const react = webSources().reduce((n, w) => n + (w.text.match(/<Markdown text=\{m\.body\} \/>/g) ?? []).length, 0);
+	assert.equal(legacy, 0, "no legacy page draws a message body with md() any more");
+	assert.equal(react, 2, "nothing else renders a message body");
 });

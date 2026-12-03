@@ -3,9 +3,9 @@ import fs from "node:fs";
 import { test } from "node:test";
 import { between, uiFile, uiParts, uiSource } from "./ui-source.ts";
 
-test("the page source holds the render function, the styles and the root element, wherever they live", () => {
+test("the page source holds the redraw function, the styles and the root element, wherever they live", () => {
 	const src = uiSource();
-	assert.ok(src.includes("function render(stick, msg)"));
+	assert.ok(src.includes("export function redraw(stick?: unknown, msg?: string | null)"));
 	assert.ok(src.includes(":root {"));
 	assert.ok(src.includes('<div id="root"></div>'));
 });

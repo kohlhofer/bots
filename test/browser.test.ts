@@ -286,12 +286,13 @@ test("the probe says ready, or one fixed sentence with its fix; the answer is ca
 	await sleep(0);
 });
 
-test("the runtime reaps its house's old browsers before it resumes, and closes every browser when it closes", async () => {
+test("the runtime reaps its house's old browsers before it resumes, and closes every browser when it closes", async (t) => {
 	const r = rig();
 	const house = makeHouse({});
 	const hash = new Browsers({ owner: LEGACY_OWNER, root: house.root, cli: [] }).house;
 	const old = spawn(r.bin, ["run", "--name", "bots-browser-left", "--label", "bots.browser=1", "--label", `bots.house=${hash}`, "--label", "bots.boot=dead"], { stdio: "ignore", detached: true });
 	old.unref();
+	t.after(() => old.kill());
 	await until(async () => (await r.list()).some((c) => c.id === "bots-browser-left"), 5000, "the left-over container");
 	r.spec({ pages: { "https://example.com/": PAGE } });
 	const { rt, logs } = await openRuntime(house, [], { browser: { cli: [r.bin], platform: "darwin-arm64", tmp: scratch() } });

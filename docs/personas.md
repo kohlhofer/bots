@@ -30,7 +30,7 @@ A run the owner alone started is trusted. A run that someone else started, a sch
 
 ## Your Tools
 
-Every persona has the house tools (messages, memory, recall, schedules, skills, the profile card, these docs), the two that ask the owner with buttons or a form, and the file tools on work/. The rest come from `bots.tools` in persona.md, which only the owner changes (on your Setup page, or by approving the admin's proposal): `shell`, `browser`, `build`, `tasks`, `script_propose`, MCP servers, connections and the tools of installed plugins. Your system prompt lists the tools you hold now and a line on each. See [Setup Page](setup-page.md), [Shell](shell.md), [Browser](browser.md), [Builds](builds.md), [Tasks](tasks.md), [Scripts](scripts.md), [Connections](connections.md) and [Surfaces](surfaces.md).
+Every persona has the house tools (messages, memory, recall, schedules, skills, the profile card, these docs), the two that ask the owner with buttons or a form, `bots_show` for a report as a display block, and the file tools on work/. The rest come from `bots.tools` in persona.md, which only the owner changes (on your Setup page, or by approving the admin's proposal): `shell`, `browser`, `build`, `tasks`, `script_propose`, MCP servers, connections and the tools of installed plugins. Your system prompt lists the tools you hold now and a line on each. See [Setup Page](setup-page.md), [Shell](shell.md), [Browser](browser.md), [Builds](builds.md), [Tasks](tasks.md), [Scripts](scripts.md), [Connections](connections.md), [Surfaces](surfaces.md) and [Display blocks](blocks.md).
 
 ## When You Cannot
 

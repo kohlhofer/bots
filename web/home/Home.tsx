@@ -1,0 +1,447 @@
+// The home page: the greeting and a message to any bot, what needs you in groups that each say why a row is there and how it leaves, what is
+// working now and what is coming up. And the Bots place: every bot with what it is doing. A plugin's section on Home is its module's DOM.
+import { useState, type ReactNode } from "react";
+import {
+	api, canReply, clock, FAILED_PREFIX, firstLine, focusOnRender, hopLine, isFailedNotice, kindLabel, needsApproval, ownerOf,
+	passedHere, pluginSections, plural, replyTo, runLink, runOwner, runWho, S, scrollToMessage, sendTo, soon, soonAt, stateOf, statusWord,
+	today, ulidDay, unreadFailures, unreadNotices, who, type Approval, type Message, type PersonaFull, type SurfaceRow,
+} from "../lib/index.ts";
+import { Avatar } from "../shell/Avatar.tsx";
+import { Icon } from "../shell/Icon.tsx";
+import { DomHost } from "../shell/DomHost.tsx";
+import { Files } from "../ui/Files.tsx";
+import { PassButton } from "../ui/Actions.tsx";
+import { Composer } from "../chat/Composer.tsx";
+import { approvalLine } from "../approvals/Approvals.tsx";
+import { Clamped } from "../ui/Markdown.tsx";
+import { render } from "../ui/rerender.ts";
+import { useHouse } from "../data/queries.ts";
+import { useUi } from "../state/ui.ts";
+import { Time } from "../ui/Time.tsx";
+
+// The system's "<id> has an error in persona.md" message while that persona is still in the errors list: its To fix row says the same.
+const loadError = (m: Message) => m.from === "bots" && m.id.startsWith("load-") && !!m.about && m.about in S.errors;
+// A card's note ("<persona> asks for ... on your approval") while the card waits: its Approvals row is where it is answered.
+const ABOUT_CARD = "about-card-";
+const cardNote = (m: Message) => m.from === "bots" && m.id.startsWith(ABOUT_CARD) && S.approvals.some((a) => needsApproval(a) && a.id === m.id.slice(ABOUT_CARD.length));
+// A run that stopped at its timeout or turn cap while its Continue card waits: that card, under Approvals, is where it is dealt with.
+const continueCard = (m: Message) => S.approvals.some((a) => needsApproval(a) && a.kind === "limit" && a.run && a.run === m.id.slice(FAILED_PREFIX.length));
+
+/** Home lists every message about no persona (it leaves by its Dismiss) and the five newest persona messages; the rest wait in their chats. */
+export function homeUnread(unread: Message[], owner: (m: Message) => string | null) {
+	let owned = 0;
+	const shown: Message[] = [];
+	const rest: Record<string, number> = {};
+	for (const m of unread) {
+		const o = owner(m);
+		if (!o) shown.push(m);
+		else if (owned++ < 5) shown.push(m);
+		else rest[o] = (rest[o] || 0) + 1;
+	}
+	return { shown, rest };
+}
+
+export function greeting() {
+	const hr = new Date().getHours();
+	const to = S.owner.name ? ", " + S.owner.name : "";
+	return (hr < 5 ? "Still up" : hr < 12 ? "Good morning" : hr < 18 ? "Good afternoon" : "Good evening") + to;
+}
+
+// ---- Dismiss ----
+// A Dismiss in flight, by message id, or by a bulk key: "*" (Dismiss all of the Notices), "failed*" (all Failed runs), "failed:<persona>" (one
+// persona's). Its button stays on the page, marked aria-disabled, so it keeps its focus. This is the page's own state, across renders.
+const dismissing = new Set<string>();
+const dismissErr: Record<string, string> = {};
+/** The ids of the Dismiss buttons as the last render drew them: where the focus goes when one leaves. */
+let order: string[] = [];
+/** The personas whose folded Failed runs are open. */
+const openFailed = new Set<string>();
+let homeTo = "";
+
+export function resetForTest() {
+	homeTo = "";
+	order = [];
+	openFailed.clear();
+	dismissing.clear();
+	for (const k of Object.keys(dismissErr)) delete dismissErr[k];
+}
+
+const failedOwner = (m: Message) => {
+	const run = S.runs.find((r) => r.id === m.id.slice(FAILED_PREFIX.length));
+	return run ? runOwner(run) : m.about || m.from;
+};
+const busyFor = (m: Message) => dismissing.has(m.id) || (isFailedNotice(m) ? dismissing.has("failed*") || dismissing.has("failed:" + failedOwner(m)) : m.from === "bots" && dismissing.has("*"));
+// The Failed runs group's own button has a double hyphen in its id: a persona id starts with a letter or digit, so no persona has it.
+const buttonOf = (key: string) => (key === "*" ? "dismiss-all" : key === "failed*" ? "dismiss-failed--all" : key.startsWith("failed:") ? "dismiss-failed-" + key.slice(7) : "dismiss-" + key);
+
+/** The bulk buttons that go with these rows: a persona's folded line when none of its failed runs is left, and the Failed runs' Dismiss all when fewer than two are. */
+function goneBulk(ms: Message[]) {
+	const left = unreadFailures().filter((m) => !continueCard(m)).filter((m) => !ms.includes(m) || !m.done);
+	const owners = new Set(left.map(failedOwner));
+	return [...new Set(ms.filter(isFailedNotice).map(failedOwner))].filter((o) => !owners.has(o)).map((o) => buttonOf("failed:" + o)).concat(left.length < 2 ? [buttonOf("failed*")] : []);
+}
+/** Where the focus goes when these Dismiss buttons are gone: the next one, else the one before, else the heading. A button still working is not a place to go. */
+function focusTarget(gone: string[]) {
+	const at = Math.max(0, Math.min(...gone.map((id) => order.indexOf(id)).filter((i) => i >= 0)));
+	const keep = (id: string) => !gone.includes(id) && ![...dismissing].some((k) => buttonOf(k) === id);
+	return order.slice(at + 1).find(keep) || order.slice(0, at).reverse().find(keep) || "needs-h";
+}
+/** Reads each message (POST /done, the one read state). A 404 is a message read elsewhere meanwhile. A refusal keeps the row and says why. */
+export async function dismissMessages(ms: Message[], key: string) {
+	if (dismissing.has(key) || ms.some(busyFor)) return;
+	dismissing.add(key);
+	delete dismissErr[key];
+	render();
+	const failed: string[] = [];
+	for (const m of ms) {
+		try {
+			await api("/api/messages/" + encodeURIComponent(m.id) + "/done", { method: "POST" });
+			m.done = true;
+		} catch (e) {
+			if ((e as { status?: number }).status === 404) m.done = true;
+			else failed.push((e as Error).message);
+		}
+	}
+	dismissing.delete(key);
+	// Read in the cache too, so everything that counts them (the rail, the pane) draws it now, not after the refresh.
+	const read = new Set(ms.filter((m) => m.done).map((m) => m.id));
+	if (read.size) S.messages = S.messages.map((x) => (read.has(x.id) ? { ...x, done: true } : x));
+	// Computed now, after the awaits: the page has been redrawn since the press, and other Dismisses may have finished first.
+	const first = ms.find((m) => !m.done);
+	const gone = [buttonOf(key), ...ms.map((m) => "dismiss-" + m.id), ...goneBulk(ms)];
+	const holder = document.activeElement;
+	if (!holder || holder === document.body || gone.includes(holder.id)) focusOnRender(first ? "dismiss-" + first.id : focusTarget(gone));
+	if (failed.length) dismissErr[key] = ms.length === 1 ? "Could not dismiss it: " + failed[0] : "Could not dismiss " + failed.length + " of " + ms.length + ": " + failed[0];
+	soon("messages", "personas");
+	render();
+}
+
+function DismissButton({ m, name }: { m: Message; name: string }) {
+	const id = "dismiss-" + m.id;
+	const busy = busyFor(m);
+	order.push(id);
+	return <button className="btn sm" id={id} data-dismiss={m.id} aria-label={name} aria-disabled={busy ? "true" : undefined} onClick={() => void dismissMessages([m], m.id)}>{busy ? "Dismissing…" : "Dismiss"}</button>;
+}
+/** A Dismiss all over several rows: the same button wherever it is, with the number in its label for a screen reader. */
+function DismissAll({ ms, k, label }: { ms: Message[]; k: string; label: string }) {
+	const id = buttonOf(k);
+	const busy = dismissing.has(k);
+	order.push(id);
+	return <button className="link" id={id} aria-label={label} aria-disabled={busy ? "true" : undefined} onClick={() => void dismissMessages(ms, k)}>{busy ? "Dismissing…" : "Dismiss all"}</button>;
+}
+const ErrorLine = ({ k }: { k: string }) => (dismissErr[k] ? <div className="error-line" role="status">{dismissErr[k]}</div> : null);
+const chatHref = (id: string) => "#/p/" + encodeURIComponent(id);
+
+// ---- rows ----
+
+/** One message of a persona, or a notice about no persona, which has its Dismiss. */
+function MessageRow({ m, owner }: { m: Message; owner: string | null }) {
+	const notice = !owner;
+	const hop = hopLine(m);
+	return (
+		<div className="item">
+			<Avatar id={m.from} />
+			<div>
+				<div className="head">
+					{m.done ? null : <span className="dot" />}
+					<span className="name">{owner && m.from !== "bots" ? <a href={chatHref(owner)}>{who(m.from)}</a> : who(m.from)}</span>
+					{m.from === "bots" && owner ? <span>about <a href={chatHref(owner)}>{who(owner)}</a></span> : kindLabel(m) ? <span>{kindLabel(m)}</span> : null}
+					<Time at={m.created} />
+					{notice ? <DismissButton m={m} name={"Dismiss the notice: " + firstLine(m.body).slice(0, 80)} /> : null}
+				</div>
+				{hop ? <div className="muted">{hop}</div> : null}
+				<Clamped id={m.id} text={m.body} lines={2} />
+				<Files m={m} />
+				{canReply(m) && owner ? <div className="actions"><button className="btn" onClick={() => replyTo(m)}>Reply</button><PassButton m={m} /></div> : null}
+				{notice ? <ErrorLine k={m.id} /> : null}
+			</div>
+		</div>
+	);
+}
+
+/** A failure notice (`run-failed-<run id>`): which run, why, and the two ways out. The run is in today's records when it started today. */
+function FailedRow({ m }: { m: Message }) {
+	const id = m.id.slice(FAILED_PREFIX.length);
+	const run = useHouse().runs.find((r) => r.id === id);
+	const about = m.about || m.from;
+	const name = run ? runWho(run) : who(about);
+	const why = run && ["failed", "timeout", "interrupted"].includes(run.status) ? "run " + statusWord(run.status) : "run did not succeed";
+	return (
+		<div className="item">
+			<Avatar id={run ? runOwner(run) : about} />
+			<div>
+				<div className="head"><span className="dot" /><span className="name"><a href={chatHref(failedOwner(m))}>{name}</a></span><span className="why">{why}</span><Time at={m.created} /></div>
+				{/* The run's id is in the link, not in the sentence: a clamp could cut the sentence inside its parenthesis. */}
+				<Clamped id={m.id} text={m.body.replace(/\s*\(run [0-9A-Za-z_-]+\)\s*$/, "")} lines={2} />
+				<div className="actions">
+					<DismissButton m={m} name={"Dismiss " + name + ": " + why} />
+					<a className="link" href={runLink(id, run ? run.started : ulidDay(id) || today(m.created))}>See the run</a>
+				</div>
+				<ErrorLine k={m.id} />
+			</div>
+		</div>
+	);
+}
+
+/** Failed runs: a persona's own rows while it has two or fewer; with more, one line that says how many and since when, which opens the rows. */
+const FAILED_SHOWN = 2;
+function FailedRows({ failed }: { failed: Message[] }) {
+	const byOwner = new Map<string, Message[]>();
+	for (const m of failed) { const o = failedOwner(m); byOwner.set(o, [...(byOwner.get(o) || []), m]); }
+	return (
+		<>
+			{[...byOwner].map(([owner, ms]) => {
+				// A folded line's Dismiss that failed in part leaves two rows or fewer, and the line with its error is gone: the reason is drawn under the rows.
+				if (ms.length <= FAILED_SHOWN) return <FailedGroup key={owner} k={"failed:" + owner} ms={ms} />;
+				const open = openFailed.has(owner);
+				const k = "failed:" + owner;
+				const since = ms.map((m) => m.created).sort()[0];
+				const toggleId = "failed-more-" + owner;
+				return (
+					<FoldedFailed key={owner} owner={owner} ms={ms} open={open} k={k} since={since} toggleId={toggleId} />
+				);
+			})}
+		</>
+	);
+}
+const FailedGroup = ({ k, ms }: { k: string; ms: Message[] }) => <>{ms.map((m) => <FailedRow key={m.id} m={m} />)}<ErrorLine k={k} /></>;
+function FoldedFailed({ owner, ms, open, k, since, toggleId }: { owner: string; ms: Message[]; open: boolean; k: string; since: string; toggleId: string }) {
+	// Pushed as it is drawn, so the order is the page's, as a Dismiss's own button is.
+	order.push(buttonOf(k));
+	return (
+		<>
+			<div className="item collapsed">
+				<Avatar id={owner} />
+				<div>
+					<div className="head">
+						<span className="name"><a href={chatHref(owner)}>{who(owner)}</a></span>
+						<span className="why">{plural(ms.length, "failed run") + " since " + clock(new Date(since))}</span>
+						<button className="btn sm" id={buttonOf(k)} aria-label={"Dismiss the " + ms.length + " failed runs of " + who(owner)} aria-disabled={dismissing.has(k) ? "true" : undefined} onClick={() => void dismissMessages(ms, k)}>{dismissing.has(k) ? "Dismissing…" : "Dismiss"}</button>
+						<button className="link" id={toggleId} aria-expanded={open ? "true" : "false"} onClick={() => { if (open) openFailed.delete(owner); else openFailed.add(owner); focusOnRender(toggleId); render(); }}>{open ? "Hide them" : "Show them"}</button>
+						<a className="link" href="#/runs">Runs</a>
+					</div>
+					<ErrorLine k={k} />
+				</div>
+			</div>
+			{open ? ms.map((m) => <FailedRow key={m.id} m={m} />) : null}
+		</>
+	);
+}
+
+/** A question that waits: who, which, and what it was made after (the same lines the surface carries); a tap opens the chat at its message. */
+function SurfaceItem({ s }: { s: SurfaceRow }) {
+	const o = s.origin || {};
+	return (
+		<a className="item" href={chatHref(s.persona)} onClick={() => { if (s.message) scrollToMessage(s.message); }}>
+			<Avatar id={s.persona} />
+			<div>
+				<div className="head"><span className="name">{who(s.persona)}</span><span>{s.kind === "form" ? "has a form for you" : "asks you"}</span><Time at={s.created} /></div>
+				<div className="clamp c1">{s.title}</div>
+				{o.browsed ? <div className="muted warn">Made in a run that read the web</div> : o.tainted ? <div className="muted warn">Made after reading text from outside</div> : null}
+				{o.by ? <div className="muted">Made while working on {o.by === "bots" ? "a message from bots" : who(o.by) + "’s message"}</div> : null}
+			</div>
+		</a>
+	);
+}
+
+function ApprovalItem({ a }: { a: Approval }) {
+	return (
+		<a className="item" href="#/approvals">
+			<Avatar id={a.persona} />
+			<div>
+				<div className="head"><span className="name">{who(a.persona)}</span><span>needs your approval</span><Time at={a.asked_at} /></div>
+				<div>{approvalLine(a)}</div>
+				<div className="muted clamp c1">{a.kind === "mcp" || a.kind === "script" || a.kind === "browser" ? a.asked : a.kind === "limit" ? a.summary : a.kind === "note" ? a.line : a.reason}</div>
+			</div>
+		</a>
+	);
+}
+
+const FixRow = ({ id, name, what, text }: { id: string; name: string; what: string; text: string }) => (
+	<a className="item" href={chatHref(id)}>
+		<Avatar id={id} />
+		<div><div className="head"><span className="name">{name}</span><span className="accent">{what}</span></div><div className="muted clamp c2">{text}</div></div>
+	</a>
+);
+
+/** The rest wait in their chats: a link to each, by how many. */
+const MoreUnread = ({ rest }: { rest: Record<string, number> }) => (
+	<div className="more-unread">
+		More unread from {Object.keys(rest).map((id, i) => <span key={id}>{i ? ", " : ""}<a className="link" href={chatHref(id)}>{who(id) + " (" + rest[id] + ")"}</a></span>)}
+	</div>
+);
+
+type Group = { key: string; label: string; n: number; note: string | null; rows: ReactNode; extra?: ReactNode; error?: string };
+
+/** A group of Needs you: its heading with the count, one muted line saying why its rows are there and how they leave, its rows. */
+const GroupView = ({ g }: { g: Group }) => (
+	<section className="needs-group" aria-labelledby={"needs-" + g.key}>
+		<div className="group-head"><h3 id={"needs-" + g.key} tabIndex={-1}>{g.label}<span className="count">{g.n}</span></h3>{g.extra || null}</div>
+		{g.note ? <p className="group-note">{g.note}</p> : null}
+		{g.error ? <ErrorLine k={g.error} /> : null}
+		<div className="list">{g.rows}</div>
+	</section>
+);
+
+/** The first thing to do in a house that has not been used: the example persona and the admin, by the names this house gave them. */
+function FirstRun({ ids }: { ids: string[] }) {
+	const hello = ids.includes("example") ? "say hello to " + who("example") + " in the box above" : "";
+	const ask = ids.includes("admin") ? "ask " + who("admin") + " for a new persona" : "";
+	const text = [hello, ask].filter(Boolean).join(", or ");
+	return text ? <div className="first-run muted">{"To start, " + text + "."}</div> : null;
+}
+
+/** Who Home's composer writes to: the page's own homeTo, which HomeMain sets again when the bots change, so the picker never shows a stale one. */
+function Picker({ ids }: { ids: string[] }) {
+	const [, bump] = useState(0);
+	const to = homeTo;
+	return (
+		<label className="picker">
+			To
+			<span>{to ? <Avatar id={to} size="sm" /> : null}</span>
+			<select aria-label="Send to" value={to} onChange={(e) => { homeTo = e.target.value; bump((n) => n + 1); }}>
+				{ids.map((id) => <option key={id} value={id}>{who(id)}</option>)}
+			</select>
+			<span className="chev"><Icon name="chev" size={14} /></span>
+		</label>
+	);
+}
+
+export function HomeMain() {
+	const h = useHouse();
+	useUi();
+	order = [];
+	const personas = h.personas as PersonaFull[];
+	const ids = personas.map((p) => p.id);
+	// A house nobody has written to and no run has happened in yet, by everything the page loaded.
+	const ran = h.runs.length || (S.dayRuns && S.dayRuns.length) || (h.status && h.status.running && h.status.running.length) || personas.some((p) => (p.runs_last_hour ?? 0) > 0);
+	const firstRun = h.owner.id !== "" && !h.messages.some((m) => m.from === h.owner.id) && !ran;
+	if (!ids.includes(homeTo)) homeTo = firstRun && ids.includes("example") ? "example" : ids.includes("chief") ? "chief" : ids[0] || "";
+
+	// A message that shows a surface is listed from the surface files (while it waits), and read in the chat. A failure notice is a Failed runs row.
+	const unread = h.messages.filter((m) => m.to === h.owner.id && (!m.done || passedHere.has(m.id)) && !m.surface_view && !isFailedNotice(m) && !loadError(m) && !cardNote(m) && !(m.from === "bots" && !ownerOf(m)));
+	const split = homeUnread(unread, ownerOf);
+	const restN = Object.values(split.rest).reduce((a, b) => a + b, 0);
+	const notices = unreadNotices();
+	const failed = unreadFailures().filter((m) => !continueCard(m));
+	// A refusal told for a persona's folded line belongs to rows that are still there.
+	for (const k of Object.keys(dismissErr)) if (k.startsWith("failed:") && !failed.some((m) => failedOwner(m) === k.slice(7))) delete dismissErr[k];
+	const approvals = h.approvals.filter(needsApproval);
+	const fix = [
+		...Object.keys(h.errors).map((id) => <FixRow key={"e" + id} id={id} name={id} what="persona.md has an error" text={String(h.errors[id])} />),
+		...personas.filter((p) => p.schedule_errors && p.schedule_errors.length).map((p) => <FixRow key={"s" + p.id} id={p.id} name={who(p.id)} what="a schedule is not firing" text={p.schedule_errors!.join("; ")} />),
+	];
+	// One more kind of thing that waits on the owner is one more entry here, where it should show.
+	const groups: Group[] = [
+		{ key: "approvals", label: "Approvals", n: approvals.length, note: null, rows: approvals.map((a) => <ApprovalItem key={a.id} a={a} />) },
+		{ key: "questions", label: "Questions", n: h.surfaces.length, note: "They close when you answer, or after 7 days.", rows: h.surfaces.map((s) => <SurfaceItem key={s.id} s={s} />) },
+		{ key: "fix", label: "To fix", n: fix.length, note: "Clears once it is fixed.", rows: fix },
+		{ key: "messages", label: "Messages", n: split.shown.length + restN, note: "Read when you open the chat.", rows: <>{split.shown.map((m) => <MessageRow key={m.id} m={m} owner={ownerOf(m)} />)}{Object.keys(split.rest).length ? <MoreUnread rest={split.rest} /> : null}</> },
+		{ key: "failed", label: "Failed runs", n: failed.length, note: "Runs that went wrong. Opening the chat or Dismiss clears them.", error: "failed*", extra: failed.length > 1 ? <DismissAll ms={failed} k="failed*" label={"Dismiss all " + failed.length + " failed runs"} /> : null, rows: <FailedRows failed={failed} /> },
+		{ key: "notices", label: "Notices", n: notices.length, note: "From Bots itself. They stay until you dismiss them; dismissed ones stay in Activity.", error: "*", extra: notices.length > 1 ? <DismissAll ms={notices} k="*" label={"Dismiss all " + notices.length + " notices"} /> : null, rows: notices.map((m) => <MessageRow key={m.id} m={m} owner={null} />) },
+	].filter((g) => g.n > 0);
+
+	// The plugins' sections: each is drawn only when it has something waiting, so it counts against "Nothing needs you".
+	const plugged = pluginSections("home");
+	const now = personas.filter((p) => p.running || p.pending);
+	const next = personas.filter((p) => p.next_fire && !p.running && !p.pending).sort((a, b) => a.next_fire!.localeCompare(b.next_fire!)).slice(0, 3);
+
+	return (
+		<main className="home">
+			<div className="hero">
+				<h1>{greeting()}</h1>
+				<Composer id="home" placeholder="What should happen?" big picker={ids.length ? <Picker ids={ids} /> : null} onSend={async (text, files) => { await sendTo(homeTo, text, null, files); location.hash = chatHref(homeTo); }} />
+				<div className="hint">Enter sends · Shift+Enter for a new line</div>
+			</div>
+			<div className="needs">
+				<h2 id="needs-h" tabIndex={-1}>Needs you</h2>
+				{groups.length || plugged.length ? (
+					<>
+						{groups.map((g) => <GroupView key={g.key} g={g} />)}
+						<DomHost nodes={plugged} />
+					</>
+				) : (
+					<div className="needs-empty"><Icon name="check" size={20} /><div><div className="lead">Nothing needs you right now.</div>{firstRun ? <FirstRun ids={ids} /> : null}</div></div>
+				)}
+				{now.length ? (
+					<>
+						<h2>Working now</h2>
+						<div className="list">
+							{now.map((p) => {
+								const st = stateOf(p);
+								return <a key={p.id} className="item" href={chatHref(p.id)}><Avatar id={p.id} busy={st.busy} /><div><div className="head"><span className="name">{who(p.id)}</span></div><div className={st.hot ? "accent" : "muted"}>{st.text}</div></div></a>;
+							})}
+						</div>
+					</>
+				) : null}
+				{next.length ? (
+					<>
+						<h2>Coming up</h2>
+						<div className="list">
+							{next.map((p) => <a key={p.id} className="item" href={chatHref(p.id)}><Avatar id={p.id} /><div><div className="head"><span className="name">{who(p.id)}</span><span>{soonAt(p.next_fire!)}</span></div><div className="muted clamp c1">{p.description || ""}</div></div></a>)}
+						</div>
+					</>
+				) : null}
+			</div>
+		</main>
+	);
+}
+
+// ---- Bots ----
+// The Bots place: every bot with what it is doing, its description and what it has unread. A bot's chat keeps this list beside it in the
+// pane; this page is where the place opens, and on a phone it is the list itself.
+
+export function BotsBar() {
+	const h = useHouse();
+	useUi();
+	const n = h.personas.length;
+	return (
+		<div className="bar">
+			<div className="row"><div className="t"><h1>Bots</h1><div className="line">{n ? plural(n, "bot") + " in this house" : "None yet"}</div></div></div>
+		</div>
+	);
+}
+
+export function BotsMain() {
+	const h = useHouse();
+	useUi();
+	const personas = h.personas as PersonaFull[];
+	const n = personas.length;
+	const broken = Object.keys(h.errors).filter((id) => !personas.some((p) => p.id === id));
+	return (
+		<main className="bots">
+			{/* At desktop width the pane lists the bots, so the page asks to pick one; a phone has no pane and shows the list (pages.css). */}
+			<div className="bots-pick">
+				{n ? <div className="faces" aria-hidden="true">{personas.slice(0, 5).map((p) => <Avatar key={p.id} id={p.id} size="lg" />)}</div> : null}
+				<h2>{n ? "Pick a bot to talk to" : "No bots yet"}</h2>
+				<p>{n ? "Choose one from the list, or write to any of them at once." : "Ask admin to make the first one."}</p>
+				{n ? <a className="btn soft" href="#/"><Icon name="compose" size={16} />New message</a> : null}
+				<p className="sub">To add a bot, <a href="#/p/admin">ask admin</a>.</p>
+			</div>
+			{n || broken.length ? (
+				<div className="list">
+					{personas.map((p) => {
+						const st = stateOf(p);
+						const unread = Math.max(p.unread, h.surfaces.filter((x) => x.persona === p.id).length);
+						return (
+							<a key={p.id} className="item bot-row" href={chatHref(p.id)}>
+								<Avatar id={p.id} size="lg" busy={st.busy} />
+								<div>
+									<div className="head"><span className="name">{who(p.id)}</span><span className={st.hot ? "accent" : ""}>{st.text}</span></div>
+									{p.description ? <div className="muted clamp c2">{p.description}</div> : null}
+								</div>
+								{unread > 0 ? <span className="unread" aria-label={plural(unread, "unread message")}>{unread > 99 ? "99+" : String(unread)}</span> : null}
+							</a>
+						);
+					})}
+					{broken.map((id) => (
+						<a key={id} className="item bot-row" href={chatHref(id)}><Avatar id={id} size="lg" /><div><div className="head"><span className="name">{id}</span><span className="accent">persona.md has an error</span></div></div></a>
+					))}
+				</div>
+			) : (
+				<div className="empty">No bots yet.</div>
+			)}
+			<p className="sub bots-new">To add a bot, <a href="#/p/admin">ask admin</a>.</p>
+		</main>
+	);
+}

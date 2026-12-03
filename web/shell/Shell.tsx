@@ -1,0 +1,267 @@
+// The shell: the rail of places, the pane beside it, the top bar, the banners and the token gate (ui.md, The shell). The pages draw
+// the rest: each frame (store.ts) names the page, and a plugin's page is its module's DOM, placed with <Legacy>.
+import { useEffect, useRef, useState } from "react";
+import { ask, forget, inSettings, modelWords, needsApproval, ownerOf, pageHref, pageOf, plural, pluginWide, sidebarPages, stateOf, unreadMessages, unreadNotices, who, type Route } from "../lib/index.ts";
+import { Avatar, Unread } from "./Avatar.tsx";
+import { Icon } from "./Icon.tsx";
+import { DomHost } from "./DomHost.tsx";
+import { Dialog } from "../ui/Dialog.tsx";
+import { useFrame, type Frame, type Pane } from "./store.ts";
+import { pageParts } from "../pages.tsx";
+import { useHouse, useModel, usePersonas, useStatus, type House } from "../data/queries.ts";
+import { ui, useUi } from "../state/ui.ts";
+import { pluginView } from "../plugins/host.ts";
+import { FeedNav } from "../feed/Feed.tsx";
+import { SettingsNav } from "../settings/Settings.tsx";
+
+export function Shell() {
+	const frame = useFrame();
+	if (!frame) return null;
+	if (!frame.signedIn) return <Gate msg={frame.msg} signIn={frame.signIn} />;
+	const { r, pane, menuOpen, setMenu } = frame;
+	const drawer = menuOpen && pane !== null && r.view !== "bots";
+	const page = frame.page && frame.page.kind !== "plugin" ? pageParts(frame.page) : null;
+	return (
+		<div id="app" className={"v-" + r.view + (pane ? " has-pane" : "") + (drawer ? " menu-open" : "")}>
+			<Side r={r} pane={pane} />
+			{drawer ? <button className="scrim" aria-label="Close the menu" onClick={() => setMenu(false)} /> : null}
+			<div className="col">
+				<Top r={r} pane={pane} menuOpen={menuOpen} setMenu={setMenu} />
+				{page ? (
+					<>
+						{page.bar}
+						<Update r={r} />
+						<Health r={r} />
+						{page.main}
+					</>
+				) : (
+					<PluginPage r={r} />
+				)}
+			</div>
+			<Dialog />
+		</div>
+	);
+}
+
+/** A plugin's page is its module's DOM (web/plugins/host.ts): its bar and its main, placed as the bar and the page are, so the page's CSS sees them as siblings. */
+function PluginPage({ r }: { r: Route }) {
+	useUi(); // the host draws its page again through redraw()
+	usePersonas(); // a page's badge and label
+	const plugin = pluginView(r);
+	return (
+		<DomHost nodes={[plugin.bar ?? null, null, plugin]}>
+			<Update r={r} />
+			<Health r={r} />
+		</DomHost>
+	);
+}
+
+// What the bots have unread, as the rail counts it: the same numbers as their rows. A question that waits keeps a count after its chat was opened.
+const unreadOf = (h: House, id: string, unread: number) => Math.max(unread, h.surfaces.filter((x) => x.persona === id).length);
+const unreadBots = (h: House) => h.personas.reduce((n, p) => n + unreadOf(h, p.id, p.unread), 0);
+
+function Place({ href, name, ic, on, n = 0, hot = false, says }: { href: string; name: string; ic: string; on: boolean; n?: number; hot?: boolean; says?: string | null }) {
+	// The word comes first, so it is what a screen reader and a search read; the icon is drawn above it (pages.css).
+	return (
+		<a href={href} className={on ? "on" : ""} aria-label={says || undefined} title={says || name} aria-current={on ? "page" : undefined}>
+			<span className="w">{name}</span>
+			<span className="ic">
+				<Icon name={ic} size={21} />
+				{n ? <span className={"n" + (hot ? " hot" : "")}>{n > 99 ? "99+" : String(n)}</span> : null}
+			</span>
+		</a>
+	);
+}
+
+function Rail({ r }: { r: Route }) {
+	// The counts follow their queries: a Dismiss, a card answered or a question closed redraws the rail at once.
+	const h = useHouse();
+	const waiting = h.approvals.filter(needsApproval).length;
+	const notices = unreadNotices().length;
+	const bots = unreadBots(h);
+	// The tab's title counts the cards that wait.
+	useEffect(() => { document.title = waiting ? "(" + waiting + ") Bots" : "Bots"; }, [waiting]);
+	return (
+		<div className="rail">
+			<a href="#/" className="rail-mark" aria-label="Bots, home" title="Bots">B</a>
+			<nav className="rail-nav" aria-label="Places">
+				<Place href="#/" name="Home" ic="home" on={r.view === "home"} n={notices} says={notices ? "Home, " + plural(notices, "notice") : null} />
+				<Place href="#/approvals" name="Approvals" ic="approvals" on={r.view === "approvals"} n={waiting} hot says={waiting ? "Approvals, " + waiting + " waiting" : null} />
+				<Place href="#/bots" name="Bots" ic="bots" on={r.view === "bots" || r.view === "persona" || r.view === "setup"} n={bots} hot says={bots ? "Bots, " + plural(bots, "unread message") : null} />
+				<Place href="#/feed" name="Activity" ic="activity" on={r.view === "feed"} />
+				<Place href="#/runs" name="Runs" ic="runs" on={r.view === "runs" || r.view === "run"} />
+				<Place href="#/search" name="Search" ic="search" on={r.view === "search"} />
+				{sidebarPages().map((p) => (
+					<Place key={p.plugin + "/" + p.id} href={p.alias ? "#/" + p.alias : pageHref(p)} name={p.label} ic={p.icon || "page"} on={r.view === "plugin" && r.plugin === p.plugin && r.page === p.id} n={p.badge || 0} hot says={p.badge ? p.label + ", " + p.badge + " for you" : null} />
+				))}
+				<span className="rail-gap" />
+				<Place href="#/settings" name="Settings" ic="settings" on={inSettings(r)} />
+			</nav>
+		</div>
+	);
+}
+
+// The foot shows the model's id; its hover names the host it runs on too.
+function modelTitle(m: { id: string; base_url: string }) {
+	try {
+		return m.id + " on " + new URL(m.base_url).host + " · Model settings";
+	} catch {
+		return m.id + " · Model settings";
+	}
+}
+
+function Foot() {
+	const st = useStatus();
+	const model = useModel();
+	const busy = st ? st.running.length : 0;
+	const cls = "foot-state" + (!st || st.model === "checking" ? "" : st.model === "ok" ? " ok" : " down");
+	const words = !st ? "Connecting…" : st.model === "ok" ? "Model ready" + (busy ? " · " + busy + " working" : "") : st.model === "checking" ? "Checking the model…" : modelWords(st).title;
+	return (
+		<div className="foot">
+			<div className={cls}>{words}</div>
+			{st && st.model_configured !== false && model && model.id ? <a className="foot-model" href="#/settings/model" title={modelTitle(model)}>{model.id}</a> : null}
+			<div>
+				<button onClick={() => ask({ title: "Forget the token?", body: "This browser asks for it again next time.", confirm: "Forget token", danger: true, run: forget })}>Forget token</button>
+			</div>
+		</div>
+	);
+}
+
+function Side({ r, pane }: { r: Route; pane: Pane }) {
+	const h = useHouse();
+	if (!pane) return <aside className="side" aria-label="Navigation"><Rail r={r} /></aside>;
+	if (pane === "feed" || pane === "settings")
+		return (
+			<aside className="side" aria-label="Navigation">
+				<Rail r={r} />
+				<div className="pane">
+					<div className="brand">{pane === "feed" ? <a className="pane-h" href="#/feed">Activity</a> : <span className="pane-h">Settings</span>}</div>
+					{pane === "feed" ? <FeedNav /> : <SettingsNav />}
+					<Foot />
+				</div>
+			</aside>
+		);
+	const broken = Object.keys(h.errors).filter((id) => !h.personas.some((p) => p.id === id));
+	return (
+		<aside className="side" aria-label="Navigation">
+			<Rail r={r} />
+			<div className="pane">
+				<div className="brand">
+					<a className="pane-h" href="#/bots">Bots</a>
+					<a href="#/" className="iconbtn" title="New message" aria-label="New message"><Icon name="compose" size={18} /></a>
+				</div>
+				<div className="who" role="list" aria-label="Bots">
+					{h.personas.map((p) => {
+						const st = stateOf(p);
+						return (
+							<a key={p.id} href={"#/p/" + encodeURIComponent(p.id)} className={r.id === p.id ? "on" : ""}>
+								<Avatar id={p.id} busy={st.busy} />
+								<span className="txt"><span className="name">{who(p.id)}</span><span className={"state" + (st.hot ? " hot" : "")}>{st.text}</span></span>
+								<Unread n={unreadOf(h, p.id, p.unread)} />
+							</a>
+						);
+					})}
+					{broken.map((id) => (
+						<a key={id} href={"#/p/" + encodeURIComponent(id)} className={r.id === id ? "on" : ""}>
+							<Avatar id={id} />
+							<span className="txt"><span className="name">{id}</span><span className="state hot">persona.md has an error</span></span>
+							<Unread n={unreadMessages().filter((m) => ownerOf(m) === id).length} />
+						</a>
+					))}
+				</div>
+				<Foot />
+			</div>
+		</aside>
+	);
+}
+
+const TITLES: Record<string, string> = { home: "Home", approvals: "Approvals", bots: "Bots", feed: "Activity", runs: "Runs", run: "Run", search: "Search", settings: "Settings" };
+
+function Top({ r, pane, menuOpen, setMenu }: { r: Route; pane: Pane; menuOpen: boolean; setMenu(open: boolean): void }) {
+	usePersonas();
+	let title = TITLES[r.view] || "";
+	if (inSettings(r)) title = "Settings";
+	if (r.view === "plugin") title = (pageOf(r) || { label: "" }).label;
+	const inBot = r.view === "persona" || r.view === "setup";
+	if (inBot) title = who(r.id!);
+	// A phone's top bar: back to the list from a bot, search, which the tab bar has no room for, and the menu where the place has a pane
+	// (the Bots page is its own list, so it has none). A spacer on the left keeps the title centred.
+	const menu = pane !== null && r.view !== "bots";
+	const spacer = <span className="iconbtn" aria-hidden="true" />;
+	return (
+		<header className="top">
+			{inBot ? (
+				<a href={r.view === "setup" ? "#/p/" + encodeURIComponent(r.id!) : "#/bots"} className="iconbtn" aria-label={r.view === "setup" ? "Back to the chat" : "All bots"}><Icon name="back" size={20} /></a>
+			) : spacer}
+			{menu ? spacer : null}
+			<div className="title">{inBot ? <Avatar id={r.id!} size="sm" /> : null}<span>{title}</span></div>
+			{r.view === "search" ? spacer : <a href="#/search" className="iconbtn" aria-label="Search"><Icon name="search" size={19} /></a>}
+			{menu ? <button className="iconbtn menu-btn" aria-label="Menu" aria-expanded={menuOpen ? "true" : "false"} onClick={() => setMenu(!menuOpen)}><Icon name="menu" size={20} /></button> : null}
+		</header>
+	);
+}
+
+// The banners' class names the page, so they line up with that page's own column.
+const column = (r: Route) => (r.view === "home" ? " at-home" : pluginWide(r) ? " at-wide" : "");
+
+// While the model does not answer: one link to the Model tab, which says the same in its State row and so draws no banner.
+function Health({ r }: { r: Route }) {
+	const st = useStatus();
+	if (!st || st.model !== "unreachable") return null;
+	if (r.view === "settings" && r.tab === "model") return null;
+	const waiting = st.pending.length ? " · " + st.pending.length + " waiting" : "";
+	const running = st.running.length ? " · " + st.running.length + " still running" : "";
+	const words = modelWords(st);
+	return (
+		<div className={"health" + column(r)} role="status">
+			<a className="health-in" href="#/settings/model">
+				<span className="line">{words.line + waiting + running}</span>
+				{st.model_error ? <span className="why">{words.why}</span> : null}
+				<span className="go">Model settings</span>
+			</a>
+		</div>
+	);
+}
+
+// After an update the page still runs the old code: say so and offer Reload (the controller reloads a page no one is looking at by itself).
+function Update({ r }: { r: Route }) {
+	useUi();
+	useStatus(); // the status that names new page code is what sets ui.stale
+	if (!ui.stale) return null;
+	return (
+		<div className={"health update" + column(r)} role="status">
+			<button className="health-in" type="button" onClick={() => location.reload()}>
+				<span className="line">bots was updated</span>
+				<span className="why">This page still runs the version from before.</span>
+				<span className="go">Reload</span>
+			</button>
+		</div>
+	);
+}
+
+function Gate({ msg, signIn }: { msg: string | null; signIn: Extract<Frame, { signedIn: false }>["signIn"] }) {
+	const input = useRef<HTMLInputElement>(null);
+	const [busy, setBusy] = useState(false);
+	const go = async () => {
+		if (busy) return;
+		setBusy(true);
+		try {
+			await signIn(input.current?.value ?? "");
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<div className="gate">
+			<h1>Bots</h1>
+			<p className="muted">
+				On the computer bots runs on, type <span className="mono">bots open</span> in Terminal to sign in, or paste the token from <span className="mono">~/.config/bots/token</span>. This browser keeps it.
+			</p>
+			<div className="field">
+				<input ref={input} type="password" placeholder="token" autoComplete="off" autoFocus aria-label="Token" onKeyDown={(e) => { if (e.key === "Enter") void go(); }} />
+				<button className="btn primary" onClick={() => void go()}>Open</button>
+			</div>
+			{msg ? <div className="error-line">{msg}</div> : null}
+		</div>
+	);
+}

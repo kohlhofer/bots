@@ -15,9 +15,7 @@ import { askPort, newPortCardId } from "../src/port-card.ts";
 import { readToolChanges } from "../src/tool-toggles.ts";
 import { listen } from "../src/web.ts";
 import { makeHouse, openRuntime, persona } from "./helpers.ts";
-import { uiSource } from "./ui-source.ts";
 
-const html = uiSource();
 const ROOT = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR ?? "/tmp"), "ro-root-"));
 const load = (t: string) => loadPersona(ROOT, "ro", t);
 const set = (raw: string, v: "container" | "mac") => withRunsOn(raw, v, load).text;
@@ -268,17 +266,20 @@ test("the Workspace card: in the setup JSON of a workspace persona only, its set
 	}
 });
 
-test("the page: a native select, a confirmation with the server's sentence, a POST that carries the hash, and a feed line for the move", () => {
-	assert.match(html, /const RUNS_ON_WORDS = \{ mac: "Directly on this Mac, in a sandbox", container: "In a throwaway container with its listed folders", workspace: "In its own workspace, which keeps its files" \}/);
-	assert.match(html, /\(r\.offer \|\| \["mac", "workspace", "container"\]\)\.map/, "the select offers what the server says");
-	assert.match(html, /c\.runs_on \? runsOnRow\(id, c\) : null/, "the row only for a persona that has one");
-	assert.match(html, /c && c\.workspace \? workspaceCard\(id, c\.workspace\) : null/, "the Workspace card only when the server sends one");
-	assert.match(html, /a\.kind === "port" \? portRow\(a\)/, "a port card has its row");
-	assert.match(html, /h\("select", \{ class: "app-in", id: "runs-on-sel"/, "a native select");
-	assert.match(html, /"Container: ", cs\.state === "ready"/, "a readiness line");
-	assert.match(html, /r\.confirm\[st\.pick\]/, "the confirmation says the server's sentence");
-	assert.match(html, /\/runs-on", \{ method: "POST", body: JSON\.stringify\(\{ value, hash: r\.hash, confirm: true \}\)/);
-	assert.match(html, /m\.tool === "runs_on"\s*\?\s*\["You moved "/, "the feed says where it moved");
+test("the page: a native select, a confirmation with the server's sentence, a POST that carries the hash, and a feed line for the move (driven: web/setup/Setup.test.tsx)", () => {
+	const tools = fs.readFileSync(new URL("../web/setup/Tools.tsx", import.meta.url), "utf8");
+	const approvals = fs.readFileSync(new URL("../web/approvals/Approvals.tsx", import.meta.url), "utf8");
+	const feed = fs.readFileSync(new URL("../web/feed/Feed.tsx", import.meta.url), "utf8");
+	assert.match(tools, /const RUNS_ON_WORDS: Record<string, string> = \{ mac: "Directly on this Mac, in a sandbox", container: "In a throwaway container with its listed folders", workspace: "In its own workspace, which keeps its files" \}/);
+	assert.match(tools, /\(r\.offer \|\| \["mac", "workspace", "container"\]\)\.map/, "the select offers what the server says");
+	assert.match(tools, /c\.runs_on \? <RunsOnRow id=\{id\} r=\{c\.runs_on\} \/> : null/, "the row only for a persona that has one");
+	assert.match(tools, /c && c\.workspace \? <WorkspaceCard id=\{id\} w=\{c\.workspace\} \/> : null/, "the Workspace card only when the server sends one");
+	assert.match(approvals, /case "port": return <PortCard a=\{a\} \/>/, "a port card has its row");
+	assert.match(tools, /<select className="app-in" id="runs-on-sel"/, "a native select");
+	assert.match(tools, /<Sub>Container: <ProbeWord p=\{cs\} \/>/, "a readiness line");
+	assert.match(tools, /r\.confirm\[pick!\]/, "the confirmation says the server's sentence");
+	assert.match(tools, /\/runs-on", \{ method: "POST", body: JSON\.stringify\(\{ value, hash: r\.hash, confirm: true \}\)/);
+	assert.match(feed, /tool === "runs_on"\s*\?\s*<>You moved /, "the feed says where it moved");
 	// A choice never moves the select by itself: only the button sends.
-	assert.doesNotMatch(html, /onchange: e => \{[^}]*runsOnSend/);
+	assert.doesNotMatch(tools.slice(tools.indexOf("onChange={(e) => { setMsg(\"\"); setErr(\"\");"), tools.indexOf("{(r.offer")), /send\(/);
 });

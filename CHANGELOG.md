@@ -2,6 +2,12 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.2
+
+- The web page is rebuilt (React instead of hand-made pages). It looks the same, but a new message, a card or a run's progress now updates only the part of the page it touches: what you were typing, where the cursor was and where you had scrolled stay as they were.
+- A bot can show you what it found as a small designed block in its chat with `bots_show`: numbers at a glance, a comparison, a plan in steps, a list of found things or a short chart, instead of a long list in words. A scheduled report can be one too. Going back to 0.7.1 shows the words of such a block without its design.
+- A standing permission on the Approvals page reads as one sentence instead of breaking into lines.
+
 ## 0.7.1
 
 - `oc` has a `links` command: `links <url> [words]` lists a page's links with their full addresses, optionally only those holding one of the words. A bot that needs a page's addresses no longer reads the whole page for them, which is a fraction of the tokens.

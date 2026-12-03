@@ -72,7 +72,7 @@ test("a result that would cross the stop line is cut to what is left, with detai
 	const house = makeHouse({ p: persona("P.") });
 	fs.writeFileSync(path.join(house.root, "work", "big.txt"), "y".repeat(64 * 1024));
 	// Far enough under the line that the file (a 64K-character read, about 16k tokens) does not fit either.
-	const { results, rec, logs } = await run(house, (RUN_STOP_TOKENS - 4600) * 4, [["read_file", { path: "big.txt" }]]);
+	const { results, rec, logs } = await run(house, (RUN_STOP_TOKENS - 5100) * 4, [["read_file", { path: "big.txt" }]]);
 	assert.ok(!logs.some((l) => /stop line/.test(l)), "no warning for a run that starts under the line");
 	assert.ok(results[0].text.length < 64_000, `kept ${results[0].text.length}`);
 	const [cut] = rec.cut_results!;
@@ -86,7 +86,7 @@ test("a result that would cross the stop line is cut to what is left, with detai
 test("any other result cut at the context's edge is kept whole in work/results/, and the cut line names the file", async () => {
 	const house = makeHouse({ p: persona("P.") });
 	for (let i = 0; i < 400; i++) fs.writeFileSync(path.join(house.root, "work", `${String(i).padStart(4, "0")}-${"n".repeat(150)}.txt`), "");
-	const { results, rec } = await run(house, (RUN_STOP_TOKENS - 4600) * 4, [["list_files", {}]]);
+	const { results, rec } = await run(house, (RUN_STOP_TOKENS - 5100) * 4, [["list_files", {}]]);
 	const m = results[0].text.match(/The whole result \(\d+ KB\) is in work\/(results\/p\/\S+\.txt): to read on, call read_file with that path and from: (\d+)\]$/);
 	assert.ok(m, results[0].text.slice(-300));
 	assert.equal(Number(m[2]), rec.cut_results![0].kept, "from is where the part shown stops");
