@@ -2,7 +2,8 @@
 // names the data it shows with a hook; the hook loads it when the first component that reads it mounts, and redraws every component that reads
 // it when it changes, whatever changed it: its load, an event that marked it stale (soon() in server.ts refetches only queries a component on
 // screen reads), an optimistic Dismiss, a message just sent. Nothing is loaded for a page by the controller, and nothing redraws the page whole.
-import { useQuery, type QueryKey } from "@tanstack/react-query";
+import { useQueries, useQuery, type QueryKey } from "@tanstack/react-query";
+import type { Button, PluginView } from "../../src/block.ts";
 import { QK, queryClient } from "./cache.ts";
 import { api } from "../lib/net.ts";
 import { today } from "../lib/time.ts";
@@ -128,3 +129,33 @@ export function useHouse() {
 	};
 }
 export type House = ReturnType<typeof useHouse>;
+
+// ---- a plugin's declarative pages (docs/plugins.md, Declarative pages): its views, read when shown and again on its own events ----
+
+type ViewAt = { plugin: string; query?: string };
+const viewKey = (p: ViewAt, persona: string | null, path: readonly string[]): QueryKey => ["pview", p.plugin, p.query ?? "", persona ?? "", path.join("/")];
+const viewFetch = (p: ViewAt, persona: string | null, path: readonly string[]) => async (): Promise<PluginView> => {
+	const q = new URLSearchParams();
+	if (persona) q.set("persona", persona);
+	if (path.length) q.set("path", path.join("/"));
+	const s = q.toString();
+	return (await api("/api/plugins/" + enc(p.plugin) + "/views/" + enc(p.query ?? "") + (s ? "?" + s : ""))).view ?? null;
+};
+/** One view: null (nothing to show) or a Card; `ready` once it answered, `error` its last refusal. Read each time the page opens. */
+export const usePluginView = (p: ViewAt, persona: string | null = null, path: readonly string[] = []) =>
+	use<PluginView>(viewKey(p, persona, path), viewFetch(p, persona, path), null, { fresh: true });
+/** Several sections' views at once (Home, a chat), in the order given. */
+export function usePluginViews(pages: readonly ViewAt[], persona: string | null = null) {
+	const qs = useQueries({ queries: pages.map((p) => ({ queryKey: viewKey(p, persona, []), queryFn: viewFetch(p, persona, []), refetchOnMount: "always" as const })) }, queryClient);
+	return qs.map((q) => ({ view: (q.data ?? null) as PluginView, error: q.error ? (q.error as Error).message : "", ready: q.data !== undefined }));
+}
+/** A view's Button pressed: the plugin's action, then its views read again. Answers the line it gave, or throws its sentence. */
+export async function runAction(plugin: string, b: Button, persona: string | null = null, path: readonly string[] = []): Promise<string | void> {
+	try {
+		const d = await api("/api/plugins/" + enc(plugin) + "/actions/" + enc(b.action), { method: "POST", body: JSON.stringify({ args: b.args ?? {}, persona, path }) });
+		if (!d.ok) throw new Error(d.error || "That did not work.");
+		return d.notice || undefined;
+	} finally {
+		await queryClient.invalidateQueries({ queryKey: ["pview", plugin], refetchType: "active" }, { throwOnError: false });
+	}
+}

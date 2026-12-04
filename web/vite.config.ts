@@ -11,7 +11,8 @@ export default defineConfig({
 	plugins: [react()],
 	logLevel: "warn",
 	// The page's tests: the real controller and the React page on jsdom, with a fake fetch (test/page.ts).
-	test: { environment: "jsdom", include: ["**/*.test.tsx", "**/*.test.ts"], root: here("."), restoreMocks: true },
+	// A plugin's page imports the SDK by its URL; in the tests that URL is the static file itself (web/public/sdk-v1.js).
+	test: { environment: "jsdom", include: ["**/*.test.tsx", "**/*.test.ts"], root: here("."), restoreMocks: true, alias: { "/ui/app/sdk-v1.js": here("public/sdk-v1.js") } },
 	build: {
 		outDir: here("../ui/app"),
 		emptyOutDir: true,

@@ -2,6 +2,12 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.3
+
+- The Board, the Agents tab, Composio's tab and the Voice page are rebuilt on the same React as the rest of the page, so they update in place like it: a new task, a connected agent or an app's sign-in shows without the page redrawing around you.
+- Plugins get API 10 and two ways to make a page. A page can be described as data (cards, items, links and buttons that run the plugin's actions), which bots draws itself; tasks' sections on Home and in a chat work this way now. Or a page can be a React component written with the page SDK (`/ui/app/sdk-v1.js`), which gives it the page's own data, events, dialog and parts. The older way of writing a page still works for now; a later release will say before it goes ([Plugins](docs/plugins.md)).
+- The sandbox keeps your own temp folder closed also when the temp folder bots is given lies inside it.
+
 ## 0.7.2
 
 - The web page is rebuilt (React instead of hand-made pages). It looks the same, but a new message, a card or a run's progress now updates only the part of the page it touches: what you were typing, where the cursor was and where you had scrolled stay as they were.

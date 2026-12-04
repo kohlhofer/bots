@@ -234,9 +234,9 @@ export function shellBox(houseRoot: string, persona: string, spec: ShellSpec | u
 	} catch {}
 	denyWrite.push(...house.map((n) => path.join(houseRoot, n)), CHECKOUT, ...pluginPaths, path.join(home, "Library", "LaunchAgents"));
 	// The temp folders: /tmp (other programs' scratch, Claude's sessions among them) and the per-user folder whose T/
-	// is os.tmpdir(), with its caches beside it in C/. The command's scratch is reopened.
+	// holds os.tmpdir(), with its caches beside it in C/; also when TMPDIR is a folder inside T/. The command's scratch is reopened.
 	const t = realOr(os.tmpdir());
-	const userTmp = /^\/private\/var\/folders\/[^/]+\/[^/]+\/T$/.test(t) ? path.dirname(t) : t;
+	const userTmp = /^\/private\/var\/folders\/[^/]+\/[^/]+(?=\/)/.exec(t)?.[0] ?? t;
 	const tmp = userTmp === "/" ? [] : [userTmp];
 	return {
 		policy: {

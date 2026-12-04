@@ -11,22 +11,29 @@ export type Tag = { c: "Tag"; text: string; tone?: Tone };
 export type Callout = { c: "Callout"; tone: Tone; title: string; text?: string };
 export type Step = { c: "Step"; title: string; detail?: string; state?: StepState };
 export type Steps = { c: "Steps"; items: Step[] };
-export type Item = { c: "Item"; title: string; meta?: string };
+export type Item = { c: "Item"; title: string; meta?: string; href?: string; persona?: string };
 export type EntityList = { c: "EntityList"; items: Item[] };
 export type Table = { c: "Table"; columns: string[]; rows: string[][] };
 export type Bar = { c: "Bar"; label: string; value: number };
 export type BarChart = { c: "BarChart"; title: string; bars: Bar[]; unit?: string };
 export type Row = { c: "Row"; children: (Stat | Tag)[] };
-export type CardChild = Stat | Tag | Callout | Steps | EntityList | Table | BarChart | Row;
-export type Card = { c: "Card"; title: string; children: CardChild[] };
+/** A link to a place in the page (a plugin view only): "#/..." and nothing else. */
+export type Link = { c: "Link"; label: string; href: string };
+/** A button that runs one of the plugin's registered actions (a plugin view only), with plain arguments. */
+export type Button = { c: "Button"; label: string; action: string; args?: Record<string, string | number | boolean>; tone?: Tone };
+export type CardChild = Stat | Tag | Callout | Steps | EntityList | Table | BarChart | Row | Link | Button;
+export type Card = { c: "Card"; title?: string; children: CardChild[] };
 export type Node = Card | CardChild | Step | Item | Bar;
+/** What a plugin's view answers (docs/plugins.md, Declarative pages): a Card drawn with the house's components, or null for nothing to show. */
+export type PluginView = Card | null;
 
 /** What a message's `block` header holds. `words` is the persona's text above the block, as the page shows it. */
 export type Block = { v: 1; words?: string; root: Card };
 
-type Arg = "str" | "str?" | "value" | "num" | "tone" | "tone?" | "state?" | "strs" | "rows" | `list:${string}`;
+type Arg = "str" | "str?" | "value" | "num" | "tone" | "tone?" | "state?" | "strs" | "rows" | "href" | "href?" | "id?" | "name" | "args?" | `list:${string}`;
+type Catalog = Record<string, [string, Arg][]>;
 /** Each component's arguments, in order; optional ones last, since arguments are positional. */
-export const CATALOG: Record<string, [string, Arg][]> = {
+export const CATALOG: Catalog = {
 	Card: [["title", "str"], ["children", "list:Stat|Tag|Callout|Steps|EntityList|Table|BarChart|Row"]],
 	Row: [["children", "list:Stat|Tag"]],
 	Stat: [["label", "str"], ["value", "value"], ["change", "str?"], ["tone", "tone?"]],
@@ -40,10 +47,28 @@ export const CATALOG: Record<string, [string, Arg][]> = {
 	Bar: [["label", "str"], ["value", "num"]],
 	Tag: [["text", "str"], ["tone", "tone?"]],
 };
+/**
+ * What a plugin's view may use (API 9): the same components, a Card whose title may be left out (a section is headed by its page's label), an Item
+ * that links to a place in the page and shows a persona's picture, a Link, and a Button that runs one of the plugin's registered actions. Every
+ * string is still text: a link goes only to an address inside the page ("#/..."), never to a web address.
+ */
+export const PLUGIN_CATALOG: Catalog = {
+	...CATALOG,
+	Card: [["title", "str?"], ["children", "list:Stat|Tag|Callout|Steps|EntityList|Table|BarChart|Row|Link|Button"]],
+	Item: [["title", "str"], ["meta", "str?"], ["href", "href?"], ["persona", "id?"]],
+	Link: [["label", "str"], ["href", "href"]],
+	Button: [["label", "str"], ["action", "name"], ["args", "args?"], ["tone", "tone?"]],
+};
+const HREF = /^#\/[A-Za-z0-9._~%\/-]{0,200}$/;
+const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
+const ACTION = /^[a-z][a-z0-9_-]{0,39}$/;
+const MAX_ARGS = 8;
+
 const TONES = ["neutral", "good", "warn", "bad"];
 const STATES = ["done", "now", "todo"];
 /** How many of a list a component may hold. */
 const LIST_MAX: Record<string, number> = { Card: 12, Row: 6, Steps: 20, EntityList: 40, BarChart: 24 };
+const PLUGIN_LIST_MAX: Record<string, number> = { ...LIST_MAX, Card: 24 };
 
 export const MAX_SOURCE = 8000;
 export const MAX_STRING = 200;
@@ -56,7 +81,7 @@ const MAX_ITEMS = 120;
 
 export type Bad = { path: string; message: string };
 const bad = (path: string, message: string): Bad => ({ path, message });
-const isBad = (x: unknown): x is Bad => !!x && typeof x === "object" && "path" in x && "message" in x && !("c" in x);
+export const isBad = (x: unknown): x is Bad => !!x && typeof x === "object" && "path" in x && "message" in x && !("c" in x);
 
 /** The signatures as the tool's description lists them: `Stat(label, value, change?, tone?)`. */
 export function signatures(): string {
@@ -227,10 +252,20 @@ function resolve(e: Expr, names: Map<string, Expr>, path: string, seen: Set<stri
 
 const URL_LIKE = /\b(?:https?:\/\/|www\.)|[a-z0-9-]+\.(?:com|net|org|io|dev|app|ai)\/\S/i;
 
-function text(v: unknown, path: string, optional: boolean, max = MAX_STRING): string | undefined | Bad {
+/**
+ * A string as a block shows it. A plugin's view (`lenient`) is the plugin's own code, often quoting what a persona wrote (a task's title): its
+ * text is cleaned rather than refused, hidden characters dropped and the end cut with an ellipsis, and a web address in it stays plain text.
+ */
+function text(v: unknown, path: string, optional: boolean, max = MAX_STRING, lenient = false): string | undefined | Bad {
 	if (v === undefined) return optional ? undefined : bad(path, "is missing");
 	if (typeof v === "number" && Number.isFinite(v)) v = String(v);
 	if (typeof v !== "string") return bad(path, "must be a string in double quotes");
+	if (lenient) {
+		const s = v.replace(new RegExp(HIDDEN.source, "gu"), "").replace(/\s+/g, " ").trim();
+		if (!s) return optional ? undefined : bad(path, "is empty");
+		const chars = [...s];
+		return chars.length > max ? chars.slice(0, max - 1).join("").trimEnd() + "…" : s;
+	}
 	const s = v.replace(/\s+/g, " ").trim();
 	if (!s && !optional) return bad(path, "is empty");
 	if ([...s].length > max) return bad(path, `is over ${max} characters`);
@@ -245,29 +280,35 @@ function oneOf(v: unknown, path: string, allowed: string[], optional: boolean): 
 	return v;
 }
 
-function node(raw: unknown, allowed: string[], path: string, count: { n: number }): Node | Bad {
+function node(raw: unknown, allowed: string[], path: string, count: { n: number }, cat: Catalog = CATALOG): Node | Bad {
 	if (!raw || typeof raw !== "object" || Array.isArray(raw)) return bad(path, `must be one of ${allowed.join(", ")}`);
 	const r = raw as Record<string, unknown>;
 	const c = String(r.c);
-	if (!allowed.includes(c)) return bad(path, `${CATALOG[c] ? c : JSON.stringify(c)} cannot go here; use one of ${allowed.join(", ")}`);
-	const spec = CATALOG[c];
+	if (!allowed.includes(c)) return bad(path, `${cat[c] ? c : JSON.stringify(c)} cannot go here; use one of ${allowed.join(", ")}`);
+	const spec = cat[c];
+	const max = cat === CATALOG ? LIST_MAX : PLUGIN_LIST_MAX;
+	const lenient = cat !== CATALOG;
 	for (const k of Object.keys(r)) if (k !== "c" && !spec.some(([a]) => a === k)) return bad(`${path}/${k}`, `is not an argument of ${c}`);
 	const out: Record<string, unknown> = { c };
 	for (const [name, t] of spec) {
 		const p = `${path}/${name}`;
 		const v = r[name];
 		let x: unknown;
-		if (t === "str" || t === "str?") x = text(v, p, t === "str?", c === "Callout" && name === "text" ? MAX_CALLOUT : MAX_STRING);
-		else if (t === "value") x = text(v, p, false, 40);
+		if (t === "str" || t === "str?") x = text(v, p, t === "str?", c === "Callout" && name === "text" ? MAX_CALLOUT : MAX_STRING, lenient);
+		else if (t === "value") x = text(v, p, false, 40, lenient);
 		else if (t === "num") x = typeof v === "number" && Number.isFinite(v) ? v : typeof v === "string" && /^-?\d+(?:\.\d+)?$/.test(v.trim()) ? Number(v) : bad(p, "must be a number");
 		else if (t === "tone" || t === "tone?") x = oneOf(v, p, TONES, t === "tone?");
 		else if (t === "state?") x = oneOf(v, p, STATES, true);
+		else if (t === "href" || t === "href?") x = v === undefined && t === "href?" ? undefined : typeof v === "string" && HREF.test(v) ? v : bad(p, "must be an address in the page, starting with #/");
+		else if (t === "id?") x = v === undefined ? undefined : typeof v === "string" && ID.test(v) ? v : bad(p, "must be a persona's id");
+		else if (t === "name") x = typeof v === "string" && ACTION.test(v) ? v : bad(p, "must be the name of one of the plugin's actions: a-z, 0-9, - and _");
+		else if (t === "args?") x = args(v, p);
 		else if (t === "strs") {
 			if (!Array.isArray(v) || v.length < 1) x = bad(p, "must be a list of column names, like [\"Name\", \"Size\"]");
 			else if (v.length > MAX_COLUMNS) x = bad(p, `has over ${MAX_COLUMNS} columns`);
 			else {
 				const cols: string[] = [];
-				for (let j = 0; j < v.length; j++) { const s = text(v[j], `${p}/${j}`, false, 60); if (isBad(s)) return s; cols.push(s!); }
+				for (let j = 0; j < v.length; j++) { const s = text(v[j], `${p}/${j}`, false, 60, lenient); if (isBad(s)) return s; cols.push(s!); }
 				x = cols;
 			}
 		} else if (t === "rows") {
@@ -281,7 +322,7 @@ function node(raw: unknown, allowed: string[], path: string, count: { n: number 
 					if (!Array.isArray(row)) return bad(`${p}/${j}`, "must be a list of strings, one per column");
 					if (row.length > cols) return bad(`${p}/${j}`, `has ${row.length} cells for ${cols} columns`);
 					const cells: string[] = [];
-					for (let k = 0; k < cols; k++) { const s = row[k] === undefined || row[k] === null ? "" : text(row[k], `${p}/${j}/${k}`, true); if (isBad(s)) return s; cells.push(s ?? ""); }
+					for (let k = 0; k < cols; k++) { const s = row[k] === undefined || row[k] === null ? "" : text(row[k], `${p}/${j}/${k}`, true, MAX_STRING, lenient); if (isBad(s)) return s; cells.push(s ?? ""); }
 					rows.push(cells);
 					count.n++;
 				}
@@ -290,10 +331,10 @@ function node(raw: unknown, allowed: string[], path: string, count: { n: number 
 		} else {
 			const kinds = t.slice(5).split("|");
 			if (!Array.isArray(v) || v.length < 1) x = bad(p, `must be a list of ${kinds.join(" or ")}, in square brackets`);
-			else if (v.length > (LIST_MAX[c] ?? 20)) x = bad(p, `has over ${LIST_MAX[c] ?? 20} entries`);
+			else if (v.length > (max[c] ?? 20)) x = bad(p, `has over ${max[c] ?? 20} entries`);
 			else {
 				const kids: Node[] = [];
-				for (let j = 0; j < v.length; j++) { const k = node(v[j], kinds, `${p}/${j}`, count); if (isBad(k)) return k; kids.push(k); }
+				for (let j = 0; j < v.length; j++) { const k = node(v[j], kinds, `${p}/${j}`, count, cat); if (isBad(k)) return k; kids.push(k); }
 				x = kids;
 			}
 		}
@@ -303,6 +344,23 @@ function node(raw: unknown, allowed: string[], path: string, count: { n: number 
 	if (["Stat", "Callout", "Tag", "Step", "Item", "Bar"].includes(c)) count.n++;
 	if (count.n > MAX_ITEMS) return bad(path, `the block has over ${MAX_ITEMS} items; show the ones that matter`);
 	return out as Node;
+}
+
+/** A Button's arguments: at most 8, each a short string, a number or true/false, under names a-z. */
+function args(v: unknown, path: string): Record<string, string | number | boolean> | undefined | Bad {
+	if (v === undefined) return undefined;
+	if (!v || typeof v !== "object" || Array.isArray(v)) return bad(path, "must be an object of plain values");
+	const out: Record<string, string | number | boolean> = {};
+	const keys = Object.keys(v);
+	if (keys.length > MAX_ARGS) return bad(path, `has over ${MAX_ARGS} arguments`);
+	for (const k of keys) {
+		const x = (v as Record<string, unknown>)[k];
+		if (!/^[a-zA-Z][a-zA-Z0-9_]{0,31}$/.test(k)) return bad(`${path}/${k}`, "is not a plain name");
+		if (typeof x === "boolean" || (typeof x === "number" && Number.isFinite(x))) out[k] = x;
+		else if (typeof x === "string" && [...x].length <= MAX_STRING && !HIDDEN.test(x)) out[k] = x;
+		else return bad(`${path}/${k}`, "must be a short string, a number or true/false");
+	}
+	return out;
 }
 
 /** How many things a block shows: a Stat, Callout, Tag, Step, Item or Bar each, and each row of a Table. */
@@ -322,6 +380,15 @@ export function checkBlock(raw: unknown): Block | Bad {
 	const root = node(r.root, ["Card"], "/root", { n: 0 });
 	if (isBad(root)) return root;
 	return { v: 1, ...(words ? { words } : {}), root: root as Card };
+}
+
+/** A Button's arguments as the page sends them back with a press: checked as the view's were. */
+export const checkActionArgs = (v: unknown): Record<string, string | number | boolean> | Bad => args(v, "/args") ?? {};
+
+/** A plugin's view as its service answered it (API 9): null for nothing to show, else a Card checked against the plugin catalog. Pure. */
+export function checkPluginView(raw: unknown): PluginView | Bad {
+	if (raw === null || raw === undefined) return null;
+	return node(raw, ["Card"], "/view", { n: 0 }, PLUGIN_CATALOG) as Card | Bad;
 }
 
 export const parseBlock = (raw: unknown): Block | undefined => {

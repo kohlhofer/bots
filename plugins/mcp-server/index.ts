@@ -106,7 +106,7 @@ function service(env: ServiceEnv, house: HouseEnv) {
 export const plugin: Plugin = {
 	name: "mcp-server",
 	description: "Let other agents, such as Claude Code, ask your bots for things over MCP, each with a token of its own.",
-	api: 6,
+	api: 10,
 	house(e: HouseEnv) {
 		houses.set(e.work, e);
 		return {};

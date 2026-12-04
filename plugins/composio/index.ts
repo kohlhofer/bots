@@ -299,6 +299,7 @@ export function start(env: ServiceEnv, opts: { stateFile?: string; fetcher?: typ
 export function composioPlugin(opts: { stateFile?: string; fetcher?: typeof fetch } = {}): Plugin {
 	return {
 		name: "composio",
+		api: 10,
 		description: "Apps from Composio's catalogue: sign in once, then give each app to the bots that need it.",
 		apps: true,
 		config: { key: "composio", parse: (raw, ctx) => parseConfig(raw, ctx) },

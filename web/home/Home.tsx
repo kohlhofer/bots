@@ -9,6 +9,7 @@ import {
 import { Avatar } from "../shell/Avatar.tsx";
 import { Icon } from "../shell/Icon.tsx";
 import { DomHost } from "../shell/DomHost.tsx";
+import { useViewSections } from "../plugins/View.tsx";
 import { Files } from "../ui/Files.tsx";
 import { PassButton } from "../ui/Actions.tsx";
 import { Composer } from "../chat/Composer.tsx";
@@ -310,6 +311,7 @@ function Picker({ ids }: { ids: string[] }) {
 export function HomeMain() {
 	const h = useHouse();
 	useUi();
+	const viewed = useViewSections(h.pages, "home");
 	order = [];
 	const personas = h.personas as PersonaFull[];
 	const ids = personas.map((p) => p.id);
@@ -355,10 +357,11 @@ export function HomeMain() {
 			</div>
 			<div className="needs">
 				<h2 id="needs-h" tabIndex={-1}>Needs you</h2>
-				{groups.length || plugged.length ? (
+				{groups.length || plugged.length || viewed.n ? (
 					<>
 						{groups.map((g) => <GroupView key={g.key} g={g} />)}
 						<DomHost nodes={plugged} />
+						{viewed.nodes}
 					</>
 				) : (
 					<div className="needs-empty"><Icon name="check" size={20} /><div><div className="lead">Nothing needs you right now.</div>{firstRun ? <FirstRun ids={ids} /> : null}</div></div>

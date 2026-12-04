@@ -11,7 +11,7 @@ export function voicePlugin(opts: VoiceOpts = {}): Plugin {
 	return {
 		name: "voice",
 		description: "Talk to a persona by voice from the web page, through a realtime voice model.",
-		api: 7,
+		api: 10,
 		config: {
 			key: "voice",
 			// The whole block is on the Settings page's Model tab (docs/voice.md); with no block there, filling it in turns voice on.

@@ -1,7 +1,8 @@
 // Display blocks (src/block.ts): what bots_show reads, refuses and writes, and what a message's `block` header is read back as.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { blockText, checkBlock, countItems, EXAMPLE, parseBlock, readBlock, signatures, type Block } from "../src/block.ts";
+import { blockText, checkActionArgs, checkBlock, checkPluginView, countItems, EXAMPLE, isBad, parseBlock, readBlock, signatures, type Block } from "../src/block.ts";
+import { chatView, homeView, type Task } from "../plugins/tasks/views.ts";
 
 const ok = (src: string, words?: string): Block => {
 	const b = readBlock(src, words);
@@ -122,4 +123,53 @@ test("a Callout's text may run to 300 characters, a label to 200", () => {
 	ok(`root = Card("x", [Callout("warn", "Disk", "${"w".repeat(300)}"), Stat("a", "1")])`);
 	assert.match(refused(`root = Card("x", [Callout("warn", "Disk", "${"w".repeat(301)}"), Stat("a", "1")])`).message, /over 300 characters/);
 	assert.match(refused(`root = Card("x", [Callout("warn", "${"w".repeat(201)}"), Stat("a", "1")])`).message, /over 200 characters/);
+});
+
+// ---- a plugin's view (docs/plugins.md, Declarative pages): the same parts, plus links into the page and buttons ----
+
+test("a persona's block still links nowhere and presses nothing: Link, Button, an Item's href and a web address are refused there", () => {
+	const card = (child: unknown) => ({ v: 1, root: { c: "Card", title: "T", children: [child, { c: "Stat", label: "a", value: "1" }] } });
+	assert.ok(isBad(checkBlock(card({ c: "Link", label: "x", href: "#/board" }))));
+	assert.ok(isBad(checkBlock(card({ c: "Button", label: "x", action: "go" }))));
+	assert.ok(isBad(checkBlock(card({ c: "EntityList", items: [{ c: "Item", title: "x", href: "#/board" }] }))));
+	assert.ok(isBad(checkBlock({ v: 1, root: { c: "Card", children: [{ c: "Stat", label: "a", value: "1" }] } })), "a persona's Card has a title");
+	assert.match((readBlock('root = Card("T", [Stat("a", "1"), Stat("b", "see https://x.com/a")])', "") as { message: string }).message, /web address/);
+});
+
+test("a plugin's view: links only into the page, buttons name an action with plain arguments, text is cleaned, and null is nothing", () => {
+	assert.equal(checkPluginView(null), null);
+	const ok = checkPluginView({ c: "Card", children: [{ c: "Link", label: "All", href: "#/board" }, { c: "Button", label: "Go", action: "go-now", args: { id: "t1", n: 2, yes: true }, tone: "good" }] });
+	assert.ok(!isBad(ok));
+	for (const bad of [
+		{ c: "Card", children: [{ c: "Link", label: "x", href: "https://evil.example/" }] },
+		{ c: "Card", children: [{ c: "Link", label: "x", href: "javascript:alert(1)" }] },
+		{ c: "Card", children: [{ c: "Button", label: "x", action: "Go Now" }] },
+		{ c: "Card", children: [{ c: "Button", label: "x", action: "go", args: { a: { b: 1 } } }] },
+		{ c: "Card", children: [{ c: "EntityList", items: [{ c: "Item", title: "x", persona: "../etc" }] }] },
+		{ c: "Stat", label: "a", value: "1" },
+	]) assert.ok(isBad(checkPluginView(bad)), JSON.stringify(bad));
+	const cleaned = checkPluginView({ c: "Card", title: "a‮b\n\nc", children: [{ c: "Stat", label: "l", value: "x".repeat(60) }] }) as { title: string; children: { value: string }[] };
+	assert.equal(cleaned.title, "ab c");
+	assert.equal([...cleaned.children[0].value].length, 40);
+	assert.deepEqual(checkActionArgs(undefined), {});
+	assert.ok(isBad(checkActionArgs({ "bad key": 1 })));
+	assert.ok(isBad(checkActionArgs(Object.fromEntries(Array.from({ length: 9 }, (_, i) => ["k" + i, i])))), "at most 8");
+});
+
+test("the tasks plugin's views: Home lists what waits on the owner with who has it, a chat that persona's open tasks; nothing to show is null", () => {
+	const t = (id: string, state: string, over: Partial<Task> = {}): Task => ({ id, title: "Task " + id, state, assignee: "ops", reviewer: null, message: null, question: null, ...over });
+	const host = (tasks: Task[]) => ({ tasks: () => tasks, owner: "alex", name: (id: string) => (id === "ops" ? "Ops" : id) });
+	const where = (persona: string | null) => ({ persona, path: [], local: true, host: "" });
+	const many = [t("a", "blocked", { question: "which repo?" }), t("b", "review", { reviewer: "alex", message: "m" }), t("c", "running"), t("d", "review", { reviewer: "news", message: "m2" })];
+	const home = checkPluginView(homeView(host(many))) as { children: { items: { title: string; meta: string; href: string; persona: string }[] }[] };
+	assert.deepEqual(home.children[0].items.map((i) => i.href), ["#/board/a", "#/board/b"]);
+	assert.equal(home.children[0].items[0].meta, "Ops · Blocked: which repo?");
+	assert.equal(home.children[0].items[0].persona, "ops");
+	assert.equal(homeView(host([t("a", "ready")])), null);
+	const lots = Array.from({ length: 7 }, (_, i) => t("x" + i, "blocked"));
+	assert.deepEqual((checkPluginView(homeView(host(lots))) as { children: { c: string; label?: string }[] }).children.at(-1), { c: "Link", label: "and 2 more on the Board", href: "#/board" });
+	const chat = checkPluginView(chatView(host([t("a", "ready"), t("b", "done"), t("c", "review", { assignee: "news", reviewer: "ops" })]), where("ops"))) as { children: { items: { meta: string }[] }[] };
+	assert.deepEqual(chat.children[0].items.map((i) => i.meta), ["ready", "to review, in review"]);
+	assert.equal(chatView(host(many), where("idle")), null);
+	assert.equal(chatView(host(many), where(null)), null);
 });

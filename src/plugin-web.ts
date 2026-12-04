@@ -9,6 +9,7 @@ import type http from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Asset } from "./ui-files.ts";
+import { checkActionArgs, checkPluginView, isBad } from "./block.ts";
 import type { Active } from "./plugin.ts";
 import type { PluginPage, PluginReply, PluginService, PluginSocket, ServiceEnv } from "./plugin-api.ts";
 
@@ -23,7 +24,7 @@ const PROTOCOL = "bots-plugin";
 export type PluginWebOpts = { ticketMs?: number; pingMs?: number };
 
 /** What the sidebar is told about each page: shown at #/p/<plugin>/<id>, loaded from /ui/plugins/<plugin>/<module>. */
-export type PageView = { plugin: string; id: string; label: string; module: string; styles: string[]; /** Where the page shows: the sidebar, a Settings tab (with the plugin's apps, or its own), or a section of Home or the chat. */ place: "sidebar" | "apps" | "home" | "chat" | "settings"; /** Its short address, #/<alias>. */ alias?: string; /** The sidebar's icon. */ icon?: string; /** What waits for the owner there (HouseHooks.badge). */ badge?: number };
+export type PageView = { plugin: string; id: string; label: string; /** A declarative page's view (API 9); a page has this or a module. */ query?: string; module?: string; styles: string[]; /** Where the page shows: the sidebar, a Settings tab (with the plugin's apps, or its own), or a section of Home or the chat. */ place: "sidebar" | "apps" | "home" | "chat" | "settings"; /** Its short address, #/<alias>. */ alias?: string; /** The sidebar's icon. */ icon?: string; /** What waits for the owner there (HouseHooks.badge). */ badge?: number };
 
 type Running = { active: Active; service?: PluginService; tickets: Map<string, number>; wss?: WebSocketServer };
 
@@ -97,7 +98,7 @@ export class PluginWeb {
 			if (shown)
 				for (const p of active.pages as PluginPage[]) {
 					const n = badge(active.name, p.id);
-					out.push({ plugin: active.name, id: p.id, label: p.label, module: p.module, styles: [...(p.styles ?? [])], place: p.place ?? "sidebar", ...(p.alias ? { alias: p.alias } : {}), ...(p.icon ? { icon: p.icon } : {}), ...(n > 0 ? { badge: n } : {}) });
+					out.push({ plugin: active.name, id: p.id, label: p.label, ...(p.query ? { query: p.query } : { module: p.module }), styles: [...(p.styles ?? [])], place: p.place ?? "sidebar", ...(p.alias ? { alias: p.alias } : {}), ...(p.icon ? { icon: p.icon } : {}), ...(n > 0 ? { badge: n } : {}) });
 				}
 		}
 		return out;
@@ -140,9 +141,12 @@ export class PluginWeb {
 		}
 		if (method !== "GET" && method !== "POST") return { status: 405, body: { error: "GET or POST" } };
 		const service = run.service;
-		if (!service?.route) return { status: 404, body: { error: "not found" } };
 		const q: Record<string, string> = {};
 		for (const [k, v] of query) q[k] ??= v;
+		// A declarative page's view and its buttons' actions (API 9): the core's routes, ahead of the plugin's own.
+		const va = /^(views|actions)\/([a-z][a-z0-9_-]{0,39})$/.exec(m[2]);
+		if (va && (va[1] === "views" ? service?.views : service?.actions)) return this.viewOrAction(m[1], service!, va[1] as "views" | "actions", va[2], method, q, readBody, local, host);
+		if (!service?.route) return { status: 404, body: { error: "not found" } };
 		let reply: PluginReply;
 		try {
 			reply = await service.route({ method, path: m[2], query: q, local, host, ...(method === "POST" ? { body: await readBody() } : {}) });
@@ -152,18 +156,60 @@ export class PluginWeb {
 			return { status: 500, body: { error: `${m[1]} could not answer` } };
 		}
 		const status = Number.isInteger(reply?.status) && reply.status! >= 200 && reply.status! < 600 ? reply.status! : 200;
-		const body = reply?.body ?? null;
+		return this.out(m[1], m[2], status, reply?.body ?? null);
+	}
+
+	/** A reply that is JSON and holds no piece of the bearer token, or a 500 that says it was held back. */
+	private out(name: string, what: string, status: number, body: unknown): { status: number; body: unknown } {
 		let text: string;
 		try {
 			text = JSON.stringify(body) ?? "null";
 		} catch {
-			return { status: 500, body: { error: `${m[1]} answered with something that is not JSON` } };
+			return { status: 500, body: { error: `${name} answered with something that is not JSON` } };
 		}
 		if (this.holdsToken(text)) {
-			this.log(`WARN plugin ${m[1]}: a reply to ${m[2]} held the bots token and was not sent`);
-			return { status: 500, body: { error: `${m[1]}'s reply was held back` } };
+			this.log(`WARN plugin ${name}: a reply to ${what} held the bots token and was not sent`);
+			return { status: 500, body: { error: `${name}'s reply was held back` } };
 		}
 		return { status, body };
+	}
+
+	/**
+	 * GET views/<name>?persona=&path= answers {view}: the plugin's view, checked against the plugin catalog (a refused one is a 500 that names
+	 * where and why, for the page to show). POST actions/<name> with {args, persona, path} answers the action's {ok, notice} or {ok: false, error}.
+	 */
+	private async viewOrAction(name: string, service: PluginService, kind: "views" | "actions", key: string, method: string, q: Record<string, string>, readBody: () => Promise<unknown>, local: boolean, host: string): Promise<{ status: number; body: unknown }> {
+		const fn = (kind === "views" ? service.views : service.actions)?.[key];
+		if (typeof fn !== "function" || !Object.hasOwn(kind === "views" ? service.views! : service.actions!, key)) return { status: 404, body: { error: `${name} has no ${kind === "views" ? "view" : "action"} ${key}` } };
+		if (kind === "views" && method !== "GET") return { status: 405, body: { error: "GET only" } };
+		if (kind === "actions" && method !== "POST") return { status: 405, body: { error: "POST only" } };
+		const body = kind === "actions" ? ((await readBody()) as Record<string, unknown> | undefined) ?? {} : {};
+		const where = (src: Record<string, unknown>) => {
+			const persona = typeof src.persona === "string" && /^[a-z0-9][a-z0-9_-]{0,63}$/.test(src.persona) ? src.persona : null;
+			const raw = Array.isArray(src.path) ? src.path : typeof src.path === "string" && src.path ? src.path.split("/") : [];
+			const path = Object.freeze(raw.slice(0, 16).map((x) => String(x).slice(0, 200)));
+			return { persona, path, local, host };
+		};
+		try {
+			if (kind === "views") {
+				const view = checkPluginView(await (fn as NonNullable<PluginService["views"]>[string])(Object.freeze(where(q))));
+				if (isBad(view)) {
+					this.log(`WARN plugin ${name}: view ${key} was refused: ${view.path}: ${view.message}`);
+					return { status: 500, body: { error: `${name}'s view ${key} could not be shown: ${view.path}: ${view.message}` } };
+				}
+				return this.out(name, `view ${key}`, 200, { view });
+			}
+			const given = checkActionArgs(body.args);
+			if (isBad(given)) return { status: 400, body: { error: `the action's arguments: ${given.path}: ${given.message}` } };
+			const reply = await (fn as NonNullable<PluginService["actions"]>[string])(Object.freeze({ ...where(body), args: Object.freeze({ ...given }) }));
+			const ok = reply && typeof reply === "object" && reply.ok === true;
+			const text = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 300) : "");
+			const shown = ok ? { ok: true, ...(text((reply as { notice?: unknown }).notice) ? { notice: text((reply as { notice?: unknown }).notice) } : {}) } : { ok: false, error: text((reply as { error?: unknown })?.error) || `${name} could not do that` };
+			return this.out(name, `action ${key}`, 200, shown);
+		} catch (err) {
+			this.log(`ERROR plugin ${name}: ${kind === "views" ? "view" : "action"} ${key} failed: ${String((err as Error)?.message ?? err).split("\n")[0]}`);
+			return { status: 500, body: { error: `${name} could not answer` } };
+		}
 	}
 
 	private ticket(run: Running): { ticket: string; expires_in: number } | undefined {

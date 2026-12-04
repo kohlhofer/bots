@@ -45,6 +45,17 @@
 .bk-list li + li { border-top: 1px solid var(--bk-line); }
 .bk-list-title { font-weight: 550; overflow-wrap: anywhere; }
 .bk-list-meta { color: var(--muted); font-size: 13.5px; text-align: right; flex: none; max-width: 50%; }
+.bk-list li.with-who { align-items: center; justify-content: flex-start; }
+.bk-list li.with-who .bk-list-meta { margin-left: auto; }
+a.bk-list-title { color: inherit; text-decoration: none; }
+a.bk-list-title:hover { text-decoration: underline; }
+
+/* A plugin's view (docs/plugins.md, Declarative pages): its links and buttons, in the page's own neutral hue. */
+.bk.pv { --h: 220; max-width: none; margin: 0; }
+/* In a section (Home's Needs you, a chat) the group around it is the frame: the card's own goes. */
+.plugin-section .bk.pv .bk-card { background: none; border: 0; padding: 0; border-radius: 0; }
+.bk-link { margin: 0; }
+.bk-act { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
 
 /* A table: quiet head, divided rows, numbers right-aligned; it scrolls sideways rather than squeezing. */
 .bk-table-wrap { background: var(--bg); border-radius: 14px; box-shadow: 0 0 0 1px var(--bk-line); overflow-x: auto; }

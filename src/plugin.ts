@@ -354,23 +354,28 @@ function settingProblem(f: unknown, i: number): string | undefined {
  */
 function pagesProblem(p: Record<string, unknown>, real: string): string | undefined {
 	if (p.ui === undefined && p.pages === undefined) return undefined;
-	if (typeof p.ui !== "string" || !p.ui || path.isAbsolute(p.ui)) return "ui must be a folder inside the plugin's, given relative to it";
-	let dir: string;
-	try {
-		if (!fs.statSync(real).isDirectory()) return "a plugin with ui or pages must be a folder";
-		dir = fs.realpathSync(path.join(real, p.ui));
-	} catch {
-		return `its ui folder ${p.ui} is not there`;
+	// Declarative pages alone (API 9) need no ui folder: the core draws them.
+	const declarative = Array.isArray(p.pages) && p.pages.every((pg) => !!pg && typeof pg === "object" && (pg as Record<string, unknown>).query !== undefined);
+	let files: Set<string> | null = null;
+	if (!(p.ui === undefined && declarative)) {
+		if (typeof p.ui !== "string" || !p.ui || path.isAbsolute(p.ui)) return "ui must be a folder inside the plugin's, given relative to it";
+		let dir: string;
+		try {
+			if (!fs.statSync(real).isDirectory()) return "a plugin with ui or pages must be a folder";
+			dir = fs.realpathSync(path.join(real, p.ui));
+		} catch {
+			return `its ui folder ${p.ui} is not there`;
+		}
+		if (dir === real || !within(dir, real)) return `its ui folder ${p.ui} must be inside the plugin's own folder`;
+		if (p.pages === undefined) return undefined;
+		files = new Set(fs.readdirSync(dir));
 	}
-	if (dir === real || !within(dir, real)) return `its ui folder ${p.ui} must be inside the plugin's own folder`;
-	if (p.pages === undefined) return undefined;
 	if (!Array.isArray(p.pages)) return "pages must be a list";
-	const files = new Set(fs.readdirSync(dir));
 	const ids = new Set<string>();
 	for (const pg of p.pages as unknown[]) {
-		if (!pg || typeof pg !== "object") return "a page must be { id, label, module, styles?, place? }";
-		const { id, label, module, styles, place, alias, icon, ...rest } = pg as Record<string, unknown>;
-		if (Object.keys(rest).length) return `a page takes id, label, module, styles, place, alias and icon, not ${Object.keys(rest).join(", ")}`;
+		if (!pg || typeof pg !== "object") return "a page must be { id, label, module, styles?, place? } or { id, label, query, place? }";
+		const { id, label, module, styles, place, alias, icon, query, ...rest } = pg as Record<string, unknown>;
+		if (Object.keys(rest).length) return `a page takes id, label, query or module, styles, place, alias and icon, not ${Object.keys(rest).join(", ")}`;
 		if (icon !== undefined && (typeof icon !== "string" || !PAGE_ID.test(icon))) return `page ${String(id)}: icon must be the name of one of the page's icons`;
 		if (alias !== undefined && (typeof alias !== "string" || !PAGE_ID.test(alias) || CORE_VIEWS.has(alias))) return `page ${String(id)}: alias must be a-z, 0-9 and -, and not one of the page's own views`;
 		if (place !== undefined && place !== "sidebar" && place !== "apps" && place !== "home" && place !== "chat" && place !== "settings") return `page ${String(id)}: place is "sidebar", "apps", "home", "chat" or "settings"`;
@@ -380,12 +385,25 @@ function pagesProblem(p: Record<string, unknown>, real: string): string | undefi
 		if (typeof id !== "string" || !PAGE_ID.test(id) || ids.has(id)) return "a page's id must be a-z, 0-9 and -, at most 32, and not repeat";
 		ids.add(id);
 		if (!oneLine(label, 40)) return `page ${id}: label must be one plain line of 1 to 40 characters`;
+		if (query !== undefined) {
+			const q = queryProblem(p, id, query, module, styles);
+			if (q) return q;
+			continue;
+		}
 		for (const f of [module, ...(styles === undefined ? [] : Array.isArray(styles) ? styles : [null])]) {
 			if (typeof f !== "string" || !UI_FILE.test(f)) return `page ${id}: ${String(f)} is not a file name: lower-case, ending in .js or .css`;
-			if (!files.has(f)) return `page ${id}: ${f} is not in its ui folder`;
+			if (!files!.has(f)) return `page ${id}: ${f} is not in its ui folder`;
 		}
 		if (!String(module).endsWith(".js") || (Array.isArray(styles) && styles.some((x) => !String(x).endsWith(".css")))) return `page ${id}: module is a .js file and styles are .css files`;
 	}
+	return undefined;
+}
+
+/** A declarative page (API 9): a view's name and nothing to import, and a service (start) to answer it. */
+function queryProblem(p: Record<string, unknown>, id: string, query: unknown, module: unknown, styles: unknown): string | undefined {
+	if (module !== undefined || styles !== undefined) return `page ${id}: a page has a query or a module, not both, and a query page no styles`;
+	if (typeof query !== "string" || !/^[a-z][a-z0-9_-]{0,39}$/.test(query)) return `page ${id}: query must name one of the service's views: a-z, 0-9, - and _`;
+	if (typeof p.start !== "function") return `page ${id}: a query page needs a service (start) whose views answer it`;
 	return undefined;
 }
 

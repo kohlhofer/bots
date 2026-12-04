@@ -9,6 +9,7 @@ import {
 import { Avatar } from "../shell/Avatar.tsx";
 import { Icon } from "../shell/Icon.tsx";
 import { DomHost } from "../shell/DomHost.tsx";
+import { useViewSections } from "../plugins/View.tsx";
 import { Files } from "../ui/Files.tsx";
 import { PassButton, StopButton } from "../ui/Actions.tsx";
 import { Clamped, Markdown } from "../ui/Markdown.tsx";
@@ -98,6 +99,7 @@ export function ChatMain({ id }: { id: string }) {
 	const p = personaOf(h, id);
 	const err = h.errors[id] as string | undefined;
 	useChatScroll(id, h);
+	const viewed = useViewSections(h.pages, "chat", id);
 	if (!p && !err) return <main><p className="sub">There is no persona by that name.</p></main>;
 	return (
 		<main className="chat">
@@ -106,6 +108,7 @@ export function ChatMain({ id }: { id: string }) {
 			{err ? <div className="error-line">{"persona.md has an error: " + err}</div> : null}
 			{p && p.warnings.length ? p.warnings.map((w, i) => <div key={i} className="error-line">{w}</div>) : null}
 			{p ? <DomHost nodes={pluginSections("chat", id)} /> : null}
+			{p ? viewed.nodes : null}
 			<Cards id={id} />
 			<div className="thread">
 				<Thread id={id} />

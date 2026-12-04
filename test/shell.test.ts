@@ -171,7 +171,7 @@ test("the shell sandbox: the environment is HOME, PATH, TMPDIR and the listed na
 			assert.notEqual(x.exit_code, 0, `${p}: ${x.stdout}`);
 			assert.equal(x.stdout, "");
 		}
-		for (const dir of ["/private/tmp", path.dirname(real(os.tmpdir()))]) {
+		for (const dir of ["/private/tmp", path.dirname(real(process.env.BOTS_TEST_SYSTEM_TMP ?? os.tmpdir()))]) {
 			const x = await runShell(house, "kb", spec, `ls ${JSON.stringify(dir)}`, 30_000);
 			assert.notEqual(x.exit_code, 0, `${dir} holds other programs' scratch: ${x.stdout.slice(0, 200)}`);
 		}

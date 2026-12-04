@@ -25,5 +25,7 @@ if (!process.env.BOTS_TEST_TMP) {
 	const dir = fs.mkdtempSync(path.join(base, `${PREFIX}${process.pid}-`));
 	process.env.TMPDIR = dir;
 	process.env.BOTS_TEST_TMP = dir;
+	// The system's own temp folder, for a test about it (the shell sandbox's: other programs' scratch is closed).
+	process.env.BOTS_TEST_SYSTEM_TMP = base;
 	process.on("exit", () => fs.rmSync(dir, { recursive: true, force: true }));
 }

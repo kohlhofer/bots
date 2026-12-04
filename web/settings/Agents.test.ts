@@ -48,3 +48,48 @@ test("a plugin that adds apps has a Settings tab of its own, right after MCP & A
 	assert.deepEqual(tabs.map((a) => pageText(a).trim()).slice(3, 5), ["MCP & APIs", "Composio"], "its tab comes right after MCP & APIs");
 	assert.equal(tabs[4].attrs.href, "#/settings/plugin/composio/catalogue");
 });
+
+test("the Agents tab, written with the SDK: Let in shows the token once with the Claude Code command, Done hides it, and Revoke asks first", async () => {
+	const { act } = await import("react");
+	const { settle, words } = await import("../test/page.ts");
+	const path = await import("node:path");
+	const s = await shellPage();
+	const ag = await import(/* @vite-ignore */ path.join(import.meta.dirname, "..", "..", "plugins", "mcp-server", "ui", "agents.js"));
+	(await import("../plugins/host.ts")).setImporter(async () => ag);
+	s.on("GET", "/api/settings", () => ({ model: { configured: false, state: "unreachable" }, plugins: { key: "listed", items: [], missing: [] }, computer: { house: "~", secrets: { kind: "keychain" } } }));
+	let clients = [{ id: "C1", name: "Codex", created: "2026-11-30T10:00:00Z", last_used: null, requests: 0 }];
+	s.on("GET", "/api/plugins/mcp-server/clients", () => ({ clients, endpoint: "/plugins/mcp-server/mcp" }));
+	s.on("POST", "/api/plugins/mcp-server/clients", (c) => {
+		const made = { id: "C2", name: c.body.name, created: "2026-11-30T11:00:00Z", last_used: null, requests: 0 };
+		clients = [...clients, made];
+		return { client: made, token: "bots_agent_abc", endpoint: "/plugins/mcp-server/mcp" };
+	});
+	s.on("POST", /^\/api\/plugins\/mcp-server\/clients\/[^/]+\/revoke$/, (c) => ((clients = clients.filter((x) => !c.path.includes(x.id))), { ok: true }));
+	s.S.pages = [{ plugin: "mcp-server", id: "agents", label: "Agents", module: "agents.js", styles: [], place: "settings" }];
+	await s.go("#/settings/plugin/mcp-server/agents");
+	await settle(8);
+	const page = () => s.root.querySelector(".ag-page")!;
+	assert.match(words(page()), /Codex/);
+	assert.match(words(page()), /not used yet · 0 requests/);
+	const input = page().querySelector('input[data-key="mcp-server:name"]') as HTMLInputElement;
+	await act(async () => {
+		Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Claude Code");
+		input.dispatchEvent(new Event("input", { bubbles: true }));
+	});
+	const button = (text: string, root: Element = page()) => [...root.querySelectorAll("button")].find((b) => b.textContent!.trim() === text) as HTMLButtonElement;
+	await act(async () => { button("Let in").click(); });
+	await settle(8);
+	assert.deepEqual(s.calls.find((c) => c.method === "POST" && c.path === "/api/plugins/mcp-server/clients")!.body, { name: "Claude Code" });
+	assert.match(words(page()), /Claude Code is let in/);
+	assert.match(words(page()), /claude mcp add --transport http bots \S+\/plugins\/mcp-server\/mcp --header "Authorization: Bearer bots_agent_abc"/);
+	await act(async () => { button("Done").click(); });
+	assert.doesNotMatch(words(page()), /bots_agent_abc/, "the token is gone once Done is pressed");
+	const codexRow = [...page().querySelectorAll("li.ag-row")].find((li) => /Codex/.test(li.textContent!))!;
+	await act(async () => { button("Revoke", codexRow).click(); });
+	await settle(4);
+	assert.ok(!s.calls.some((c) => c.path.endsWith("/revoke")), "nothing is revoked before the dialog's Revoke");
+	await act(async () => { (document.getElementById("dlg-go") as HTMLButtonElement).click(); });
+	await settle(8);
+	assert.ok(s.calls.some((c) => c.path === "/api/plugins/mcp-server/clients/C1/revoke"));
+	assert.doesNotMatch(words(page()), /Codex/);
+});

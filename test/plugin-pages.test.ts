@@ -306,3 +306,76 @@ test("plugins_off: a listed or bundled folder there is not loaded, its entry sta
 	assert.equal(claimRefusal(claimable(config), { active: [], claims: new Map() }), undefined, "mine: may belong to /b, whose code does not run to say");
 	assert.throws(() => loadConfig(makeHouse({}, "plugins_off: x\n").root, {}), /plugins_off must be a list of folders/);
 });
+
+// ---- declarative pages (API 9): a view the core draws, and the actions its buttons run ----
+
+test("a declarative page names a view and needs no ui folder; a query with a module, a bad name, or no service to answer it is refused", async () => {
+	const house = makeHouse({});
+	const ok = folder('export default { name: "d", api: 9, start: () => ({ views: { main: () => null } }), pages: [{ id: "main", label: "Main", query: "main" }, { id: "home", label: "Home bit", query: "main", place: "home" }] };');
+	const both = folder('export default { name: "b", ui: "ui", start: () => ({}), pages: [{ id: "a", label: "A", query: "a", module: "a.js" }] };', { "a.js": "" });
+	const badName = folder('export default { name: "n", start: () => ({}), pages: [{ id: "a", label: "A", query: "No Way" }] };');
+	const noService = folder('export default { name: "s", pages: [{ id: "a", label: "A", query: "a" }] };');
+	const mixed = folder('export default { name: "m", ui: "ui", start: () => ({}), pages: [{ id: "a", label: "A", query: "a" }, { id: "b", label: "B", module: "b.js" }] };', { "b.js": "" });
+	const loads = await loadPlugins([ok, both, badName, noService, mixed], house.root);
+	assert.deepEqual(loads.map((l) => l.state), ["loaded", "refused", "refused", "refused", "loaded"]);
+	assert.match(loads[1].error!, /a query or a module, not both/);
+	assert.match(loads[2].error!, /query must name one of the service's views/);
+	assert.match(loads[3].error!, /a query page needs a service \(start\)/);
+});
+
+test("a view is checked before the page gets it; an action gets its checked arguments and where it was pressed, and answers a short line or a refusal", async () => {
+	const pressed: unknown[] = [];
+	let view: unknown = { c: "Card", title: "Today", children: [{ c: "EntityList", items: [{ c: "Item", title: "A​task https://x.com/a " + "y".repeat(300), href: "#/board/t1", persona: "chief" }] }, { c: "Button", label: "Go", action: "go", args: { id: "t1", n: 2 } }] };
+	const plugin: Plugin = {
+		name: "dv",
+		api: 9,
+		pages: [{ id: "main", label: "Main", query: "main" }, { id: "chat", label: "Chat bit", query: "main", place: "chat" }],
+		start: () => ({
+			views: { main: (req) => (pressed.push({ view: req }), view as never) },
+			actions: {
+				go: (req) => (pressed.push(req), req.args.id === "t1" ? { ok: true, notice: "Done   it." } : { ok: false, error: "No such task." }),
+				boom: () => { throw new Error("secret detail"); },
+				leak: () => ({ ok: true, notice: TOKEN.slice(0, 30) }),
+			},
+			route: () => ({ body: { mine: true } }),
+		}),
+	};
+	const r = await serve(plugin);
+	try {
+		const pages = ((await (await r.call("/api/personas")).json()) as { pages: unknown[] }).pages;
+		assert.deepEqual(pages[0], { plugin: "dv", id: "main", label: "Main", query: "main", styles: [], place: "sidebar" }, "the page names its view, not a module");
+		assert.equal((await r.call("/api/plugins/dv/views/main", { token: null })).status, 401, "behind the token");
+		const got = (await (await r.call("/api/plugins/dv/views/main?persona=chief&path=t1/more")).json()) as { view: { children: { items: { title: string; href: string; persona: string }[] }[] } };
+		const item = got.view.children[0].items[0];
+		assert.ok(!item.title.includes("​"), "hidden characters dropped");
+		assert.equal([...item.title].length, 200, "cut to 200 with an ellipsis");
+		assert.ok(item.title.endsWith("…") && item.title.includes("https://x.com/a"), "a web address in a plugin's text stays plain text");
+		assert.deepEqual([item.href, item.persona], ["#/board/t1", "chief"]);
+		assert.deepEqual((pressed.at(-1) as { view: { persona: string; path: string[] } }).view.persona, "chief");
+		assert.deepEqual((pressed.at(-1) as { view: { path: string[] } }).view.path, ["t1", "more"]);
+		// A view the catalog refuses is an error the page shows, naming where and why.
+		view = { c: "Card", children: [{ c: "Link", label: "out", href: "https://evil.example/" }] };
+		const refused = await r.call("/api/plugins/dv/views/main");
+		assert.equal(refused.status, 500);
+		assert.match(((await refused.json()) as { error: string }).error, /view main could not be shown: \/view\/children\/0\/href: must be an address in the page/);
+		view = null;
+		assert.deepEqual(await (await r.call("/api/plugins/dv/views/main")).json(), { view: null }, "null: nothing to show");
+		assert.equal((await r.call("/api/plugins/dv/views/nope")).status, 404);
+		assert.equal((await r.call("/api/plugins/dv/views/main", { method: "POST", body: "{}" })).status, 405);
+		// Actions.
+		const go = await r.call("/api/plugins/dv/actions/go", { method: "POST", body: JSON.stringify({ args: { id: "t1" }, persona: "chief", path: ["t1"] }) });
+		assert.deepEqual(await go.json(), { ok: true, notice: "Done it." });
+		assert.deepEqual(pressed.at(-1), { persona: "chief", path: ["t1"], local: true, host: (pressed.at(-1) as { host: string }).host, args: { id: "t1" } });
+		assert.deepEqual(await (await r.call("/api/plugins/dv/actions/go", { method: "POST", body: JSON.stringify({ args: { id: "zz" } }) })).json(), { ok: false, error: "No such task." });
+		assert.equal((await r.call("/api/plugins/dv/actions/go", { method: "POST", body: JSON.stringify({ args: { id: { deep: 1 } } }) })).status, 400, "arguments are plain values only");
+		assert.equal((await r.call("/api/plugins/dv/actions/go")).status, 405, "POST only");
+		const boom = await r.call("/api/plugins/dv/actions/boom", { method: "POST", body: "{}" });
+		assert.equal(boom.status, 500);
+		assert.ok(!(await boom.text()).includes("secret detail"));
+		const leak = await r.call("/api/plugins/dv/actions/leak", { method: "POST", body: "{}" });
+		assert.equal(leak.status, 500, "a notice holding the token is held back");
+		assert.deepEqual(await (await r.call("/api/plugins/dv/other")).json(), { mine: true }, "the plugin's own routes still answer");
+	} finally {
+		await r.close();
+	}
+});

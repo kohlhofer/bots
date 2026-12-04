@@ -13,14 +13,18 @@ import { route } from "../lib/router.ts";
 import { api } from "../lib/net.ts";
 import { hue, who } from "../lib/people.ts";
 import { plural } from "../lib/status.ts";
-import { loadConnections, S as server } from "../data/server.ts";
+import { loadConnections, queryClient, S as server } from "../data/server.ts";
+import { emit } from "./bus.ts";
 
-export type PluginPage = { plugin: string; id: string; label: string; module?: string; styles?: string[]; place?: string; alias?: string; icon?: string; badge?: number };
+export type PluginPage = { plugin: string; id: string; label: string; query?: string; module?: string; styles?: string[]; place?: string; alias?: string; icon?: string; badge?: number };
 export type HostRoute = { view: string; plugin?: string; page?: string; path?: string[] };
 type Ctx = Readonly<Record<string, unknown>>;
 /** A page's module, as the plugin wrote it. */
 type PageModule = {
 	view(ctx: Ctx): Node | null;
+	/** A page written with the SDK (web/plugins/sdk.tsx): `sdk = 1` and a default React component, drawn by the shell, not through view(). */
+	sdk?: number;
+	default?: unknown;
 	load?(ctx: Ctx): unknown;
 	leave?(ctx: Ctx): unknown;
 	hidden?(ctx: Ctx): unknown;
@@ -107,6 +111,7 @@ function addStyles(p: PluginPage) {
 
 /** Imports the page's module the first time (and links its stylesheets), then lets it load what it shows. An error is the page's to show. */
 async function loadPage(p: PluginPage, persona: string | null = null) {
+	if (p.query) return; // a declarative page: the core draws its view (web/plugins/View.tsx), which loads itself
 	const key = keyOf(p);
 	let e = loaded.get(key);
 	if (!e) {
@@ -119,8 +124,8 @@ async function loadPage(p: PluginPage, persona: string | null = null) {
 			e.error = "The page did not load: " + why(err);
 			return;
 		}
-		if (!e.mod || typeof e.mod.view !== "function") {
-			e.error = "The page did not load: its module has no view().";
+		if (!e.mod || (typeof e.mod.view !== "function" && !isSdk(e.mod))) {
+			e.error = "The page did not load: its module has no view(), nor sdk = 1 with a default component.";
 			e.mod = null;
 			return;
 		}
@@ -132,6 +137,23 @@ async function loadPage(p: PluginPage, persona: string | null = null) {
 export async function loadPluginPage(r: HostRoute) {
 	const p = pageOf(r);
 	if (p) await loadPage(p);
+}
+
+const isSdk = (m: PageModule | null) => !!m && m.sdk === 1 && typeof m.default === "function";
+/** The page's module when it is written with the SDK (the shell draws it as a component), else null. */
+export function sdkModuleOf(r: HostRoute): PageModule | null {
+	const p = pageOf(r);
+	return p ? sdkModuleFor(p) : null;
+}
+/** The same for a page placed in a Settings tab or a section: its module once loaded, when it is written with the SDK. */
+export function sdkModuleFor(p: PluginPage): PageModule | null {
+	const e = loaded.get(keyOf(p));
+	return e && isSdk(e.mod) ? e.mod : null;
+}
+/** Where an SDK page is drawn (web/plugins/sdk.tsx usePage): the same facts a module page's context gives. */
+export function pageInfo(p: PluginPage, persona: string | null = null) {
+	const ctx = contextFor(p, persona) as unknown as { plugin: string; page: string; persona: string | null; path: readonly string[]; href(...parts: unknown[]): string };
+	return Object.freeze({ plugin: ctx.plugin, page: ctx.page, label: p.label, persona: ctx.persona, path: ctx.path, href: ctx.href });
 }
 
 /** The page's main with its bar, drawn by its module; a page that is not listed, or not loaded yet, says so. */
@@ -162,6 +184,10 @@ function each(hook: "leave" | "hidden", keep: string | null) {
 export function pluginEvent(ev: { type: string; data?: unknown }) {
 	const dot = ev.type.indexOf(".");
 	const name = ev.type.slice(0, dot);
+	// Its declarative pages' views, and what its SDK pages read with useApi, are stale: those on screen read again, the rest when shown.
+	void queryClient.invalidateQueries({ queryKey: ["pview", name], refetchType: "active" }, { throwOnError: false });
+	void queryClient.invalidateQueries({ queryKey: ["pquery", name], refetchType: "active" }, { throwOnError: false });
+	emit(name, { type: ev.type.slice(dot + 1), data: ev.data });
 	for (const p of S.pages || []) {
 		if (p.plugin !== name) continue;
 		const e = loaded.get(keyOf(p));
@@ -224,13 +250,38 @@ export function pluginRemovesApp(plugin: string, name: string) {
 	const p = appsTabs().find((q) => q.plugin === plugin);
 	const e = p ? loaded.get(keyOf(p)) : null;
 	if (!e || !e.mod || typeof e.mod.removeApp !== "function") return false;
-	try { return e.mod.removeApp(contextFor(p!), name) !== false; } catch { return false; }
+	// A module written with the SDK gets the name first and plain helpers, since the table calls it from outside the page's components.
+	try { return (isSdk(e.mod) ? (e.mod.removeApp as unknown as (n: string, page: unknown) => unknown)(name, pageTools(p!)) : e.mod.removeApp(contextFor(p!), name)) !== false; } catch { return false; }
+}
+
+/**
+ * What an SDK module's removeApp(name, page) is handed: its plugin, `call(path, {method?, body?})` to its routes (anything but a GET reads its
+ * pages' useApi data again), `cached(path)` what a page of it already read with useApi, `confirm` and `closeConfirm`, and `refreshApps()`.
+ */
+export function pageTools(p: PluginPage) {
+	const base = "/api/plugins/" + p.plugin + "/";
+	const strip = (path: string) => String(path).replace(/^\/+/, "");
+	return Object.freeze({
+		plugin: p.plugin,
+		call: async (path: string, o: { method?: string; body?: unknown } = {}) => {
+			const method = (o.method ?? (o.body === undefined ? "GET" : "POST")).toUpperCase();
+			try {
+				return await (api as unknown as (path: string, opts?: RequestInit) => Promise<unknown>)(base + strip(path), { method, ...(o.body === undefined ? (method === "POST" ? { body: "{}" } : {}) : { body: JSON.stringify(o.body) }) });
+			} finally {
+				if (method !== "GET") await queryClient.invalidateQueries({ queryKey: ["pquery", p.plugin], refetchType: "active" }, { throwOnError: false });
+			}
+		},
+		cached: (path: string) => queryClient.getQueryData(["pquery", p.plugin, strip(path)]),
+		confirm: (o: unknown) => (ask as (o: unknown) => void)(o),
+		closeConfirm: (id: string) => (dismissDialog as (id: string) => boolean)(id),
+		refreshApps: async () => { await (loadConnections as () => Promise<void>)(); redraw(); },
+	});
 }
 
 // A plugin's section on Home (place "home", a group of Needs you after the core's) or in each persona's chat (place "chat", above the thread):
 // its module's view(ctx) is drawn under the page's label, with ctx.persona the chat's persona. A view that returns null draws nothing, so a
 // section shows only when it has something to say. The module is imported the first time either is drawn; loadPluginSections runs its load(ctx).
-const sectionPages = (place: string) => (S.pages || []).filter((p) => p.place === place);
+const sectionPages = (place: string) => (S.pages || []).filter((p) => p.place === place && !p.query);
 export function pluginSections(place: "home" | "chat", persona: string | null = null): HTMLElement[] {
 	const out: HTMLElement[] = [];
 	for (const p of sectionPages(place)) {

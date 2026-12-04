@@ -1,9 +1,12 @@
 // A display block (docs/blocks.md) drawn from the house's components: what a persona's bots_show put in a message's `block` header, already
-// checked by the server. Display only: nothing here can be pressed, and every string is text.
-import type { CSSProperties, ReactNode } from "react";
-import type { Bar, BarChart, Block as BlockData, Callout, Card, CardChild, EntityList, Row, Stat, Steps, Table, Tag, Tone } from "../../src/block.ts";
+// checked by the server. Display only: nothing in a persona's block can be pressed, and every string is text. A plugin's view (docs/plugins.md,
+// Declarative pages) is drawn by the same parts, with three of its own: an Item that links into the page with a persona's picture, a Link, and a
+// Button that runs one of the plugin's actions (`act`, given by web/plugins/View.tsx).
+import { useState, type CSSProperties, type ReactNode } from "react";
+import type { Bar, BarChart, Block as BlockData, Button, Callout, Card, CardChild, EntityList, Row, Stat, Steps, Table, Tag, Tone } from "../../src/block.ts";
 import { hue } from "../lib/index.ts";
 import { Markdown } from "../ui/Markdown.tsx";
+import { Avatar } from "../shell/Avatar.tsx";
 import "./blocks.css";
 
 const toneClass = (t?: Tone) => (t && t !== "neutral" ? " t-" + t : "");
@@ -17,11 +20,14 @@ export function Block({ block, persona }: { block: BlockData; persona: string })
 	);
 }
 
-function CardView({ card }: { card: Card }) {
+/** What a Button does when pressed: the plugin's action, which answers a line to show or throws a sentence. */
+export type Act = (b: Button) => Promise<string | void>;
+
+export function CardView({ card, act, label }: { card: Card; act?: Act; label?: string }) {
 	return (
-		<section className="bk-card" aria-label={card.title}>
-			<h3 className="bk-title">{card.title}</h3>
-			{groups(card.children).map((g, i) => (Array.isArray(g) ? <RowView key={i} row={{ c: "Row", children: g }} /> : <Child key={i} node={g} />))}
+		<section className="bk-card" aria-label={card.title || label}>
+			{card.title ? <h3 className="bk-title">{card.title}</h3> : null}
+			{groups(card.children).map((g, i) => (Array.isArray(g) ? <RowView key={i} row={{ c: "Row", children: g }} /> : <Child key={i} node={g} act={act} />))}
 		</section>
 	);
 }
@@ -39,7 +45,7 @@ function groups(children: CardChild[]): (CardChild | (Stat | Tag)[])[] {
 	return out;
 }
 
-function Child({ node }: { node: CardChild }): ReactNode {
+function Child({ node, act }: { node: CardChild; act?: Act }): ReactNode {
 	switch (node.c) {
 		case "Row": return <RowView row={node} />;
 		case "Stat": return <div className="bk-stats"><StatView s={node} /></div>;
@@ -49,7 +55,33 @@ function Child({ node }: { node: CardChild }): ReactNode {
 		case "EntityList": return <ListView l={node} />;
 		case "Table": return <TableView t={node} />;
 		case "BarChart": return <ChartView b={node} />;
+		case "Link": return <p className="bk-link"><a className="link" href={node.href}>{node.label}</a></p>;
+		case "Button": return act ? <ButtonView b={node} act={act} /> : null;
 	}
+}
+
+/** A plugin's button: busy while its action runs, then the line it answered or the sentence it refused with, under it. */
+function ButtonView({ b, act }: { b: Button; act: Act }) {
+	const [busy, setBusy] = useState(false);
+	const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
+	const press = async () => {
+		setBusy(true);
+		setSaid(null);
+		try {
+			const notice = await act(b);
+			if (notice) setSaid({ text: notice, bad: false });
+		} catch (err) {
+			setSaid({ text: (err as Error).message || String(err), bad: true });
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<div className="bk-act">
+			<button type="button" className={"btn" + (b.tone === "bad" ? " danger" : b.tone === "good" ? " primary" : "")} disabled={busy} aria-busy={busy || undefined} onClick={() => void press()}>{b.label}</button>
+			{said ? <span className={said.bad ? "error-line" : "muted"} role="status">{said.text}</span> : null}
+		</div>
+	);
 }
 
 function RowView({ row }: { row: Row }) {
@@ -109,7 +141,11 @@ function ListView({ l }: { l: EntityList }) {
 	return (
 		<ul className="bk-list">
 			{l.items.map((it, i) => (
-				<li key={i}><span className="bk-list-title">{it.title}</span>{it.meta ? <span className="bk-list-meta">{it.meta}</span> : null}</li>
+				<li key={i} className={it.persona ? "with-who" : undefined}>
+					{it.persona ? <Avatar id={it.persona} size="sm" /> : null}
+					{it.href ? <a className="bk-list-title" href={it.href}>{it.title}</a> : <span className="bk-list-title">{it.title}</span>}
+					{it.meta ? <span className="bk-list-meta">{it.meta}</span> : null}
+				</li>
 			))}
 		</ul>
 	);

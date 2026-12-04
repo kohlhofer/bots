@@ -1,6 +1,6 @@
 // The plugins' host (web/plugins/host.ts) over the real page: a plugin's page drawn through its own module with its stylesheet linked once, the
 // old address that lands on it, the tab hidden and back, and Escape (ported from test/ui-voice.test.ts and test/ui-main.test.ts; the plugins'
-// modules themselves are tested in node over the context, test/ui-voice.test.ts and test/ui-board.test.ts).
+// modules themselves: Voice.test.tsx and Board.test.tsx beside this file).
 import { act } from "react";
 import { describe, expect, test } from "vitest";
 import { settle, shellPage } from "../test/page.ts";
@@ -69,7 +69,7 @@ describe("a plugin's page", () => {
 		s.host.resetForTest();
 		s.host.setImporter(async () => ({}));
 		await s.go("#/plugin/voice/talk");
-		expect(s.text()).toMatch(/The page did not load: its module has no view\(\)\./);
+		expect(s.text()).toMatch(/The page did not load: its module has no view\(\), nor sdk = 1 with a default component\./);
 	});
 
 	test("Escape on a plugin's page goes to its module before the shell's last step, and a module that takes it keeps it", async () => {

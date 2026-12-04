@@ -1,14 +1,33 @@
-// The Voice page in node over the fake document, with fake devices: what it says in each state (off, a server that does not answer, no persona, an insecure page,
-// a blocked microphone, a speaker that stays suspended, busy, answers waiting), what a tap starts, the frames it sends and the order of them, and that a tap while a
-// reply plays stops it first. The real devices are the browser's; the Chrome check with a fake microphone is in docs/testing.md.
+// The Voice page (plugins/voice/ui/voice.js, written with the page SDK) over the real page in jsdom, with fake devices: what it says in each state
+// (off, a server that does not answer, no persona, an insecure page, a blocked microphone, a speaker that stays suspended, busy, answers waiting),
+// what a tap starts, the frames it sends and the order of them, and that a tap while a reply plays stops it first. The real devices are the
+// browser's; the Chrome check with a fake microphone is in docs/testing.md. Moved from test/ui-voice.test.ts, its tests as they were, over a
+// few helpers that stand where the old fake document's were.
 import assert from "node:assert/strict";
-import { test } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
-import { findAll, fire, mod, pageText, persona, pluginMod, settle, startPage, hostMod } from "./ui-dom.ts";
+import { act } from "react";
+import { test } from "vitest";
+import { settle, shellPage, words } from "../test/page.ts";
 
-const PAGE = { plugin: "voice", id: "talk", label: "Voice", module: "voice.js", styles: ["voice.css"] };
-const voiceFile = (name: string) => fs.readFileSync(path.join(import.meta.dirname, "..", "plugins", "voice", "ui", name), "utf8");
+const VOICE_JS = path.join(import.meta.dirname, "..", "..", "plugins", "voice", "ui", "voice.js");
+/** The plugin's module, as the page imported it (a fresh copy for each page the test starts). */
+const pluginMod = async (_plugin: string, _file: string) => import(/* @vite-ignore */ VOICE_JS);
+/** The page signed in, as the old helper started it; `page.on` and `page.calls` are its fake fetch. */
+async function startPage(_t?: unknown) {
+	const s = await shellPage();
+	startPageMods = async () => s.mod;
+	return { ...s, page: { on: s.on, calls: s.calls } };
+}
+const mod = async (name: string): Promise<Any> => (name === "queries" ? import("../data/queries.ts") : (await startPageMods())(name));
+let startPageMods: () => Promise<(name: string) => Promise<Any>> = async () => { throw new Error("no page"); };
+/** A click, as a person makes it: React's handler runs at once; awaited, so does what it started (the old helper's promise). */
+const fire = (el: Any, type: string) => act(async () => { el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true })); });
+const byId = (root: ParentNode, id: string): Any => root.querySelector("#" + id) ?? undefined;
+const pageText = (el: Any) => words(el);
+
+const PAGE = { plugin: "voice", id: "talk", label: "Voice", module: "voice.js", styles: [], place: "sidebar" };
+const voiceFile = (name: string) => fs.readFileSync(path.join(import.meta.dirname, "..", "..", "plugins", "voice", "ui", name), "utf8");
 
 type Any = any; // eslint-disable-line @typescript-eslint/no-explicit-any
 
@@ -95,15 +114,10 @@ class FakeSocket {
 }
 
 type Opts = { hold?: Promise<void>; wake?: boolean; secure?: boolean; mic?: "ok" | Error; stay?: boolean; tracks?: { stopped: number } };
-async function voicePage(t: Parameters<typeof startPage>[0], o: Opts = {}) {
+async function voicePage(t?: unknown, o: Opts = {}) {
 	const started = await startPage(t);
-	const root = started.page.mountRoot();
 	const v = await pluginMod("voice", "voice.js");
 	v.resetForTest();
-	t.after(() => v.resetForTest());
-	const late = await mod("late");
-	// The context the page hands a plugin's module: the core's helpers and the plugin's own API, files and socket.
-	v.useContext((await hostMod()).contextFor(PAGE));
 	FakeContext.all = []; FakeContext.stays = o.stay === true; FakeAudio.all = []; FakeNode.all = []; FakeSocket.all = [];
 	const tracks = o.tracks ?? { stopped: 0 };
 	const asked: unknown[] = [];
@@ -117,11 +131,16 @@ async function voicePage(t: Parameters<typeof startPage>[0], o: Opts = {}) {
 		mediaDevices: { getUserMedia: async (c: unknown) => { asked.push(c); if (o.hold) await o.hold; if (o.mic instanceof Error) throw o.mic; return { getTracks: () => [{ stop: () => tracks.stopped++ }] }; } },
 	});
 	started.page.on("POST", "/api/plugins/voice/socket/ticket", () => ({ ticket: "TICKET-1", expires_in: 30 }));
-	const net = await mod("net");
-	net.setToken("t");
-	const draw = () => { late.rerender(); };
-	late.wire(() => { const main = v.voiceView(); root.replaceChildren(main.bar, main); }, () => {});
-	return { ...started, root, v, V: v.V, asked, tracks, clock, wake, draw, text: () => pageText(root), button: () => findAll(root, (n) => n.attrs?.id === "voice-talk")[0] as Any };
+	// The page at its address, its module the one above: the host imports it and the shell draws its component.
+	(await import("./host.ts")).setImporter(async () => v);
+	started.S.pages = [PAGE];
+	await started.go("#/plugin/voice/talk");
+	await settle(6);
+	v.V.check = null; v.V.checkError = "";
+	const root = started.root;
+	const draw = () => { act(() => { v.drawForTest(); }); };
+	draw();
+	return { ...started, root, v, V: v.V, asked, tracks, clock, wake, draw, text: () => pageText(root), button: () => byId(root, "voice-talk") };
 }
 const ON = { configured: true, persona: { id: "scout", name: "Scout" }, busy: false, waiting: 0 };
 const session = (extra: Record<string, unknown> = {}) => ({ type: "session", name: "Scout", upstream: "open", answers: [], open: 0, ...extra });
@@ -177,10 +196,10 @@ test("configured: the persona's name, the button tinted by its hue, the warm lin
 	p.draw();
 	assert.match(p.text(), /Requests go to Scout\./);
 	assert.equal((p.text().match(/Start/g) ?? []).length, 1, "one instruction, said once");
-	assert.equal(p.button().tag, "button");
-	assert.match(p.button().style.cssText ?? "", /--h:\d+/);
-	assert.equal(p.button().attrs["aria-label"], "Start a conversation");
-	assert.equal(p.button().attrs.disabled, undefined);
+	assert.equal(p.button().tagName, "BUTTON");
+	assert.match(p.button().style.cssText ?? "", /--h:\s*\d+/);
+	assert.equal(p.button().getAttribute("aria-label"), "Start a conversation");
+	assert.equal(p.button().disabled, false);
 	assert.ok(!/Keep this screen open/.test(p.text()), "the hint comes when something is with the persona");
 });
 
@@ -189,7 +208,7 @@ test("an insecure page or one with no microphone API says it needs https, disabl
 	p.V.check = ON;
 	p.draw();
 	assert.ok(p.text().includes(p.v.insecureWords()));
-	assert.ok("disabled" in p.button().attrs);
+	assert.equal(p.button().disabled, true);
 	await p.v.startVoice();
 	assert.equal(p.V.phase, "off");
 	assert.equal(FakeSocket.all.length, 0);
@@ -210,7 +229,7 @@ test("a blocked microphone, a device without one, or one in use says so in plain
 		assert.equal(p.page.calls.filter((c) => c.path === "/api/plugins/voice/socket/ticket").length, 0, "the ticket is asked for after the microphone is allowed");
 		p.draw();
 		assert.match(p.text(), want, "the page shows it");
-		assert.equal(p.button().attrs.disabled, undefined, "and can be tapped again");
+		assert.equal(p.button().disabled, false, "and can be tapped again");
 	}
 	const p = await voicePage(t);
 	assert.match(p.v.micWords(new Error("odd")), /could not start: odd/);
@@ -225,13 +244,13 @@ test("a tap starts the speaker and the microphone inside the gesture, then the s
 	assert.deepEqual(s.micCtx.added, ["/ui/plugins/voice/tap.js"], "the worklet is a file, not a blob");
 	assert.equal(s.asked.length, 1);
 	assert.deepEqual(s.ws.protocols, ["bots-plugin", "ticket.TICKET-1"]);
-	assert.equal(s.ws.url, "ws://127.0.0.1:7766/api/plugins/voice/socket");
+	assert.equal(s.ws.url, "ws://" + location.host + "/api/plugins/voice/socket", "this page's own host");
 	assert.ok(!s.ws.url.includes("TICKET") && !s.ws.url.includes("?"), "the ticket is never in the URL");
 	const [hello] = s.ws.of("hello");
 	assert.match(hello.client, /^[0-9a-f]{16}$/);
 	assert.equal(s.V.phase, "ready");
 	assert.deepEqual(s.ws.of("audio"), [{ type: "audio", state: "running" }], "the speaker's state is reported");
-	assert.equal(s.page.storage.get("bots.voice.client"), hello.client);
+	assert.equal(localStorage.getItem("bots.voice.client"), hello.client);
 	s.v.leaveVoice();
 	await s.v.startVoice();
 	FakeSocket.all.at(-1)!.onopen?.();
@@ -271,7 +290,7 @@ test("a turn with one tap: nothing leaves while the room is quiet, voice sends t
 	const burst = s.ws.binary().length;
 	assert.ok(burst >= 15, `the preroll and the onset went up in one burst: ${burst}`);
 	assert.equal(s.V.phase, "listening");
-	assert.equal(s.button().attrs["aria-label"], "Send");
+	assert.equal(s.button().getAttribute("aria-label"), "Send");
 	// A 20 ms block at 48 kHz is 960 samples: 480 samples, 960 bytes at 24 kHz.
 	assert.equal(s.ws.binary()[0].length, 960);
 	mic(5, LOUD);
@@ -354,7 +373,7 @@ test("a Stop tap during a reply or while it thinks cancels it and keeps listenin
 	s.ws.sound(960);
 	s.player.currentTime = 1.5;
 	s.draw();
-	assert.equal(s.button().attrs["aria-label"], "Stop");
+	assert.equal(s.button().getAttribute("aria-label"), "Stop");
 	tap(s);
 	assert.deepEqual(s.ws.json().filter((m) => m.type === "cancel" || m.type === "turn.begin").map((m) => m.type), ["cancel"], "the stop sends no turn");
 	assert.equal(typeof s.ws.of("cancel")[0].played_ms, "number");
@@ -410,7 +429,7 @@ test("two barge-ins in a row that never became a turn put the page in half-duple
 test("End cancels what is live, closes the socket and lets the microphone go, with no error; the button says Start again", async (t) => {
 	const s = await started(t);
 	s.draw();
-	const end = findAll(s.root, (n) => n.attrs?.id === "voice-end")[0];
+	const end = byId(s.root, "voice-end");
 	assert.ok(end, "always there while a conversation is on");
 	s.ws.say({ type: "turn", state: "speaking" });
 	s.ws.sound(960);
@@ -422,11 +441,11 @@ test("End cancels what is live, closes the socket and lets the microphone go, wi
 	assert.equal(s.V.error, "");
 	s.draw();
 	assert.match(s.text(), /Start/);
-	assert.ok(!findAll(s.root, (n) => n.attrs?.id === "voice-end")[0], "no End when nothing is on");
+	assert.ok(!byId(s.root, "voice-end"), "no End when nothing is on");
 	// Ready and quiet: nothing to cancel.
 	const u = await started(t);
 	u.draw();
-	fire(findAll(u.root, (n) => n.attrs?.id === "voice-end")[0], "click");
+	fire(byId(u.root, "voice-end"), "click");
 	assert.equal(u.ws.of("cancel").length, 0);
 	assert.ok(u.ws.closed);
 });
@@ -503,7 +522,7 @@ test("answers waiting show with a Play button while the speaker is suspended; a 
 	s.draw();
 	assert.match(s.text(), /2 answers waiting/);
 	assert.match(s.text(), /It is four\./);
-	const play = findAll(s.root, (n) => n.attrs?.id === "voice-play")[0];
+	const play = byId(s.root, "voice-play");
 	assert.ok(play, "a Play button");
 	assert.match(pageText(play), /Play them/);
 	const before = s.player.resumed;
@@ -519,10 +538,10 @@ test("with the speaker running, answers wait without a button until the server h
 	s.ws.say({ type: "answers", items: [{ id: "x1", kind: "reply", persona: "scout", text: "One.", tried: false }] });
 	s.draw();
 	assert.match(s.text(), /1 answer waiting/);
-	assert.equal(findAll(s.root, (n) => n.attrs?.id === "voice-play").length, 0, "it is about to be spoken by itself");
+	assert.equal(s.root.querySelectorAll("#voice-play").length, 0, "it is about to be spoken by itself");
 	s.ws.say({ type: "answers", items: [{ id: "x1", kind: "reply", persona: "scout", text: "One.", tried: true }] });
 	s.draw();
-	assert.equal(findAll(s.root, (n) => n.attrs?.id === "voice-play").length, 1, "one the server could not play can be tried again");
+	assert.equal(s.root.querySelectorAll("#voice-play").length, 1, "one the server could not play can be tried again");
 });
 
 test("a spoken answer: the server's speech plays, and the page says played only when the sound ended with the speaker running; unplayed when it could not", async (t) => {
@@ -576,7 +595,7 @@ test("each error that ends the session closes the socket, stops the microphone a
 		assert.equal(tracks.stopped, 1, "the microphone was released");
 		s.draw();
 		assert.ok(s.text().includes(said));
-		assert.equal(s.button().attrs.disabled, undefined, "a tap starts again");
+		assert.equal(s.button().disabled, false, "a tap starts again");
 	}
 	const s = await started(t);
 	s.ws.say({ type: "error", code: "model", said: "The voice model hit a problem with that. Try again." });
@@ -677,8 +696,8 @@ test("the stylesheet: the ring is the microphone's level, listening for you brea
 test("the module reaches no device at load, builds no blob: worklet, and the worklet is a file the page names", async () => {
 	const src = voiceFile("voice.js");
 	assert.ok(!/createObjectURL|new Blob\(/.test(src), "an audio worklet built from a blob: is refused by script-src 'self'");
-	assert.ok(src.includes('const WORKLET = "tap.js"') && src.includes("addModule(C.file(WORKLET))"), "the worklet is the plugin's own file, by URL");
-	assert.ok(!/^import /m.test(src), "a plugin's page imports nothing of the core: it has the context");
+	assert.ok(src.includes('const WORKLET = "tap.js"') && src.includes("addModule(T.file(WORKLET))"), "the worklet is the plugin's own file, by URL");
+	assert.deepEqual(src.match(/^import .* from "(.*)";$/gm)!.map((l) => /from "(.*)"/.exec(l)![1]), ["/ui/app/sdk-v1.js"], "a plugin's page imports only the SDK, by its URL");
 	assert.ok(!/\.innerHTML|insertAdjacentHTML|eval\(|new Function/.test(src), "persona words reach the page as text nodes only");
 	const worklet = voiceFile("tap.js");
 	assert.match(worklet, /registerProcessor\("tap", Tap\)/);
@@ -710,7 +729,7 @@ test("the voice model's own lines are labelled Voice; the persona's name is only
 	s.ws.say({ type: "speech", id: "x2", kind: "card", persona: "scout", text: "Scout needs your OK on a card.", bytes: 960 });
 	s.draw();
 	assert.deepEqual(s.V.log.map((l: Any) => l.who), ["Voice", "Scout", "Voice"]);
-	const who = findAll(s.root, (n) => n.attrs?.class === "who").map((n) => pageText(n));
+	const who = [...s.root.querySelectorAll('[class="who"]')].map((n) => pageText(n));
 	assert.deepEqual(who, ["Voice", "Scout", "Voice"]);
 });
 
@@ -730,7 +749,7 @@ test("a screen that locks: the close is a calm note, coming back reloads the che
 	await s.v.voiceBack();
 	s.draw();
 	assert.match(s.text(), /Scout answered\. Tap to hear it\./);
-	const play = findAll(s.root, (n) => n.attrs?.id === "voice-play")[0];
+	const play = byId(s.root, "voice-play");
 	assert.ok(play);
 	const before = FakeSocket.all.length;
 	await fire(play, "click");
@@ -879,7 +898,7 @@ test("a tap in ready opens a turn that sends every block, even a voice too soft 
 	assert.ok(head >= 10, "and its audio went with it");
 	assert.equal(s.V.phase, "listening");
 	s.draw();
-	assert.equal(s.button().attrs["aria-label"], "Send");
+	assert.equal(s.button().getAttribute("aria-label"), "Send");
 	assert.match(s.text(), /Tap when you're done/);
 	// A voice at 0.008 is under the detector's threshold: three seconds of it all go up, and no quiet ends the turn.
 	mic(150, 0.008);
@@ -983,7 +1002,7 @@ test("the screen is kept on while a conversation is on: requested at the tap, re
 	await settle();
 	assert.deepEqual(s.wake.requests, ["screen", "screen"], "back in view, the lock is taken again");
 	s.draw();
-	fire(findAll(s.root, (n) => n.attrs?.id === "voice-end")[0], "click");
+	fire(byId(s.root, "voice-end"), "click");
 	assert.equal(s.wake.released, 1, "End lets the screen sleep");
 	const refused = await voicePage(t);
 	refused.wake.fail = true;
@@ -1008,7 +1027,7 @@ test("End tapped while the microphone is still being asked for lets it go and op
 	const starting = p.v.startVoice();
 	assert.equal(p.V.phase, "connecting");
 	p.draw();
-	fire(findAll(p.root, (n) => n.attrs?.id === "voice-end")[0], "click");
+	fire(byId(p.root, "voice-end"), "click");
 	assert.equal(p.V.phase, "off");
 	open();
 	await starting;
@@ -1075,7 +1094,7 @@ test("the screen-lock line is true, and the model's own words as they stream car
 	assert.ok(!/Keep this screen open/.test(s.text()));
 	s.ws.say({ type: "reply.text", delta: "I'm still on the request" });
 	s.draw();
-	const line = findAll(s.root, (n) => String(n.attrs?.class ?? "").includes("voice-line") && pageText(n).includes("still on the request"))[0] as Any;
+	const line = [...s.root.querySelectorAll(".voice-line")].find((n) => pageText(n).includes("still on the request")) as Any;
 	assert.ok(line, "the live reply is a log line");
 	assert.ok(pageText(line).startsWith("Voice"), "with the Voice label");
 });

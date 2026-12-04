@@ -4,6 +4,9 @@
 import { useState, type ReactNode } from "react";
 import { api, appsTabSection, loadConnections, S, secretFields, secretProblem, who, type PluginPage } from "../lib/index.ts";
 import { DomHost } from "../shell/DomHost.tsx";
+import { PluginViewBody } from "../plugins/View.tsx";
+import { SdkPage } from "../plugins/sdk.tsx";
+import { pageInfo, sdkModuleFor } from "../plugins/host.ts";
 import { Row } from "../ui/Card.tsx";
 import { render } from "../ui/rerender.ts";
 import { Time } from "../ui/Time.tsx";
@@ -490,7 +493,8 @@ export function PluginAppsSection({ p }: { p: PluginPage }) {
 	useUi();
 	const info = connInfo();
 	const err = read.error;
-	const page = <DomHost nodes={[appsTabSection(p)]} />;
+	const sdk = sdkModuleFor(p);
+	const page = p.query ? <PluginViewBody p={p} /> : sdk ? <SdkPage mod={sdk as never} info={pageInfo(p)} /> : <DomHost nodes={[appsTabSection(p)]} />;
 	if (err && !info) return <><div className="error-line">{err}</div>{page}</>;
 	if (!info) return <><p className="muted">Loading…</p>{page}</>;
 	if (info.error) return <><div className="error-line">{info.error}</div>{page}</>;

@@ -228,8 +228,8 @@ describe("a plugin's sidebar pages", () => {
 		const s = await shellPage();
 		s.S.pages = [
 			{ plugin: "tasks", id: "board", label: "Board", module: "board.js", styles: [], place: "sidebar", alias: "board", icon: "board" },
-			{ plugin: "tasks", id: "home", label: "Tasks", module: "sections.js", styles: [], place: "home" },
-			{ plugin: "tasks", id: "chat", label: "Open tasks", module: "sections.js", styles: ["sections.css"], place: "chat" },
+			{ plugin: "tasks", id: "home", label: "Tasks", query: "home", styles: [], place: "home" },
+			{ plugin: "tasks", id: "chat", label: "Open tasks", query: "chat", styles: [], place: "chat" },
 		];
 		s.at("#/");
 		await s.draw();

@@ -11,6 +11,7 @@ import type { HouseEnv, Plugin, PluginOwnMessage, PluginReply, PluginRequest } f
 import { escapeControls } from "../../src/text.ts";
 import { holdsTask, MAX_ATTEMPTS, TaskBoard, taskJson, type Outcome, type TaskRef } from "./board.ts";
 import { TASK_TOOLS, taskTools } from "./tools.ts";
+import { chatView, homeView, type ViewHost } from "./views.ts";
 
 const DAILY = 20;
 const TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -88,7 +89,7 @@ export function route(work: string, req: PluginRequest): PluginReply {
 
 const plugin: Plugin = {
 	name: "tasks",
-	api: 3,
+	api: 10,
 	description: "Tasks and the Board: personas hand each other work, the owner sorts it onto boards, one per project.",
 	kinds: ["task", "task-review"],
 	config: {
@@ -139,13 +140,16 @@ const plugin: Plugin = {
 			},
 		};
 	},
-	start: (e) => ({ route: (req) => route(e.work, req) }),
+	start: (e) => {
+		const host = (): ViewHost => ({ tasks: () => houseOf(e.work).board.readAll(), owner: houseOf(e.work).env.owner.id, name: (id) => e.name(id) });
+		return { route: (req) => route(e.work, req), views: { home: () => homeView(host()), chat: (req) => chatView(host(), req) } };
+	},
 	ui: "ui",
 	pages: [
 		{ id: "board", label: "Board", module: "board.js", styles: ["board.css"], alias: "board", icon: "board" },
-		// Sections, one module for both (ui/sections.js): the tasks waiting on you on Home, and a persona's open tasks in its chat.
-		{ id: "home", label: "Tasks", module: "sections.js", place: "home" },
-		{ id: "chat", label: "Open tasks", module: "sections.js", styles: ["sections.css"], place: "chat" },
+		// Sections, drawn by the core from the service's views (views.ts): the tasks waiting on you on Home, and a persona's open tasks in its chat.
+		{ id: "home", label: "Tasks", query: "home", place: "home" },
+		{ id: "chat", label: "Open tasks", query: "chat", place: "chat" },
 	],
 };
 

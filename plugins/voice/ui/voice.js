@@ -4,32 +4,28 @@
 // what the page says in each state, and the answers that wait. Every device API is reached through `host()`, which a test replaces.
 
 //
-// It is a plugin's page (docs/plugins.md, Pages and Services): it imports nothing of the core, and every entry point below takes the context the page hands it
-// (h, api, rerender, hue, barView, withBar, socket, file), kept here for the handlers that run later.
+// It is a plugin's page written with the page SDK (docs/plugins.md, Pages written with the SDK): the engine below keeps its state in this module
+// (V), reaches the plugin's routes, socket and worklet file through the SDK's tools, and the page's component (at the end) draws V again on each
+// change (`drawn`, a signal). The host calls load, leave, hidden and back as for any page.
+import { h, hue, Page, signal, tools } from "/ui/app/sdk-v1.js";
 
-let C = null;
-const h = (...a) => C.h(...a);
-const api = (path, opts) => C.api(path, opts);
-const hue = id => C.hue(id);
-const barView = o => C.barView(o);
-const withBar = (bar, main) => C.withBar(bar, main);
-function rerender() { if (C) C.rerender(); }
+export const sdk = 1;
+const T = tools("voice");
+const api = path => T.call(path);
+const drawn = signal();
+function rerender() { drawn.bump(); }
 
-// For tests: the context the entry points would have set.
-export function useContext(ctx) { C = ctx; }
-
-// The page's entry points: the contract a plugin page keeps.
-export function view(ctx) { C = ctx; return voiceView(); }
-export async function load(ctx) { C = ctx; await loadVoice(); }
-export function leave(ctx) { C = ctx; leaveVoice(); }
-export function hidden(ctx) { C = ctx; voiceHidden(); }
-export async function back(ctx) { C = ctx; await voiceBack(); }
+// The page's hooks, which the host calls: opened, left, the tab hidden and back.
+export async function load() { await loadVoice(); render(); }
+export function leave() { leaveVoice(); }
+export function hidden() { voiceHidden(); }
+export async function back() { await voiceBack(); }
 
 // Every change of what the page says is drawn here, so the big button's words are timed from the moment they change.
 function render() { watchLabel(); rerender(); }
 
 const RATE = 24000;   // the voice model speaks and listens at 24 kHz, 16-bit mono
-const WORKLET = "tap.js";   // in this plugin's ui folder: C.file() gives its URL
+const WORKLET = "tap.js";   // in this plugin's ui folder: T.file() gives its URL
 const CLIENT_KEY = "bots.voice.client";
 const VOICE = "Voice";   // the voice model's own lines in the log: the persona's name is for the persona's own words
 const STOPS = ["busy", "idle", "session-length", "busy-upstream", "upstream-closed", "unreachable", "out-of-step"];   // errors after which the session is over
@@ -97,7 +93,7 @@ async function startMic(ho) {
   if (mic.ctx) return;
   mic.stream = await ho.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
   mic.ctx = new ho.AudioContext();
-  await mic.ctx.audioWorklet.addModule(C.file(WORKLET));
+  await mic.ctx.audioWorklet.addModule(T.file(WORKLET));
   const src = mic.ctx.createMediaStreamSource(mic.stream);
   const node = new ho.AudioWorkletNode(mic.ctx, "tap");
   const mute = mic.ctx.createGain();
@@ -467,7 +463,7 @@ export async function startVoice() {
   await ready;
   if (gone()) return;
   try {
-    const s = await C.socket();
+    const s = await T.socket();
     if (gone()) return;
     ws = new ho.WebSocket(s.url, s.protocols);
   } catch (e) {
@@ -629,46 +625,50 @@ export async function loadVoice() {
 }
 
 // ---- the page ----
-export function voiceView() {
+/** What waits on the house, and Play when the speaker needs a tap to start (or an answer was cut off). */
+function Answers({ name }) {
+  const n = V.answers.length;
+  const needsTap = V.audio !== "running" || V.answers.some(a => a.tried);
+  return h("div", { className: "voice-answers", role: "status" },
+    h("div", { className: "voice-answers-head" }, h("span", null, n === 1 ? "1 answer waiting" : n + " answers waiting")),
+    V.answers.map(a => h("div", { key: a.id, className: "voice-answer" }, h("span", { className: "who" }, name), h("span", { className: "text" }, a.text))),
+    needsTap ? h("button", { className: "btn primary", id: "voice-play", onClick: playAnswers }, n === 1 ? "Play it" : "Play them") : null);
+}
+
+export default function Voice() {
+  drawn.use();
   const c = V.check;
   const persona = c && c.configured ? c.persona : null;
   const name = persona ? persona.name : "";
-  const bar = barView({ title: "Voice", line: persona ? h("span", {}, "Requests go to " + name + ".") : null });
   const body = [];
-  if (V.checkError) body.push(h("div", { class: "error-line" }, "Voice did not load: " + V.checkError));
-  else if (!c) body.push(h("div", { class: "empty" }, "Loading…"));
-  else if (!c.configured) body.push(h("div", { class: "voice-off" }, h("p", {}, c.said), c.reason === "off" ? null : h("p", { class: "muted" }, "docs/voice.md says how to set it up.")));
+  if (V.checkError) body.push(h("div", { key: "err", className: "error-line" }, "Voice did not load: " + V.checkError));
+  else if (!c) body.push(h("div", { key: "loading", className: "empty" }, "Loading…"));
+  else if (!c.configured) body.push(h("div", { key: "off", className: "voice-off" }, h("p", null, c.said), c.reason === "off" ? null : h("p", { className: "muted" }, "docs/voice.md says how to set it up.")));
   else {
     const secure = host().secure && !!host().mediaDevices;
-    const mic = h("button", { class: "voice-talk " + V.phase, id: "voice-talk", style: "--h:" + hue(persona.id), "aria-label": V.phase === "off" ? "Start a conversation" : V.phase === "ready" ? phaseWords(V.phase, name) : buttonWords(V.phase), disabled: !secure || V.phase === "connecting" ? true : null, onclick: talk },
-      h("span", {}, buttonWords(V.phase)));
-    body.push(h("div", { class: "voice-stage" }, mic,
+    body.push(h("div", { key: "stage", className: "voice-stage" },
+      h("button", { className: "voice-talk " + V.phase, id: "voice-talk", style: { "--h": String(hue(persona.id)) }, "aria-label": V.phase === "off" ? "Start a conversation" : V.phase === "ready" ? phaseWords(V.phase, name) : buttonWords(V.phase), disabled: !secure || V.phase === "connecting", onClick: talk },
+        h("span", null, buttonWords(V.phase))),
       // The button already says "Tap to talk": a caption only when it adds something.
-      !secure ? h("div", { class: "voice-state", role: "status" }, insecureWords()) : V.phase === "off" ? null : h("div", { class: "voice-state", role: "status" }, phaseWords(V.phase, name)),
-      V.phase === "ready" ? h("div", { class: "voice-hint" }, V.halfDuplex ? "I finish before I listen. If I don't hear you, tap the circle." : "Talking over a reply stops it. If I don't hear you, tap the circle. Headphones help me not hear myself.") : null,
-      V.phase !== "off" ? h("button", { class: "btn voice-end", id: "voice-end", onclick: endConversation }, "End") : null,
-      V.open > 0 ? h("div", { class: "voice-hint" }, "If the screen locks, voice stops; answers wait here for you.") : null));
-    if (V.error) body.push(h("div", { class: "error-line", role: "alert" }, V.error));
-    if (V.note) body.push(h("div", { class: "voice-note", role: "status" }, V.note));
-    if (V.answers.length) body.push(answersView(name));
-    else if (V.phase === "off" && c.waiting > 0) body.push(h("div", { class: "voice-answers", role: "status" },
-      h("div", { class: "voice-answers-head" }, c.waiting === 1 ? name + " answered. Tap to hear it." : c.waiting + " answers are waiting. Tap to hear them."),
-      h("button", { class: "btn primary", id: "voice-play", onclick: playAnswers }, c.waiting === 1 ? "Play it" : "Play them")));
-    if (V.open) body.push(h("div", { class: "voice-open muted" }, (V.open === 1 ? "1 request is" : V.open + " requests are") + " with " + name + "."));
-    if (V.log.length) body.push(h("div", { class: "voice-log", "aria-label": "What was said" }, V.log.map(l => h("div", { class: "voice-line " + (l.who === "you" ? "you" : l.who === "note" ? "note" : "them") }, h("span", { class: "who" }, l.who === "you" ? "You" : l.who === "note" ? "" : l.who), h("span", { class: "text" }, l.text), l.status ? h("span", { class: "status" }, l.status) : null))));
-    if (V.reply) body.push(h("div", { class: "voice-log" }, h("div", { class: "voice-line them" }, h("span", { class: "who" }, VOICE), h("span", { class: "text" }, V.reply))));
+      !secure ? h("div", { className: "voice-state", role: "status" }, insecureWords()) : V.phase === "off" ? null : h("div", { className: "voice-state", role: "status" }, phaseWords(V.phase, name)),
+      V.phase === "ready" ? h("div", { className: "voice-hint" }, V.halfDuplex ? "I finish before I listen. If I don't hear you, tap the circle." : "Talking over a reply stops it. If I don't hear you, tap the circle. Headphones help me not hear myself.") : null,
+      V.phase !== "off" ? h("button", { className: "btn voice-end", id: "voice-end", onClick: endConversation }, "End") : null,
+      V.open > 0 ? h("div", { className: "voice-hint" }, "If the screen locks, voice stops; answers wait here for you.") : null));
+    if (V.error) body.push(h("div", { key: "error", className: "error-line", role: "alert" }, V.error));
+    if (V.note) body.push(h("div", { key: "note", className: "voice-note", role: "status" }, V.note));
+    if (V.answers.length) body.push(h(Answers, { key: "answers", name }));
+    else if (V.phase === "off" && c.waiting > 0) body.push(h("div", { key: "waiting", className: "voice-answers", role: "status" },
+      h("div", { className: "voice-answers-head" }, c.waiting === 1 ? name + " answered. Tap to hear it." : c.waiting + " answers are waiting. Tap to hear them."),
+      h("button", { className: "btn primary", id: "voice-play", onClick: playAnswers }, c.waiting === 1 ? "Play it" : "Play them")));
+    if (V.open) body.push(h("div", { key: "open", className: "voice-open muted" }, (V.open === 1 ? "1 request is" : V.open + " requests are") + " with " + name + "."));
+    if (V.log.length) body.push(h("div", { key: "log", className: "voice-log", "aria-label": "What was said" }, V.log.map((l, i) => h("div", { key: i, className: "voice-line " + (l.who === "you" ? "you" : l.who === "note" ? "note" : "them") }, h("span", { className: "who" }, l.who === "you" ? "You" : l.who === "note" ? "" : l.who), h("span", { className: "text" }, l.text), l.status ? h("span", { className: "status" }, l.status) : null))));
+    if (V.reply) body.push(h("div", { key: "reply", className: "voice-log" }, h("div", { className: "voice-line them" }, h("span", { className: "who" }, VOICE), h("span", { className: "text" }, V.reply))));
   }
-  return withBar(bar, h("main", { class: "voice" }, body));
+  return h(Page, { title: "Voice", line: persona ? h("span", null, "Requests go to " + name + ".") : null, className: "voice" }, body);
 }
 
-function answersView(name) {
-  const n = V.answers.length;
-  const needsTap = V.audio !== "running" || V.answers.some(a => a.tried);
-  return h("div", { class: "voice-answers", role: "status" },
-    h("div", { class: "voice-answers-head" }, h("span", {}, n === 1 ? "1 answer waiting" : n + " answers waiting")),
-    V.answers.map(a => h("div", { class: "voice-answer" }, h("span", { class: "who" }, name), h("span", { class: "text" }, a.text))),
-    needsTap ? h("button", { class: "btn primary", id: "voice-play", onclick: playAnswers }, n === 1 ? "Play it" : "Play them") : null);
-}
+// For tests: the page drawn again after a test changed V by hand.
+export const drawForTest = () => render();
 
 // For tests: nothing started, nothing held, the real devices.
 export function resetForTest() {
@@ -676,6 +676,6 @@ export function resetForTest() {
   for (const k of Object.keys(V)) delete V[k];
   Object.assign(V, fresh());
   resetCapture(); held = false; muted = false; falseBarges = 0; player.paused = false;
-  ws = null; override = null; C = null; hiddenAt = 0; backAt = 0; retryNext = false; session = 0; wake = null; shownLabel = ""; labelAt = 0;
+  ws = null; override = null; hiddenAt = 0; backAt = 0; retryNext = false; session = 0; wake = null; shownLabel = ""; labelAt = 0;
   player.ctx = null; player.el = null; player.out = null; player.onIdle = null; resetSound();
 }

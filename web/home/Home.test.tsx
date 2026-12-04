@@ -622,42 +622,40 @@ describe("the composer and a pass", () => {
 describe("a plugin's section on Home", () => {
 	const PAGES = [
 		{ plugin: "tasks", id: "board", label: "Board", module: "board.js", styles: [], place: "sidebar", alias: "board", icon: "board" },
-		{ plugin: "tasks", id: "home", label: "Tasks", module: "sections.js", styles: [], place: "home" },
-		{ plugin: "tasks", id: "chat", label: "Open tasks", module: "sections.js", styles: ["sections.css"], place: "chat" },
+		{ plugin: "tasks", id: "home", label: "Tasks", query: "home", styles: [], place: "home" },
+		{ plugin: "tasks", id: "chat", label: "Open tasks", query: "chat", styles: [], place: "chat" },
 	];
 	const task = (id: string, state: string, over: Record<string, unknown> = {}) => ({ id, title: "Task " + id, state, assignee: "ops", creator: "alex", reviewer: null, message: null, question: null, ...over });
 	async function withTasks(tasks: unknown[]) {
 		const s = await shellPage();
-		// The importer first: the page draws a section as soon as the pages name it.
-		const sections = await import("../../plugins/tasks/ui/sections.js");
-		(sections as Any).resetForTest?.();
-		(await import("../plugins/host.ts")).setImporter(async () => sections);
+		// The plugin's own view (plugins/tasks/views.ts), answered through the core's view route as the server checks it.
+		const { homeView } = await import("../../plugins/tasks/views.ts");
+		const { checkPluginView } = await import("../../src/block.ts");
+		let reads = 0;
+		s.on("GET", /^\/api\/plugins\/tasks\/views\/home/, () => (reads++, { view: checkPluginView(homeView({ tasks: () => tasks as Any, owner: "alex", name: (id) => (id === "ops" ? "Ops" : id) })) }));
 		s.S.personas = [persona(), persona({ id: "news", name: "News" })];
 		s.S.pages = PAGES;
-		let reads = 0;
-		s.on("GET", "/api/plugins/tasks/tasks", () => (reads++, { tasks, boards: [] }));
-		return { s, sections, reads: () => reads, section: () => s.root.querySelector('section[aria-label="Tasks"]') };
+		return { s, reads: () => reads, section: () => s.root.querySelector('section[aria-label="Tasks"]') };
 	}
 
 	test("Home shows the tasks waiting on you under the page's label, linked to the Board", async () => {
-		const { s, sections, reads, section } = await withTasks([task("a", "blocked", { question: "which repo?" }), task("b", "review", { reviewer: "alex", message: "m1" }), task("c", "running"), task("d", "review", { reviewer: "news", message: "m2" })]);
+		const { s, reads, section } = await withTasks([task("a", "blocked", { question: "which repo?" }), task("b", "review", { reviewer: "alex", message: "m1" }), task("c", "running"), task("d", "review", { reviewer: "news", message: "m2" })]);
 		await s.go("#/");
 		await settle(6);
 		expect(section(), s.text().slice(0, 400)).not.toBeNull();
-		expect([...section()!.querySelectorAll("a")].filter((n) => String(n.className).startsWith("item")).map((n) => n.getAttribute("href")), "only what waits on you").toEqual(["#/board/a", "#/board/b"]);
+		expect([...section()!.querySelectorAll("a.bk-list-title")].map((n) => n.getAttribute("href")), "only what waits on you").toEqual(["#/board/a", "#/board/b"]);
+		expect(section()!.querySelectorAll(".bk-list li.with-who > span[aria-hidden]").length, "each with the persona it is with").toBeGreaterThan(0);
 		expect(words(section())).toMatch(/Blocked: which repo\?/);
 		expect(s.text(), "a section with something in it is something that needs you").not.toMatch(/Nothing needs you/);
 		expect(reads(), "opening Home loads the section").toBeGreaterThanOrEqual(1);
-		(sections as Any).resetForTest?.();
 	});
 
 	test("with nothing waiting, Home draws no section for the plugin", async () => {
-		const { s, sections, section } = await withTasks([task("a", "ready")]);
+		const { s, section } = await withTasks([task("a", "ready")]);
 		await s.go("#/");
 		await settle(6);
 		expect(section()).toBeNull();
 		expect(s.text()).toMatch(/Nothing needs you right now/);
-		(sections as Any).resetForTest?.();
 	});
 });
 

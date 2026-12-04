@@ -10,7 +10,9 @@ import { useFrame, type Frame, type Pane } from "./store.ts";
 import { pageParts } from "../pages.tsx";
 import { useHouse, useModel, usePersonas, useStatus, type House } from "../data/queries.ts";
 import { ui, useUi } from "../state/ui.ts";
-import { pluginView } from "../plugins/host.ts";
+import { pageInfo, pluginView, sdkModuleOf } from "../plugins/host.ts";
+import { SdkPage } from "../plugins/sdk.tsx";
+import { pluginViewParts } from "../plugins/View.tsx";
 import { FeedNav } from "../feed/Feed.tsx";
 import { SettingsNav } from "../settings/Settings.tsx";
 
@@ -20,7 +22,8 @@ export function Shell() {
 	if (!frame.signedIn) return <Gate msg={frame.msg} signIn={frame.signIn} />;
 	const { r, pane, menuOpen, setMenu } = frame;
 	const drawer = menuOpen && pane !== null && r.view !== "bots";
-	const page = frame.page && frame.page.kind !== "plugin" ? pageParts(frame.page) : null;
+	const declared = frame.page && frame.page.kind === "plugin" ? pageOf(r) : null;
+	const page = frame.page && frame.page.kind !== "plugin" ? pageParts(frame.page) : declared && declared.query ? pluginViewParts(declared, (r as Route & { path?: string[] }).path || []) : null;
 	return (
 		<div id="app" className={"v-" + r.view + (pane ? " has-pane" : "") + (drawer ? " menu-open" : "")}>
 			<Side r={r} pane={pane} />
@@ -47,6 +50,10 @@ export function Shell() {
 function PluginPage({ r }: { r: Route }) {
 	useUi(); // the host draws its page again through redraw()
 	usePersonas(); // a page's badge and label
+	// A page written with the SDK is a React component: drawn here with where it is, and the banners it places under its bar.
+	const sdk = sdkModuleOf(r);
+	const p = pageOf(r);
+	if (sdk && p) return <SdkPage mod={sdk as never} info={pageInfo(p)} banners={<><Update r={r} /><Health r={r} /></>} />;
 	const plugin = pluginView(r);
 	return (
 		<DomHost nodes={[plugin.bar ?? null, null, plugin]}>

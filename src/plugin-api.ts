@@ -6,6 +6,9 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { PluginView } from "./block.ts";
+
+export type { PluginView, Card as ViewCard, CardChild as ViewChild } from "./block.ts";
 
 /**
  * What a call does, as its plugin declares it, defined by what the core does with it. "read": it may run in any run, including scheduled and
@@ -22,9 +25,11 @@ export type Effect = "read" | "write";
  * a ranking of recall's documents by meaning. 5: PluginService.open, a route the plugin authenticates itself, and RelayOpts.agent. 6: a page's
  * place "settings", a Settings tab of its own. 7: config.place "model" and the setting kinds "server", "key_file" and "model", for a key that
  * names a model of its own on an OpenAI-compatible server (a voice model, an embedding model). 8: HouseEnv.runs, the house's run records, and
- * PluginPersona.schedules, the cron expressions a persona runs on.
+ * PluginPersona.schedules, the cron expressions a persona runs on. 9: declarative pages, a page drawn by the core from a view the plugin's
+ * service answers (PluginPage.query, PluginService.views and actions), with no code of the plugin's in the page. 10: the page SDK, a page
+ * module that imports /ui/app/sdk-v1.js and default-exports a React component (`sdk = 1`), drawn with the page's own React and cache.
  */
-export const PLUGIN_API = 8;
+export const PLUGIN_API = 10;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -237,6 +242,16 @@ export type PluginRequest = {
 /** Sent as JSON with `cache-control: no-store`. Default status 200. */
 export type PluginReply = { readonly status?: number; readonly body: unknown };
 
+/**
+ * Where a declarative page is drawn (API 9): the persona of the chat a section is in (null elsewhere), the rest of the page's address after it
+ * (`["t1"]` on `#/board/t1`), and the request's `local` and `host` as a route has them.
+ */
+export type ViewRequest = { readonly persona: string | null; readonly path: readonly string[]; readonly local: boolean; readonly host: string };
+/** A Button pressed on a declarative page: where it was, and the plain arguments the view gave it. */
+export type ActionRequest = ViewRequest & { readonly args: Readonly<Record<string, string | number | boolean>> };
+/** What an action answers: done (with a short line the page shows), or a refusal in one sentence. The page reads its views again either way. */
+export type ActionReply = { readonly ok: true; readonly notice?: string } | { readonly ok: false; readonly error: string };
+
 /** One page's socket, after the core checked its Host, its Origin and a single-use ticket. A text frame arrives parsed as JSON; one that is not JSON is dropped. */
 export type PluginSocket = {
 	json(m: unknown): void;
@@ -261,15 +276,29 @@ export type PluginService = {
 	 * whole response to `res`; a throw before it did is a 500. Nothing the plugin writes is checked for the bearer token: use holdsToken.
 	 */
 	open?(req: IncomingMessage, res: ServerResponse, ctx: { readonly path: string; readonly body?: unknown }): void | Promise<void>;
+	/**
+	 * The views of its declarative pages (API 9), by the name a page's `query` gives: each answers what the page shows now, a Card of the house's
+	 * components (`PluginView`), or null for nothing (a section then takes no room). Read only: a view changes nothing. The core checks the answer
+	 * against the plugin catalog (`checkPluginView` in src/block.ts) and draws it; an answer it refuses is shown as the page's error, named.
+	 * The page reads a view again when it is opened and on each of the plugin's own events (`HouseEnv.emit`).
+	 */
+	views?: Readonly<Record<string, (req: ViewRequest) => PluginView | Promise<PluginView>>>;
+	/** What a view's Button runs (API 9), by the `action` it names: POST /api/plugins/<plugin>/actions/<name>, after the bearer token. */
+	actions?: Readonly<Record<string, (req: ActionRequest) => ActionReply | Promise<ActionReply>>>;
 	/** At shutdown: close what it opened. */
 	close?(): void;
 };
 
-/** A page in the sidebar, at #/plugin/<plugin>/<id>: a module in the plugin's `ui` folder and the stylesheets it needs from there. docs/plugins.md has the module's contract. */
+/**
+ * A page in the sidebar, at #/plugin/<plugin>/<id>. Either declarative (API 9): `query` names one of the service's `views`, which the core draws
+ * with its own components; or a module in the plugin's `ui` folder and the stylesheets it needs from there. docs/plugins.md has both contracts.
+ */
 export type PluginPage = {
 	readonly id: string;
 	readonly label: string;
-	readonly module: string;
+	/** The view the core draws the page from (API 9): a key of the service's `views`. A page has this or a module, not both. */
+	readonly query?: string;
+	readonly module?: string;
 	readonly styles?: readonly string[];
 	/**
 	 * Where it shows: "sidebar" (the default); "apps", a section of Settings' Apps tab under its table, for a plugin that adds apps; "home", a

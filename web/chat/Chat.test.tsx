@@ -279,13 +279,12 @@ describe("what other pages draw into the chat", () => {
 		s.S.personas = [persona(), persona({ id: "news", name: "News" })];
 		s.S.pages = [
 			{ plugin: "tasks", id: "board", label: "Board", module: "board.js", styles: [], place: "sidebar", alias: "board", icon: "board" },
-			{ plugin: "tasks", id: "home", label: "Tasks", module: "sections.js", styles: [], place: "home" },
-			{ plugin: "tasks", id: "chat", label: "Open tasks", module: "sections.js", styles: ["sections.css"], place: "chat" },
+			{ plugin: "tasks", id: "home", label: "Tasks", query: "home", styles: [], place: "home" },
+			{ plugin: "tasks", id: "chat", label: "Open tasks", query: "chat", styles: [], place: "chat" },
 		];
-		const sections = await import("../../plugins/tasks/ui/sections.js");
-		(sections as Any).resetForTest?.();
-		(await import("../plugins/host.ts")).setImporter(async () => sections);
-		s.on("GET", "/api/plugins/tasks/tasks", () => ({ tasks, boards: [] }));
+		const { chatView } = await import("../../plugins/tasks/views.ts");
+		const { checkPluginView } = await import("../../src/block.ts");
+		s.on("GET", /^\/api\/plugins\/tasks\/views\/chat/, (c) => ({ view: checkPluginView(chatView({ tasks: () => tasks as Any, owner: "alex", name: (id) => id }, { persona: new URL(c.path, "http://x").searchParams.get("persona"), path: [], local: true, host: "" })) }));
 		s.on("GET", /^\/api\/(personas\/[^/]+\/sessions|feedback|outcomes)/, () => ({ sessions: [], feedback: [], weeks: [] }));
 		s.on("POST", /^\/api\/personas\/[^/]+\/read$/, () => ({ ok: true }));
 		const section = () => s.root.querySelector('section[aria-label="Open tasks"]');
@@ -301,7 +300,6 @@ describe("what other pages draw into the chat", () => {
 		await s.go("#/p/idle");
 		await settle(6);
 		expect(section()).toBeNull();
-		(sections as Any).resetForTest?.();
 	});
 });
 
