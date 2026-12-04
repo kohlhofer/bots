@@ -284,10 +284,10 @@ test("refused with 409 and nothing written: too soon, not idle, a job running, t
 		const busy = await restart(r, body);
 		assert.equal(busy.status, 409);
 		assert.match(busy.body.error, /^bots is not idle: ops is waiting to run/);
-		assert.match(busy.body.error, /Restart when it finishes, or stop the run on the Runs page\.$/);
+		assert.match(busy.body.error, /Restart when it finishes, or stop the run in Activity, under Runs\.$/);
 		// With the model down, work waits for good: the refusal says what to do instead of promising it will finish.
 		r.rt.model = "connection refused";
-		assert.match((await restart(r, body)).body.error, /The model is not answering, so waiting work will not finish by itself\. Stop it on the Runs page, or change bots\.yaml by hand and restart bots\.$/);
+		assert.match((await restart(r, body)).body.error, /The model is not answering, so waiting work will not finish by itself\. Stop it in Activity, under Runs, or change bots\.yaml by hand and restart bots\.$/);
 		r.rt.model = true;
 		r.rt.queue.finish("ops");
 		r.rt.queue.forget("ops");

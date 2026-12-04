@@ -88,6 +88,24 @@ export function stateOf(p: Persona & { bots?: unknown }): PersonaState {
 	if (p.next_fire) return { text: "next run " + soonAt(p.next_fire) };
 	return { text: "idle" };
 }
+/** The house's mood, which the swarm at the top of the rail shows: a bot needs the owner (a card waits or a bot has news), or some
+ * bot is working, or all is quiet. `busy` says whether a bot works too, since the swarm keeps swirling while the blob waves. */
+export function houseMood(): { mood: "needs" | "busy" | "quiet"; busy: boolean } {
+	const ps = S.personas as Persona[];
+	const busy = ps.some((p) => p.running);
+	const needs = (S.approvals as Any[]).some(needsApproval) || ps.some((p) => p.unread > 0);
+	return { mood: needs ? "needs" : busy ? "busy" : "quiet", busy };
+}
+/** What a persona's figure shows (web/ui/Bot.tsx), most pressing first: broken, waiting on the owner, working, news, paused, idle. */
+export type BotState = "failed" | "waiting" | "working" | "unread" | "asleep" | "idle";
+export function faceOf(p: Persona & { bots?: unknown }, unread = p.unread): BotState {
+	if (S.errors[p.id] && !p.bots) return "failed";
+	if ((S.approvals as Any[]).some((a) => a.persona === p.id && needsApproval(a))) return "waiting";
+	if (p.running) return "working";
+	if (unread > 0) return "unread";
+	if (p.paused) return "asleep";
+	return "idle";
+}
 const STATUS: Record<string, string> = { running: "running", succeeded: "finished", failed: "failed", timeout: "timed out", interrupted: "interrupted", stopped: "stopped", context_full: "context full" };
 export const statusWord = (s: string) => STATUS[s] || s;
 /** A run's status as the Runs page and a run's bar show it: a run that stopped with its context full but kept work is partway. */

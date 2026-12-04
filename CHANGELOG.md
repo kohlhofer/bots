@@ -2,6 +2,13 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.4
+
+- Every bot has its own little character now instead of a letter. A bot's name decides its color, its body shape and its tuft of hair, so it always looks the same.
+- Its face shows what it is doing. A bot that needs your answer jumps with a hand up. One with news sways happily with both arms up. A working bot zips around a glowing blob of work, hammering, screwing and wrenching it. A resting bot barely breathes, a paused one sleeps, and a broken one goes gray with X eyes. Bots only move in the sidebar, the Bots list and at the top of a chat, and nothing moves if your computer is set to reduce motion.
+- The logo at the top of the sidebar is the whole crew: it waves when a bot needs you, swirls while a bot works, and sleeps when all is quiet. Bots.app has the new icon, and its Dock icon raises a hand while a card waits and sleeps when nothing runs.
+- Runs moved from the sidebar into Activity, as its own section at the bottom of Activity's list. It still shows one day at a time, and runs stay out of All, since most of them start from a message All already shows. Old links to Runs still work.
+
 ## 0.7.3
 
 - The Board, the Agents tab, Composio's tab and the Voice page are rebuilt on the same React as the rest of the page, so they update in place like it: a new task, a connected agent or an app's sign-in shows without the page redrawing around you.

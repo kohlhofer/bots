@@ -1,7 +1,7 @@
 // The Activity page: the house's whole traffic and what the personas changed, newest first, by kind (#/feed/<kind>); the pane lists the kinds.
 import type { ReactNode } from "react";
-import { api, hopLine, kindLabel, plural, route, S, soon, who, type FeedItem } from "../lib/index.ts";
-import { useFeed, useHouse, usePersonas } from "../data/queries.ts";
+import { api, hopLine, kindLabel, plural, route, S, soon, today, who, type FeedItem } from "../lib/index.ts";
+import { useFeed, useHouse, usePersonas, useRuns } from "../data/queries.ts";
 import { ui, useUi } from "../state/ui.ts";
 import { Avatar } from "../shell/Avatar.tsx";
 import { Files } from "../ui/Files.tsx";
@@ -177,9 +177,13 @@ function feedKind(): Kind {
 }
 const kindHref = (id: Kind) => (id === "all" ? "#/feed" : "#/feed/" + id);
 
+// Runs is a section of Activity apart from the kinds: it shows one day at a time, and All leaves runs out, since most runs start
+// from a message All already shows (with a link to its run). The pane sets it apart and says so.
 export function FeedNav() {
 	const feed = useFeed(false).data;
-	const on = feedKind();
+	const runs = useRuns(today()).data;
+	const r = route();
+	const on = r.view === "run" || r.kind === "runs" ? "runs" : feedKind();
 	const count = (id: Kind) => (feed || []).filter((m) => id === "all" || kindOf(m) === id).length;
 	return (
 		<nav className="nav sections" aria-label="Kinds of activity">
@@ -189,6 +193,12 @@ export function FeedNav() {
 					{feed && count(id) ? <span className="n">{String(count(id))}</span> : null}
 				</a>
 			))}
+			<div className="nav-apart" role="presentation" />
+			<a href="#/feed/runs" className={on === "runs" ? "on" : ""} aria-current={on === "runs" ? "page" : undefined} aria-describedby="runs-apart">
+				<span>Runs</span>
+				{runs.length ? <span className="n" title="Today">{String(runs.length)}</span> : null}
+			</a>
+			<div className="nav-note" id="runs-apart">By day, and not in All</div>
 		</nav>
 	);
 }

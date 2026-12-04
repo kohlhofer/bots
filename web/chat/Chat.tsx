@@ -2,7 +2,7 @@
 // A plugin's section is its module's DOM, placed with <Legacy>.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-	api, chatState, clock, dayLabel, draft, firstLine, hopLine, kindLabel, kTokens, modelWords, needsApproval,
+	api, chatState, clock, dayLabel, faceOf, draft, firstLine, hopLine, kindLabel, kTokens, modelWords, needsApproval,
 	pluginSections, plural, runLink, runningRun, runsPaused, runTask, sendTo, soon, stateOf, statusWord,
 	taskName, taskVerb, toBottom, who, workingOn, ago, type Message, type PersonaFull, type Run, type Session,
 } from "../lib/index.ts";
@@ -61,7 +61,7 @@ export function ChatBar({ id }: { id: string }) {
 	return (
 		<div className="bar live">
 			<div className="row">
-				<span className="bar-who"><Avatar id={id} busy={st.busy} /></span>
+				<span className="bar-who"><Avatar id={id} state={p ? faceOf(p, 0) : "failed"} live /></span>
 				<div className="t">
 					<h1>{who(id)}</h1>
 					<div className="line"><span className={"state" + (st.hot ? " hot" : "")}>{st.text}</span>{p ? <Meter p={p} /> : null}</div>

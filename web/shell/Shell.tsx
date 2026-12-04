@@ -1,7 +1,7 @@
 // The shell: the rail of places, the pane beside it, the top bar, the banners and the token gate (ui.md, The shell). The pages draw
 // the rest: each frame (store.ts) names the page, and a plugin's page is its module's DOM, placed with <Legacy>.
 import { useEffect, useRef, useState } from "react";
-import { ask, forget, inSettings, modelWords, needsApproval, ownerOf, pageHref, pageOf, plural, pluginWide, sidebarPages, stateOf, unreadMessages, unreadNotices, who, type Route } from "../lib/index.ts";
+import { ask, faceOf, forget, houseMood, inSettings, modelWords, needsApproval, ownerOf, pageHref, pageOf, plural, pluginWide, sidebarPages, stateOf, unreadMessages, unreadNotices, who, type Route } from "../lib/index.ts";
 import { Avatar, Unread } from "./Avatar.tsx";
 import { Icon } from "./Icon.tsx";
 import { DomHost } from "./DomHost.tsx";
@@ -14,6 +14,7 @@ import { pageInfo, pluginView, sdkModuleOf } from "../plugins/host.ts";
 import { SdkPage } from "../plugins/sdk.tsx";
 import { pluginViewParts } from "../plugins/View.tsx";
 import { FeedNav } from "../feed/Feed.tsx";
+import { Swarm } from "../ui/Bot.tsx";
 import { SettingsNav } from "../settings/Settings.tsx";
 
 export function Shell() {
@@ -88,15 +89,15 @@ function Rail({ r }: { r: Route }) {
 	const bots = unreadBots(h);
 	// The tab's title counts the cards that wait.
 	useEffect(() => { document.title = waiting ? "(" + waiting + ") Bots" : "Bots"; }, [waiting]);
+	const house = houseMood();
 	return (
 		<div className="rail">
-			<a href="#/" className="rail-mark" aria-label="Bots, home" title="Bots">B</a>
+			<a href="#/" className="rail-mark" aria-label="Bots, home" title="Bots"><Swarm mood={house.mood} busy={house.busy} live label="" /></a>
 			<nav className="rail-nav" aria-label="Places">
 				<Place href="#/" name="Home" ic="home" on={r.view === "home"} n={notices} says={notices ? "Home, " + plural(notices, "notice") : null} />
 				<Place href="#/approvals" name="Approvals" ic="approvals" on={r.view === "approvals"} n={waiting} hot says={waiting ? "Approvals, " + waiting + " waiting" : null} />
 				<Place href="#/bots" name="Bots" ic="bots" on={r.view === "bots" || r.view === "persona" || r.view === "setup"} n={bots} hot says={bots ? "Bots, " + plural(bots, "unread message") : null} />
-				<Place href="#/feed" name="Activity" ic="activity" on={r.view === "feed"} />
-				<Place href="#/runs" name="Runs" ic="runs" on={r.view === "runs" || r.view === "run"} />
+				<Place href="#/feed" name="Activity" ic="activity" on={r.view === "feed" || r.view === "run"} />
 				<Place href="#/search" name="Search" ic="search" on={r.view === "search"} />
 				{sidebarPages().map((p) => (
 					<Place key={p.plugin + "/" + p.id} href={p.alias ? "#/" + p.alias : pageHref(p)} name={p.label} ic={p.icon || "page"} on={r.view === "plugin" && r.plugin === p.plugin && r.page === p.id} n={p.badge || 0} hot says={p.badge ? p.label + ", " + p.badge + " for you" : null} />
@@ -162,7 +163,7 @@ function Side({ r, pane }: { r: Route; pane: Pane }) {
 						const st = stateOf(p);
 						return (
 							<a key={p.id} href={"#/p/" + encodeURIComponent(p.id)} className={r.id === p.id ? "on" : ""}>
-								<Avatar id={p.id} busy={st.busy} />
+								<Avatar id={p.id} state={faceOf(p, unreadOf(h, p.id, p.unread))} live />
 								<span className="txt"><span className="name">{who(p.id)}</span><span className={"state" + (st.hot ? " hot" : "")}>{st.text}</span></span>
 								<Unread n={unreadOf(h, p.id, p.unread)} />
 							</a>
@@ -170,7 +171,7 @@ function Side({ r, pane }: { r: Route; pane: Pane }) {
 					})}
 					{broken.map((id) => (
 						<a key={id} href={"#/p/" + encodeURIComponent(id)} className={r.id === id ? "on" : ""}>
-							<Avatar id={id} />
+							<Avatar id={id} state="failed" live />
 							<span className="txt"><span className="name">{id}</span><span className="state hot">persona.md has an error</span></span>
 							<Unread n={unreadMessages().filter((m) => ownerOf(m) === id).length} />
 						</a>

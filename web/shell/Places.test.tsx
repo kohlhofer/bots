@@ -146,7 +146,7 @@ describe("Activity's pane", () => {
 		const kinds = () => [...s.root.querySelector(".side .pane")!.querySelector("nav")!.querySelectorAll("a")];
 		s.at("#/feed");
 		await s.draw();
-		expect(kinds().map(words)).toEqual(["All 4", "Messages 1", "Skills 1", "Memory", "Tools 1", "Allowed 1"]);
+		expect(kinds().map(words)).toEqual(["All 4", "Messages 1", "Skills 1", "Memory", "Tools 1", "Allowed 1", "Runs"]);
 		expect(kinds()[0].getAttribute("aria-current")).toBe("page");
 		s.at("#/feed/grant");
 		await s.draw();
@@ -154,6 +154,33 @@ describe("Activity's pane", () => {
 		s.at("#/feed/nope");
 		await s.draw();
 		expect(kinds()[0].getAttribute("aria-current")).toBe("page");
+	});
+
+	test("Runs is a section of Activity set apart from the kinds: the old address lands there, All leaves runs out, a run keeps the pane", async () => {
+		const s = await shellPage();
+		s.S.feed = [msg("m1")];
+		s.S.runs = [{ id: "r1", persona: "ops", status: "succeeded", started: new Date().toISOString(), duration_ms: 1000, triggers: ["cron"], consumed: [] }];
+		s.on("GET", "/api/feed", () => ({ messages: s.S.feed }));
+		s.S.tx = { run: s.S.runs[0], messages: [] };
+		const pane = () => s.root.querySelector(".side .pane nav")!;
+		const runsLink = () => pane().querySelector('a[href="#/feed/runs"]')!;
+		s.at("#/runs");
+		await s.draw();
+		expect(location.hash, "the old address is replaced").toBe("#/feed/runs");
+		expect(s.root.querySelector('.rail a[href="#/runs"]'), "Runs has no place of its own in the rail").toBeNull();
+		expect(s.root.querySelector('.rail a[href="#/feed"]')!.getAttribute("aria-current")).toBe("page");
+		expect(runsLink().getAttribute("aria-current")).toBe("page");
+		expect(words(runsLink())).toBe("Runs 1");
+		expect(words(pane().querySelector("#runs-apart")), "the pane says Runs works differently").toBe("By day, and not in All");
+		expect(runsLink().previousElementSibling!.className, "a rule sets it apart from the kinds").toBe("nav-apart");
+		expect(words(s.root.querySelector(".col .bar"))).toMatch(/1 run on this day\. Runs are not part of All/);
+		s.at("#/feed");
+		await s.draw();
+		expect(words(pane().querySelector('a[href="#/feed"]')), "All counts the message, not the run").toBe("All 1");
+		s.at("#/runs/r1");
+		await s.draw();
+		expect(runsLink().getAttribute("aria-current"), "a run's page keeps Activity's pane with Runs marked").toBe("page");
+		expect(s.root.querySelector('.rail a[href="#/feed"]')!.getAttribute("aria-current")).toBe("page");
 	});
 });
 

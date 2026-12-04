@@ -19,6 +19,8 @@ cp "$(swift build -c release --arch arm64 --arch x86_64 --show-bin-path)/Bots" "
 cp ../install/install.sh "$APP/Contents/Resources/install.sh"
 swift icon.swift "$DIST/Bots.iconset" >/dev/null
 iconutil -c icns "$DIST/Bots.iconset" -o "$APP/Contents/Resources/Bots.icns"
+# The Dock icon's moods while the app runs (Watch.swift): a bot needs you, and all quiet; busy is the app's own icon.
+cp icon-needs.svg icon-quiet.svg "$APP/Contents/Resources/"
 rm -rf "$DIST/Bots.iconset"
 cat >"$APP/Contents/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

@@ -31,7 +31,7 @@ describe("a run's page", () => {
 		s.S.runsDate = "";
 		s.S.runs = [run("A", { context_stopped: true }), run("B")];
 		s.S.dayRuns = null;
-		await at(s, "#/runs");
+		await at(s, "#/feed/runs");
 		const text = words(main(s));
 		expect(text).toMatch(/stopped partway \(context full\)/);
 		expect(text).not.toMatch(/finished early/);
@@ -119,7 +119,7 @@ describe("the live line", () => {
 		await at(s, "#/p/chief");
 		await fire(s, live);
 		expect(s.root.querySelector("#live-text")).toBeNull();
-		await at(s, "#/runs");
+		await at(s, "#/feed/runs");
 		await fire(s, live);
 		expect(s.root.querySelector("#live-text")).toBeNull();
 		// Kept: the chat shows it once it opens.

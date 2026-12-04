@@ -10,7 +10,7 @@ export { api, upload } from "./net.ts";
 export { inSettings, OWN_VIEW_TABS, route, runLink, scrollPage, toBottom } from "./router.ts";
 export { ago, clock, dayLabel, dur, fullDate, shortDay, soonAt, today, ulidDay } from "./time.ts";
 export { hue, who } from "./people.ts";
-export { canReply, FAILED_PREFIX, firstLine, isFailedNotice, kindLabel, kTokens, modelWords, needsApproval, ownerOf, plural, runningRun, runOwner, runsPaused, runStatus, runTask, runWho, stateOf, statusWord, taskName, taskVerb, TRIGGER, unreadFailures, unreadMessages, unreadNotices, workingOn } from "./status.ts";
+export { canReply, faceOf, FAILED_PREFIX, houseMood, firstLine, isFailedNotice, kindLabel, kTokens, modelWords, needsApproval, ownerOf, plural, runningRun, runOwner, runsPaused, runStatus, runTask, runWho, stateOf, statusWord, taskName, taskVerb, TRIGGER, unreadFailures, unreadMessages, unreadNotices, workingOn, type BotState } from "./status.ts";
 export { hopLine, passedHere, sendTo } from "./messages.ts";
 export { replyTo, scrollToMessage } from "./chat.ts";
 export * as chatState from "./chat.ts";

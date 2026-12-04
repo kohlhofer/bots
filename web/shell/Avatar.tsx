@@ -1,17 +1,17 @@
-// A persona's round letter in its own hue; the owner, bots and a worker are plain.
-import type { CSSProperties } from "react";
-import { hue, who } from "../lib/index.ts";
+// A persona's figure (web/ui/Bot.tsx); the owner and a worker are a plain round letter, and bots itself is the swarm.
+import { who, type BotState } from "../lib/index.ts";
 import { usePersonas } from "../data/queries.ts";
+import { Bot, Swarm } from "../ui/Bot.tsx";
 
-export function Avatar({ id, size, busy }: { id: string; size?: "sm" | "lg"; busy?: boolean }) {
-	const plain = id === usePersonas().owner.id || id === "bots" || id.startsWith("worker:");
-	const letter = id.startsWith("worker:") ? "w" : plain ? id.slice(0, 1) : Array.from(who(id))[0] || "";
-	const cls = "av" + (size ? " " + size : "") + (plain ? " plain" : "") + (busy ? " busy" : "");
-	return (
-		<span className={cls} style={plain ? undefined : ({ "--h": String(hue(id)) } as CSSProperties)} aria-hidden="true">
-			{String(letter)}
-		</span>
-	);
+/** `state` sets the face; `live` lets it move, for places that show the persona's state now (the pane, a chat's bar, the Bots list). `busy` is working. */
+export function Avatar({ id, size, busy, state, live }: { id: string; size?: "sm" | "lg"; busy?: boolean; state?: BotState; live?: boolean }) {
+	const owner = usePersonas().owner.id;
+	if (id === "bots") return <span className={"av house" + (size ? " " + size : "")} aria-hidden="true"><Swarm label="" /></span>;
+	if (id === owner || id.startsWith("worker:")) {
+		const letter = id.startsWith("worker:") ? "w" : id.slice(0, 1);
+		return <span className={"av plain" + (size ? " " + size : "") + (busy ? " busy" : "")} aria-hidden="true">{letter}</span>;
+	}
+	return <Bot id={id} size={size} state={state || (busy ? "working" : "idle")} live={live || busy} label={undefined} />;
 }
 
 export const Unread = ({ n }: { n: number }) => (n > 0 ? <span className="unread">{n > 99 ? "99+" : n}</span> : null);

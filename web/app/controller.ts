@@ -31,7 +31,7 @@ try { setToken(localStorage.getItem(TOKEN_KEY) || ""); } catch { /* no storage *
 // ---- the page for an address ----
 
 /** Which list the pane beside the rail shows: the bots beside a chat and in the Bots place, the kinds of activity, the sections in Settings. */
-const paneOf = (r: Route): Pane => (r.view === "bots" || r.view === "persona" || r.view === "setup" ? "bots" : inSettings(r) ? "settings" : r.view === "feed" ? "feed" : null);
+const paneOf = (r: Route): Pane => (r.view === "bots" || r.view === "persona" || r.view === "setup" ? "bots" : inSettings(r) ? "settings" : r.view === "feed" || r.view === "run" ? "feed" : null);
 
 function pageOf(r: Route): Page {
 	if (r.view === "persona") return { kind: "chat", id: r.id! };
@@ -39,8 +39,8 @@ function pageOf(r: Route): Page {
 	if (r.view === "approvals") return { kind: "approvals" };
 	if (inSettings(r)) return { kind: "settings" } as Page;
 	if (r.view === "plugin") return { kind: "plugin" } as Page;
-	if (r.view === "runs") return { kind: "runs" };
 	if (r.view === "run") return { kind: "run", id: r.id! };
+	if (r.view === "feed" && r.kind === "runs") return { kind: "runs" };
 	if (r.view === "feed") return { kind: "feed" };
 	if (r.view === "search") return { kind: "search", q: r.q || "" };
 	if (r.view === "bots") return { kind: "bots" };

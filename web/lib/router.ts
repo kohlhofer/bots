@@ -32,11 +32,13 @@ export function route(): Route & { path?: string[] } {
 	// A plugin's page; the rest of the path is the page's own (a task on the Board: #/plugin/tasks/board/<id>). Voice was the core's #/voice.
 	if (p[0] === "plugin" && p[1] && p[2]) return { view: "plugin", plugin: dec(p[1]), page: dec(p[2]), path: rest(p.slice(3)) };
 	if (p[0] === "voice") { location.replace("#/plugin/voice/talk"); return { view: "plugin", plugin: "voice", page: "talk" }; }
+	// Runs became a section of Activity, apart from its other kinds.
+	if (p[0] === "runs") { location.replace("#/feed/runs"); return { view: "feed", kind: "runs" }; }
 	if (p[0] === "feed") return { view: "feed", kind: p[1] || "all" };
 	// A page's short address (its alias): the Board is still #/board.
 	const aliased = p[0] ? pages.find((x) => x.alias === p[0] && (!x.place || x.place === "sidebar")) : null;
 	if (aliased) return { view: "plugin", plugin: aliased.plugin, page: aliased.id, path: rest(p.slice(1)) };
-	if (["approvals", "runs", "bots"].includes(p[0])) return { view: p[0] };
+	if (["approvals", "bots"].includes(p[0])) return { view: p[0] };
 	return { view: "home" };
 }
 

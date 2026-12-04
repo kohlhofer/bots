@@ -10,12 +10,22 @@ func newApprovals(before: Status?, now: Status?) -> Int {
 	return max(0, n - b)
 }
 
+/** The house's mood for the Dock icon, as the page's swarm shows it: a card waits on the owner ("needs"), some bot is working ("busy"),
+ * or all is quiet. Nil when bots does not answer, so the Dock keeps the plain icon. Pure, so a test covers it. */
+func dockMood(_ s: Status?) -> String? {
+	guard let s else { return nil }
+	if (s.approvals ?? 0) > 0 { return "needs" }
+	if !(s.running ?? []).isEmpty { return "busy" }
+	return "quiet"
+}
+
 @MainActor
 final class Watch {
 	private let client: Client
 	private var timer: Timer?
 	private(set) var last: Status?
 	private(set) var answered = false
+	private var mood: String?
 	var changed: (() -> Void)?
 
 	init(client: Client) {
@@ -39,7 +49,20 @@ final class Watch {
 		if arrived > 0 { notify(arrived, total: now?.approvals ?? arrived) }
 		let waiting = now?.approvals ?? 0
 		NSApp.dockTile.badgeLabel = waiting > 0 ? String(waiting) : nil
+		showMood(dockMood(now))
 		changed?()
+	}
+
+	/** The Dock icon follows the mood: busy is the app's own icon, needs and quiet are its two variants in the bundle (mac/build.sh).
+	 * A still picture, redrawn only when the mood changes; nil puts back the app's own icon. */
+	private func showMood(_ next: String?) {
+		guard next != mood else { return }
+		mood = next
+		guard let next, next != "busy", let url = Bundle.main.url(forResource: "icon-" + next, withExtension: "svg"), let image = NSImage(contentsOf: url) else {
+			NSApp.applicationIconImage = nil
+			return
+		}
+		NSApp.applicationIconImage = image
 	}
 
 	private func notify(_ arrived: Int, total: Int) {

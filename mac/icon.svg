@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+<defs>
+<linearGradient id="bg-grad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F6F1E7"/><stop offset="1" stop-color="#E7DECD"/></linearGradient>
+<radialGradient id="body-grad" gradientUnits="userSpaceOnUse" cx="468" cy="458" r="360"><stop offset="0" stop-color="#211E1C"/><stop offset="1" stop-color="#211E1C"/></radialGradient>
+</defs>
+<rect id="tile-bg" x="100" y="100" width="824" height="824" rx="186" fill="url(#bg-grad)"/>
+<ellipse id="shadow" cx="512" cy="752" rx="192" ry="20" fill="#5A4A30" fill-opacity="0.15"/>
+<g id="bot" transform="translate(512 640) scale(0.92) translate(-512 -640)">
+<g id="hair" transform="translate(507 340) rotate(18) scale(6.2)"><path d="M-7 3 C-6.6 -1 -6.2 -3 -5.6 -5.6 C-4.5 -3.6 -3.5 -2.6 -2.5 -1.6 C-2 -4.6 -1.2 -7 -0.2 -9 C0.8 -6.6 1.4 -4.1 1.6 -1.6 C2.8 -2.9 4 -4.1 5.6 -5.3 C6 -2.1 6.5 0 7 3 Z" fill="url(#body-grad)"/></g>
+<g id="arms" fill="none" stroke="#1E1C1A" stroke-width="36" stroke-linecap="round"><path id="arm-left" d="M310 610 Q262 590 236 520"/><path id="arm-right" d="M716 610 Q770 590 792 520"/></g><path id="body" d="M505 330 C648 326 738 425 738 565 C738 700 640 756 510 756 C372 756 286 700 288 572 C290 428 372 334 505 330 Z" fill="url(#body-grad)"/>
+<g id="eyes" fill="none" stroke="#FFFFFF" stroke-width="20" stroke-linecap="round"><path id="eye-left" d="M418 560 Q448 510 478 560"/><path id="eye-right" d="M550 556 Q580 506 610 556"/></g>
+<g id="cheeks" fill="#E8603C" fill-opacity="0.55">
+<ellipse cx="398" cy="618" rx="26" ry="14"/>
+<ellipse cx="630" cy="614" rx="26" ry="14"/>
+</g><path id="mouth" d="M466 616 Q514 700 562 616 Z" fill="#E8603C" stroke="#E8603C" stroke-width="10" stroke-linejoin="round"/>
+</g><g id="swarm"><g id="buddy-orange"><circle cx="758" cy="318" r="54" fill="#E8603C"/><circle cx="743" cy="312" r="8" fill="#FFFFFF"/><circle cx="773" cy="312" r="8" fill="#FFFFFF"/></g><g id="buddy-dark"><circle cx="266" cy="360" r="42" fill="#1E1C1A"/><circle cx="255" cy="356" r="7" fill="#FFFFFF"/><circle cx="277" cy="356" r="7" fill="#FFFFFF"/></g><g id="buddy-small"><circle cx="290" cy="770" r="32" fill="#E8603C"/><circle cx="281" cy="766" r="6" fill="#FFFFFF"/><circle cx="299" cy="766" r="6" fill="#FFFFFF"/></g><g id="buddy-tiny"><circle cx="776" cy="736" r="26" fill="#1E1C1A"/><circle cx="769" cy="733" r="5" fill="#FFFFFF"/><circle cx="783" cy="733" r="5" fill="#FFFFFF"/></g><circle id="dot-a" cx="420" cy="236" r="16" fill="#E8603C"/><circle id="dot-b" cx="630" cy="222" r="22" fill="#1E1C1A"/><circle id="dot-c" cx="196" cy="610" r="26" fill="#A89F90"/><circle id="dot-d" cx="842" cy="566" r="20" fill="#1E1C1A"/><circle id="dot-e" cx="566" cy="832" r="16" fill="#A89F90"/><circle id="dot-f" cx="204" cy="466" r="13" fill="#E8603C"/><circle id="dot-g" cx="440" cy="826" r="11" fill="#1E1C1A"/></g>
+</svg>

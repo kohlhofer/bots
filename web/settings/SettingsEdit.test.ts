@@ -352,7 +352,7 @@ test("after 90 seconds with no answer the page says where the log is, and keeps 
 
 test("a refusal of the restart is shown in words and nothing says it is restarting; where nothing supervises, the file is written and the owner restarts by hand", async (t) => {
 	const s = await shell(t, waiting());
-	s.page.on("POST", "/api/settings/restart", () => ({ status: 409, json: { error: "bots is not idle: ops is running. Restart when it finishes, or stop the run on the Runs page." } }));
+	s.page.on("POST", "/api/settings/restart", () => ({ status: 409, json: { error: "bots is not idle: ops is running. Restart when it finishes, or stop the run in Activity, under Runs." } }));
 	await s.press("Apply and restart…");
 	await s.press("Restart bots");
 	assert.match(s.text(), /bots is not idle: ops is running\./);

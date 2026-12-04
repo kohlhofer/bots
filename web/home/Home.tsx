@@ -2,7 +2,7 @@
 // working now and what is coming up. And the Bots place: every bot with what it is doing. A plugin's section on Home is its module's DOM.
 import { useState, type ReactNode } from "react";
 import {
-	api, canReply, clock, FAILED_PREFIX, firstLine, focusOnRender, hopLine, isFailedNotice, kindLabel, needsApproval, ownerOf,
+	api, canReply, clock, faceOf, FAILED_PREFIX, firstLine, focusOnRender, hopLine, isFailedNotice, kindLabel, needsApproval, ownerOf,
 	passedHere, pluginSections, plural, replyTo, runLink, runOwner, runWho, S, scrollToMessage, sendTo, soon, soonAt, stateOf, statusWord,
 	today, ulidDay, unreadFailures, unreadNotices, who, type Approval, type Message, type PersonaFull, type SurfaceRow,
 } from "../lib/index.ts";
@@ -219,7 +219,7 @@ function FoldedFailed({ owner, ms, open, k, since, toggleId }: { owner: string; 
 						<span className="why">{plural(ms.length, "failed run") + " since " + clock(new Date(since))}</span>
 						<button className="btn sm" id={buttonOf(k)} aria-label={"Dismiss the " + ms.length + " failed runs of " + who(owner)} aria-disabled={dismissing.has(k) ? "true" : undefined} onClick={() => void dismissMessages(ms, k)}>{dismissing.has(k) ? "Dismissing…" : "Dismiss"}</button>
 						<button className="link" id={toggleId} aria-expanded={open ? "true" : "false"} onClick={() => { if (open) openFailed.delete(owner); else openFailed.add(owner); focusOnRender(toggleId); render(); }}>{open ? "Hide them" : "Show them"}</button>
-						<a className="link" href="#/runs">Runs</a>
+						<a className="link" href="#/feed/runs">Runs</a>
 					</div>
 					<ErrorLine k={k} />
 				</div>
@@ -428,7 +428,7 @@ export function BotsMain() {
 						const unread = Math.max(p.unread, h.surfaces.filter((x) => x.persona === p.id).length);
 						return (
 							<a key={p.id} className="item bot-row" href={chatHref(p.id)}>
-								<Avatar id={p.id} size="lg" busy={st.busy} />
+								<Avatar id={p.id} size="lg" state={faceOf(p, unread)} live />
 								<div>
 									<div className="head"><span className="name">{who(p.id)}</span><span className={st.hot ? "accent" : ""}>{st.text}</span></div>
 									{p.description ? <div className="muted clamp c2">{p.description}</div> : null}
@@ -438,7 +438,7 @@ export function BotsMain() {
 						);
 					})}
 					{broken.map((id) => (
-						<a key={id} className="item bot-row" href={chatHref(id)}><Avatar id={id} size="lg" /><div><div className="head"><span className="name">{id}</span><span className="accent">persona.md has an error</span></div></div></a>
+						<a key={id} className="item bot-row" href={chatHref(id)}><Avatar id={id} size="lg" state="failed" live /><div><div className="head"><span className="name">{id}</span><span className="accent">persona.md has an error</span></div></div></a>
 					))}
 				</div>
 			) : (

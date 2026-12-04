@@ -310,7 +310,7 @@ describe("Dismiss", () => {
 		await s.draw();
 		const before = heads(s);
 		s.calls.length = 0;
-		await s.go("#/runs");
+		await s.go("#/feed/runs");
 		await s.go("#/");
 		expect(s.calls.filter((c) => c.method === "POST"), "no message was read by going away").toEqual([]);
 		expect(s.S.messages.map((m: Any) => m.done)).toEqual([false, false, false]);

@@ -255,7 +255,7 @@ export function settingsWrites(h: Helpers) {
 		if (r.upAt === undefined || r.now() - r.upAt < MIN_UPTIME_MS) return "bots started a moment ago; try again in a minute.";
 		const busy = r.busyWith();
 		// Work waits in the queue while the model does not answer, and then it never finishes by itself: say so, since the restart that would fix the model's address is the one refused.
-		if (busy.length) return `bots is not idle: ${busy.slice(0, 3).join(", ")}${busy.length > 3 ? `, and ${busy.length - 3} more` : ""}. ${r.model === true ? "Restart when it finishes, or stop the run on the Runs page." : "The model is not answering, so waiting work will not finish by itself. Stop it on the Runs page, or change bots.yaml by hand and restart bots."}`;
+		if (busy.length) return `bots is not idle: ${busy.slice(0, 3).join(", ")}${busy.length > 3 ? `, and ${busy.length - 3} more` : ""}. ${r.model === true ? "Restart when it finishes, or stop the run in Activity, under Runs." : "The model is not answering, so waiting work will not finish by itself. Stop it in Activity, under Runs, or change bots.yaml by hand and restart bots."}`;
 		const moved = (hooks.headSha ?? (() => headSha(CHECKOUT)))();
 		if (moved && r.sha && moved !== r.sha) return "bots' code changed since it started, so a restart is already on its way.";
 		return undefined;

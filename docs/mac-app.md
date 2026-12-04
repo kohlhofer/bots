@@ -17,7 +17,7 @@ A phone or another computer gets the same notifications from the page itself: Se
 
 ## Building it
 
-The source is `mac/` (Swift, AppKit and WebKit, no other dependencies); `swift test` in `mac/` runs its tests. `mac/build.sh` builds `mac/dist/Bots.app` and `mac/dist/Bots.dmg` for Apple silicon and Intel:
+The app's icon is the house's mark, the blob among its swarm: `mac/icon.swift` draws `mac/icon.svg` at each size an `.iconset` needs, and `mac/icon-small.svg` (the blob and its two biggest buddies, without the dots) at 16 and 32 points. While the app runs, the Dock icon follows the house's mood from `GET /api/status` (`dockMood` in `Watch.swift`): the plain icon while a bot works or bots does not answer, `mac/icon-needs.svg` (a hand raised) while a card waits, and `mac/icon-quiet.svg` (asleep) when nothing runs. It is a still picture, changed only when the mood does; unread messages are not in the status, so only a waiting card raises the hand. The source is `mac/` (Swift, AppKit and WebKit, no other dependencies); `swift test` in `mac/` runs its tests. `mac/build.sh` builds `mac/dist/Bots.app` and `mac/dist/Bots.dmg` for Apple silicon and Intel:
 
 ```sh
 mac/build.sh                                   # ad-hoc signed: opens on this Mac only

@@ -23,7 +23,7 @@ export function RunsBar() {
 	return (
 		<div className="bar">
 			<div className="row">
-				<div className="t"><h1>Runs</h1><div className="line"><span>{plural(runs.length, "run")}</span></div></div>
+				<div className="t"><h1>Runs</h1><div className="line"><span>{plural(runs.length, "run") + " on this day. Runs are not part of All, since most start from a message All already shows."}</span></div></div>
 				<div className="acts">
 					<div className="datebar">
 						<input type="date" aria-label="Day" value={ui.runsDate || today()} max={today()} onChange={(e) => {
@@ -91,7 +91,7 @@ function TxTurn({ m, i, r }: { m: TxMessage; i: number; r: RunFull }) {
 	return null;
 }
 
-/** A run's transcript and record: a run link may carry its date (#/runs/<id>/<date>); without one the run is looked up on the Runs page's day. */
+/** A run's transcript and record: a run link may carry its date (#/runs/<id>/<date>); without one the run is looked up in Activity, under Runs's day. */
 function useRun(id: string) {
 	useHouse(); // the names
 	const date = route().date || ui.runsDate || today();
@@ -115,7 +115,7 @@ export function RunBar({ id }: { id: string }) {
 				<div className="t"><h1>{runWho(r) + "’s run"}</h1><div className="line"><span className={st.cls}>{st.text}</span></div></div>
 				<div className="acts">
 					{r.status === "running" ? <StopButton r={r} /> : null}
-					<a className="link" href="#/runs">All runs</a>
+					<a className="link" href="#/feed/runs">All runs</a>
 					<a className="link" href={"#/p/" + encodeURIComponent(owner)}>{"Chat with " + who(owner)}</a>
 				</div>
 			</div>

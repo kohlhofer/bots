@@ -154,7 +154,7 @@ describe("the sheet", () => {
 		const scrollTo = window.scrollTo;
 		window.scrollTo = (() => { scrolled++; }) as typeof window.scrollTo;
 		try {
-			s.at("#/runs");
+			s.at("#/feed/runs");
 			await s.draw();
 			(q(s.root, "#app .col") as HTMLElement).scrollTop = 420;
 			await s.draw();

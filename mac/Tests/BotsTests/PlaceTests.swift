@@ -25,6 +25,14 @@ import Testing
 	#expect(place.installed == false)
 }
 
+@Test func theDockMoodIsNeedsThenBusyThenQuiet() throws {
+	let s = { (json: String) -> Status in try! JSONDecoder().decode(Status.self, from: Data(json.utf8)) }
+	#expect(dockMood(nil) == nil, "bots not answering keeps the plain icon")
+	#expect(dockMood(s("{\"model\":\"ok\",\"approvals\":0,\"running\":[]}")) == "quiet")
+	#expect(dockMood(s("{\"model\":\"ok\",\"approvals\":0,\"running\":[{\"persona\":\"ops\"}]}")) == "busy")
+	#expect(dockMood(s("{\"model\":\"ok\",\"approvals\":2,\"running\":[{\"persona\":\"ops\"}]}")) == "needs", "a card waiting wins over a run")
+}
+
 @Test func onlyARiseInApprovalsNotifies() throws {
 	let s = { (n: Int?) -> Status in try! JSONDecoder().decode(Status.self, from: Data((n.map { "{\"model\":\"ok\",\"approvals\":\($0)}" } ?? "{\"model\":\"ok\"}").utf8)) }
 	#expect(newApprovals(before: nil, now: s(3)) == 0, "the first answer only sets the count")
