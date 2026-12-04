@@ -11,7 +11,8 @@ export function Avatar({ id, size, busy, state, live }: { id: string; size?: "sm
 		const letter = id.startsWith("worker:") ? "w" : id.slice(0, 1);
 		return <span className={"av plain" + (size ? " " + size : "") + (busy ? " busy" : "")} aria-hidden="true">{letter}</span>;
 	}
-	return <Bot id={id} size={size} state={state || (busy ? "working" : "idle")} live={live || busy} label={undefined} />;
+	// A figure with no state of its own stands beside a message or an item it made: awake, eyes open, and still.
+	return <Bot id={id} size={size} state={state || (busy ? "working" : "awake")} live={live || busy} label={undefined} />;
 }
 
 export const Unread = ({ n }: { n: number }) => (n > 0 ? <span className="unread">{n > 99 ? "99+" : n}</span> : null);

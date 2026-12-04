@@ -232,8 +232,8 @@ button.link { font-weight: 500; }
 .swarm .orbit { transform-box: view-box; transform-origin: 51px 55px; }
 
 @media (prefers-reduced-motion: no-preference) {
-  /* Idle: a slow, barely-there breath. Nothing else. */
-  .bot.live.s-idle .fig { animation: bot-rest 6s var(--d) ease-in-out infinite; }
+  /* Idle: a very slow, gentle sway, each bot on its own time (--d), so the list is never quite still. */
+  .bot.live.s-idle .fig { animation: bot-rest 8s var(--d) ease-in-out infinite; }
   /* Arms come out when there is something to do or show. */
   .bot.live .arms { animation: bot-arms-in .35s cubic-bezier(.3,1.6,.5,1) both; }
   /* Working: zip to the left side and hammer, zip on top and drive screws, zip to the right side and turn the wrench, repeat. */
@@ -282,7 +282,8 @@ button.link { font-weight: 500; }
   .swarm.live.m-quiet .o2, .swarm.live.m-quiet .o4, .swarm.live.m-quiet .o6 { animation-delay: -2.5s; }
   .swarm.live.m-quiet .zz { animation: bot-z 4s ease-out infinite; }
 }
-@keyframes bot-rest { 50% { transform: rotate(var(--lean)) scale(1.012, .99); } }
+/* Resting: a very slow, gentle sway from side to side with a slight breath, so a list of resting bots never looks frozen. */
+@keyframes bot-rest { 0%, 100% { transform: rotate(calc(var(--lean) - 2deg)); } 25% { transform: rotate(var(--lean)) scale(1.012, .99); } 50% { transform: rotate(calc(var(--lean) + 2deg)); } 75% { transform: rotate(var(--lean)) scale(1.012, .99); } }
 @keyframes bot-arms-in { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
 @keyframes hair-boing { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-14deg) scaleY(1.1); } 50% { transform: rotate(10deg) scaleY(.9); } 70% { transform: rotate(-5deg); } }
 @keyframes hair-sway { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }

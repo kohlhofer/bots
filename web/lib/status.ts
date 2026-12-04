@@ -96,8 +96,9 @@ export function houseMood(): { mood: "needs" | "busy" | "quiet"; busy: boolean }
 	const needs = (S.approvals as Any[]).some(needsApproval) || ps.some((p) => p.unread > 0);
 	return { mood: needs ? "needs" : busy ? "busy" : "quiet", busy };
 }
-/** What a persona's figure shows (web/ui/Bot.tsx), most pressing first: broken, waiting on the owner, working, news, paused, idle. */
-export type BotState = "failed" | "waiting" | "working" | "unread" | "asleep" | "idle";
+/** What a persona's figure shows (web/ui/Bot.tsx), most pressing first: broken, waiting on the owner, working, news, paused, idle.
+ * `awake` is no state of the persona: it is the still face beside something it said or did, eyes open, since a message is not a nap. */
+export type BotState = "failed" | "waiting" | "working" | "unread" | "asleep" | "idle" | "awake";
 export function faceOf(p: Persona & { bots?: unknown }, unread = p.unread): BotState {
 	if (S.errors[p.id] && !p.bots) return "failed";
 	if ((S.approvals as Any[]).some((a) => a.persona === p.id && needsApproval(a))) return "waiting";

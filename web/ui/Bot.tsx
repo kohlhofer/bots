@@ -6,7 +6,7 @@
 import { useId, type CSSProperties } from "react";
 import { hue, type BotState } from "../lib/index.ts";
 
-type Shape = "round" | "squat" | "tall";
+type Shape = "round" | "squat" | "tall" | "box" | "pent" | "cloud" | "pear";
 type Hair = "curl" | "spikes" | "sprout" | "swoop" | "bun" | "tips";
 type Traits = { shape: Shape; lean: number; delay: number; hair: Hair };
 
@@ -15,7 +15,7 @@ export function traits(id: string): Traits {
 	let x = 2166136261 >>> 0;
 	for (const c of id) { x ^= c.codePointAt(0)!; x = Math.imul(x, 16777619) >>> 0; }
 	const pick = (n: number) => { const v = x % n; x = Math.imul(x ^ (x >>> 13), 0x5bd1e995) >>> 0; return v; };
-	const shape = (["round", "squat", "tall"] as const)[pick(3)];
+	const shape = (["round", "squat", "tall", "box", "pent", "cloud", "pear"] as const)[pick(7)];
 	const lean = [-7, 0, 0, 6][pick(4)];
 	const delay = pick(40) / 10;
 	return { shape, lean, delay, hair: (["curl", "spikes", "sprout", "swoop", "bun"] as const)[pick(5)] };
@@ -25,6 +25,10 @@ const BODY: Record<Shape, string> = {
 	round: "M49 27 C71 26 86 42 86 64 C86 86 70 96 50 96 C28 96 14 86 14 66 C15 43 28 28 49 27 Z",
 	squat: "M50 38 C76 37 92 52 92 70 C92 89 74 96 50 96 C25 96 8 89 9 71 C10 52 25 39 50 38 Z",
 	tall: "M50 20 C68 19 81 38 81 62 C81 87 67 96 50 96 C32 96 19 87 19 63 C19 38 32 21 50 20 Z",
+	box: "M30 30 H70 Q84 30 84 44 V82 Q84 96 70 96 H30 Q16 96 16 82 V44 Q16 30 30 30 Z",
+	pent: "M44 27 Q50 22 56 27 L81 46 Q87 51 85 58 L77 89 Q75 96 68 96 L32 96 Q25 96 23 89 L15 58 Q13 51 19 46 Z",
+	cloud: "M24 96 C12 96 8 84 12 76 C6 68 10 54 22 54 C22 40 36 32 46 38 C52 28 70 28 74 42 C86 42 94 54 88 66 C96 74 92 96 76 96 Z",
+	pear: "M50 24 C60 24 64 34 64 44 C64 52 70 56 76 62 C86 72 86 96 50 96 C14 96 14 72 24 62 C30 56 36 52 36 44 C36 34 40 24 50 24 Z",
 };
 // A tuft of hair grows out of the top of the body, in the body's own colour, so it reads as part of the shape. Drawn from (0, 0)
 // at the top of the head, sunk a little into the body.
@@ -37,10 +41,10 @@ const HAIR: Record<Hair, string> = {
 	tips: "M-7 3 C-6.6 -1 -6.2 -3 -5.6 -5.6 C-4.5 -3.6 -3.5 -2.6 -2.5 -1.6 C-2 -4.6 -1.2 -7 -0.2 -9 C0.8 -6.6 1.4 -4.1 1.6 -1.6 C2.8 -2.9 4 -4.1 5.6 -5.3 C6 -2.1 6.5 0 7 3 Z",
 	bun: "M-4.2 4 C-4.2 0 -6.6 -2.2 -6.6 -6.4 A6.6 6.6 0 1 1 6.6 -6.4 C6.6 -2.2 4.2 0 4.2 4 Z",
 };
-const TOP: Record<Shape, number> = { round: 28, squat: 39, tall: 21 };
-const FACE: Record<Shape, number> = { round: 0, squat: 5, tall: -3 };
+const TOP: Record<Shape, number> = { round: 28, squat: 39, tall: 21, box: 30, pent: 24, cloud: 34, pear: 24 };
+const FACE: Record<Shape, number> = { round: 0, squat: 5, tall: -3, box: 0, pent: 2, cloud: 6, pear: 7 };
 // Where the arms join the body: the left shoulder's x and y (the right one mirrors it).
-const SHOULDER: Record<Shape, [number, number]> = { round: [17, 72], squat: [12, 76], tall: [21, 70] };
+const SHOULDER: Record<Shape, [number, number]> = { round: [17, 72], squat: [12, 76], tall: [21, 70], box: [16, 72], pent: [17, 70], cloud: [11, 76], pear: [18, 76] };
 
 type Pose = "rest" | "up" | "raise" | "work" | "limp";
 // A right arm as offsets from its shoulder: the curve's control point, then the hand. A left arm mirrors it.

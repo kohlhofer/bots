@@ -14,6 +14,8 @@ describe("the figures", () => {
 		expect(traits("ops")).toEqual(traits("ops"));
 		const looks = new Set(["chief", "ops", "scout", "digest", "kb", "builder", "admin", "moon"].map((id) => JSON.stringify(traits(id))));
 		expect(looks.size, "eight bots do not all look alike").toBeGreaterThan(4);
+		const shapes = new Set(Array.from({ length: 200 }, (_, i) => traits("bot" + i).shape));
+		expect([...shapes].sort(), "every body shape turns up").toEqual(["box", "cloud", "pear", "pent", "round", "squat", "tall"]);
 	});
 
 	test("the face says the most pressing state: broken, then waiting on the owner, working, news, paused, idle", async () => {
@@ -47,13 +49,25 @@ describe("the figures", () => {
 		expect(houseMood()).toEqual({ mood: "needs", busy: false });
 	});
 
+	test("in the pane's list, a bot with nothing going on is drawn smaller; one with news or a run is not", async () => {
+		const s = await shellPage();
+		s.S.personas = [persona({ id: "ops" }), persona({ id: "chief", unread: 2 }), persona({ id: "scout", running: true })];
+		s.at("#/bots");
+		await s.draw();
+		const row = (id: string) => s.root.querySelector(`.pane .who a[href="#/p/${id}"]`)!;
+		expect(row("ops").classList.contains("quiet"), "resting").toBe(true);
+		expect(row("chief").classList.contains("quiet"), "has news").toBe(false);
+		expect(row("scout").classList.contains("quiet"), "working").toBe(false);
+	});
+
 	test("the avatar: a persona's figure moves only when live; the owner is a letter and bots is the swarm", async () => {
 		const s = await shellPage();
 		s.S.personas = [persona()];
 		const { Avatar } = await import("../shell/Avatar.tsx");
 		const { container } = render(<div><Avatar id="ops" /><Avatar id="ops" state="unread" live /><Avatar id={s.S.owner.id} /><Avatar id="bots" /></div>);
 		const [still, live] = [...container.querySelectorAll(".bot")];
-		expect(still.className).toContain("s-idle");
+		expect(still.className, "beside something it said, a bot is awake, not resting").toContain("s-awake");
+		expect(still.querySelectorAll(".eyes ellipse").length, "with its eyes open").toBe(2);
 		expect(still.className, "a figure in a list of old items stays still").not.toContain("live");
 		expect(live.className).toContain("s-unread");
 		expect(live.className).toContain("live");

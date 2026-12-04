@@ -2,6 +2,13 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.5
+
+- Bots come in more shapes: besides round, squat and tall, a bot can now be a rounded square, a pentagon, a cloud or a pear. The name still picks the shape, so some of your bots will look a little different.
+- A resting bot sways slowly and gently, so the sidebar never looks frozen.
+- Next to its own past messages, a bot is awake with its eyes open instead of asleep, and in its own chat it is a little bigger.
+- In the sidebar, bots with nothing going on are drawn a little smaller, so the ones working, asking or with news stand out.
+
 ## 0.7.4
 
 - Every bot has its own little character now instead of a letter. A bot's name decides its color, its body shape and its tuft of hair, so it always looks the same.

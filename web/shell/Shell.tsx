@@ -161,9 +161,12 @@ function Side({ r, pane }: { r: Route; pane: Pane }) {
 				<div className="who" role="list" aria-label="Bots">
 					{h.personas.map((p) => {
 						const st = stateOf(p);
+						const face = faceOf(p, unreadOf(h, p.id, p.unread));
+						// A bot with nothing going on (resting or paused) stands a little smaller, so the eye goes to the ones that do.
+						const quiet = face === "idle" || face === "asleep";
 						return (
-							<a key={p.id} href={"#/p/" + encodeURIComponent(p.id)} className={r.id === p.id ? "on" : ""}>
-								<Avatar id={p.id} state={faceOf(p, unreadOf(h, p.id, p.unread))} live />
+							<a key={p.id} href={"#/p/" + encodeURIComponent(p.id)} className={[r.id === p.id ? "on" : "", quiet ? "quiet" : ""].filter(Boolean).join(" ")}>
+								<Avatar id={p.id} state={face} live />
 								<span className="txt"><span className="name">{who(p.id)}</span><span className={"state" + (st.hot ? " hot" : "")}>{st.text}</span></span>
 								<Unread n={unreadOf(h, p.id, p.unread)} />
 							</a>
