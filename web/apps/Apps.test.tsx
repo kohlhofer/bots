@@ -498,10 +498,10 @@ test("Add MCP server: a name from the address, Look asks the server and shows on
 	expect(p.model.suggestName("https://api.githubcopilot.com/mcp/")).toBe("githubcopilot");
 	expect(p.model.suggestName("not a url")).toBe("");
 	const form = () => p.root.querySelector('section[aria-label="Add MCP server"]') as HTMLElement;
-	const field = (label: string) => form().querySelector(`input[aria-label="${label}"]`) as HTMLInputElement;
+	const field = (label: string) => form().querySelector(`[aria-label="${label}"]`) as HTMLInputElement;
 	// A server behind a sign-in that registers bots: the token field only when asked for.
 	await p.press("Add MCP server");
-	await fire(field("Server address"), "input", { target: { value: "https://mcp.notes.example/mcp" } });
+	await fire(field("Server address or setup"), "input", { target: { value: "https://mcp.notes.example/mcp" } });
 	p.on("POST", "/api/connections/look", () => ({ found: { kind: "oauth", url: "https://mcp.notes.example/mcp", register: true, provider: "mcp.notes.example", scopes: ["read"], pkce: "s256" }, redirects: ["http://127.0.0.1:7766/oauth/callback"] }));
 	await p.press("Look");
 	await settle();
@@ -520,7 +520,7 @@ test("Add MCP server: a name from the address, Look asks the server and shows on
 	expect(form(), "the form is closed").toBe(null);
 	// A server that takes a token: the field, emptied before the request leaves, sent after the app is added.
 	await p.press("Add MCP server");
-	await fire(field("Server address"), "input", { target: { value: "https://mcp.tok.example/mcp" } });
+	await fire(field("Server address or setup"), "input", { target: { value: "https://mcp.tok.example/mcp" } });
 	p.on("POST", "/api/connections/look", () => ({ found: { kind: "token", url: "https://mcp.tok.example/mcp", scheme: "Bearer" }, redirects: [] }));
 	await p.press("Look");
 	await settle();
@@ -537,12 +537,88 @@ test("Add MCP server: a name from the address, Look asks the server and shows on
 	expect(token.value, "emptied").toBe("");
 	// A server that does not answer: the reason, and no Add.
 	await p.press("Add MCP server");
-	await fire(field("Server address"), "input", { target: { value: "https://down.example/mcp" } });
+	await fire(field("Server address or setup"), "input", { target: { value: "https://down.example/mcp" } });
 	p.on("POST", "/api/connections/look", () => ({ found: { kind: "failed", url: "https://down.example/mcp", why: "The server could not be reached (ENOTFOUND)." }, redirects: [] }));
 	await p.press("Look");
 	await settle();
 	expect(pageText(form())).toContain("The server could not be reached (ENOTFOUND).");
 	expect(p.button("Add server")).toBe(undefined);
+});
+
+test("Add MCP server from a paste: the server tries it and adds it, says how many tools; a refused key is typed again in place, a taken name changed, and a setup with no key goes on to Look", async () => {
+	const p = await appsPage();
+	const form = () => p.root.querySelector('section[aria-label="Add MCP server"]') as HTMLElement;
+	const field = (label: string) => form().querySelector(`[aria-label="${label}"]`) as HTMLInputElement;
+	const KEY = "lin_api_PASTED_0123456789"; // gitleaks:allow (a stand-in key)
+	const text = `claude mcp add --transport http linear https://mcp.linear.app/mcp --header "Authorization: Bearer ${KEY}"`;
+	const found = { name: "linear", url: "https://mcp.linear.app/mcp", description: "", header: "Authorization" };
+	await p.press("Add MCP server");
+	await fire(field("Server address or setup"), "input", { target: { value: text } });
+	// The name is taken: nothing added, and the name in place to change.
+	let answer: Record<string, unknown> = { error: "There is already an app called linear. Pick another name.", fix: "name", found };
+	let status = 409;
+	p.on("POST", "/api/connections/paste", () => ({ status, json: answer }));
+	const pasted = () => p.calls.filter((c) => c.path === "/api/connections/paste").map((c) => c.body);
+	{
+		await p.press("Look");
+		await settle();
+		expect(pasted()).toEqual([{ text, version: "v1" }]);
+		expect(pageText(form())).toContain("There is already an app called linear.");
+		expect(field("Name").value).toBe("linear");
+		await fire(field("Name"), "input", { target: { value: "linear-work" } });
+		// The server refuses the key: a key field in place, with the header it goes in.
+		answer = { error: "The server refused the key (HTTP 401). Check it, then type or paste it again.", fix: "key", found: { ...found, name: "linear-work" } };
+		status = 422;
+		await p.press("Try again");
+		await settle();
+		expect(pasted().at(-1)).toEqual({ text, version: "v1", name: "linear-work" });
+		expect(pageText(form())).toContain("The server refused the key (HTTP 401).");
+		expect(pageText(form())).toMatch(/With its key in Authorization/);
+		expect(field("Name").value, "the name typed stays").toBe("linear-work");
+		const key = form().querySelector('input[data-key="secret:mcp.pastekey"]') as HTMLInputElement;
+		expect(key, "a key field").toBeTruthy();
+		expect(key.type).toBe("password");
+		// An empty key is not sent.
+		const before = pasted().length;
+		await p.press("Try again");
+		expect(pasted().length).toBe(before);
+		expect(pageText(form())).toMatch(/Type or paste the secret first/);
+		// The key typed in place goes with the same text, and the field is emptied before the request leaves; then it is added, and the
+		// form says how many tools the server has.
+		key.value = "lin_api_FIXED_0123456789"; // gitleaks:allow
+		answer = { connection: "linear-work", version: "v2", tools: 12 };
+		status = 201;
+		p.on("GET", "/api/connections", () => ({ connections: [app("linear-work", { type: "mcp", auth: "bearer" })], ...connInfo({ version: "v2" }) }));
+		await p.press("Try again");
+		await settle();
+		expect(pasted().at(-1)).toEqual({ text, version: "v1", name: "linear-work", secret: "lin_api_FIXED_0123456789" }); // gitleaks:allow
+		expect(key.value, "emptied").toBe("");
+		expect(pageText(form())).toMatch(/Connected: 12 tools\. linear-work is added\./);
+		expect(pageText(p.root)).toMatch(/linear-work/);
+		await p.press("Done");
+		expect(form(), "closed").toBe(null);
+		// A setup with no key: discovery takes over with the address and the name it gave.
+		await p.press("Add MCP server");
+		await fire(field("Server address or setup"), "input", { target: { value: JSON.stringify({ mcpServers: { Notes: { url: "https://mcp.notes.example/mcp" } } }) } });
+		answer = { next: "look", found: { name: "notes", url: "https://mcp.notes.example/mcp", description: "", header: null } };
+		status = 200;
+		p.on("POST", "/api/connections/look", () => ({ found: { kind: "none", url: "https://mcp.notes.example/mcp" }, redirects: [] }));
+		await p.press("Look");
+		await settle();
+		expect(p.calls.find((c) => c.path === "/api/connections/look")!.body).toEqual({ url: "https://mcp.notes.example/mcp" });
+		expect(field("Name").value).toBe("notes");
+		expect(pageText(form())).toMatch(/Needs no sign-in/);
+		// A refusal the server read nothing from is shown as it is.
+		await p.press("Cancel");
+		await p.press("Add MCP server");
+		await fire(field("Server address or setup"), "input", { target: { value: '{"mcpServers": {"fs": {"command": "npx"}}}' } });
+		answer = { error: "This is a stdio server, a program that runs on your computer. bots only adds HTTP servers here: use the server's https address, if it has one." };
+		status = 400;
+		await p.press("Look");
+		await settle();
+		expect(pageText(form())).toMatch(/bots only adds HTTP servers here/);
+		expect(p.button("Add server")).toBe(undefined);
+	}
 });
 
 // ---- a plugin's apps tab ----

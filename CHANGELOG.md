@@ -2,6 +2,22 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.7
+
+- A goal that stops getting anywhere ends on its own as stalled: two rounds with no tool call that worked, or the same error three rounds in a row. Continue picks it up again.
+- A bot whose runs fail five times in an hour is muted: its schedules, jobs and messages from other bots wait until you press Unmute in its chat. Home, its Setup page, the daily digest and agents over MCP all say so. What you ask it still runs.
+- Old sessions are cleared out of the session store 90 days after they ended, so `runs/pi-bots.sqlite` stops growing without end. Their transcripts are kept as files in `runs/transcripts/`.
+- Edit a bot's memory on its Setup page, Admin's too. A save waits until the bot is not running, and Activity shows the edit.
+- Paste an MCP server's settings (the JSON a service gives you, or a command line) into Settings, Connections to add an HTTP server: bots tries the connection first and keeps the key in the Keychain. A plain address still opens Look.
+- Each bot can run on its own model: name one of the `models:` entries in its persona.md with `bots.model`. The checks and builds stay on the default model. Older releases refuse a bot that has this key.
+- When a bot changes its own skills or schedule, its chat shows what changed with an Undo button, for 14 days.
+- The daily digest: turn on `digest: {daily: true}` for a short note each evening (18:00, or `daily_at`) on what each bot made that day and what of it waits for you, with links into the page. A muted or paused bot is named there too. Older releases refuse a house with these keys.
+- Each message a bot gets says how far to trust it: your own request, a teammate's, a scheduled one on your behalf, or information only.
+- Answers in an agent's thread no longer fill Home's unread, until you join that thread.
+- Allowed and Undo in Activity, and the cap on a standing permission, now read the decision log.
+- Bots.app saves downloads (a bot's Export, for one) to your Downloads folder.
+- Plugins get API 13: a run's summary, build and browsing, a persona's `capped` and `muted`, and what waits for the owner.
+
 ## 0.7.6
 
 - A companion: a small voice device for your desk. An AIPI Lite running the bots companion firmware shows your voice bot as the page draws it, moving with what the bot is doing, and talks to it. Hold its right button and speak, or tap it and just talk; the left button shows all your bots. Turn it on in Settings, General (voice must be on too), then set it up in Settings, Companion with the device plugged in: choose the Wi-Fi network, type its password, and it connects. The password goes over the cable to the device and nowhere else ([Companion](docs/companion.md)).

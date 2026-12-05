@@ -80,9 +80,9 @@ const MEANS: Record<string, string> = {
 	finished_silent: "The bot finished without writing back.",
 	failed: "The bot's run failed. Ask again, or ask its owner to look in bots.",
 	expired: "Nothing came back for hours; this request is no longer tracked.",
-	paused: "Its owner has paused this bot. The request waits and the bot starts on it when its owner resumes it; nothing is lost.",
+	paused: "Its owner has paused this bot, or bots held it after repeated failures. The request waits and the bot starts on it when its owner resumes it; nothing is lost.",
 };
-const PAUSED_NOTE = "paused by its owner: requests wait until its owner resumes it";
+const PAUSED_NOTE = "paused by its owner, or held after repeated failures: requests wait until its owner resumes it";
 
 /** A request that has not started, to a bot its owner paused, says so: `paused` in place of `queued`. */
 const shown = (status: string, bot: string, env: ToolEnv) => (status === "queued" && env.bots().some((b) => b.id === bot && b.paused) ? "paused" : status);

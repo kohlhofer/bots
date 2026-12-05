@@ -5,6 +5,8 @@
 // with PKCE, and the sign-in names the resource (RFC 8707). A 401 with none of that is a server that takes a token. `look` asks and changes
 // nothing; `register` is the one step that makes something at the provider, run when the owner adds the app. Nothing here follows a redirect,
 // reads more than 256 KB of an answer or waits more than 10 seconds on one.
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { isLoopback, parseBase } from "./connections.ts";
 
 export type Fetch = typeof fetch;
@@ -251,4 +253,51 @@ export function mcpDefinition(found: Exclude<Look, { kind: "failed" }>, descript
 			token_auth: client.token_auth,
 		},
 	};
+}
+
+/** What a handshake with a server found: how many tools it lists, or why it failed (`status` the HTTP status that ended it, if one did). */
+export type Probe = { ok: true; tools: number } | { ok: false; status?: number; why: string };
+
+/**
+ * A full MCP handshake with the headers a server will be sent (`initialize`, then `tools/list` through every page), before anything is
+ * written: what the paste route checks before it adds a server. No redirect is followed, each request waits at most 10 seconds, and the
+ * sentence for a failure is our own, never the server's text (which could quote the key back).
+ */
+export async function probe(url: string, headers: Record<string, string>, f: Fetch = fetch): Promise<Probe> {
+	let status: number | undefined;
+	let redirect: number | undefined;
+	const guarded: Fetch = async (input, init) => {
+		const signal = init?.signal ? AbortSignal.any([init.signal, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS);
+		const res = await f(input, { ...init, redirect: "manual", signal });
+		if (res.status >= 300 && res.status < 400) {
+			redirect = res.status;
+			await res.body?.cancel().catch(() => {});
+			throw new Error("redirect");
+		}
+		if (res.status >= 400) status = res.status;
+		return res;
+	};
+	const client = new Client({ name: "bots", version: "1" });
+	try {
+		await client.connect(new StreamableHTTPClientTransport(new URL(url), { requestInit: { headers }, fetch: guarded }), { timeout: TIMEOUT_MS });
+		let tools = 0;
+		let cursor: string | undefined;
+		for (let page = 0; page < 50; page++) {
+			const r = await client.listTools(cursor ? { cursor } : undefined, { timeout: TIMEOUT_MS });
+			tools += r.tools.length;
+			cursor = r.nextCursor;
+			if (!cursor) break;
+		}
+		return { ok: true, tools };
+	} catch (err) {
+		const e = err as { name?: string; code?: unknown; cause?: { code?: string } };
+		if (redirect) return { ok: false, status: redirect, why: `The server answered with a redirect (${redirect}), which is not followed: use the address it redirects to.` };
+		if (status === 401 || status === 403) return { ok: false, status, why: `The server refused the key (HTTP ${status}). Check it, then type or paste it again.` };
+		if (status) return { ok: false, status, why: `The server answered ${status} to an MCP handshake: check the address (it is often the one ending in /mcp).` };
+		if (e.name === "TimeoutError" || e.code === -32001) return { ok: false, why: "The server did not answer in 10 seconds." };
+		if (e.cause?.code || e.name === "TypeError") return { ok: false, why: `The server could not be reached (${e.cause?.code ?? "no answer"}).` };
+		return { ok: false, why: "The server answered, but not as an MCP server: check the address (it is often the one ending in /mcp)." };
+	} finally {
+		await client.close().catch(() => {});
+	}
 }

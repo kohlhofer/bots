@@ -12,6 +12,7 @@ import { localDate, localIso, people } from "./records.ts";
 import { escapeControls, truncateBytes } from "./text.ts";
 import type { Owner } from "./owner.ts";
 import { dropAnswered } from "./pending-cards.ts";
+import type { Stall } from "./stall.ts";
 
 /** A proposal's answer to the admin (runtime.ts tell). */
 const PROPOSAL_ANSWER = /^(approved|rejected|stale)-prop_[0-9A-Z]{26}$/;
@@ -69,6 +70,10 @@ export type ContinueCard = {
 	retry?: boolean;
 	/** A goal's next round: the runtime asked, not the owner, so it stays off the Approvals page and counts against the rate. */
 	goal?: GoalMark;
+	/** The stall guard's count over the chain of continuations this card ends (src/stall.ts). */
+	stall?: Stall;
+	/** Why the chain stalled, in words: the card still offers Continue, and says so. */
+	stalled?: string;
 	decision?: string;
 	decided_at?: string;
 	note?: string;
@@ -176,5 +181,5 @@ export function originLine(o: Origin | undefined, name: (id: string) => string, 
  */
 export function limitJson(c: LimitCard, name: (id: string) => string, ownerId: string, continued?: { picksUp: boolean; toolCalls: number; asksForGated: boolean }) {
 	if (c.kind === "rate") return { kind: "limit", limit: "rate", id: c.id, persona: c.persona, runs: c.runs, asked_at: c.asked_at, until: c.until };
-	return { kind: "limit", limit: "continue", id: c.id, persona: c.persona, run: c.run, run_started: c.run_started, stopped: c.stopped, origin_line: originLine(c.origin, name, ownerId), summary: c.summary, attempt: c.attempt, asked_at: c.asked_at, approved: !!c.approved_at, picks_up: continued?.picksUp ?? false, tool_calls: continued?.toolCalls ?? 0, asks_for_gated: continued?.asksForGated ?? false };
+	return { kind: "limit", limit: "continue", id: c.id, persona: c.persona, run: c.run, run_started: c.run_started, stopped: c.stopped, origin_line: originLine(c.origin, name, ownerId), summary: c.summary, attempt: c.attempt, asked_at: c.asked_at, approved: !!c.approved_at, stalled: c.stalled ?? null, picks_up: continued?.picksUp ?? false, tool_calls: continued?.toolCalls ?? 0, asks_for_gated: continued?.asksForGated ?? false };
 }

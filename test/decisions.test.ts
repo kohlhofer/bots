@@ -8,7 +8,7 @@ import { after, test } from "node:test";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { readCard, readPendingCards } from "../src/approval.ts";
 import { connectionsOf } from "../src/connections.ts";
-import { argsSummary, decisionText, recordDecision, runDecisions, setDecisionLog, type Decision } from "../src/decisions.ts";
+import { argsSummary, decisionText, recordDecision, runDecisions, scanBack, setDecisionLog, type Decision } from "../src/decisions.ts";
 import { memoryStore } from "../src/keychain.ts";
 import { localDate } from "../src/records.ts";
 import { callTools, makeHouse, openRuntime, persona, until } from "./helpers.ts";
@@ -41,6 +41,20 @@ test("a line keeps the argument names and a hash, never a value; a run's lines c
 	assert.equal(decisionText(r1[0], (id) => id, "alex"), "github/create_issue ran without a card: you alone started this fresh run and it had read nothing from outside.");
 	assert.equal(decisionText(r1[1], (id) => id, "alex"), "You approved card mcp_2 for github/create_issue.");
 	assert.deepEqual(runDecisions(h, "R9", "2026-11-30"), []);
+});
+
+test("scanBack reads newest first across chunks and months, and stops at its start or when told", () => {
+	const h = makeHouse({ dev: persona("Dev.") });
+	const end = Date.parse("2026-12-01T00:30:00");
+	// 3,000 lines a minute apart, from late November into December: more than one 64 KB chunk in each file.
+	for (let i = 2999; i >= 0; i--) recordDecision(h, { kind: "allowed", source: "gate", persona: "dev", run: `R${i}`, op: "x/y", reason: "é".repeat(20) }, end - i * 60_000);
+	const seen: string[] = [];
+	scanBack(h, end - 2000 * 60_000, end, (d) => (seen.push(d.run), true));
+	assert.equal(seen.length, 2001);
+	assert.deepEqual([seen[0], seen[1], seen.at(-1)], ["R0", "R1", "R2000"], "newest first, to the start");
+	const few: string[] = [];
+	scanBack(h, 0, end, (d) => (few.push(d.run), few.length < 3));
+	assert.deepEqual(few, ["R0", "R1", "R2"]);
 });
 
 test("a line that cannot be written is one WARN, and the caller goes on", () => {

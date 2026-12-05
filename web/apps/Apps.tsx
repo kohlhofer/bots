@@ -1,7 +1,7 @@
 // The MCP & APIs tab of Settings: the table of the apps added here (MCP servers and REST APIs), their secrets and sign-ins, which bots hold
 // each, and the forms that add one. A plugin that adds apps (Composio) has a tab of its own, with the table of its apps above its page.
 // A persona's Setup shows the panel of the apps it holds (AppPanel).
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { api, appsTabSection, loadConnections, S, secretFields, secretProblem, who, type PluginPage } from "../lib/index.ts";
 import { DomHost } from "../shell/DomHost.tsx";
 import { PluginViewBody } from "../plugins/View.tsx";
@@ -334,22 +334,33 @@ function AppFormView({ close }: { close(): void }) {
 type Found = { kind: "none" | "token" | "oauth" | "failed"; url: string; why?: string; server?: { name?: string; title?: string } | null; provider?: string; register?: boolean; scopes: string[] };
 type McpForm = { url: string; name: string; description: string; found: Found | null; redirects: string[]; use_token: boolean; client_id: string; confidential: boolean };
 const blankMcp = (): McpForm => ({ url: "", name: "", description: "", found: null, redirects: [], use_token: false, client_id: "", confidential: false });
+/** What the server read from a paste (never the key), what the owner is asked to fix in place, and the tools of a server just added. */
+type Pasted = { found: { name: string; url: string; description: string; header: string | null }; fix: "" | "key" | "name"; added?: { name: string; tools: number } };
+type PasteAnswer = { next?: "look"; found?: Pasted["found"]; fix?: "key" | "name"; connection?: string; tools?: number; version?: string; error?: string };
+/** A bare address goes to discovery as it always did; anything else is a setup the server reads (POST /api/connections/paste). */
+const isAddress = (t: string) => /^https?:\/\/\S+$/i.test(t.trim());
+const toolCount = (n: number) => (n === 1 ? "1 tool" : n + " tools");
 
 function McpFormView({ close }: { close(): void }) {
 	const [f, setF] = useState<McpForm>(blankMcp);
 	const [busy, setBusy] = useState(false);
 	const [msg, setMsg] = useState("");
+	const [paste, setPaste] = useState<Pasted | null>(null);
+	// The box is not controlled: a pasted setup may hold a key, and React state never does. Its text is read when it is sent.
+	const box = useRef<HTMLTextAreaElement>(null);
 	const put = (patch: Partial<McpForm>) => setF((x) => ({ ...x, ...patch }));
 	const x = f.found;
-	const done = () => { dropSecret("mcp.secret"); close(); };
-	const look = async () => {
+	const done = () => { dropSecret("mcp.secret"); dropSecret("mcp.pastekey"); if (box.current) box.current.value = ""; close(); };
+	const look = async (address?: string) => {
 		if (busy) return;
-		if (!f.url.trim()) { setMsg("Type the server's address."); return; }
+		const raw = (address ?? box.current?.value ?? "").trim();
+		if (!raw) { setMsg("Paste the server's address or its setup."); return; }
+		if (!isAddress(raw)) return pasteAdd();
 		setBusy(true);
 		setMsg("");
-		put({ found: null });
+		put({ found: null, url: raw });
 		try {
-			const d = (await api("/api/connections/look", { method: "POST", body: JSON.stringify({ url: f.url.trim() }) })) as { found: Found; redirects?: string[] };
+			const d = (await api("/api/connections/look", { method: "POST", body: JSON.stringify({ url: raw }) })) as { found: Found; redirects?: string[] };
 			setF((cur) => ({
 				...cur,
 				found: d.found,
@@ -362,6 +373,57 @@ function McpFormView({ close }: { close(): void }) {
 			setMsg((e as Error).message);
 		}
 		setBusy(false);
+	};
+	/**
+	 * A pasted setup: the server reads it, tries the handshake with its header and adds it only if that worked. One with no header goes on to
+	 * Look. A refused or placeholder key, or a name that is taken, is fixed here and sent again with the same text.
+	 */
+	const pasteAdd = async () => {
+		if (busy) return;
+		const text = box.current?.value ?? "";
+		const body: Record<string, unknown> = { text, version: connInfo()!.version };
+		// Once the server has read it, the name on the form is the one it gets (the one the paste gave, or the owner's).
+		if (paste && f.name.trim()) body.name = f.name.trim();
+		const el = secretFields.get("mcp.pastekey");
+		if (paste?.fix === "key") {
+			const value = el ? el.value : "";
+			const bad = secretProblem(value);
+			if (bad) { setMsg(bad); return; }
+			el!.value = "";
+			body.secret = value;
+		}
+		setBusy(true);
+		setMsg("");
+		let d: PasteAnswer;
+		try {
+			d = (await api("/api/connections/paste", { method: "POST", body: JSON.stringify(body) })) as PasteAnswer;
+		} catch (e) {
+			const data = ((e as { data?: PasteAnswer }).data || {}) as PasteAnswer;
+			setBusy(false);
+			setMsg((e as Error).message);
+			if (data.found) {
+				setPaste({ found: data.found, fix: data.fix || (paste && paste.fix) || "" });
+				if (data.fix === "name" || !f.name) put({ name: data.found.name });
+			}
+			return;
+		}
+		if (d.next === "look" && d.found) {
+			// No key in it: discovery finds what the server needs, as for an address typed alone.
+			setPaste(null);
+			put({ name: d.found.name, description: d.found.description });
+			setBusy(false);
+			if (box.current) box.current.value = d.found.url;
+			await look(d.found.url);
+			return;
+		}
+		connInfo()!.version = d.version!;
+		await loadConnections();
+		dropSecret("mcp.pastekey");
+		if (box.current) box.current.value = "";
+		setPaste({ found: paste ? paste.found : { name: d.connection!, url: "", description: "", header: null }, fix: "", added: { name: d.connection!, tools: d.tools || 0 } });
+		if (d.error) setMsg(d.error);
+		setBusy(false);
+		render();
 	};
 	/** Adds it: the server registers bots where it can, then a token is stored or the sign-in starts, one step after another. */
 	const add = async () => {
@@ -404,14 +466,39 @@ function McpFormView({ close }: { close(): void }) {
 		render();
 		if (d.next === "connect" && !ui.msg) await startConnect(name);
 	};
-	const text = (key: "url" | "name" | "description" | "client_id", attrs: Record<string, unknown> = {}) => (
+	const text = (key: "name" | "description" | "client_id", attrs: Record<string, unknown> = {}) => (
 		<input type="text" className="app-in" value={f[key] || ""} autoComplete="off" spellCheck={false} data-key={"mcp:" + key} onChange={(e) => put({ [key]: e.target.value })} {...attrs} />
 	);
 	const ready = !!x && x.kind !== "failed";
+	const added = paste && paste.added;
+	if (added) {
+		return (
+			<section aria-label="Add MCP server">
+				<h2 className="set-h">Add MCP server</h2>
+				<p className="ok" role="status">{"Connected: " + toolCount(added.tools) + ". " + added.name + " is added."}</p>
+				{msg ? <div className="error-line" role="status">{msg}</div> : null}
+				<Help>Turn it on for each bot in its row below. Tools that change something ask you first.</Help>
+				<div className="actions" style={{ marginTop: 10 }}><button className="btn primary" onClick={done}>Done</button></div>
+			</section>
+		);
+	}
+	const fixing = paste && !x ? paste : null;
 	return (
 		<section aria-label="Add MCP server">
 			<h2 className="set-h">Add MCP server</h2>
-			<Row k="Server address">{text("url", { placeholder: "https://mcp.example.com/mcp", "aria-label": "Server address", onKeyDown: (e: React.KeyboardEvent) => { if (e.key === "Enter") void look(); } })}<Help>The address the service gives for its MCP server, often ending in /mcp.</Help></Row>
+			<Row k="Server">
+				<textarea ref={box} className="app-in" rows={3} spellCheck={false} autoComplete="off" data-key="mcp:url" aria-label="Server address or setup" placeholder="https://mcp.example.com/mcp"
+					onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && (e.metaKey || e.ctrlKey || isAddress(e.currentTarget.value))) { e.preventDefault(); void look(); } }}
+					onChange={() => { if (paste) { setPaste(null); setMsg(""); } }} />
+				<Help>Its address, often ending in /mcp, or the setup the service gives you: a claude mcp add line or a JSON block with mcpServers. HTTP servers only. A key in it is tried, then kept on the computer bots runs on, never in a file.</Help>
+			</Row>
+			{fixing ? (
+				<>
+					<Row k="Found"><span className="mono">{fixing.found.url}</span>{fixing.found.header ? <Help>{"With its key in " + fixing.found.header}</Help> : null}</Row>
+					{fixing.fix === "key" ? <Row k="Key"><SecretField label={"The key for " + (fixing.found.header || "the server")} k="mcp.pastekey" onEnter={() => void pasteAdd()} /><Help>{"Sent in " + fixing.found.header + " in place of the pasted one."}</Help></Row> : null}
+					{fixing.fix === "name" || f.name ? <Row k="Name">{text("name", { "aria-label": "Name" })}<Help>Lowercase letters, digits, - and _. The bots see its tools as name_tool.</Help></Row> : null}
+				</>
+			) : null}
 			{x && x.kind !== "failed" ? (
 				<>
 					<Row k="What it needs">
@@ -437,6 +524,7 @@ function McpFormView({ close }: { close(): void }) {
 			{msg ? <div className="error-line" role="status">{msg}</div> : null}
 			<div className="actions" style={{ marginTop: 10 }}>
 				{ready ? <button className="btn primary" disabled={busy} onClick={() => void add()}>{busy ? "Adding…" : "Add server"}</button>
+					: fixing ? <button className="btn primary" disabled={busy} onClick={() => void pasteAdd()}>{busy ? "Trying the server…" : "Try again"}</button>
 					: <button className="btn primary" disabled={busy} onClick={() => void look()}>{busy ? "Asking the server…" : "Look"}</button>}
 				{ready && !busy ? <LinkBtn onClick={() => { put({ found: null }); setMsg(""); }}>Change the address</LinkBtn> : null}
 				{busy ? null : <LinkBtn onClick={done}>Cancel</LinkBtn>}

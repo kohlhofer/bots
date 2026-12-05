@@ -7,6 +7,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
+import { Server } from "@modelcontextprotocol/sdk/server/index.js";
+import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
 import { places, policy, type BuildDeps } from "../src/build.ts";
 import { parseConnection, readConnections, readConnectionsFile } from "../src/connections.ts";
@@ -908,6 +910,123 @@ test("a git card's Add writes the definition the server builds from the card, sh
 		assert.equal((await s.setSecret("sites-git", "secret", "github_pat_abc")).status, 200);
 		const card = ((await s.rt.approvals()) as { kind: string; id: string; hash: string }[]).find((x) => x.kind === "git")!;
 		assert.deepEqual(await s.rt.answerApproval(card.id, { decision: "once", hash: card.hash }), { status: 200, body: { ok: true } });
+	} finally {
+		await s.close();
+	}
+});
+
+// ---- Paste to add: POST /api/connections/paste reads what was pasted, tries the handshake with its header, and only then adds ----
+
+const PASTE_KEY = "lin_api_PASTEkey0123456789abcdef"; // gitleaks:allow (a stand-in key)
+
+/** A real MCP server on this computer that answers only with `Authorization: Bearer <key>` (or `X-Api-Key: <key>`), and lists `tools` tools. */
+async function keyedMcp(key: string, tools = 4) {
+	const seen: { auth?: string; apiKey?: string }[] = [];
+	const server = http.createServer(async (req, res) => {
+		seen.push({ auth: req.headers.authorization, apiKey: req.headers["x-api-key"] as string | undefined });
+		if (req.headers.authorization !== `Bearer ${key}` && req.headers["x-api-key"] !== key) {
+			res.writeHead(401, { "content-type": "application/json" });
+			return res.end(JSON.stringify({ error: `unknown key ${req.headers.authorization}` }));
+		}
+		let body = "";
+		for await (const c of req) body += c;
+		const mcp = new Server({ name: "keyed", version: "1" }, { capabilities: { tools: {} } });
+		mcp.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: Array.from({ length: tools }, (_, i) => ({ name: `tool${i}`, inputSchema: { type: "object" as const } })) }));
+		const { StreamableHTTPServerTransport } = await import("@modelcontextprotocol/sdk/server/streamableHttp.js");
+		const t = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
+		res.on("close", () => void t.close());
+		await mcp.connect(t);
+		await t.handleRequest(req, res, body ? JSON.parse(body) : undefined);
+	});
+	await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
+	const url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}/mcp`;
+	return { url, seen, close: () => (server.closeAllConnections(), server.close()) };
+}
+
+test("paste a claude mcp add line: the handshake runs with its header, then the app is added with the key in the store and never in the file", async () => {
+	const m = await keyedMcp(PASTE_KEY, 4);
+	const s = await start();
+	try {
+		const paste = (body: Record<string, unknown>, extra: Parameters<S["call"]>[1] = {}) => s.call("/api/connections/paste", { method: "POST", body: JSON.stringify(body), ...extra });
+		const text = `claude mcp add --transport http linear ${m.url} --header "Authorization: Bearer ${PASTE_KEY}"`;
+		const a = await paste({ text, version: await s.version() });
+		assert.equal(a.status, 201, a.text);
+		assert.equal(a.headers["cache-control"], "no-store");
+		assert.deepEqual(jsonOf(a), { connection: "linear", version: readConnectionsFile(s.file).hash, tools: 4 });
+		assert.ok(m.seen.length >= 2 && m.seen.every((h) => h.auth === `Bearer ${PASTE_KEY}`), "the handshake carried the pasted header");
+		assert.deepEqual(s.onDisk().connections.linear, { type: "mcp", url: m.url, auth: { kind: "bearer" } });
+		assert.ok(!fs.readFileSync(s.file, "utf8").includes(PASTE_KEY), "the key is not in connections.json");
+		assert.ok("bots-connection/linear.secret" in s.db(), "the key is in the Keychain");
+		assert.equal(await s.store.get("linear", "secret"), PASTE_KEY);
+		const row = (await listed(s)).connections.find((c) => c.name === "linear")!;
+		assert.deepEqual([row.type, row.auth, row.status], ["mcp", "bearer", "ready"]);
+		assert.deepEqual(s.events.filter((e) => e.type === "connection.changed").map((e) => e.data), [{ name: "linear", action: "define" }, { name: "linear", slot: "secret", action: "set" }]);
+		assert.ok(!s.logs.join("\n").includes(PASTE_KEY), "the key is never logged");
+		// The same again: the name is taken, and the page may give another, which works.
+		const again = await paste({ text, version: await s.version() });
+		assert.equal(again.status, 409);
+		assert.deepEqual([jsonOf(again).fix, jsonOf(again).error], ["name", "There is already an app called linear. Pick another name."]);
+		assert.deepEqual(jsonOf(again).found, { name: "linear", url: m.url, description: "", header: "Authorization" }, "what was read, never the key");
+		const renamed = await paste({ text, version: await s.version(), name: "linear-two", description: "Second" });
+		assert.equal(renamed.status, 201, renamed.text);
+		assert.equal((s.onDisk().connections["linear-two"] as { description: string }).description, "Second");
+	} finally {
+		await s.close();
+		m.close();
+	}
+});
+
+test("paste: a key the server refuses or a placeholder adds nothing and asks for the key, which is then fixed in place; another header is kept under its name", async () => {
+	const m = await keyedMcp(PASTE_KEY, 2);
+	const s = await start();
+	try {
+		const paste = async (body: Record<string, unknown>) => s.call("/api/connections/paste", { method: "POST", body: JSON.stringify({ version: await s.version(), ...body }) });
+		const wrong = await paste({ text: JSON.stringify({ mcpServers: { exa: { type: "http", url: m.url, headers: { "X-Api-Key": "wrong_key_0123456789abcdef" } } } }) }); // gitleaks:allow
+		assert.equal(wrong.status, 422, wrong.text);
+		assert.deepEqual([jsonOf(wrong).fix, jsonOf(wrong).error], ["key", "The server refused the key (HTTP 401). Check it, then type or paste it again."]);
+		assert.ok(!wrong.text.includes("wrong_key"), "neither the key nor the server's text comes back");
+		assert.equal(s.onDisk().connections.exa, undefined, "nothing was written");
+		assert.ok(!("bots-connection/exa.secret" in s.db()));
+		const asked = m.seen.length;
+		const ph = await paste({ text: JSON.stringify({ mcpServers: { exa: { url: m.url, headers: { "X-Api-Key": "${EXA_API_KEY}" } } } }) });
+		assert.equal(ph.status, 422);
+		assert.equal(jsonOf(ph).fix, "key");
+		assert.match(jsonOf(ph).error, /The value of X-Api-Key is a placeholder \(\$\{EXA_API_KEY\}\), not a key/);
+		assert.equal(m.seen.length, asked, "a placeholder is never sent");
+		// The key typed in place replaces the pasted one.
+		const fixed = await paste({ text: JSON.stringify({ mcpServers: { exa: { url: m.url, headers: { "X-Api-Key": "${EXA_API_KEY}" } } } }), secret: PASTE_KEY });
+		assert.equal(fixed.status, 201, fixed.text);
+		assert.equal(jsonOf(fixed).tools, 2);
+		assert.deepEqual((s.onDisk().connections.exa as { auth: unknown }).auth, { kind: "header", name: "X-Api-Key" });
+		assert.equal(await s.store.get("exa", "secret"), PASTE_KEY);
+		assert.equal(m.seen.at(-1)!.apiKey, PASTE_KEY);
+	} finally {
+		await s.close();
+		m.close();
+	}
+});
+
+test("paste: no header goes on to discovery, a stdio server or a bad body is refused, and only the owner's device with the token may paste", async () => {
+	const s = await start({}, { mcpServers: ["n8n"] });
+	try {
+		const paste = async (body: Record<string, unknown>, extra: Parameters<S["call"]>[1] = {}) => s.call("/api/connections/paste", { method: "POST", body: JSON.stringify({ version: await s.version(), ...body }), ...extra });
+		const bare = await paste({ text: "https://mcp.linear.app/mcp" });
+		assert.equal(bare.status, 200, bare.text);
+		assert.deepEqual(jsonOf(bare), { next: "look", found: { name: "linear", url: "https://mcp.linear.app/mcp", description: "", header: null } });
+		const stdio = await paste({ text: JSON.stringify({ mcpServers: { fs: { command: "npx", args: ["-y", "server-filesystem"] } } }) });
+		assert.equal(stdio.status, 400);
+		assert.match(jsonOf(stdio).error, /bots only adds HTTP servers here/);
+		const reserved = await paste({ text: "claude mcp add --transport http n8n https://n8n.example.com/mcp" });
+		assert.equal(reserved.status, 409, "an mcp.json server's name is taken too");
+		assert.equal((await paste({ text: "https://x.example.com/mcp", name: "Bad Name" })).status, 400);
+		assert.equal((await paste({ text: "https://x.example.com/mcp", extra: 1 })).status, 400, "an unknown key");
+		assert.equal((await paste({ text: 5 })).status, 400);
+		assert.equal((await paste({ text: "https://x.example.com/mcp" }, { headers: { origin: "http://evil.example" } })).status, 403);
+		assert.equal((await paste({ text: "https://x.example.com/mcp" }, { token: null })).status, 401);
+		const tooLong = await paste({ text: `claude mcp add --transport http big https://x.example.com/mcp -H "X-Api-Key: ${"k".repeat(2000)}"` });
+		assert.equal(tooLong.status, 400);
+		assert.match(jsonOf(tooLong).error, /too long/);
+		assert.deepEqual(Object.keys(s.onDisk().connections), []);
 	} finally {
 		await s.close();
 	}

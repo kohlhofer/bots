@@ -11,7 +11,7 @@ companion:
   port: 7767     # the port companions reach bots on; the default
 ```
 
-`companion: {}` is enough. `port` is a whole number from 1024 to 65535, and no other key is accepted. Settings, General has a Companion card that offers it while the block is absent; saving the port stages the block, which loads the plugin at the restart. Voice must be on too (a `voice:` block, [Voice](voice.md)): a companion is one more client of the voice plugin's bridge, and without it the device says voice is off.
+`companion: {}` is enough, and a house that lists the plugin in `plugins:` with no block runs it on the defaults. `port` is a whole number from 1024 to 65535, and no other key is accepted. Settings, General has a Companion card that offers it while the block is absent; saving the port stages the block, which loads the plugin at the restart. Voice must be on too (a `voice:` block, [Voice](voice.md)): a companion is one more client of the voice plugin's bridge, and without it the device says voice is off.
 
 `companion` is a new `bots.yaml` key: add it only when the code that reads it is running, and take it out before running older code ([Running](running.md), Upgrading and downgrading).
 

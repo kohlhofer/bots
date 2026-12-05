@@ -70,7 +70,7 @@ Run these on the tree you are about to publish, not on the history.
 
    The allowed hits are:
 
-   - the repository URL or name in `package.json`, `README.md`, `docs/getting-started.md`, `docs/releasing.md`, `install/install.sh`, `house-template/README.md`, `.github/ISSUE_TEMPLATE/config.yml` and `LICENSE`;
+   - the repository URL or name in `package.json`, `README.md`, `docs/getting-started.md`, `docs/releasing.md`, `install/install.sh`, `test/release-smoke.sh`, `house-template/README.md`, `.github/ISSUE_TEMPLATE/config.yml`, `test/release-smoke.sh` and `LICENSE`;
    - `ts.net` in `src/egress.ts` and `docs/connections.md`, where it is the tailnet suffix a check refuses;
    - the product name LM Studio;
    - `.zshenv` in the list of files a sandbox protects, in the source and in its tests;
@@ -130,7 +130,15 @@ The DMG is built from the release tree and signed and notarized on the maintaine
 - the Developer ID Application certificate with its private key in the login keychain (`security find-identity -v -p codesigning` lists it). A certificate downloaded from the developer site has no key: export it with its key as a `.p12` from Keychain Access on the Mac that made it, and import that file;
 - the notary profile, `xcrun notarytool store-credentials bots --apple-id <Apple ID> --team-id <team>` with an app-specific password. `xcrun notarytool history --keychain-profile bots` says whether it is there; it has been seen to vanish, so check it before each release.
 
-The first signing asks for the keychain: answer Always Allow, or `codesign` waits on the dialog with no output. Run `build.sh` without a pipe after it (`| tail` hides its exit status), and upload only a DMG `spctl` accepts as notarized; to replace one, `gh release upload ... --clobber`. Then on a computer with the previous release installed: Settings, System, Check for updates must offer the new one, and Update must come back on it.
+The first signing asks for the keychain: answer Always Allow, or `codesign` waits on the dialog with no output. Run `build.sh` without a pipe after it (`| tail` hides its exit status), and upload only a DMG `spctl` accepts as notarized; to replace one, `gh release upload ... --clobber`. Then check what a user gets, from this Mac and without touching what runs on it:
+
+```sh
+bash test/release-smoke.sh v<version>      # no tag: the latest release
+```
+
+It downloads the release's tarball and `Bots.dmg`, checks the DMG against the sha256 digest GitHub publishes for the asset (and a checksum asset when there is one), checks its notarization (`spctl`, `stapler validate`) and the app inside it (`codesign --verify --deep --strict`, `spctl`) mounted read-only in a scratch folder, never in /Applications, runs that release's `install/install.sh` into a scratch `HOME` with no login agent, starts the installed copy on a free port with a scratch house, and checks that `GET /api/status` answers and that `bots version` and `GET /api/update` name the tag. It never uses `~/.local/share/bots`, `local.bots`, `~/Bots` or port 7766, and removes everything it made (`--keep` leaves it). Every line it prints starts `ok` or `FAIL`; it exits 1 on the first failure.
+
+Then on a computer with the previous release installed: Settings, System, Check for updates must offer the new one, and Update must come back on it.
 
 ## A clean-machine check
 

@@ -2,12 +2,15 @@
 // operation) without a card whenever the arguments the owner pinned have the values they had on the card; the arguments left free may be anything.
 // Only the owner's approve route writes runs/grants.json (a persona's file tools and shell cannot reach runs/), so a grant is the owner's own rule,
 // never a persona's claim. It holds in a run the owner did not start and in one that read outside text, which is what it is for, and never in a run
-// that opened a web page. Each use is a line in runs/grants/<local date>.jsonl, and a grant used GRANT_PER_HOUR times in the last hour asks on a card again.
+// that opened a web page. Each use is an `allowed` line in the decision log (src/decisions.ts) with its id, and a grant used GRANT_PER_HOUR times in
+// the last hour asks on a card again. Uses from before the log held them are lines in runs/grants/<local date>.jsonl, read and never written now.
 import fs from "node:fs";
 import path from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { canonical, isObj, isStr, type McpCard } from "./approval.ts";
+import { scanBack, writeDecision, type Decision } from "./decisions.ts";
 import { ulid, writeAtomic, type House } from "./house.ts";
+import { inverseOfCall, type Inverse } from "./undo.ts";
 import { localDate, localIso } from "./records.ts";
 import { escapeControls } from "./text.ts";
 
@@ -37,8 +40,12 @@ export type Grant = {
 	created_at: string;
 };
 
-/** One use: `args` is the call's arguments as canonical JSON, cut at 1 KB, so Activity shows what ran without asking. */
-export type GrantUse = { id?: string; at: string; grant: string; persona: string; run: string; server: string; tool: string; args?: string; /** For `grant: "words"`: the owner's words the check quoted, and the entry they are from. */ because?: string; source?: string };
+/**
+ * One use. From the decision log: `keys`, the call's argument names, and `inverse`, the call that takes it back when it has one. From an older
+ * file: `args`, the call's arguments as canonical JSON cut at 1 KB, and for `grant: "words"` the owner's words the check quoted (`because`).
+ * `source` is the entry the words check quoted.
+ */
+export type GrantUse = { id?: string; at: string; grant: string; persona: string; run: string; server: string; tool: string; keys?: string[]; inverse?: Inverse; args?: string; because?: string; source?: string };
 
 const file = (house: House) => path.join(house.runsDir(), "grants.json");
 const usesDir = (house: House) => path.join(house.runsDir(), "grants");
@@ -135,10 +142,15 @@ function holds(v: unknown, vals: readonly unknown[]): boolean {
 	return (Array.isArray(v) ? v : [v]).some((x) => no.has(canonical(x)));
 }
 
-/** The uses on file from `since` on (today's file and the day before's, which is all an hour can span). */
-export function readUses(house: House, since: number, now: number): GrantUse[] {
+/** The uses in the older files (runs/grants/<date>.jsonl, from before the decision log held them) of the days from `since` to `now`, oldest first. */
+function oldUses(house: House, since: number, now: number): GrantUse[] {
 	const out: GrantUse[] = [];
-	for (const day of new Set([localDate(since), localDate(now)])) {
+	const days: string[] = [];
+	for (let t = now; ; t -= 86_400_000) {
+		days.push(localDate(t));
+		if (t < since) break;
+	}
+	for (const day of [...new Set(days)].reverse()) {
 		let text = "";
 		try {
 			text = fs.readFileSync(path.join(usesDir(house), `${day}.jsonl`), "utf8");
@@ -149,11 +161,49 @@ export function readUses(house: House, since: number, now: number): GrantUse[] {
 			if (!line) continue;
 			try {
 				const u = JSON.parse(line) as GrantUse;
-				if (isStr(u.grant) && isStr(u.at) && Date.parse(u.at) >= since) out.push(u);
+				if (isStr(u.grant) && isStr(u.at) && isStr(u.persona) && Date.parse(u.at) >= since) out.push(u);
 			} catch {}
 		}
 	}
 	return out;
+}
+
+/** A use as the decision log has it: an `allowed` line of a grant or the words check that names its use. */
+function useOf(d: Decision): GrantUse | undefined {
+	if (d.kind !== "allowed" || !d.use || (d.source !== "grant" && d.source !== "words")) return undefined;
+	const cut = d.op.indexOf("/");
+	return {
+		id: d.use,
+		at: d.at,
+		grant: d.source === "words" ? "words" : (d.grant ?? ""),
+		persona: d.persona,
+		run: d.run,
+		server: cut < 0 ? d.op : d.op.slice(0, cut),
+		tool: cut < 0 ? "" : d.op.slice(cut + 1),
+		...(d.args ? { keys: d.args.keys } : {}),
+		...(d.inverse ? { inverse: d.inverse } : {}),
+		...(d.source === "words" && d.reason.startsWith("quoted from ") ? { source: d.reason.slice("quoted from ".length) } : {}),
+	};
+}
+
+/** The uses from `since` on, newest first, at most `cap`: the decision log's, then the older files' (no use is in both). */
+function usesSince(house: House, since: number, now: number, cap: number): GrantUse[] {
+	const out: GrantUse[] = [];
+	scanBack(house, since, now, (d) => {
+		const u = useOf(d);
+		if (u) out.push(u);
+		return out.length < cap;
+	});
+	for (const u of oldUses(house, since, now).reverse()) {
+		if (out.length >= cap) break;
+		out.push(u);
+	}
+	return out.sort((a, b) => Date.parse(b.at) - Date.parse(a.at)).slice(0, cap);
+}
+
+/** The uses from `since` on: what the hourly cap and the Approvals page count. */
+export function readUses(house: House, since: number, now: number): GrantUse[] {
+	return usesSince(house, since, now, 10_000);
 }
 
 /**
@@ -170,40 +220,40 @@ export async function useGrant(house: House, call: Call & { run: string }, now: 
 	return { grant: g };
 }
 
-/** Writes one use: a grant's, or `words` when the owner's own words in the run covered the call (src/call-check.ts). */
-export function recordUse(house: House, call: Call & { run: string }, grant: string, now: number, words?: { because: string; source: string }): void {
-	const args = canonical(call.args);
-	const use: GrantUse = { id: `use_${ulid(now)}`, at: localIso(now), grant, persona: call.persona, run: call.run, server: call.server, tool: call.tool, args: args.length > 1024 ? `${args.slice(0, 1021)}...` : args, ...(words ?? {}) };
-	fs.mkdirSync(usesDir(house), { recursive: true });
-	fs.appendFileSync(path.join(usesDir(house), `${localDate(now)}.jsonl`), JSON.stringify(use) + "\n");
+/**
+ * Writes one use as the decision log's `allowed` line: a grant's, or `words` when the owner's own words in the run covered the call
+ * (src/call-check.ts, `source` the entry it quoted). Throws when the line cannot be written, so the call does not run uncounted.
+ */
+export function recordUse(house: House, call: Call & { run: string }, grant: string, now: number, words?: { source: string }): string {
+	const id = `use_${ulid(now)}`;
+	const inverse = inverseOfCall(call.tool, call.args);
+	writeDecision(
+		house,
+		{
+			kind: "allowed",
+			source: words ? "words" : "grant",
+			persona: call.persona,
+			run: call.run,
+			op: `${call.server}/${call.tool}`,
+			reason: words ? `quoted from ${words.source}` : "standing grant",
+			...(words ? {} : { grant }),
+			use: id,
+			args: call.args,
+			...(inverse ? { inverse } : {}),
+		},
+		now,
+	);
+	return id;
 }
 
 /** The uses of the last `days` days, newest first, at most `cap`: what Activity lists. */
 export function recentUses(house: House, now: number, days = 14, cap = 200): GrantUse[] {
-	const out: GrantUse[] = [];
-	for (let d = 0; d < days && out.length < cap; d++) {
-		const day = localDate(now - d * 86_400_000);
-		let text = "";
-		try {
-			text = fs.readFileSync(path.join(usesDir(house), `${day}.jsonl`), "utf8");
-		} catch {
-			continue;
-		}
-		const lines = text.split("\n").filter(Boolean).reverse();
-		for (const line of lines) {
-			if (out.length >= cap) break;
-			try {
-				const u = JSON.parse(line) as GrantUse;
-				if (isStr(u.grant) && isStr(u.at) && isStr(u.persona)) out.push(u);
-			} catch {}
-		}
-	}
-	return out;
+	return usesSince(house, now - days * 86_400_000, now, cap);
 }
 
 /** A grant as the Approvals page lists it: its pinned values escaped, with its uses in the last day. */
-export function grantJson(house: House, g: Grant, now: number) {
-	const uses = readUses(house, now - 86_400_000, now).filter((u) => u.grant === g.id);
+export function grantJson(house: House, g: Grant, now: number, day: readonly GrantUse[] = readUses(house, now - 86_400_000, now)) {
+	const uses = day.filter((u) => u.grant === g.id).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 	const shown = (v: unknown) => escapeControls(JSON.stringify(v) ?? "null");
 	return {
 		id: g.id,

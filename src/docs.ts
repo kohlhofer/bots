@@ -8,7 +8,7 @@ import type { Priority } from "./queue.ts";
 
 /** Why a persona's conversation ended: the owner started a new session, a broken one started over, the upgrade to continuous sessions, or the persona was deleted. */
 // "alex" in EndReason and upkeep's `why` is a state token, not the owner id (src/owner.ts): it is persisted, and old code reads it.
-export type EndReason = "alex" | "recovery" | "upgrade" | "deleted" | "mode" | "browsed";
+export type EndReason = "alex" | "recovery" | "upgrade" | "deleted" | "mode" | "browsed" | "model";
 export type IndexEntry = {
 	conv: ConversationId;
 	archived?: boolean;

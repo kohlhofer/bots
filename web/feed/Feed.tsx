@@ -9,6 +9,7 @@ import { Disclose } from "../ui/Disclose.tsx";
 import { Clamped } from "../ui/Markdown.tsx";
 import { NameLink } from "../ui/NameLink.tsx";
 import { Time } from "../ui/Time.tsx";
+import { ReceiptUndo } from "../ui/Receipt.tsx";
 
 const runHref = (x: { run: string; date: string }) => "#/runs/" + encodeURIComponent(x.run) + "/" + encodeURIComponent(x.date);
 const lineClass = (l: string) => (l.startsWith("+") ? "a" : l.startsWith("-") ? "d" : l.startsWith("@@") ? "h" : "");
@@ -33,7 +34,12 @@ function SkillItem({ m }: { m: FeedItem }) {
 				<Disclose k={"skilldiff:" + m.id} className="change" summary={<span className="mono"><span className="ok">{"+" + adds}</span> <span className="accent">{"−" + dels}</span></span>}>
 					<Diff diff={m.diff} label={"Changes to " + m.name} />
 				</Disclose>
-				{m.sent_in ? <div className="actions"><a className="link" href={runHref(m.sent_in)}>{"In " + who(m.persona) + "’s run"}</a></div> : null}
+				{m.sent_in || m.undo ? (
+					<div className="actions">
+						{m.undo ? <ReceiptUndo id={m.id} state={m.undo} what="the skill" /> : null}
+						{m.sent_in ? <a className="link" href={runHref(m.sent_in)}>{"In " + who(m.persona) + "’s run"}</a> : null}
+					</div>
+				) : null}
 			</div>
 		</div>
 	);
@@ -48,6 +54,22 @@ function archivedWhat(m: FeedItem): string {
 }
 
 function MemoryItem({ m }: { m: FeedItem }) {
+	const owner = usePersonas().owner;
+	if (m.action === "edited" && m.by === owner.id)
+		return (
+			<div className="item">
+				<Avatar id={owner.id} />
+				<div>
+					<div className="head">
+						<span className="name">{"You edited "}<NameLink id={m.persona} />{"’s memory (" + m.before_chars + " to " + m.after_chars + " characters)"}</span>
+						<Time at={m.created} />
+					</div>
+					<Disclose k={"memdiff:" + m.id} className="change" summary={<span>{plural(m.dropped_total ?? m.dropped ?? 0, "line") + " taken out"}</span>}>
+						<Diff diff={m.diff} label={"Changes to " + who(m.persona) + "’s memory"} />
+					</Disclose>
+				</div>
+			</div>
+		);
 	if (m.archived)
 		return (
 			<div className="item">
@@ -135,13 +157,14 @@ function GrantItem({ m }: { m: FeedItem }) {
 			<Avatar id={m.persona} />
 			<div>
 				<div className="head"><span className="name"><NameLink id={m.persona} /> ran <span className="mono">{m.server + "/" + m.tool}</span> without asking</span><Time at={m.created} /></div>
-				{m.because ? <div className="note muted">{"Your words in that run: “" + m.because + "”"}</div> : null}
-				{m.args ? <Disclose k={"grantargs:" + m.id} className="change" summary={<span>What it ran with</span>}><pre className="diff">{m.args}</pre></Disclose> : null}
+				{m.because ? <div className="note muted">{"Your words in that run: “" + m.because + "”"}</div> : m.grant === "words" ? <div className="note muted">Your own words in that run asked for it</div> : null}
+				{m.args ? <Disclose k={"grantargs:" + m.id} className="change" summary={<span>What it ran with</span>}><pre className="diff">{m.args}</pre></Disclose>
+					: m.keys && m.keys.length ? <div className="note muted">{"With " + m.keys.join(", ") + "; its run shows the values"}</div> : null}
 				<div className="actions">
 					{m.undo === "can" ? <button className="btn" title="Takes back exactly this change; a label a message already had is removed too" onClick={(e) => void undo("/api/grants/uses/" + encodeURIComponent(m.use ?? "") + "/undo", e.currentTarget)}>Undo</button> : null}
 					{m.undo === "done" ? <span className="muted">Undone</span> : m.undo === "unknown" ? <span className="accent">Undo pressed; it is not known whether it went through</span> : null}
 					{m.sent_in ? <a className="link" href={runHref(m.sent_in)}>{"In " + who(m.persona) + "’s run"}</a> : null}
-					{m.because ? null : <a className="link" href="#/approvals">Allowed by you</a>}
+					{m.grant === "words" ? null : <a className="link" href="#/approvals">Allowed by you</a>}
 				</div>
 			</div>
 		</div>
@@ -153,6 +176,8 @@ function MessageItem({ m }: { m: FeedItem }) {
 	const runs: ReactNode[] = [];
 	if (m.sent_in) runs.push(<a key="s" className="link" href={runHref(m.sent_in)}>{"Sent in " + who(m.from) + "’s run"}</a>);
 	if (m.handled_in) runs.push(<a key="h" className="link" href={runHref(m.handled_in)}>{"Read in " + who(m.to) + "’s run"}</a>);
+	// A notice of a persona's own schedule change: Undo while it is as the change left it.
+	if (m.receipt && m.receipt_undo) runs.unshift(<ReceiptUndo key="u" id={m.receipt} state={m.receipt_undo} what="the schedule" />);
 	return (
 		<div className="item">
 			<Avatar id={m.from} />
@@ -164,7 +189,7 @@ function MessageItem({ m }: { m: FeedItem }) {
 					<Time at={m.created} />
 				</div>
 				{m.to !== owner.id && m.passed_on ? <div className="note muted">You passed it on after the hop limit</div> : m.rerouted_from ? <div className="note">{hopLine(m)}</div> : m.note ? <div className="note">{m.note}</div> : null}
-				<Clamped id={m.id} text={m.body} lines={3} />
+				{m.receipt ? <div>{m.body}</div> : <Clamped id={m.id} text={m.body} lines={3} />}
 				<Files m={m} />
 				{runs.length ? <div className="actions">{runs}</div> : null}
 			</div>
@@ -189,7 +214,7 @@ const LINE: Record<Kind, string> = {
 	all: "Every message in the house, every skill and memory the personas changed, every tool you turned on or off and every call you allowed always, newest first.",
 	messages: "Every message in the house, newest first.",
 	skill: "Every skill the personas saved, changed or deleted, newest first.",
-	memory: "Every time a persona rewrote its memory, kept a note without asking, or had older notes moved to its archive, newest first.",
+	memory: "Every time a persona rewrote its memory, kept a note without asking, or had older notes moved to its archive, and every edit you made to one, newest first.",
 	tools: "Every tool you turned on or off for a persona, newest first.",
 	grant: "Every call a persona made without asking, because you allowed it always or your own words in that run asked for it, newest first.",
 };

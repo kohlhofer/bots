@@ -4,7 +4,7 @@
 import fs from "node:fs";
 import { isIP } from "node:net";
 import path from "node:path";
-import { createModels, createProvider, type Api, type ApiKeyAuth, type Model, type ModelThinkingLevel } from "@earendil-works/pi-ai";
+import { createModels, createProvider, type Api, type ApiKeyAuth, type CredentialStore, type Model, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { maxTokensCeiling } from "./budget.ts";
 import type { BuildModel } from "./build.ts";
@@ -152,7 +152,7 @@ export function parseModelEntry(raw: unknown, file: string, at = "model", find: 
 /** The lone `model:` block of bots.yaml: `parseModelEntry` at `model`. */
 export const parseModelBlock = (raw: unknown, file: string): ModelSettings => parseModelEntry(raw, file, "model");
 
-/** The house's models from bots.yaml's `model:` block or its `models:` list and `default_model:`, and which is the default (the one every persona runs on for now). */
+/** The house's models from bots.yaml's `model:` block or its `models:` list and `default_model:`, and which is the default (the one a persona with no `bots.model` runs on). */
 export function parseModels(raw: Readonly<Record<string, unknown>>, file: string): { models: ModelSettings[]; model?: ModelSettings; shape?: "block" | "list" } {
 	const has = (k: string) => raw[k] !== undefined && raw[k] !== null;
 	if (has("model") && has("models")) throw new Error(`parsing ${file}: model and models are both set: keep one (models: is the list, model: the one block it replaces)`);
@@ -175,8 +175,43 @@ export function parseModels(raw: Readonly<Record<string, unknown>>, file: string
 		model = models.find((m) => m.name === d);
 		if (!model) throw new Error(`parsing ${file}: default_model must name an entry of models: (${models.map((m) => m.name).join(", ") || "there are none"})`);
 	} else if (models.length === 1) model = models[0];
-	else if (models.length > 1) throw new Error(`parsing ${file}: default_model is required when models has more than one entry: name the one every persona runs on`);
-	return { models, ...(model ? { model } : {}), shape: "list" };
+	else if (models.length > 1) throw new Error(`parsing ${file}: default_model is required when models has more than one entry: name the one a persona with no bots.model runs on`);
+	const given = (raw.models as unknown[]).map((e) => isMapping(e) && e.provider !== undefined && e.provider !== null);
+	return { models: separateProviders(models, model, given, file), ...(model ? { model: models.find((m) => m.name === model!.name)! } : {}), shape: "list" };
+}
+
+/** What makes two entries one provider in the house's models: the same API, server, key and sign-in. */
+const endpointOf = (m: ModelSettings) => JSON.stringify([m.api, m.baseUrl, m.keyFile ?? null, m.catalog ?? null, !!m.signIn]);
+
+/**
+ * The entries of a `models:` list made fit to run side by side. Pi Durable keeps a conversation's provider and model id, and the house's models
+ * hold one provider per name: two entries of one provider name must reach the same server with the same key. An OpenAI-compatible entry that
+ * names no `provider` and reaches another server than an earlier one of its name gets `<name>-<entry name>`; the default keeps its own, so its
+ * conversations keep theirs. Two entries of one provider and model id are one model to pi-ai: they may differ in thinking only.
+ */
+function separateProviders(models: ModelSettings[], def: ModelSettings | undefined, given: boolean[], file: string): ModelSettings[] {
+	const order = models.map((m, i) => i).sort((a, b) => Number(models[b] === def) - Number(models[a] === def));
+	const owner = new Map<string, number>();
+	const out = [...models];
+	for (const i of order) {
+		let m = out[i];
+		const first = owner.get(m.provider);
+		if (first !== undefined && endpointOf(out[first]) !== endpointOf(m)) {
+			if (m.catalog || out[first].catalog)
+				throw new Error(`parsing ${file}: models[${i}] and models[${first}] are both ${m.provider} models with another key: entries of one hosted provider share its key_file`);
+			const label = `${m.provider}-${m.name}`;
+			if (given[i] || owner.has(label)) throw new Error(`parsing ${file}: models[${i}].provider ${m.provider} is already models[${first}]'s, which reaches another server: give this entry a provider of its own`);
+			m = out[i] = { ...m, provider: label };
+		}
+		if (!owner.has(m.provider)) owner.set(m.provider, i);
+	}
+	for (let i = 0; i < out.length; i++)
+		for (let j = 0; j < i; j++) {
+			const [a, b] = [out[j], out[i]];
+			if (a.provider === b.provider && a.id === b.id && (a.contextWindow !== b.contextWindow || a.maxTokens !== b.maxTokens || a.images !== b.images))
+				throw new Error(`parsing ${file}: models[${i}] and models[${j}] are the same model (${b.id}) with another context_window, max_tokens or images: they may differ only in thinking`);
+		}
+	return out;
 }
 
 /** This computer: `localhost`, `::1`, or an IP literal in 127.0.0.0/8. A name that merely starts with `127.` is another computer's. */
@@ -194,13 +229,18 @@ export function keyOverPlainHttp(s: Pick<ModelSettings, "baseUrl" | "keyFile">):
 }
 
 /** The model this process runs, and what the log should say about it; with no model block, why there is none. */
-export function resolveModel(config: Pick<Config, "model">): ModelChoice {
+export function resolveModel(config: Pick<Config, "model"> & Partial<Pick<Config, "models">>): ModelChoice {
 	const s = config.model;
 	if (!s) return { why: NO_MODEL };
 	const warns: string[] = [];
 	if (s.contextWindow < COMFORTABLE_WINDOW) warns.push(`model.context_window is below ${COMFORTABLE_WINDOW}: a persona with many tools may compact after most runs`);
-	const url = new URL(s.baseUrl);
 	if (keyOverPlainHttp(s)) warns.push(KEY_OVER_HTTP);
+	// The other entries a persona may run on: the same two warnings, named.
+	for (const m of config.models ?? []) {
+		if (m === s) continue;
+		if (m.contextWindow < COMFORTABLE_WINDOW) warns.push(`models entry ${m.name}: context_window is below ${COMFORTABLE_WINDOW}: a persona with many tools may compact after most runs`);
+		if (keyOverPlainHttp(m)) warns.push(`models entry ${m.name}: ${KEY_OVER_HTTP}`);
+	}
 	return { settings: s, ...(warns.length ? { warn: warns.join("; ") } : {}) };
 }
 
@@ -258,36 +298,59 @@ export function modelObject(s: ModelSettings): Model<Api> {
 	};
 }
 
-/** The models Pi Durable and the runtime's own closures look the house's model up in. */
-export function houseModels(s: ModelSettings | undefined, env: NodeJS.ProcessEnv = process.env) {
-	if (s?.catalog) {
-		// A hosted provider: pi-ai's own, with its auth read from the key file or the sign-in, and the house's one model in place of its catalog.
-		const models = createModels({ credentials: credentialStore({ catalog: s.catalog, ...(s.signIn ? { signIn: s.kind } : { key: () => modelKey(s, env) }) }, env) });
-		const p = catalogProvider(s.catalog);
-		const model = modelObject(s);
-		const only = () => [model];
-		models.setProvider(new Proxy(p, { get: (t, k) => (k === "getModels" || k === "getAllModels" ? only : typeof Reflect.get(t, k) === "function" ? (Reflect.get(t, k) as Function).bind(t) : Reflect.get(t, k)) }));
-		return models;
-	}
-	const models = createModels();
-	if (!s) return models;
-	const auth: ApiKeyAuth = {
-		name: "model key",
-		resolve: async () => {
-			const key = modelApiKey(s, env);
-			return key ? { auth: { apiKey: key }, source: s.keyFile ? `~/.config/bots/${s.keyFile}` : "no key_file" } : undefined;
+/** Credential stores by provider id, as one: each hosted provider's auth from its own key file or sign-in. */
+function storesByProvider(stores: Map<string, CredentialStore>): CredentialStore {
+	return {
+		read: async (id, o) => stores.get(id)?.read(id, o),
+		list: async (o) => (await Promise.all([...stores.values()].map((s) => s.list(o)))).flat(),
+		modify: async (id, fn, o) => {
+			const s = stores.get(id);
+			return s ? s.modify(id, fn, o) : undefined;
 		},
+		delete: async (id, o) => stores.get(id)?.delete(id, o),
 	};
-	models.setProvider(
-		createProvider({
-			id: s.provider,
-			name: s.provider,
-			baseUrl: s.baseUrl,
-			auth: { apiKey: auth },
-			models: [modelObject(s) as Model<"openai-completions">],
-			api: openAICompletionsApi(),
-		}),
-	);
+}
+
+/**
+ * The models Pi Durable and the runtime's own closures look the house's models up in: every entry of bots.yaml, one provider per provider name
+ * (parseModels has made entries of one name share their server and key). A hosted provider is pi-ai's own with its auth read from the key file
+ * or the sign-in, and the house's entries in place of its catalog; an OpenAI-compatible server is a provider of its own with its entries' models.
+ */
+export function houseModels(given: ModelSettings | readonly ModelSettings[] | undefined, env: NodeJS.ProcessEnv = process.env) {
+	const list: readonly ModelSettings[] = given === undefined ? [] : Array.isArray(given) ? given : [given as ModelSettings];
+	const groups = new Map<string, ModelSettings[]>();
+	for (const s of list) groups.set(s.provider, [...(groups.get(s.provider) ?? []), s]);
+	const stores = new Map<string, CredentialStore>();
+	for (const [, [s]] of groups) if (s.catalog) stores.set(s.catalog, credentialStore({ catalog: s.catalog, ...(s.signIn ? { signIn: s.kind } : { key: () => modelKey(s, env) }) }, env));
+	const models = stores.size ? createModels({ credentials: storesByProvider(stores) }) : createModels();
+	for (const [, group] of groups) {
+		const s = group[0];
+		// One model object per id: two entries of one id differ in thinking only, which a conversation sets for itself.
+		const objects = [...new Map(group.map((g) => [g.id, modelObject(g)])).values()];
+		if (s.catalog) {
+			const p = catalogProvider(s.catalog);
+			const only = () => objects;
+			models.setProvider(new Proxy(p, { get: (t, k) => (k === "getModels" || k === "getAllModels" ? only : typeof Reflect.get(t, k) === "function" ? (Reflect.get(t, k) as Function).bind(t) : Reflect.get(t, k)) }));
+			continue;
+		}
+		const auth: ApiKeyAuth = {
+			name: "model key",
+			resolve: async () => {
+				const key = modelApiKey(s, env);
+				return key ? { auth: { apiKey: key }, source: s.keyFile ? `~/.config/bots/${s.keyFile}` : "no key_file" } : undefined;
+			},
+		};
+		models.setProvider(
+			createProvider({
+				id: s.provider,
+				name: s.provider,
+				baseUrl: s.baseUrl,
+				auth: { apiKey: auth },
+				models: objects as Model<"openai-completions">[],
+				api: openAICompletionsApi(),
+			}),
+		);
+	}
 	return models;
 }
 

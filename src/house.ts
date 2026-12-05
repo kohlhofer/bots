@@ -113,8 +113,15 @@ export type Meta = {
 	block?: Block;
 	/** On a `ui-action` from bots: what the owner did on a surface. Only the runtime writes it (src/surface.ts answerSurface). */
 	ui?: UiMeta;
+	/** On a notice from bots: the receipt of a persona's own change to a skill or schedule it names (src/receipts.ts), which Undo takes back. */
+	receipt?: string;
 	/** On a `voice` message from bots: a spoken request a voice model wrote from the owner's speech (src/voice-ask.ts). Only the runtime writes it; it is never the owner's words. */
 	voice?: VoiceMeta;
+	/**
+	 * On a persona's message to the owner in the thread of an agent's request (docs/agents.md) that the owner had not written in: the agent's
+	 * name. It is not unread: no badge, no Home row (src/unread.ts). Older code drops the field and counts it as unread.
+	 */
+	agent_thread?: string;
 };
 export type Message = { meta: Meta; body: string; path: string };
 
@@ -214,6 +221,8 @@ export function parse(text: string, stem: string, owner: string): { meta: Meta; 
 	if (ui) meta.ui = ui;
 	const voice = parseVoice(raw.voice);
 	if (voice) meta.voice = voice;
+	if (meta.from === "bots" && typeof raw.receipt === "string" && /^(skill|sched)_[0-9A-Z]{26}$/.test(raw.receipt)) meta.receipt = raw.receipt;
+	if (typeof raw.agent_thread === "string" && AGENT_NAME.test(raw.agent_thread)) meta.agent_thread = raw.agent_thread;
 	return { meta, body };
 }
 

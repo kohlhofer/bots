@@ -7,6 +7,7 @@ import { obj, str } from "@earendil-works/pi-schema";
 import { ulid } from "../house.ts";
 import { ARCHIVE_DAYS, archiveDeleted, archivedText, checkSkill, listSkills, logChange, logSkillUse, MAX_SKILLS, readChanges, readSkill, removeArchived, removeSkill, skillDiff, skillText, SKILL_NAME, writeSkill, type SkillChange } from "../skills.ts";
 import { readRecord } from "../problems.ts";
+import { writeReceipt, type Receipt } from "../receipts.ts";
 import { caller, personaOf, text, type ToolEnv } from "./common.ts";
 import { hasFields, problemParams, recordAttempt } from "./problems.ts";
 
@@ -38,6 +39,16 @@ function record(env: ToolEnv, change: SkillChange): void {
 	if (logChange(env.house, change)) {
 		env.log(`EVENT skill-${change.action} ${change.persona} ${change.name}`);
 		env.skillChanged?.(change);
+	}
+}
+
+/** The change's receipt, with Undo for the owner (src/receipts.ts): after the change, from the memoized text before, so a rerun writes the same one. */
+function receipt(env: ToolEnv, r: Receipt): void {
+	try {
+		writeReceipt(env.house, r);
+		env.receipt?.(r);
+	} catch (err) {
+		env.log(`WARN receipt: ${r.id} was not written: ${(err as Error).message}`);
 	}
 }
 
@@ -89,6 +100,7 @@ export function skillTools(env: ToolEnv) {
 			}
 			const action = f.old === null ? "created" : "updated";
 			record(env, { id: f.id, at: f.at, persona: me, name: n, action, by: me, ...(c.run ? { run: c.run.runId } : {}), diff: skillDiff(f.old ?? "", after) });
+			receipt(env, { id: f.id, at: f.at, persona: me, ...(c.run ? { run: c.run.runId } : {}), what: "skill", name: n, action, before: f.old, after });
 			const sentence = await recordAttempt(env, api, context, me, c, fields, { tool: "bots_skill_save", skill: n, action, ref: f.id }, true);
 			await pause(context);
 			return text(
@@ -137,6 +149,7 @@ export function skillTools(env: ToolEnv) {
 			if (review) archiveDeleted(env.house, me, n, f.old);
 			else removeSkill(env.house, me, n);
 			record(env, { id: f.id, at: f.at, persona: me, name: n, action: "deleted", by: me, ...(c.run ? { run: c.run.runId } : {}), ...(review ? { review: true as const } : {}), diff: skillDiff(f.old, "") });
+			receipt(env, { id: f.id, at: f.at, persona: me, ...(c.run ? { run: c.run.runId } : {}), what: "skill", name: n, action: "deleted", before: f.old, after: null, ...(review ? { archived: true as const } : {}) });
 			await pause(context);
 			return text(review ? `Deleted skill ${n}; it is in the archive, where ${env.house.owner.name} can restore it.` : `Deleted skill ${n}.`);
 		},

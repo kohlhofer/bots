@@ -1,8 +1,8 @@
 // A persona's Setup page (docs/setup-page.md), in tabs of cards: Overview (now, limits, the danger zone), Schedule, Tools (web/setup/Tools.tsx)
-// and Knowledge (instructions, memory, skills, corrections). Its schedule, limits, instructions and tools are changed here; for anything else
+// and Knowledge (instructions, memory, skills, corrections). Its schedule, limits, instructions, memory and tools are changed here; for anything else
 // the page sends the owner to Admin.
 import { useState, type ReactNode } from "react";
-import { ago, api, archivedBody, clock, focusOnRender, fullDate, kTokens, load, loadSetup, opened, plural, route, runLink, runStatus, S, shortDay, soon, soonAt, tokensShort, usdWords, useWords, who } from "../lib/index.ts";
+import { ago, api, archivedBody, type ApiError, clock, focusOnRender, fullDate, kTokens, load, loadSetup, opened, plural, route, runLink, runStatus, S, shortDay, soon, soonAt, tokensShort, usdWords, useWords, who } from "../lib/index.ts";
 import { Avatar } from "../shell/Avatar.tsx";
 import { Bar, Card, Row, Sub, TabsNav } from "../ui/Card.tsx";
 import { useEscape } from "../ui/escape.ts";
@@ -27,16 +27,20 @@ const lineCount = (t: string) => (t.trim() ? t.replace(/\n$/, "").split("\n").le
 // ---- the page's own forms: when it runs, its limits and its instructions ----
 
 type Which = "schedule" | "limits" | "instructions";
-type Form = { schedule: string; runs_per_hour: string; turns: string; timeout: string; daily_tokens: string; session: string; instructions: string };
+type Form = { schedule: string; runs_per_hour: string; turns: string; timeout: string; daily_tokens: string; session: string; model: string; instructions: string };
 /** One form open per persona, with what is typed, whether it is saving, its refusal, and the line a save leaves. */
 type EditState = { open: Which | ""; form: Form; busy: boolean; err: string; msg: string };
-const blank: EditState = { open: "", form: { schedule: "", runs_per_hour: "", turns: "", timeout: "", daily_tokens: "", session: "", instructions: "" }, busy: false, err: "", msg: "" };
+const blank: EditState = { open: "", form: { schedule: "", runs_per_hour: "", turns: "", timeout: "", daily_tokens: "", session: "", model: "", instructions: "" }, busy: false, err: "", msg: "" };
+/** The house offers a choice of model: two entries or more in bots.yaml's models:. */
+const choosesModel = (e: Edit | undefined) => (e?.models?.length ?? 0) > 1;
+/** A model as the page names it: its name and the model id. */
+const modelLine = (m: { name: string; id: string }) => m.name + " (" + m.id + ")";
 
 /** The form's values, from the setup JSON's `edit` block (persona.md as written). */
 function formOf(e: Edit, which: Which): Form {
 	const f = { ...blank.form };
 	if (which === "schedule") f.schedule = e.schedule.join("\n");
-	else if (which === "limits") Object.assign(f, { runs_per_hour: e.runs_per_hour == null ? "" : String(e.runs_per_hour), turns: e.turns == null ? "" : String(e.turns), timeout: e.timeout || "", daily_tokens: e.daily_tokens == null ? "" : String(e.daily_tokens), session: e.session });
+	else if (which === "limits") Object.assign(f, { runs_per_hour: e.runs_per_hour == null ? "" : String(e.runs_per_hour), turns: e.turns == null ? "" : String(e.turns), timeout: e.timeout || "", daily_tokens: e.daily_tokens == null ? "" : String(e.daily_tokens), session: e.session, model: e.model ?? "" });
 	else f.instructions = e.instructions;
 	return f;
 }
@@ -74,6 +78,8 @@ export function editChanges(e: Edit, which: Which, form: Form): Record<string, u
 		else set.daily_tokens = Number(d);
 	}
 	if (form.session !== e.session) set.session = form.session;
+	// Its model: empty is the house's default (no bots.model of its own).
+	if (choosesModel(e) && form.model !== (e.model ?? "")) set.model = form.model || null;
 	return set;
 }
 
@@ -149,8 +155,25 @@ function LimitsForm({ id, c, e }: { id: string; c: SetupData & { edit: Edit }; e
 					{[["continuous", "Keeps one conversation from run to run"], ["fresh", "Starts each run fresh"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
 				</select>
 			</Row>
+			{choosesModel(c.edit) ? (
+				<Row k="Model">
+					<select className="app-in" aria-label="Model" data-key={"setup-edit:" + id + ":model"} value={e.st.form.model} onChange={(ev) => e.put({ model: ev.target.value })}>
+						{c.edit.models!.filter((m) => m.default).map((m) => <option key="" value="">{"The house’s default, " + modelLine(m)}</option>)}
+						{c.edit.models!.map((m) => <option key={m.name} value={m.name}>{modelLine(m) + (m.provider ? " · " + m.provider : "")}</option>)}
+					</select>
+					<Sub>For its runs, helpers and upkeep. Browser checks, goal checks and builds stay on the house’s default.</Sub>
+				</Row>
+			) : null}
 		</EditForm>
 	);
+}
+
+/** The model it runs on, as the Limits card says it: its own, or the house's default. */
+function modelNow(e: Edit): string {
+	const own = e.model ? e.models!.find((m) => m.name === e.model) : undefined;
+	if (own) return modelLine(own);
+	const def = e.models!.find((m) => m.default);
+	return "The house’s default" + (def ? ", " + modelLine(def) : "");
 }
 
 // ---- Overview ----
@@ -180,6 +203,7 @@ function NowCard({ id, p, c, conf }: { id: string; p: SetupPersona; c: SetupData
 			{p.name ? <Row k="Id"><span className="mono">{id}</span></Row> : null}
 			<Row k="This hour"><b>{p.runs_last_hour}</b>{" of " + p.bots.runs_per_hour + " runs"}</Row>
 			{p.owner_paused || S.housePaused ? <Row k="Paused by you"><span className="accent">{(p.owner_paused ? "since " + clock(new Date(p.owner_paused)) : "with every bot, since " + clock(new Date(S.housePaused!))) + "; resume it in its chat"}</span></Row> : null}
+			{p.muted ? <Row k="Muted"><span className="accent">{"after 5 failures in an hour, since " + clock(new Date(p.muted.at)) + "; unmute it in its chat"}</span></Row> : null}
 			{p.paused ? <Row k="Paused"><span className="accent">{"until " + clock(new Date(p.paused)) + ", for its hourly runs"}</span></Row> : null}
 			{p.spend ? <Row k="Today"><span className={p.spend.level === "ok" ? "" : "accent"}>{useWords(p.spend) + usdWords(p.spend.cost)}</span>{p.spend.level === "reached" ? <Sub>Its unattended work waits until midnight; your messages still run.</Sub> : p.spend.level === "near" ? <Sub>Near its cap for today.</Sub> : null}</Row> : null}
 			<Row k="Next run">{p.next_fire ? <b><Time at={p.next_fire} as={soonAt} /></b> : "Wakes only for messages"}</Row>
@@ -220,6 +244,7 @@ function LimitsCard({ id, p, c, e }: { id: string; p: SetupPersona; c: SetupData
 					<Row k="Runs per hour">{"Pauses and asks you past " + p.bots.runs_per_hour}</Row>
 					<Row k="Each run">{"Up to " + plural(p.bots.turns, "tool round") + " and " + spanOf(p.bots.timeout_secs)}</Row>
 					<Row k="Tokens a day">{p.spend && p.spend.cap != null ? "Its unattended work waits past " + tokensShort(p.spend.cap) + " tokens" : "No cap of its own"}</Row>
+					{c && choosesModel(c.edit) ? <Row k="Model">{modelNow(c.edit!)}</Row> : null}
 				</>
 			)}
 		</Card>
@@ -369,6 +394,82 @@ function Corrections({ id, c }: { id: string; c: SetupData }) {
 	);
 }
 
+// ---- its memory: read, and the owner's edit of the whole of memory.md ----
+
+/** The memory form: what is typed, the hash the save sends, and after a refusal for a stale hash, what the file holds now. */
+type MemoryEdit = { open: boolean; text: string; hash: string; fresh: string | null; busy: boolean; err: string; msg: string };
+const noMemoryEdit: MemoryEdit = { open: false, text: "", hash: "", fresh: null, busy: false, err: "", msg: "" };
+
+/** Memory, read-only until Edit memory: then the whole file in a text box, saved with the hash the page loaded (POST .../memory). */
+function MemoryBlock({ id, c }: { id: string; c: SetupData }) {
+	const [st, setSt] = useState<MemoryEdit>(noMemoryEdit);
+	const m = c.memory_edit;
+	const can = !!(m && m.hash !== null && !m.blocked);
+	// A run may write memory.md and its rewrite would replace the edit: Save waits until it ends (the server refuses it too).
+	const running = personaOf(id)?.running === true;
+	const open = () => {
+		if (!m || m.hash === null) return;
+		opened.add("setup:" + id + ":memory");
+		setSt({ ...noMemoryEdit, open: true, text: m.text, hash: m.hash });
+		redrawFocus("setup-edit-memory");
+	};
+	const save = async () => {
+		if (st.busy) return;
+		setSt((x) => ({ ...x, busy: true, err: "" }));
+		let next: Partial<MemoryEdit> = {};
+		try {
+			const r = await api("/api/personas/" + encodeURIComponent(id) + "/memory", { method: "POST", body: JSON.stringify({ hash: st.hash, text: st.text }) });
+			const moved = r.moved ? " " + plural(r.moved, "older dated note") + " moved to its archive, so the rest fits." : "";
+			const over = r.over ? " Its undated lines alone are over " + (m?.max_chars ?? 0) + " characters, so its prompt shows only the end of it." : "";
+			next = { open: false, fresh: null, msg: r.already ? "Nothing changed." : "Saved. " + who(id) + " sees it from its next run." + moved + over };
+		} catch (err) {
+			const e = err as ApiError;
+			// A stale hash: the box keeps what was typed, the file as it is now shows under it, and the next Save is against that.
+			if (e.status === 409 && e.data?.running) next = { err: e.message };
+			else if (e.status === 409 && typeof e.data?.text === "string" && typeof e.data?.hash === "string") next = { err: e.message, fresh: e.data.text, hash: e.data.hash };
+			else next = { err: e.status ? e.message : "Bots did not answer, so this page cannot tell whether it was saved. Reload the page to see." };
+		} finally {
+			await loadSetup(id).catch(() => {});
+			setSt((x) => ({ ...x, busy: false, ...next }));
+			render();
+		}
+	};
+	if (st.open)
+		return (
+			<Row k="Memory">
+				<div className="set-edit" role="group" aria-label="Edit memory">
+					<textarea className="app-in" id="setup-edit-memory" rows={18} spellCheck aria-label="Memory" data-key={"setup-edit:" + id + ":memory"} value={st.text} onChange={(ev) => { const text = ev.target.value; setSt((x) => ({ ...x, text })); }} />
+					<Sub>{"Its notes, in every run's prompt up to " + (m?.max_chars ?? 0) + " characters; past that its oldest dated notes move to its archive. A change applies from its next run."}</Sub>
+					{st.err ? <div className="error-line" role="alert">{st.err}</div> : null}
+					{st.fresh !== null ? (
+						<div className="set-fresh">
+							<Sub>What its memory holds now</Sub>
+							<pre className="setup-text" aria-label="Its memory now">{st.fresh || "(empty)"}</pre>
+						</div>
+					) : null}
+					<div className="actions">
+						<button className="btn primary" disabled={st.busy || running} onClick={() => void save()}>{st.busy ? "Saving…" : "Save"}</button>
+						<button className="link" disabled={st.busy} onClick={() => setSt(noMemoryEdit)}>Cancel</button>
+						{running ? <span className="sub" role="status">{who(id) + " is running; save when it finishes."}</span> : null}
+					</div>
+				</div>
+			</Row>
+		);
+	const edit = can ? <div className="actions"><button className="link" onClick={open}>Edit memory</button></div> : null;
+	const saved = st.msg ? <span className="sub" role="status">{st.msg}</span> : null;
+	if (!c.memory.trim())
+		return <><Row k="Memory">Nothing saved yet{edit}</Row>{saved}</>;
+	return (
+		<>
+			<SetBlock k={"setup:" + id + ":memory"} title="Memory" note={plural(lineCount(c.memory), "line") + ", " + kb(new Blob([c.memory]).size)}>
+				<pre className="setup-text">{c.memory}</pre>
+				{edit}
+			</SetBlock>
+			{saved}
+		</>
+	);
+}
+
 function KnowledgeTab({ id, c, e, confirmSkill, setConfirmSkill }: { id: string; c: SetupData | undefined; e: Edits; confirmSkill: string | null; setConfirmSkill(k: string | null): void }) {
 	if (!c) return <p className="muted">Loading.</p>;
 	const skills = skillsOf(id) || c.skills;
@@ -389,7 +490,7 @@ function KnowledgeTab({ id, c, e, confirmSkill, setConfirmSkill }: { id: string;
 					</SetBlock>
 				)}
 				<Saved e={e} />
-				{c.memory.trim() ? <SetBlock k={"setup:" + id + ":memory"} title="Memory" note={plural(lineCount(c.memory), "line") + ", " + kb(new Blob([c.memory]).size)}><pre className="setup-text">{c.memory}</pre></SetBlock> : <Row k="Memory">Nothing saved yet</Row>}
+				<MemoryBlock id={id} c={c} />
 				{c.memory_archive && c.memory_archive.trim() ? <SetBlock k={"setup:" + id + ":memory-archive"} title="Archived memory" note={plural(lineCount(c.memory_archive), "line") + ", " + kb(new Blob([c.memory_archive]).size)}><Sub>Older notes moved out of its memory when it was full or past their until date. It no longer sees them in every run, and finds them with recall.</Sub><pre className="setup-text">{c.memory_archive}</pre></SetBlock> : null}
 				{c.keep_notes && c.keep_notes.applies ? <KeepNotesRow id={id} on={c.keep_notes.on} /> : null}
 				<Row k="About you">Your profile applies to it too, and it can only add to that through a card you approve. <a className="link" href="#/settings/about">Open About you</a></Row>
@@ -510,7 +611,7 @@ export function SetupMain({ id, tab }: { id: string; tab: string }) {
 		<main className="set-page">
 			{err ? <div className="error-line">{err}</div> : null}
 			<TabsNav label="Setup sections" tabs={SETUP_TABS.map(([t, label]) => [t, label, setupHref(id, t), marks[t]])} on={tab} />
-			<p className="set-lede">{c && c.edit && c.edit.blocked ? c.edit.blocked : "Its schedule, limits, instructions and tools are changed here, and the session and skill actions work here too; for anything else, ask " + who("admin") + "."}</p>
+			<p className="set-lede">{c && c.edit && c.edit.blocked ? c.edit.blocked : "Its schedule, limits, instructions, memory and tools are changed here, and the session and skill actions work here too; for anything else, ask " + who("admin") + "."}</p>
 			{tab === "schedule" ? <ScheduleTab id={id} p={p} c={c} e={e} />
 				: tab === "tools" ? <ToolsTab id={id} p={p} c={c} />
 				: tab === "knowledge" ? <KnowledgeTab id={id} c={c} e={e} confirmSkill={confirmSkill} setConfirmSkill={setConfirmSkill} />

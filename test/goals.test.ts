@@ -26,14 +26,18 @@ const isJudge = (ctx: Ctx) => JSON.stringify(ctx.messages).includes("You judge w
 const judgeInput = (ctx: Ctx) => String(ctx.messages.at(-1)!.content);
 const lastUser = (ctx: Ctx) => JSON.stringify(ctx.messages.at(-1));
 
-/** A model that answers every run with "Worked on it." and the judge with `verdicts` in turn (the last one repeats). */
-function scripted(verdicts: string[], seen: { runs: Ctx[]; judge: Ctx[] }): FauxResponseFactory[] {
+/**
+ * A model that answers every run with "Worked on it." and the judge with `verdicts` in turn (the last one repeats). `work`: each
+ * run first makes one successful tool call (a recall), so the stall guard sees progress.
+ */
+function scripted(verdicts: string[], seen: { runs: Ctx[]; judge: Ctx[] }, work = false): FauxResponseFactory[] {
 	let i = 0;
 	const step: FauxResponseFactory = async (ctx) => {
 		if (isJudge(ctx)) {
 			seen.judge.push(ctx);
 			return fauxAssistantMessage([fauxText(verdicts[Math.min(i++, verdicts.length - 1)])]);
 		}
+		if (work && ctx.messages.at(-1)?.role !== "toolResult") return fauxAssistantMessage([fauxToolCall("recall", { query: "progress" })], { stopReason: "toolUse" });
 		seen.runs.push(ctx);
 		return fauxAssistantMessage([fauxText("Worked on it.")]);
 	};
@@ -237,7 +241,8 @@ test("a second pause in the same round after Judge again is told too", async () 
 test("one active goal per persona; HTTP validates and refuses the second", async () => {
 	const house = makeHouse({ ops: persona("Ops.") });
 	const seen = emptySeen();
-	const { rt } = await openRuntime(house, scripted(["DONE: ok", "NOT DONE: again"], seen));
+	// Every run does some work, so the 20-round goal below is not ended early by the stall guard.
+	const { rt } = await openRuntime(house, scripted(["DONE: ok", "NOT DONE: again"], seen, true));
 	rt.start();
 	assert.equal(rt.goals.set("ops", "First").status, 202);
 	assert.equal(rt.goals.set("ops", "Second").status, 409);
@@ -512,4 +517,71 @@ test("a kill between a run's end and the judge resumes at the judge, with no sec
 	assert.equal(seen.judge.length, 1);
 	assert.equal(seen.runs.length, 0, "no run, only the judge");
 	assert.match(judgeInput(seen.judge[0]), /> All finished\./);
+});
+
+test("the stall guard: two continuation rounds with no successful tool call end the goal as stalled, and Continue gives it more rounds", async () => {
+	const house = makeHouse({ ops: persona("Ops.") });
+	const seen = emptySeen();
+	const { rt, logs } = await openRuntime(house, scripted(["NOT DONE: nothing yet"], seen));
+	rt.start();
+	rt.goals.set("ops", "Find the numbers", 6);
+	await until(() => readGoal(house, "ops")?.state === "stalled", 8000, "the goal to stall");
+	await until(() => rt.active.size === 0 && !rt.queue.running.size, 5000, "everything to settle");
+	let g = readGoal(house, "ops")!;
+	// Round 1 is not a continuation; rounds 2 and 3 did nothing, so it stops after 3 of its 6 rounds.
+	assert.equal(g.round, 3);
+	assert.equal(seen.runs.length, 3);
+	assert.match(g.stalled!, /2 rounds in a row made no successful tool call/);
+	assert.equal(rt.goals.view("ops")!.stalled, g.stalled);
+	let notices = goalNotices(house);
+	assert.equal(notices.length, 1);
+	assert.match(notices[0].body, /stalled after 3 rounds/);
+	assert.match(notices[0].body, /Continue on its page/);
+	assert.equal(readPendingLimits(house).length, 0, "no next round waits");
+	// Continue by hand: the count starts over, round 4 runs, and the guard counts again from there.
+	const out = rt.goals.resume("ops");
+	assert.equal(out.status, 200);
+	assert.ok(logs.some((l) => /EVENT goal-continued ops/.test(l)));
+	await until(() => readGoal(house, "ops")?.state === "stalled" && readGoal(house, "ops")!.round === 5, 8000, "the goal to stall again");
+	await wrapUp(rt);
+	g = readGoal(house, "ops")!;
+	assert.equal(seen.runs.length, 5);
+	notices = goalNotices(house);
+	assert.equal(notices.length, 2, "each end is told: the second notice has an id of its own");
+	assert.equal(rt.goals.resume("nobody").status, 409);
+});
+
+test("the stall guard: the same error, numbers aside, in three rounds ends the goal as stalled", async () => {
+	const house = makeHouse({ ops: persona("Ops.") });
+	const seen = emptySeen();
+	let n = 0;
+	const step: FauxResponseFactory = async (ctx) => {
+		if (isJudge(ctx)) return answer("NOT DONE: still failing");
+		if (ctx.messages.at(-1)?.role === "toolResult") return answer("Tried again.");
+		seen.runs.push(ctx);
+		// A successful call each round, so only the repeated error can stop it; the missing tool's name changes by a number.
+		return fauxAssistantMessage([fauxToolCall("recall", { query: "x" }), fauxToolCall(`fetch_report_${++n}`, {})], { stopReason: "toolUse" });
+	};
+	const { rt } = await openRuntime(house, Array(80).fill(step));
+	rt.start();
+	rt.goals.set("ops", "Fetch the report", 10);
+	await until(() => readGoal(house, "ops")?.state === "stalled", 8000, "the goal to stall");
+	await wrapUp(rt);
+	const g = readGoal(house, "ops")!;
+	assert.equal(g.round, 3);
+	assert.match(g.stalled!, /the same error came back in 3 rounds/);
+	assert.equal(g.stall!.idle, 0);
+});
+
+test("the stall guard's count is on the goal file: a restart picks it up", async () => {
+	const house = makeHouse({ ops: persona("Ops.") });
+	const g = seedRound2(house, true);
+	writeGoal(house, { ...g, stall: { idle: 1, errors: {} } });
+	const seen = emptySeen();
+	const { rt } = await openRuntime(house, scripted(["NOT DONE: more"], seen));
+	rt.start();
+	await until(() => readGoal(house, "ops")?.state === "stalled", 5000, "the goal to stall");
+	await wrapUp(rt);
+	assert.equal(seen.runs.length, 1, "round 2 alone, the second idle round in a row");
+	assert.equal(readGoal(house, "ops")!.round, 2);
 });

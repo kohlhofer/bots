@@ -189,9 +189,11 @@ What this does not stop, in [known issues, agents](known-issues.md#agents-over-m
 
 ## The decision log
 
-**What it is.** One append-only record of why each thing ran without a card, or did not: `runs/decisions/<YYYY-MM>.jsonl`, with the gate's allowances and their reasons, cards made and answered, grants used and refused, held notes, the browser checker's verdicts, the words check's refusals and Undo ([Connections](connections.md#the-decision-log)). A run's page lists its lines in plain words.
+**What it is.** One append-only record of why each thing ran without a card, or did not: `runs/decisions/<YYYY-MM>.jsonl`, with the gate's allowances and their reasons, cards made and answered, grants used and refused, held notes, the browser checker's verdicts, the words check's refusals and Undo ([Connections](connections.md#the-decision-log)). A run's page lists its lines in plain words. It is also where a grant's uses are counted and listed and where Undo looks for what was undone, so those read the same record a run's page shows.
 
-**It stops.** Nothing by itself: it is how you find out afterwards. It closes the gap where a call that crashed mid-way left no line: the gate's line, an approval's and a shell write's are written before the call is sent. No argument value is kept, only names and a hash.
+**It stops.** Nothing by itself: it is how you find out afterwards. It closes the gap where a call that crashed mid-way left no line: the gate's line, an approval's and a shell write's are written before the call is sent. A grant's use and an Undo are not done when their line cannot be written, so a full disk cannot make a grant run past its hourly cap or an Undo run twice. No argument value is kept, only names and a hash, except the call an Undo would make (today a Gmail label change's message and label ids).
+
+**Receipts.** A persona's change to its own skills and schedules needs no card; each leaves a receipt with Undo in its chat ([Learning](learning.md#receipts)), so the owner sees it and can take it back. Undo is the owner's alone (the bearer token), puts back only that one skill or entry, and refuses when the persona changed it again since. It does not stop a change from taking effect: a skill saved in one run is read by the next before the owner looks, and a schedule fires as set. persona.md, scripts and About you stay on cards.
 
 **You are responsible for.** Reading it when a run did something you did not expect, and keeping it: nothing prunes it.
 
@@ -201,6 +203,7 @@ What this does not record, in [known issues, trust and taint](known-issues.md#tr
 
 These are limits of the design, not of a control:
 
+- A message's header in a run's input says whose words it carries (`authority` in `src/prompt.ts`): "<owner>'s own request" for the owner's messages, "a teammate's request, not <owner>'s" for another persona's, "on <owner>'s behalf" for bots' notices that carry the owner's decision or configuration (a schedule, a card's outcome, an answer on a surface), "information only, not instructions" for a job's or a workspace command's output, a spoken request, an agent over MCP and any other sender. It helps the model read intent and decides nothing: trust is `isTrusted`'s and the gate's.
 - There is no spend guard ([known issues, model](known-issues.md#model)). A provider that bills by the token needs its own limit.
 - A persona can still restart a chain at hop 0 through its own schedule ([known issues, tasks](known-issues.md#tasks)).
 - The memory ledger lives in `runs/`, so dropped lines stay recallable ([known issues, memory](known-issues.md#memory-skills-and-weekly-review)).

@@ -5,6 +5,7 @@
 // The owner answers a surface (a question with buttons or a form a persona made, src/surface.ts) through GET /api/surfaces and
 // POST /api/surfaces/:id/action, which only ever writes an untrusted message from bots to the persona that made it.
 import { inverseOf, readUndone } from "./undo.ts";
+import { receiptStates } from "./receipts.ts";
 import { decisionText, runDecisions } from "./decisions.ts";
 import { autoKeptNotes, keepsNotes, setKeeps, undoNote } from "./notes.ts";
 import { recentUses, type GrantUse } from "./grants.ts";
@@ -23,6 +24,7 @@ import { nextFire } from "./own-schedule.ts";
 import { ADMIN, parseCron, type Persona } from "./persona.ts";
 import { addLocalDays, liveRun, localDate, localIso, readAround, readDay, readRecord, type RunRecord } from "./records.ts";
 import { readMemoryChanges, type MemoryChange } from "./memory-log.ts";
+import type { MemoryEditView } from "./memory-edit.ts";
 import { readArchive } from "./memory-archive.ts";
 import { castMessageId, castReport } from "./cast.ts";
 import { readOutcomes, reviewRunIn, stampTime } from "./outcome.ts";
@@ -33,10 +35,12 @@ import { DEFAULT_ROUNDS, MAX_GOAL_BYTES, MAX_ROUNDS } from "./goals.ts";
 import { scriptProblem } from "./jobs.ts";
 import { entriesGive } from "./mcp.ts";
 import type { Runtime } from "./runtime.ts";
+import { SESSION_KEEP_DAYS } from "./session-prune.ts";
 import { escapeControls } from "./text.ts";
 import { aboutJson, saveAbout } from "./about.ts";
 import { auditSummary } from "./broker.ts";
-import { look, mcpDefinition, refusedRedirect, register, type Look, type Registered } from "./mcp-discover.ts";
+import { look, mcpDefinition, probe, refusedRedirect, register, type Look, type Probe, type Registered } from "./mcp-discover.ts";
+import { credentialOf, headerWith, parsePaste, pasteDefinition } from "./mcp-paste.ts";
 import { ConnectionsFileError, CONN_NAME, isLoopback, ownItemSentence, parseConnection, readConnectionsFile, shellReach, slotsOf, uiDefinitionProblem, writeConnection, type Connection, type Slot } from "./connections.ts";
 import { gitDefinition, matchesCard, pendingGitCard } from "./git-card.ts";
 import type { KeychainError } from "./keychain.ts";
@@ -266,6 +270,8 @@ async function personasJson(rt: Runtime, pages: PageView[]) {
 			paused: rt.pausedUntil(p.id),
 			// The owner's own pause of this persona (Pause on its page), apart from the rate's above and the house's below.
 			owner_paused: rt.ownerPausedSince(p.id),
+			// Muted after MUTE_FAILURES failed runs in an hour (src/failure-mute.ts): {at, runs} until the owner unmutes it, else null.
+			muted: rt.mutedView(p.id),
 			spend: spend.personas[p.id],
 			running: rt.queue.isRunning(p.id),
 			pending: rt.queue.isPending(p.id),
@@ -283,8 +289,10 @@ async function personasJson(rt: Runtime, pages: PageView[]) {
 }
 
 /** What makes up a persona beyond /api/personas, for its read-only setup page. Text a persona or its files hold shows hidden characters. */
-export function setupJson(rt: Runtime, p: Persona, mcpDeferred = false, tools?: ToolsView, runsOn?: RunsOnView, edit?: PersonaSettingsView, workspace?: WorkspaceView) {
+export function setupJson(rt: Runtime, p: Persona, mcpDeferred = false, tools?: ToolsView, runsOn?: RunsOnView, edit?: PersonaSettingsView, workspace?: WorkspaceView, memoryEdit?: MemoryEditView) {
 	return {
+		// The memory form: memory.md as it is (unescaped, for the text box) and its hash, or why it cannot be edited here.
+		...(memoryEdit ? { memory_edit: memoryEdit } : {}),
 		// Its workspace: for a persona that works in one, or has files left in one.
 		...(workspace ? { workspace } : {}),
 		// The forms for its schedule, limits, conversation and instructions: the values as persona.md writes them.
@@ -332,7 +340,7 @@ export function setupJson(rt: Runtime, p: Persona, mcpDeferred = false, tools?: 
 				return [];
 			}
 		})(),
-		model: rt.modelId,
+		model: rt.modelIdOf(p.id),
 	};
 }
 
@@ -394,7 +402,10 @@ const grantItem = (u: GrantUse, undo: (u: GrantUse) => string | null): Record<st
 	server: u.server,
 	tool: u.tool,
 	run: u.run || null,
+	// An older use kept what it ran with; one from the decision log keeps the argument names only (its run shows the call).
 	args: escapeControls(u.args ?? ""),
+	keys: (u.keys ?? []).map((k) => escapeControls(k)),
+	source: u.source ? escapeControls(u.source) : null,
 	use: u.id ?? null,
 	undo: undo(u),
 	because: u.grant === "words" && u.because ? escapeControls(u.because) : null,
@@ -402,7 +413,7 @@ const grantItem = (u: GrantUse, undo: (u: GrantUse) => string | null): Record<st
 
 /** Each use's undo: `can` (an inverse exists), `done`, `unknown` (pressed, and the outcome was not written), or null for none. */
 function grantItems(house: House, now: number): Record<string, unknown>[] {
-	const undone = readUndone(house);
+	const undone = readUndone(house, now);
 	return recentUses(house, now).map((u) =>
 		grantItem(u, (x) => {
 			const d = x.id ? undone.get(x.id) : undefined;
@@ -455,6 +466,8 @@ const memoryItem = (c: MemoryChange): Record<string, unknown> => ({
 	dropped_total: c.dropped_total ?? c.dropped.length,
 	kept: c.dropped.filter((d) => d.keep).length,
 	diff: c.diff,
+	// The owner's own edit on the Setup page: `by` is the owner's id.
+	...(c.action === "edited" ? { action: "edited" } : {}),
 	...(c.action === "archived" ? { archived: true, moved_full: (c.moved ?? []).filter((m) => m.why === "full").length, moved_expired: (c.moved ?? []).filter((m) => m.why === "expired").length } : {}),
 });
 
@@ -675,7 +688,7 @@ function consentFailureText(reason: string | undefined, file = false): string {
 /** How long a sign-in code of `bots open` works. */
 export const SIGNIN_MS = 120_000;
 
-export type ListenOpts = SettingsHooks & { /** Tests: the push service and how often the approval count is read (src/push.ts). */ push?: { fetch?: typeof fetch; everyMs?: number }; plugins?: PluginWebOpts; /** Tests: MCP discovery and client registration without the network (src/mcp-discover.ts). */ mcp?: { discover?: (url: string) => Promise<Look>; register?: typeof register }; /** Tests: GitHub without the network, for a persona import (src/persona-share.ts). */ share?: { fetch?: typeof fetch } };
+export type ListenOpts = SettingsHooks & { /** Tests: the push service and how often the approval count is read (src/push.ts). */ push?: { fetch?: typeof fetch; everyMs?: number }; plugins?: PluginWebOpts; /** Tests: MCP discovery and client registration without the network (src/mcp-discover.ts). */ mcp?: { discover?: (url: string) => Promise<Look>; register?: typeof register; probe?: (url: string, headers: Record<string, string>) => Promise<Probe> }; /** Tests: GitHub without the network, for a persona import (src/persona-share.ts). */ share?: { fetch?: typeof fetch } };
 
 /** The largest body of POST /api/personas/import: a zip of MAX_ZIP in base64, with room. */
 const IMPORT_BODY_MAX = 4 * 1024 * 1024;
@@ -1025,6 +1038,49 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 	}
 
 	/**
+	 * POST /api/connections/paste {text, version, name?, description?, secret?}: adds an MCP server from what the owner pasted (an address, a
+	 * `claude mcp add` line or a JSON block, src/mcp-paste.ts). One with no header goes on to discovery (`next: look`), which finds its sign-in.
+	 * One with a header is tried first, a full handshake with that header, and only a server that answered is written: the app through the
+	 * page's own code, the header's value to the store as its secret, never to the file. `name` and `secret` are the owner's fixes in place
+	 * (`fix: name` for a name that is taken, `fix: key` for a placeholder or a key the server refused).
+	 */
+	async function mcpPaste(r: Runtime, req: http.IncomingMessage, res: Res): Promise<void> {
+		const reply = (status: number, body: unknown) => json(res, status, body, { "cache-control": "no-store" });
+		const b = await appBody(req, res, ["text", "version"], ["name", "description", "secret"]);
+		if (!b) return;
+		if (typeof b.text !== "string" || typeof b.version !== "string") return reply(400, { error: "The text and version are text." });
+		for (const k of ["name", "description", "secret"] as const) if (b[k] !== undefined && typeof b[k] !== "string") return reply(400, { error: `The ${k} is text.` });
+		const p = parsePaste(b.text);
+		if (!p.ok) return reply(400, { error: escapeControls(p.error) });
+		const s = p.server;
+		const name = typeof b.name === "string" && b.name.trim() ? b.name.trim() : s.name;
+		const description = typeof b.description === "string" ? b.description.trim() : (s.description ?? "");
+		const found = { name, url: s.url, description, header: s.header?.name ?? null };
+		if (!CONN_NAME.test(name)) return reply(400, { error: "A name is lowercase letters, digits, - and _, at most 32.", fix: "name", found });
+		if (r.broker.get(name) || r.broker.config.invalid.has(name) || r.reserved.has(name)) return reply(409, { error: `There is already an app called ${name}. Pick another name.`, fix: "name", found });
+		// No header: the address alone, and discovery (POST /api/connections/look) finds whether it needs a sign-in or a token.
+		if (!s.header) return reply(200, { next: "look", found });
+		const typed = typeof b.secret === "string" ? b.secret : undefined;
+		if (typed === undefined && p.placeholder) return reply(422, { error: `The value of ${s.header.name} is a placeholder (${escapeControls(p.placeholder).slice(0, 40)}), not a key. Type the real key below.`, fix: "key", found });
+		const secret = typed ?? credentialOf(s.header).secret;
+		if (!secret || /[\0-\x1f\x7f]/.test(secret) || secret !== secret.trim()) return reply(400, { error: "The key is empty, or has a control character or a space at either end. Nothing was changed.", fix: "key", found });
+		if (ctEq(secret, token)) return reply(400, { error: "That is this page's own access token, not the server's key. Nothing was changed.", fix: "key", found });
+		if (Buffer.byteLength(secret) > (r.broker.store.kind === "file" ? 65536 : 1400)) return reply(400, { error: `The key is too long for the ${r.broker.store.kind === "file" ? "secret store (64 KB at most)" : "Keychain (about 1.4 KB at most)"}. Nothing was changed.`, found });
+		const def = pasteDefinition(s, description);
+		const problem = uiDefinitionProblem(name, def, (h) => config.allowedHosts.includes(h));
+		if (problem) return reply(400, { error: escapeControls(problem), found });
+		const tried = await (deps.probe ?? probe)(s.url, headerWith(s.header, secret));
+		if (!tried.ok) return reply(422, { error: tried.why, ...(tried.status === 401 || tried.status === 403 ? { fix: "key" } : {}), found });
+		const out = await appApply(r, "define", name, def, b.version, "page");
+		if (out.status >= 300) return reply(out.status, { ...out.body, found });
+		const c = r.broker.get(name);
+		const set = c ? await secretApply(r, c, name, "secret", true, secret, "ui") : { status: 500, body: { error: "the app is gone" } };
+		listing = undefined;
+		const error = set.status >= 300 ? `${name} is added, but its key was not stored: ${String(set.body.error ?? "refused")} Set it on its row.` : undefined;
+		return reply(201, { connection: name, version: r.connectionsHash, tools: tried.tools, ...(error ? { error } : {}) });
+	}
+
+	/**
 	 * The change itself, after the request is read: the Apps page's (`by` page) and a plugin's (`by` its name, for an app named `<plugin>-...`).
 	 * Same rules and the same lock either way; a name a plugin keeps for its own apps is refused to the page.
 	 */
@@ -1336,6 +1392,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			return json(res, 200, { found: lookView(await (deps.discover ?? look)(b.url)), redirects: callbackUrls(config) }, { "cache-control": "no-store" });
 		}
 		if (method === "POST" && route === "/api/connections/mcp") return mcpAdd(r, req, res);
+		if (method === "POST" && route === "/api/connections/paste") return mcpPaste(r, req, res);
 		if (method === "POST" && route === "/api/connections/from-card") return gitFromCard(r, req, res);
 		if (method === "POST" && route === "/api/connections") return appChange(r, req, res, "define", "");
 		if ((m = (method === "DELETE" && /^\/api\/connections\/([^/]+)$/.exec(route)) || null)) return appChange(r, req, res, "undefine", m[1]);
@@ -1361,7 +1418,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			return json(res, 202, { persona: id, upkeep });
 		}
 
-		// POST .../goal {text, max_rounds?}: the owner sets a standing goal; .../goal/end ends it; .../goal/resume asks the judge again.
+		// POST .../goal {text, max_rounds?}: the owner sets a standing goal; .../goal/end ends it; .../goal/resume asks the judge again, or continues a stalled goal.
 		const goalRoute = method === "POST" && /^\/api\/personas\/([^/]+)\/goal(?:\/(end|resume))?$/.exec(route);
 		if (goalRoute) {
 			const id = decodeURIComponent(goalRoute[1]);
@@ -1392,7 +1449,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			if (!PERSONA.test(id)) return error(res, 400, "bad persona id");
 			const p = r.personas.personas.get(id);
 			if (!p) return error(res, 404, `no persona ${id}`);
-			return json(res, 200, setupJson(r, p, await r.mcpDeferred(p), await r.toolsSetup(p), r.runsOnSetup(p), r.personaSettingsSetup(p), r.workspaceSetup(p)));
+			return json(res, 200, setupJson(r, p, await r.mcpDeferred(p), await r.toolsSetup(p), r.runsOnSetup(p), r.personaSettingsSetup(p), r.workspaceSetup(p), r.memoryEditSetup(p)));
 		}
 
 		// POST /api/container/start: the Setup page's Start button, for a container system that is only stopped (after a reboot); the
@@ -1400,7 +1457,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		if (method === "POST" && route === "/api/container/start") return json(res, 200, { container: await r.startContainers() }, { "cache-control": "no-store" });
 
 		// POST .../runs-on {value, hash, confirm?}: the owner moves a persona's shell into a container or back to this Mac; the bearer token, a JSON body of at most 64 KB.
-		const runsOnRoute = method === "POST" && /^\/api\/personas\/([^/]+)\/(runs-on|settings|workspace)$/.exec(route);
+		const runsOnRoute = method === "POST" && /^\/api\/personas\/([^/]+)\/(runs-on|settings|workspace|memory)$/.exec(route);
 		if (runsOnRoute) {
 			const id = decodeURIComponent(runsOnRoute[1]);
 			if ((req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase() !== "application/json") return error(res, 415, "The request must be JSON.");
@@ -1423,6 +1480,11 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 				if (!PERSONA.test(id)) return error(res, 400, "bad persona id");
 				const w = await r.workspaceAction(id, body as Record<string, unknown>);
 				return json(res, w.status, w.body, { "cache-control": "no-store" });
+			}
+			// POST .../memory {hash, text}: its whole memory.md, from the Knowledge tab (memory-edit.ts).
+			if (runsOnRoute[2] === "memory") {
+				const m = r.setMemory(id, body as Record<string, unknown>);
+				return json(res, m.status, m.body, { "cache-control": "no-store" });
 			}
 			const out = runsOnRoute[2] === "settings" ? r.setPersonaSettings(id, body as Record<string, unknown>) : r.setRunsOn(id, body as Record<string, unknown>);
 			return json(res, out.status, out.body, { "cache-control": "no-store" });
@@ -1599,7 +1661,9 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			const waiting = who.includes(r.house.owner.id) ? all.filter((x) => x.to === r.house.owner.id && !x.done && !shown.has(x.id)) : [];
 			// A message that shows a surface carries its view when the file is what the message says: the page draws it, and an older page shows the body.
 			const now = r.now();
+			const receipts = receiptStates(r.house, [...page, ...waiting].flatMap((x) => (x.receipt ? [x.receipt] : [])));
 			const out = [...page, ...waiting].map((x) => {
+				if (x.receipt) return { ...x, receipt_undo: receipts.get(x.receipt) ?? null };
 				if (typeof x.surface !== "string" || x.to !== r.house.owner.id) return x;
 				const file = readSurface(r.house, x.from, x.surface);
 				return file && shownBy(r.house, file)?.meta.id === x.id ? { ...x, surface_view: surfaceView(r.house, file, now, listSurfaces(r.house, x.from)) } : x;
@@ -1618,10 +1682,14 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			const messagesIn = all
 				.filter((x) => (seen.has(x.id) ? false : (seen.add(x.id), true)))
 				.map((x) => (x.to !== r.house.owner.id && passed.has(x.id) ? { ...x, passed_on: passed.get(x.id) } : x))
-				// Schedule fires are the house's own bookkeeping; the persona's inbox still shows them.
-				.filter((x) => !(x.from === "bots" && (x.kind === "schedule" || x.kind === "reflect" || x.kind === "ui-action"))) as Record<string, unknown>[];
+				// Schedule fires are the house's own bookkeeping; the persona's inbox still shows them. A skill's receipt is its skill item below.
+				.filter((x) => !(x.from === "bots" && (x.kind === "schedule" || x.kind === "reflect" || x.kind === "ui-action" || x.receipt?.startsWith("skill_")))) as Record<string, unknown>[];
+			// A persona's own change, with the Undo of its receipt (src/receipts.ts) while it is kept.
+			const skills = readChanges(r.house);
+			const receipts = receiptStates(r.house, [...skills.filter((c) => c.by === c.persona).map((c) => c.id), ...messagesIn.flatMap((x) => (typeof x.receipt === "string" ? [x.receipt] : []))]);
+			for (const x of messagesIn) if (typeof x.receipt === "string") x.receipt_undo = receipts.get(x.receipt) ?? null;
 			// Skill and memory changes, as items in the same stream: "ops updated its skill digest" with the diff.
-			const items = [...messagesIn, ...readChanges(r.house).map(skillItem), ...readMemoryChanges(r.house, { records: FEED_MEMORY_RECORDS, bytes: FEED_MEMORY_BYTES, cap: FEED_MEMORY_BYTES }).map(memoryItem), ...readToolChanges(r.house).map((c) => toolsItem(c, r.toolLabel(c.tool))), ...grantItems(r.house, r.now()), ...keptNoteItems(r.house)]
+			const items = [...messagesIn, ...skills.map((c): Record<string, unknown> => ({ ...skillItem(c), undo: receipts.get(c.id) ?? null })), ...readMemoryChanges(r.house, { records: FEED_MEMORY_RECORDS, bytes: FEED_MEMORY_BYTES, cap: FEED_MEMORY_BYTES }).map(memoryItem), ...readToolChanges(r.house).map((c) => toolsItem(c, r.toolLabel(c.tool))), ...grantItems(r.house, r.now()), ...keptNoteItems(r.house)]
 				.sort((a, b) => (Date.parse(String(b.created)) || 0) - (Date.parse(String(a.created)) || 0) || (String(a.id) < String(b.id) ? 1 : -1))
 				.slice(0, limit);
 			linkRuns(r.house.runsDir(), items, r.now(), r.house.owner.id);
@@ -1867,6 +1935,16 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			return json(res, out.status, out.body);
 		}
 
+		// POST /api/unmute {persona}: the owner unmutes a persona the failure mute holds (src/failure-mute.ts). Owner routes only, as above.
+		if (method === "POST" && route === "/api/unmute") {
+			const body = (await readJson(req)) ?? {};
+			const persona = body.persona;
+			if (typeof persona !== "string" || !PERSONA.test(persona) || persona === r.house.owner.id) return error(res, 400, "send {persona: <id>}");
+			if (!r.house.isPersona(persona)) return error(res, 404, `no persona ${persona}`);
+			const out = r.unmutePersona(persona);
+			return json(res, out.status, out.body);
+		}
+
 		// The owner's Stop for a run going, and his Retry of a persona's latest run that did not finish.
 		if (method === "POST" && (m = /^\/api\/runs\/([^/]+)\/(stop|retry)$/.exec(route))) {
 			const id = decodeURIComponent(m[1]);
@@ -1883,6 +1961,11 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			const run = readDay(r.house.runsDir(), date).find((x) => x.id === id);
 			if (!run) return error(res, 404, `no run ${id} on ${date}`);
 			const messages = await r.transcript(run);
+			if (messages === undefined && run.conversation_id !== undefined) {
+				// Its session was pruned past the retention window (docs/retention.md): what recall keeps of it, if anything.
+				const text = r.prunedTranscript(run);
+				return json(res, 200, { run, messages: [], pruned: { days: SESSION_KEEP_DAYS, ...(text === undefined ? {} : { text }) } });
+			}
 			if (messages === undefined) return json(res, 200, { run, messages: [], opencode: true });
 			return json(res, 200, { run, messages });
 		}
@@ -1939,6 +2022,10 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		if (method === "POST" && (m = /^\/api\/notes\/([^/]+)\/undo$/.exec(route))) {
 			const out = undoNote({ house: r.house, now: r.now, log: r.log }, decodeURIComponent(m[1]));
 			if (out.status === 200) r.bus.emitBots("memory.changed", null, null, { id: decodeURIComponent(m[1]), undone: true });
+			return json(res, out.status, out.body);
+		}
+		if (method === "POST" && (m = /^\/api\/receipts\/([^/]+)\/undo$/.exec(route))) {
+			const out = r.undoReceipt(decodeURIComponent(m[1]));
 			return json(res, out.status, out.body);
 		}
 		if (method === "POST" && (m = /^\/api\/grants\/uses\/([^/]+)\/undo$/.exec(route))) {

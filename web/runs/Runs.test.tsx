@@ -77,6 +77,20 @@ describe("a run's page", () => {
 		expect(words(main(s))).not.toMatch(/To make room/);
 	});
 
+	test("a run whose session was pruned says so and shows what recall keeps, or that nothing was kept", async () => {
+		const s = await shellPage();
+		s.S.tx = { run: run("A"), messages: [], pruned: { days: 90, text: "Run: You woke for: 1 new message.\n\nbots_send returned: sent" } };
+		await at(s, "#/runs/A");
+		const text = words(main(s));
+		expect(text).toMatch(/ended more than 90 days ago, so its full transcript was removed\. What recall keeps of it:/);
+		expect(main(s)!.querySelector(".md pre")!.textContent).toMatch(/bots_send returned: sent/);
+		expect(text).not.toMatch(/Nothing in the transcript/);
+		s.S.tx = { run: run("A"), messages: [], pruned: { days: 90 } };
+		await s.draw();
+		expect(words(main(s))).toMatch(/Nothing of it was kept\./);
+		expect(main(s)!.querySelector(".md pre")).toBeNull();
+	});
+
 	test("a run that stopped partway reads so in the transcript's end line, not finished (Setup's last run: test/state2-ui.test.ts)", async () => {
 		const s = await shellPage();
 		s.S.tx = { run: run("A", { context_stopped: true }), messages: [{ type: "idle", outcome: "succeeded" }] };

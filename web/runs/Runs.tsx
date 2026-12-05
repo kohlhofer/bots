@@ -169,6 +169,12 @@ export function RunMain({ id }: { id: string }) {
 			<h2>Transcript</h2>
 			{tx && tx.error ? <div className="error-line">{"The transcript did not load: " + tx.error}</div> : null}
 			{tx && tx.opencode ? <p className="muted">This run used opencode; its transcript was not kept.</p> : null}
+			{tx && tx.pruned ? (
+				<>
+					<p className="muted">{"This run's session ended more than " + tx.pruned.days + " days ago, so its full transcript was removed. " + (tx.pruned.text ? "What recall keeps of it:" : "Nothing of it was kept.")}</p>
+					{tx.pruned.text ? <div className="md"><pre>{tx.pruned.text}</pre></div> : null}
+				</>
+			) : null}
 			<div className="tx">
 				{msgs.map((m, i) => <TxTurn key={i} m={m} i={i} r={r} />)}
 				{r.status === "running" ? (
@@ -178,7 +184,7 @@ export function RunMain({ id }: { id: string }) {
 						<div className="live-text" id="live-text">{live.text}</div>
 					</div>
 				) : null}
-				{!msgs.length && !(tx && (tx.error || tx.opencode)) && r.status !== "running" ? <div className="empty">{tx ? "Nothing in the transcript." : "Loading…"}</div> : null}
+				{!msgs.length && !(tx && (tx.error || tx.opencode || tx.pruned)) && r.status !== "running" ? <div className="empty">{tx ? "Nothing in the transcript." : "Loading…"}</div> : null}
 			</div>
 			<div className="ids">
 				<div>{"run " + r.id}</div>

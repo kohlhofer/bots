@@ -29,8 +29,10 @@ export type Effect = "read" | "write";
  * service answers (PluginPage.query, PluginService.views and actions), with no code of the plugin's in the page. 10: the page SDK, a page
  * module that imports /ui/app/sdk-v1.js and default-exports a React component (`sdk = 1`), drawn with the page's own React and cache.
  * 11: PluginPersona.paused, the owner's pause. 12: ServiceEnv.personas, every persona with its name and the face the page draws for it, for a service that shows the house elsewhere.
+ * 13: what a day in the house made and what waits on the owner: PluginRunRecord.summary, build and browsed, PluginPersona.capped and muted, HouseEnv.waiting
+ * and HouseEnv.reports, and the HouseHooks.report that answers it.
  */
-export const PLUGIN_API = 12;
+export const PLUGIN_API = 13;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -417,6 +419,10 @@ export type PluginPersona = {
 	readonly schedules: readonly string[];
 	/** The owner paused it, alone or with the whole house (API 11): nothing of it starts and its messages wait until the owner resumes it. Absent before API 11. */
 	readonly paused?: boolean;
+	/** A spend cap holds its work back now (API 13): its own day's, or the house's day or month. The owner's own messages still run. Absent before API 13. */
+	readonly capped?: boolean;
+	/** The failure mute holds it (API 13): 5 of its runs failed within an hour, so its unattended work waits until the owner unmutes it. The owner's own messages still run. Absent before API 13. */
+	readonly muted?: boolean;
 };
 
 /** One run as its record says (API 8): what started it and how it ended. Read only; a persona's own records are runs/YYYY-MM-DD/<id>.json. */
@@ -435,6 +441,31 @@ export type PluginRunRecord = {
 	readonly compactions: number;
 	/** Its context filled up and its tools were stopped. */
 	readonly contextStopped: boolean;
+	/** The run's last answer, at most 2 KB, or null (API 13). The persona's words: page-influenced when `browsed`. Absent before API 13. */
+	readonly summary?: string | null;
+	/** It opened a web page (API 13). */
+	readonly browsed?: boolean;
+	/** A build's run (API 13): the persona that asked for it, its title, and its pull request once one is open. Its `persona` is `build:<id>`. */
+	readonly build?: { readonly persona: string; readonly title: string; readonly pr: string | null };
+};
+
+/** Something that waits on the owner's answer on the Approvals page (API 13): a card, a held note, a run to continue. */
+export type PluginWaiting = {
+	readonly id: string;
+	/** `note` for a held note, `limit` for a run to continue or an hourly limit, else the card's kind (`mcp`, `script`, `browser`, `proposal`, ...). */
+	readonly kind: string;
+	readonly persona: string;
+};
+
+/** One line a plugin gives a summary of the house to the owner (API 13): what a persona did with the plugin's work, or what of it waits on him. */
+export type PluginReport = {
+	readonly persona: string;
+	/** One sentence, plain text. */
+	readonly text: string;
+	/** Where the page shows it: an address in the page (`#/board/<id>`). */
+	readonly href?: string;
+	/** It waits on the owner (a question to answer, a review), not work done. */
+	readonly needs?: boolean;
 };
 
 /** A message a plugin writes: always from bots, of one of the kinds it declared (or `notice`, to the owner only). */
@@ -465,6 +496,10 @@ export type HouseEnv = PluginEnv & {
 	personas(): readonly PluginPersona[];
 	/** The records of runs that started at or after `since` (epoch ms), oldest first, at most the last 60 days (API 8). */
 	runs(since: number): readonly PluginRunRecord[];
+	/** What waits on the owner on the Approvals page now, oldest kinds first as the page lists them (API 13). */
+	waiting(): readonly PluginWaiting[];
+	/** What every other plugin's `report` hook says of the time from `since` on (API 13); a hook that throws is left out. */
+	reports(since: number): readonly PluginReport[];
 	readonly mail: PluginMail;
 	/** Tells the page something changed: an event `<plugin>.<type>` on the page's stream, which the plugin's pages get (`event(ctx, e)`). */
 	emit(type: string, data?: unknown): void;
@@ -490,6 +525,11 @@ export type HouseHooks = {
 	frame?(m: PluginOwnMessage): string | undefined;
 	/** The number the plugin's sidebar page shows (things waiting for the owner), by page id. */
 	badge?(page: string): number;
+	/**
+	 * What the plugin's own work came to from `since` (epoch ms) on, a line per thing, for a summary to the owner such as the daily digest
+	 * (API 13): a task finished, a question waiting. Read only, and quick: it is asked inside the sweep.
+	 */
+	report?(since: number): readonly PluginReport[];
 	/** Whether an id (a ulid a persona may write in its memory) names open work the plugin holds: a memory rewrite that drops a line naming it keeps the line. */
 	holds?(id: string): boolean;
 	/** Why a persona may not lose one of the plugin's opt-ins now (it holds open work), or undefined. Asked before the Setup switch turns it off. */

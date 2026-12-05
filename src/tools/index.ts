@@ -12,7 +12,7 @@ import { readDetails, requestCard } from "../approval.ts";
 import { GRANT_PER_HOUR, matchGrant, readGrants, recordUse, useGrant, type Call, type Grant } from "../grants.ts";
 import { recordDecision, type DecisionInput } from "../decisions.ts";
 import { CALL_CHECKS_PER_RUN, checkCall } from "../call-check.ts";
-import { roomAt, SAVE_TOOLS, stopFor } from "../budget.ts";
+import { roomAt, SAVE_TOOLS, stopFor, type Budget } from "../budget.ts";
 import { calibrationOf, noteText, noted, planClear, readClass, sizeOf, type ClearView } from "../clear.ts";
 import { ADMIN, CORE_OPT_INS, effectiveRunsOn, type Persona } from "../persona.ts";
 import type { Declared, Reserved } from "../plugin.ts";
@@ -232,7 +232,9 @@ export function botsExtension(env: AdminEnv) {
 	const clearingOn = (run: RunState | undefined): boolean => !!run && !run.reported && !run.triggers.includes("upkeep") && !clearFailed.has(run.runId) && !!env.clearContext;
 	const isRead = readClass({ isGated: (s, t) => env.gate.isGated(s, t), isWrite: (c, o) => env.gate.isWrite(c, o), origin: (n) => env.mcp?.origin(n) }, MCP_CALL, CONNECTION_CALL);
 	/** The tokens the elision would take off a context of `size` now: counted before a call or a cut, so a run is not stopped for what the round's end will clear. */
-	const credit = (view: ClearView, run: RunState | undefined, size: number): number => (clearingOn(run) ? (planClear(view, size, env.budget, isRead)?.freed ?? 0) : 0);
+	const credit = (view: ClearView, run: RunState | undefined, size: number, budget: Budget): number => (clearingOn(run) ? (planClear(view, size, budget, isRead)?.freed ?? 0) : 0);
+	/** The budget of the model a conversation runs on: its persona's (a worker's parent's), else the default. */
+	const budgetIn = (conv: ConvInfo): Budget => env.budgetOf?.(conv.kind === "worker" ? conv.parent : conv.persona) ?? env.budget;
 
 	const extension = defineExtension({
 		name: "bots",
@@ -348,8 +350,8 @@ export function botsExtension(env: AdminEnv) {
 								return false;
 							}
 							const g = await useGrant(env.house, { ...c, run: run?.runId ?? "" }, env.now(), current);
+							// useGrant wrote the use as the decision log's `allowed` line (src/grants.ts recordUse).
 							if (g && "grant" in g) {
-								decide({ kind: "allowed", source: "grant", op, grant: g.grant.id, reason: "standing grant", args: c.args });
 								env.log(`EVENT grant-used ${g.grant.id} ${c.persona} ${c.server}/${c.tool} run ${run?.runId ?? "-"}`);
 								return true;
 							}
@@ -378,8 +380,8 @@ export function botsExtension(env: AdminEnv) {
 								decide({ kind: "refused", source: "words", op, reason: v.why, args: c.args });
 								return false;
 							}
-							decide({ kind: "allowed", source: "words", op, reason: `quoted from ${v.source}`, args: c.args });
-							recordUse(env.house, { ...c, run: run.runId }, "words", env.now(), { because: v.because, source: v.source });
+							// The use is the decision log's `allowed` line, with the entry it quoted and never the quote.
+							recordUse(env.house, { ...c, run: run.runId }, "words", env.now(), { source: v.source });
 							return true;
 						};
 						// A write through a connection asks unless the owner alone started a fresh persona's run and nothing outside came back through a connection in it.
@@ -432,16 +434,17 @@ export function botsExtension(env: AdminEnv) {
 					}
 					// An upkeep's save turn is what a full context is waiting for, and its tools only save.
 					if (run && !run.reported && !run.triggers.includes("upkeep")) {
+						const budget = budgetIn(conv);
 						const view = await env.contextOf(api.conversationId);
 						const measured = sizeOf(view);
-						const size = measured - credit(view, run, measured);
+						const size = measured - credit(view, run, measured, budget);
 						// The first look at a run's context: one already at the stop line is a window too small for this persona's prompt and tools.
 						if (!sized.has(run.runId)) {
 							if (sized.size >= 1000) sized.clear();
 							sized.add(run.runId);
-							if (measured >= env.budget.stop) env.log(`WARN ${persona?.id ?? conv.worker ?? "-"} run ${run.runId} starts with a context of ${measured} tokens, at or past the stop line of ${env.budget.stop}: the model's window is too small for it`);
+							if (measured >= budget.stop) env.log(`WARN ${persona?.id ?? conv.worker ?? "-"} run ${run.runId} starts with a context of ${measured} tokens, at or past the stop line of ${budget.stop}: the model's window is too small for it`);
 						}
-						const stop = stopFor(call.name, size, env.budget);
+						const stop = stopFor(call.name, size, budget);
 						if (stop) return { block: stop };
 					}
 					return undefined;
@@ -457,16 +460,17 @@ export function botsExtension(env: AdminEnv) {
 					let why: "size" | "context" = "size";
 					const run = (await api.snapshot(RunDoc, api.conversationId, context))?.current;
 					if (run && !run.reported && !run.triggers.includes("upkeep")) {
+						const budget = budgetIn((await api.snapshot(ConvDoc, api.conversationId, context)) ?? {});
 						// The result is not in the context yet: it counts at its estimate times the calibration, and the credit is for the context with it in.
 						const view = await env.contextOf(api.conversationId);
 						const shown = limit === undefined ? text : text.slice(0, limit) + "x".repeat(LONGEST_LINE);
 						const base = sizeOf(view);
 						const size = sizeOf(view, estimateTextTokens(shown));
 						// The credit of the context with the result in can fall to 0 once its own size is counted (the waiver is for a context that stays past the line): the larger of the two holds.
-						const held = Math.max(credit(view, run, base), credit(view, run, size));
+						const held = Math.max(credit(view, run, base, budget), credit(view, run, size, budget));
 						const under = base - held;
 						// A result of a tool that may not run past the stop line is measured to that line, never to the margin above it; a saving tool may use the margin.
-						const room = SAVE_TOOLS.includes(call.name) ? roomAt(under, env.budget) : Math.max(0, env.budget.stop - under);
+						const room = SAVE_TOOLS.includes(call.name) ? roomAt(under, budget) : Math.max(0, budget.stop - under);
 						if (size - base > room) {
 							const fits = Math.floor(room / calibrationOf(view));
 							// With a credit the round-end waiver needs the context strictly under the stop line: the cut counts its own line (at its longest) and a token for the rounding, at the estimator's 3.5 characters a token. With none the cut keeps filling the room by four characters a token, which lands just past the line, so the next call is blocked as it always was.
@@ -495,7 +499,7 @@ export function botsExtension(env: AdminEnv) {
 					if (!run || !clearingOn(run)) return;
 					try {
 						const view = await env.contextOf(api.conversationId);
-						const plan = planClear(view, sizeOf(view), env.budget, isRead);
+						const plan = planClear(view, sizeOf(view), budgetIn((await api.snapshot(ConvDoc, api.conversationId, context)) ?? {}), isRead);
 						if (!plan) return;
 						// The note rides on the round's newest result that is no error: it is not sent yet, so it costs no cache.
 						const at = view.entries.findLastIndex((e) => results.includes(e.id) && view.contributions[view.entries.indexOf(e)]?.[0]?.role === "toolResult" && (view.contributions[view.entries.indexOf(e)][0] as { isError?: boolean }).isError !== true);

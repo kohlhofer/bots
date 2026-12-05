@@ -137,7 +137,7 @@ const PINS: Record<string, string> = {
 	"taskReviewFrame": "2c6620514a4132be2f2e60046a20904376da9a8a83cadd755c98030f9bbd91d7",
 	"schedules": "ccfeced9252df8c82476af5bdda8d51b4c2bb33bbef53900c913b5a7a7632b31",
 	"schedulesNone": "8188134b332b7e4c31d576082ba14d0276ecb1b34da5dd99389b91f781e26079",
-	"steer": "f7e24c19d743bce7214fcd7051fae3bf0c40300e7bb71bf10f03544c9925c3fc",
+	"steer": "3e299394bb98d7f384c7c1e5df2d1eee5fccb7e05c9093cb943a0cfd04b97b98",
 	"continue": "9fa906a999dbdc0a89360aaf12c33e1dded3531323018512f23dda912c9e48cc",
 	"reflect": "3c428ecddcb00066b356602ceef9934f380a0ad7f8b888c4807d40bc38abd754",
 	"restart": "8bd95e5a0811cfd54201c55d01634fba4e10f9195410b0cbb8a9b2a05fd7df07",
@@ -163,8 +163,8 @@ const PINS: Record<string, string> = {
 	"uiActionFrame.choice.browsed": "142b269feae106eb7806d4e50adeaa41e161b126a779299bccc2d9c33b4f2673",
 	"uiActionBody.form": "708bf54c9c008a69a06910d9913b156f606aefddb9e120175f6aa63237e1a135",
 	"uiActionBody.choice": "387a29098cae300e73ee210490d17d2074e72422b66c132ad503ec1bf4a79a71",
-	"buildPrompt.uiAction": "47e458c032ca93aa85e030aae9943c2f85691cebe026b315bb38802e56df74ad",
-	"buildPrompt": "7d70d0f1c96bcced5d07bd8b771bc333b9d4b6cd197e3380884d54d56539f646",
+	"buildPrompt.uiAction": "3e797c04a8a75f578b2e6a0511f5d68c24b43a1da24793ac0149753e2dd081b8",
+	"buildPrompt": "aaef2aaba07d8119ae7f5aa3ea5c08f0632e957ecc079d3ca723012eee83891d",
 };
 
 
@@ -186,7 +186,7 @@ const PINS_NEW: Record<string, string> = {
 	"taskReviewFrame": "2c6620514a4132be2f2e60046a20904376da9a8a83cadd755c98030f9bbd91d7",
 	"schedules": "e7d1a0f0d6e0cb739384fec85aa7d72481a403e00d174491d99f24cc38c43d80",
 	"schedulesNone": "8188134b332b7e4c31d576082ba14d0276ecb1b34da5dd99389b91f781e26079",
-	"steer": "9b576392fb1b0a14c873d6e6d85add5b8645c07ed9159194ea0d7c8c7c15b1c5",
+	"steer": "2e94b01f48c7eb2c1a84fb6cca0c7ea80209cb95a35ddfa3eefc4d1ebe8c8dda",
 	"continue": "a0a4ab83b07f285b03d1ed72cba6dcc3ca1702a2f411e70fae7cc6eb04a4b16a",
 	"reflect": "9297ae619dcc1a3db35f74d16d4957a340bafec619e5ec9fada4ace7b47c2712",
 	"restart": "8bd95e5a0811cfd54201c55d01634fba4e10f9195410b0cbb8a9b2a05fd7df07",
@@ -212,8 +212,8 @@ const PINS_NEW: Record<string, string> = {
 	"uiActionFrame.choice.browsed": "e3c0d0f17095e0eea12eedfe4aed881b79589feac0b1756ea6b73c943b3045c1",
 	"uiActionBody.form": "3b8a5e9ed8d8a30f27fb8984cf50563153b57a3066cb6bb74cb3afcdc90212ef",
 	"uiActionBody.choice": "f891d4a00ac991ac3208eb0f064b8a165181e95af8c09821ae0fccef0501db77",
-	"buildPrompt.uiAction": "0afbb54523cbb349d25dbdd933701acecd7a0701c94c208e4b218b91e8e01354",
-	"buildPrompt": "3a8c4a6ea792e48d87633477ad00e72235490bdef1fae96bc0220e40af9626b5",
+	"buildPrompt.uiAction": "dff464d2576036ad7b9b1bbc8467d660bf0a25f6b4381c8e2ba4b6a8d3637427",
+	"buildPrompt": "2c7d8cbeab804c8780d4f6d16e487713c97221ece6b03658515347b653f0d48c",
 };
 
 

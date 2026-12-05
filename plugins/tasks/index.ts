@@ -7,9 +7,9 @@
 // - the Board page (ui/board.js), a sidebar page with a badge and the old #/board address, over its own routes (/api/plugins/tasks/...);
 // - its bots.yaml key, `tasks_daily`, which the Settings page's General tab changes (config.settings).
 // The board itself (board.ts) keeps every task in <house>/runs/tasks/<id>.json and is crash safe on its own: docs/tasks.md.
-import type { HouseEnv, Plugin, PluginOwnMessage, PluginReply, PluginRequest } from "../../src/plugin-api.ts";
+import type { HouseEnv, Plugin, PluginOwnMessage, PluginReply, PluginReport, PluginRequest } from "../../src/plugin-api.ts";
 import { escapeControls } from "../../src/text.ts";
-import { holdsTask, MAX_ATTEMPTS, TaskBoard, taskJson, type Outcome, type TaskRef } from "./board.ts";
+import { holdsTask, MAX_ATTEMPTS, TaskBoard, taskJson, type Outcome, type Task, type TaskRef } from "./board.ts";
 import { TASK_TOOLS, taskTools } from "./tools.ts";
 import { chatView, homeView, type ViewHost } from "./views.ts";
 
@@ -29,6 +29,18 @@ export const boardOf = (work: string): TaskBoard => houseOf(work).board;
 
 /** What waits on the owner: a blocked task, or one in review that is the owner's to decide. */
 const needsOwner = (owner: string) => (t: { state: string; reviewer?: string; message?: string }) => t.state === "blocked" || (t.state === "review" && (t.reviewer === owner || !t.message));
+
+/** What the board says to a summary of the house (HouseHooks.report, API 13): each task a persona finished since then, and each that waits on the owner now. */
+export function taskReport(tasks: readonly Task[], owner: string, since: number): PluginReport[] {
+	const out: PluginReport[] = [];
+	const title = (t: Task) => JSON.stringify(escapeControls(t.title).replace(/\s+/g, " ").slice(0, 100));
+	for (const t of tasks) {
+		const href = `#/board/${t.id}`;
+		if (t.state === "done" && t.assignee !== owner && t.finished && Date.parse(t.finished) >= since) out.push({ persona: t.assignee, text: `Finished the task ${title(t)}.`, href });
+		else if (needsOwner(owner)(t)) out.push({ persona: t.assignee, text: t.state === "blocked" ? `Asks you about the task ${title(t)}.` : `The task ${title(t)} waits for your review.`, href, needs: true });
+	}
+	return out;
+}
 
 /** The words above a task's message in its run: what it is and how to end it. The quoted body is another author's and grants nothing. */
 export function taskFrame(m: Pick<PluginOwnMessage, "kind" | "data">, owner: { id: string; name: string }): string | undefined {
@@ -130,6 +142,7 @@ const plugin: Plugin = {
 			retries: (messages) => (holdsTask(messages) ? "this run was working on a task; try the task again on the Board" : undefined),
 			frame: (m) => taskFrame(m, e.owner),
 			badge: (page) => (page === "board" ? b.readAll().filter(needsOwner(e.owner.id)).length : 0),
+			report: (since) => taskReport(b.readAll(), e.owner.id, since),
 			holds: (id) => {
 				const t = b.read(id);
 				return !!t && t.state !== "done" && t.state !== "cancelled";

@@ -26,6 +26,7 @@ bots persona export ops [folder|ops.zip]      # a copy of a persona to share, wi
 bots persona import <folder|file.zip|github url> [--as id]   # a shared persona, as a card on Approvals (bots must be running)
 bots browser setup                           # check Apple's container tool, pull the browser's image, run a smoke test
 bots config check                            # load bots.yaml, print the model it resolves to (no key), exit 1 on an error
+bots fixture [--keep] [--json]               # a throwaway house on a free port for a check, removed on Ctrl-C (see A throwaway house)
 node src/inspect.ts [persona|worker:<id>]    # from a clone: what the storage holds, read-only
 ```
 
@@ -77,6 +78,18 @@ node src/cli.ts init [path] [--name <name>] [--model-url <url> --model-id <id> [
 
 `init` writes nothing into a house that exists, and it refuses a folder that holds anything else, a file, and a folder inside this repository (its files would be committed). It makes the API token, `~/.config/bots/token`, when there is none. That token, `connections.json` and the key files in `~/.config/bots/` belong to the user, not to the house: every house of one user shares them. The token and the model's key file are read as the secret store reads its files (`src/secret-file.ts`): never through a symbolic link, only a regular file of the user's. One that others can read (an old install wrote the token before setting its mode; a key written with `echo key > file` is 0644) is set to 0600 with a `WARN ... it is now 0600` line, and `~/.config/bots` itself is made 0700, or set to 0700 with a WARN when bots reads the token; a link or another user's file or folder is refused with a sentence saying what to do: `up` and the CLI stop on the token, and a refused key file means no key (the probe, Settings' Check now and `config check` say why). When the default port is already in use, it prints the next steps with a free `BOTS_PORT=`. Exit codes: 0 made, or already a house and no flag given, or `--help`; 1 the target or the new `bots.yaml` is wrong, which includes an existing house given any flag (nothing in it is changed); 64 usage or a value a validator refused, such as a `--build-repo` path that does not exist. A folder is a house when it holds `bots.yaml` or a persona (`personas/<id>/persona.md`; the config loads such a house with its defaults). `init` ends with the next commands (`bots` for an installed copy, `node src/cli.ts` in a clone): `config check` when it wrote a model block, `up` or `service install`, and `open`; a house made with no model flags is told to choose a model in Settings, Model ([Model](model.md)).
 
+## A throwaway house
+
+`fixture` starts a house for a check (a browser look, a run, a screenshot) that cannot reach a real one:
+
+```
+node src/cli.ts fixture [--dir <folder>] [--port <n>] [--model-url <url> [--model-id <id>] | --no-model] [--name <owner>] [--keep] [--json]
+```
+
+It makes a scratch `HOME` and house in a new folder under the system's temp folder (or `--dir`, new or empty), with an owner named Sam and a `model:` block that points at a local port nothing listens on, so a run fails fast as a model that is down. `--model-url` points it at a real server instead (`--model-id` defaults to `x`; a key file has to be copied into the scratch home by hand), and `--no-model` writes no block, so runs wait. It picks a free port, starts `up` there with every other `BOTS_` variable dropped and its own Keychain service (`bots-fixture`), waits for `/api/status`, and prints `url`, `signin` (a one-time signed-in link), `port`, `dir`, `house`, `home`, `pid`, `log` and `token`, one per line, or as one JSON line with `--json`. Ctrl-C (or SIGTERM) stops it and removes the folder; `--keep` leaves it, and a later `--dir` on that folder starts the same house again.
+
+It refuses before writing anything: port 7766 and the port the default house's `bots.yaml` names, a port already in use, a folder that is, holds or sits inside `BOTS_HOUSE`, `~/Bots` (under `HOME` and under the user's real home), `~/.local/share/bots` or `~/.config/bots`, a folder that is not empty and was not made by `fixture`, and a house whose `runs/pi-bots.lock` names a live process. Exit codes: 0 stopped on a signal, 1 refused or did not start, 64 usage.
+
 bots runs from a folder of its own, not from an npm package: Node refuses TypeScript files under `node_modules`, so `npm install -g` does not work. The installer is the way to get the `bots` command; from a clone, `alias bots="node $PWD/src/cli.ts"`.
 
 ## Upgrading and downgrading
@@ -85,8 +98,9 @@ Newer versions add keys to `bots.yaml` and `persona.md`, and new values to `bots
 
 - After an upgrade, add a new key only when the new code is running (`node src/cli.ts status` shows it). Check the file first with `node src/cli.ts config check` and, for plugins, `node src/cli.ts plugins`.
 - Before a downgrade, remove those keys without restarting (a running process has already read the file), then run the older code.
-- The keys added since the daemon bots replaced: in `bots.yaml` `model`, `models`, `default_model`, `owner`, `plugins`, `plugins_off`, `voice`, `tasks_daily`, `daily_tokens` and `monthly_tokens`; in `persona.md` `bots.jobs`, `bots.shell`, `bots.shell.connections`, `bots.connections`, `bots.runs_on` and `bots.daily_tokens` (and its value `workspace`, newer than the key: older code fails a persona that has it); and the `bots.tools` values `script_propose`, `tasks` and `browser`, plus any name a plugin gives. A model's `kind` gained the values `anthropic` and `chatgpt`: older code refuses an entry that has one.
+- The keys added since the daemon bots replaced: in `bots.yaml` `model`, `models`, `default_model`, `owner`, `plugins`, `plugins_off`, `voice`, `tasks_daily`, `digest` (and its later fields `daily` and `daily_at`), `daily_tokens` and `monthly_tokens`; in `persona.md` `bots.jobs`, `bots.shell`, `bots.shell.connections`, `bots.connections`, `bots.runs_on`, `bots.daily_tokens` and `bots.model` (and `bots.runs_on`'s value `workspace`, newer than the key: older code fails a persona that has it); and the `bots.tools` values `script_propose`, `tasks` and `browser`, plus any name a plugin gives. A model's `kind` gained the values `anthropic` and `chatgpt`: older code refuses an entry that has one.
 - A persona import's card carries its skills (`skills`, `source` and `notes` in the proposal file). Older code reads the card and, approved there, writes persona.md without the skills: answer import cards before a downgrade.
+- A grant's uses and Undo moved into the decision log after 0.7.6 ([Connections](connections.md#the-decision-log)); the data format did not change, since an older release reads every file it read before. On one, Activity's Allowed and the Approvals page's uses today miss the uses since the upgrade, a grant's hourly cap counts only its own files, so it may run up to 30 more times in the hour after the downgrade, and a use from before the upgrade that was undone after it offers Undo again: do not press it. The receipts of personas' own changes are ignored, with their chat lines left as plain notices.
 - A persona named `owner` made after a downgrade to code that does not reserve the name fails to load when you upgrade again.
 - A new house rolled back to code from before the owner setting is read as one that has an `alex/` folder. Rolling forward again then refuses with both folders: move `owner/inbox` into `alex/inbox`, or move `alex/` and `about-alex.md` out first ([The Owner](owner.md)).
 

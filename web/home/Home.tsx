@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from "react";
 import {
 	api, ask, canReply, clock, faceOf, FAILED_PREFIX, firstLine, focusOnRender, hopLine, isFailedNotice, kindLabel, needsApproval, ownerOf,
-	passedHere, pluginSections, plural, replyTo, runLink, runOwner, runWho, S, scrollToMessage, sendTo, setPaused, soon, soonAt, spendNotes, stateOf, statusWord,
+	passedHere, pluginSections, plural, replyTo, runLink, runOwner, runWho, S, scrollToMessage, sendTo, setPaused, soon, soonAt, unmute, spendNotes, stateOf, statusWord,
 	today, ulidDay, unreadFailures, unreadNotices, who, type Approval, type Message, type PersonaFull, type Spend, type SurfaceRow,
 } from "../lib/index.ts";
 import { Avatar } from "../shell/Avatar.tsx";
@@ -266,6 +266,27 @@ const FixRow = ({ id, name, what, text }: { id: string; name: string; what: stri
 	</a>
 );
 
+/** A bot the failure mute holds: its chat, and Unmute here. */
+function MutedRow({ p }: { p: PersonaFull }) {
+	const [busy, setBusy] = useState(false);
+	return (
+		<div className="item">
+			<a href={chatHref(p.id)}><Avatar id={p.id} state="asleep" /></a>
+			<div>
+				<div className="head"><a className="name" href={chatHref(p.id)}>{who(p.id)}</a><span className="accent">{"muted since " + clock(new Date(p.muted!.at))}</span></div>
+				<div className="muted">{plural(p.muted!.runs.length, "failed run") + " in an hour. Its schedule and jobs are skipped; your messages still run."}</div>
+				<div className="actions unmute">
+					<button className="btn sm" aria-disabled={busy ? "true" : undefined} onClick={async () => {
+						if (busy) return;
+						setBusy(true);
+						try { await unmute(p.id); } catch (err) { alert((err as Error).message); } finally { setBusy(false); }
+					}}>Unmute</button>
+				</div>
+			</div>
+		</div>
+	);
+}
+
 /** The rest wait in their chats: a link to each, by how many. */
 const MoreUnread = ({ rest }: { rest: Record<string, number> }) => (
 	<div className="more-unread">
@@ -365,7 +386,7 @@ export function HomeMain() {
 	if (!ids.includes(homeTo)) homeTo = firstRun && ids.includes("example") ? "example" : ids.includes("chief") ? "chief" : ids[0] || "";
 
 	// A message that shows a surface is listed from the surface files (while it waits), and read in the chat. A failure notice is a Failed runs row.
-	const unread = h.messages.filter((m) => m.to === h.owner.id && (!m.done || passedHere.has(m.id)) && !m.surface_view && !isFailedNotice(m) && !loadError(m) && !cardNote(m) && !(m.from === "bots" && !ownerOf(m)));
+	const unread = h.messages.filter((m) => m.to === h.owner.id && (!m.done || passedHere.has(m.id)) && !m.agent_thread && !m.surface_view && !isFailedNotice(m) && !loadError(m) && !cardNote(m) && !(m.from === "bots" && !ownerOf(m)));
 	const split = homeUnread(unread, ownerOf);
 	const restN = Object.values(split.rest).reduce((a, b) => a + b, 0);
 	const notices = unreadNotices();
@@ -377,11 +398,13 @@ export function HomeMain() {
 		...Object.keys(h.errors).map((id) => <FixRow key={"e" + id} id={id} name={id} what="persona.md has an error" text={String(h.errors[id])} />),
 		...personas.filter((p) => p.schedule_errors && p.schedule_errors.length).map((p) => <FixRow key={"s" + p.id} id={p.id} name={who(p.id)} what="a schedule is not firing" text={p.schedule_errors!.join("; ")} />),
 	];
+	const muted = personas.filter((p) => p.muted);
 	// One more kind of thing that waits on the owner is one more entry here, where it should show.
 	const groups: Group[] = [
 		{ key: "approvals", label: "Approvals", n: approvals.length, note: null, rows: approvals.map((a) => <ApprovalItem key={a.id} a={a} />) },
 		{ key: "questions", label: "Questions", n: h.surfaces.length, note: "They close when you answer, or after 7 days.", rows: h.surfaces.map((s) => <SurfaceItem key={s.id} s={s} />) },
 		{ key: "fix", label: "To fix", n: fix.length, note: "Clears once it is fixed.", rows: fix },
+		{ key: "muted", label: "Muted", n: muted.length, note: "Muted after 5 failed runs in an hour. Unattended work waits until you unmute it.", rows: muted.map((p) => <MutedRow key={p.id} p={p} />) },
 		{ key: "messages", label: "Messages", n: split.shown.length + restN, note: "Read when you open the chat.", rows: <>{split.shown.map((m) => <MessageRow key={m.id} m={m} owner={ownerOf(m)} />)}{Object.keys(split.rest).length ? <MoreUnread rest={split.rest} /> : null}</> },
 		{ key: "failed", label: "Failed runs", n: failed.length, note: "Runs that went wrong. Opening the chat or Dismiss clears them.", error: "failed*", extra: failed.length > 1 ? <DismissAll ms={failed} k="failed*" label={"Dismiss all " + failed.length + " failed runs"} /> : null, rows: <FailedRows failed={failed} /> },
 		{ key: "notices", label: "Notices", n: notices.length, note: "From Bots itself. They stay until you dismiss them; dismissed ones stay in Activity.", error: "*", extra: notices.length > 1 ? <DismissAll ms={notices} k="*" label={"Dismiss all " + notices.length + " notices"} /> : null, rows: notices.map((m) => <MessageRow key={m.id} m={m} owner={null} />) },

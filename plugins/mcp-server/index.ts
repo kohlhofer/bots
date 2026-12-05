@@ -93,7 +93,7 @@ function service(env: ServiceEnv, house: HouseEnv) {
 					desk: r.desk,
 					client,
 					owner: env.owner,
-					bots: () => r.house.personas().map((p) => ({ id: p.id, name: p.name, broken: p.broken, admin: p.admin, paused: p.paused === true })),
+					bots: () => r.house.personas().map((p) => ({ id: p.id, name: p.name, broken: p.broken, admin: p.admin, paused: p.paused === true || p.muted === true })),
 					used: (asked) => r.clients.used(client.id, asked),
 				},
 				"1",

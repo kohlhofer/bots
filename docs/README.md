@@ -31,7 +31,7 @@ One file per area. Each says what bots does there and where it stops. New here: 
 - [Voice](voice.md): talk to a persona by voice, the `voice:` block and what a spoken request may do.
 - [Companion](companion.md): a voice device on the desk that shows your voice bot and talks to it with a button, the `companion:` block and its port.
 - [Agents](agents.md): let another agent, such as Claude Code, ask your bots for things over MCP with a token of its own.
-- [House Digest](digest.md): the weekly notice of every persona's runs and the schedules that stopped firing, and the `digest:` block.
+- [House Digest](digest.md): the weekly notice of every persona's runs and the schedules that stopped firing, the daily one of what each persona made and what waits on you, and the `digest:` block.
 - [Composio](composio.md): Composio's catalogue of apps in the Apps tab, the `composio:` block, and what Connect makes.
 - [Testing](testing.md): what the tests cover and how to run the opt-in ones.
 - [Threat model](threat-model.md): what each control stops, what it does not, and what is yours to do.

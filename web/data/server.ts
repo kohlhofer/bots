@@ -26,6 +26,12 @@ export async function setPaused(id: string | null, on: boolean) {
 	soon("personas", "status", "runs");
 }
 
+/** The owner's Unmute of a persona the failure mute holds (docs/runs.md, Failure mute). */
+export async function unmute(id: string) {
+	await api("/api/unmute", { method: "POST", body: JSON.stringify({ persona: id }) });
+	soon("personas", "status", "runs");
+}
+
 /** The open chat marks its messages read: at once in the cache, and the persona's unread count from the server's answer. */
 export async function markPersonaRead(id: string) {
 	try {

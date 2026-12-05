@@ -726,6 +726,7 @@ function LimitCard({ a }: { a: Card }) {
 				{a.summary ? <p className="muted clamp c2" style={small}>{a.summary}</p> : null}
 				<p className="reason">{a.picks_up ? "Picks up where it stopped." : "Starts over; " + plural(a.tool_calls, "tool call") + " already ran."}</p>
 				{a.asks_for_gated ? <p className="muted" style={small}>Calls that change things still ask you on a card.</p> : null}
+				{a.stalled ? <p className="reason accent">{"Stalled: " + a.stalled + ". Another Continue will likely go the same way unless something changes."}</p> : null}
 				<div className="actions">
 					{a.approved ? <span className="muted">Continuing.</span> : <Btn className="btn primary" onPress={() => answer("once")}>Continue</Btn>}
 					{a.approved ? null : <Btn onPress={() => answer("reject")}>Dismiss</Btn>}

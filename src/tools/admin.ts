@@ -32,7 +32,7 @@ const mcpCheckOf = (env: ToolEnv): McpCheck => {
 	const connections = env.broker?.config;
 	const catalog = env.plugins?.catalog;
 	const core = env.plugins?.core;
-	const notHere = env.notHere ? { notHere: env.notHere } : {};
+	const notHere = { ...(env.notHere ? { notHere: env.notHere } : {}), ...(env.config.models?.length ? { models: new Set(env.config.models.map((m) => m.name)) } : {}) };
 	if (!mcp) return { ...(connections ? { connections } : {}), ...(catalog ? { catalog } : {}), ...(core ? { core } : {}), ...notHere };
 	return { ...(mcp.config.error ? { unreadable: mcp.config.error } : { servers: serverNames(mcp.config) }), tools: (server) => mcp.toolsOf(server), ...(connections ? { connections } : {}), ...(catalog ? { catalog } : {}), ...(core ? { core } : {}), ...notHere };
 };
@@ -297,6 +297,13 @@ export async function serverOptions(env: ToolEnv, name: string): Promise<string>
 	return out.join("\n");
 }
 
+/** The house's model entries as the admin's catalogue names them: each name and model id, the default marked. */
+function modelNames(config: ToolEnv["config"]): string {
+	const list = config.models ?? [];
+	if (list.length < 2) return `this house has ${list.length ? `one model (${list[0].name}: ${list[0].id})` : "no model yet"}, so there is nothing to choose`;
+	return `this house has ${list.map((m) => `${m.name} (${m.id}${m === config.model ? ", the default" : ""})`).join(", ")}`;
+}
+
 /** The catalogue the admin reads before proposing: the persona.md format, opt-in tools and MCP servers with their tools. */
 export async function personaOptions(env: ToolEnv): Promise<string> {
 	const catalog = env.plugins?.catalog ?? new Map();
@@ -314,6 +321,7 @@ export async function personaOptions(env: ToolEnv): Promise<string> {
 		`  - schedule: ${cap(n)}'s cron expressions, e.g. ["0 7 * * *"]; only ${n} sets these. Default none.`,
 		`  - runs_per_hour: runs in an hour before the persona pauses and ${n} is asked, a whole number of at least 1. Default ${env.config.runsPerHour}. ${cap(n)}'s messages, Run now, session upkeep, workers and the weekly review do not count.`,
 		`  - daily_tokens: the model tokens the persona may use in a day (its runs, its workers, its builds and the checks made for it), a whole number of at least 1. Past it, its runs that ${n} did not ask for (schedules, jobs, messages from other personas, goals, agents' requests) wait until midnight; ${n}'s own messages still run. Default none: only the house's caps.`,
+		`  - model: the name of one of the house's models in bots.yaml, for the persona's runs, its workers, its session upkeep and its weekly review; ${modelNames(env.config)}. Default: the house's default model. A name the house lacks fails the load. The browser's checks, the goal judge and builds use the default model whatever this says. Moving a persona to another model can send its conversation to another provider: say so in the reason.`,
 		`  - turns: tool rounds a run may take, a whole number of at least 1. Default ${env.config.turns}.`,
 		`  - timeout: per run, like 15m or 1h. Default ${formatDuration(env.config.timeoutMs)}.${needs}`,
 		"  - session: continuous (default; one conversation that goes on run to run, summarized when long) or fresh (starts over every run).",

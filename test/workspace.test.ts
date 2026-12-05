@@ -70,7 +70,9 @@ test("a listed write path is not mounted in a workspace", async (t) => {
 
 test("a timeout kills the command, what it printed comes back, and the next command gets the slot at once", async (t) => {
 	const { house, ws, proxyBase } = await wsRig(t);
-	const slow = await ws.run(house, "kb", spec(), "echo started; sleep 30", 800);
+	// A sleep only this test process runs (the fake guest runs commands on this Mac, where other suites sleep 30 too), counted below.
+	const nap = `sleep 30.${process.pid}`;
+	const slow = await ws.run(house, "kb", spec(), `echo started; ${nap}`, 800);
 	assert.equal(slow.timed_out, true);
 	assert.equal(slow.exit_code, null);
 	assert.equal(slow.stdout, "started");
@@ -81,7 +83,7 @@ test("a timeout kills the command, what it printed comes back, and the next comm
 	// The killed command's process group is gone: asked until it is, for up to 10 s, since a loaded machine reaps late.
 	let left = "";
 	for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((r) => setTimeout(r, 250))) {
-		left = (await ws.run(house, "kb", spec(), "ps -eo args | grep -c '^sleep 30$' || true", 20_000)).stdout;
+		left = (await ws.run(house, "kb", spec(), `ps -eo args | grep -c '^${nap}$' || true`, 20_000)).stdout;
 		if (left === "0") break;
 	}
 	assert.equal(left, "0");

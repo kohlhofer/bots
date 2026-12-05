@@ -37,7 +37,7 @@ export function icon(name: string, size = 20): SVGSVGElement {
 // ---- a little Markdown, built from text nodes ----
 function inline(text: string): (Node | string)[] {
   const out: (Node | string)[] = [];
-  const re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'")\]])/g;
+  const re = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'")\]])|\[([^[\]\n]+)\]\((#\/[^\s()<>]*)\)/g;
   let at = 0;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text))) {
@@ -45,7 +45,8 @@ function inline(text: string): (Node | string)[] {
     if (m[1]) out.push(h("code", {}, m[1].slice(1, -1)));
     else if (m[2]) out.push(h("strong", {}, m[2].slice(2, -2)));
     else if (m[3]) out.push(h("em", {}, m[3].slice(1, -1)));
-    else out.push(h("a", { href: m[4], target: "_blank", rel: "noopener noreferrer" }, m[4]));
+    else if (m[4]) out.push(h("a", { href: m[4], target: "_blank", rel: "noopener noreferrer" }, m[4]));
+    else out.push(h("a", { href: m[6] }, m[5]));
     at = m.index + m[0].length;
   }
   if (at < text.length) out.push(text.slice(at));

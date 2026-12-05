@@ -9,7 +9,7 @@ import path from "node:path";
 import { beginStart, countStart, currentSha, readMarker, readReverted, revertToPrevious, SETTLE_MS, settle, sha, uncountStart } from "./config-apply.ts";
 import { ConfigError, ensureToken, loadConfig, tokenPath, type Config } from "./config.ts";
 import { LEGACY_OWNER_ID, aboutName } from "./owner.ts";
-import { houseModels, modelRef, probeFor, resolveModel } from "./model.ts";
+import { houseModels, modelRef, probeFor, probeModel, resolveModel } from "./model.ts";
 import { acquireLock, Runtime, type RuntimeOptions } from "./runtime.ts";
 import { detectSupervisor, supervisorName, thisProcess, type Detected } from "./supervisor.ts";
 import { listen, type ListenOpts, type Web } from "./web.ts";
@@ -139,7 +139,15 @@ async function startOnce(houseDir: string, house: string, opts: UpOpts, env: Nod
 		const found = config.owner.why === "legacy" ? [LEGACY_OWNER_ID + "/", aboutName(config.owner)].filter((n) => fs.existsSync(path.join(config.house, n.replace(/\/$/, "")))) : [];
 		const choice = resolveModel(config);
 		// A plugin that does not load stops the start, as an unknown bots.yaml key does: the deploy then rolls back.
-		const rt = await Runtime.open({ config, models: houseModels(choice.settings), model: modelRef(choice.settings), modelChoice: choice, probe: probeFor(choice, env), env, ...opts.runtime });
+		// Every entry of models: is in the house's models: a persona's bots.model picks one, and the default is the rest's.
+		const others = new Map(config.models.filter((m) => m !== choice.settings).map((m) => [m.name, m]));
+		const probeOther = async (name: string) => {
+			const s = others.get(name);
+			if (!s) return `no model named ${name} in bots.yaml`;
+			const r = await probeModel(s, env);
+			return r.ok ? undefined : r.why;
+		};
+		const rt = await Runtime.open({ config, models: houseModels(choice.settings ? config.models : undefined), model: modelRef(choice.settings), modelChoice: choice, probe: probeFor(choice, env), ...(others.size ? { probeOther } : {}), env, ...opts.runtime });
 		if (choice.warn) rt.log(`WARN ${choice.warn}`);
 		web.attach(rt);
 		rt.start();

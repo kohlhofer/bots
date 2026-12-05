@@ -6,7 +6,8 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { parseCompanionBlock } from "../plugins/companion/config.ts";
+import { companionPlugin } from "../plugins/companion/index.ts";
+import { DEFAULT_PORT, parseCompanionBlock } from "../plugins/companion/config.ts";
 import { Devices } from "../plugins/companion/devices.ts";
 import { AUDIO_FRAME, encode, encodeJson, FrameReader, JSON_FRAME, type Frame } from "../plugins/companion/frames.ts";
 import { CompanionService, lanAddresses, type CompanionVoice } from "../plugins/companion/service.ts";
@@ -233,6 +234,21 @@ function fakeEnv(dir: string): { env: ServiceEnv; events: (e: PluginEvent) => vo
 	} as unknown as ServiceEnv;
 	return { env, events: (e) => sub?.(e), faces, logs };
 }
+
+test("listed in plugins: with no companion: block, the plugin starts on the default port", async () => {
+	const dir = tmp();
+	const { env } = fakeEnv(dir);
+	const p = companionPlugin({ bind: "127.0.0.1", usb: { ports: () => [], command: async () => undefined } });
+	p.house!({ work: dir, dataDir: dir } as never);
+	const svc = (await p.start!({ ...env, config: undefined } as never)) as CompanionService;
+	try {
+		assert.equal((await svc.status()).port, svc.port());
+		await until(() => svc.port() !== 0, 2000);
+		assert.ok(svc.port() === DEFAULT_PORT || (await svc.status()).listen_error, "on 7767, or told why not");
+	} finally {
+		svc.close();
+	}
+});
 
 /** A device on the wire: frames in, a hello out. */
 function device(port: number) {

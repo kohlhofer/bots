@@ -94,7 +94,7 @@ test("in Alex's own run that read through a connection, a write runs when the ch
 		assert.equal(readPendingCards(yes.h).length, 0, yes.results[1]);
 		assert.ok(seen.includes("POST /api/i"), "the write went out");
 		const [use] = recentUses(yes.h, Date.now());
-		assert.deepEqual([use.grant, use.because], ["words", "Open an issue titled Weekly report"]);
+		assert.deepEqual([use.grant, use.because, use.source?.startsWith("m:")], ["words", undefined, true], "the entry it quoted, never the quote");
 		const before = seen.length;
 		const no = await go("alex", '{"run": false, "why": "He asked about a different issue."}');
 		assert.match(no.results[1], /needs Alex's approval.*did not cover it: He asked about a different issue\./s);

@@ -120,7 +120,7 @@ test("Setup: its tabs are addresses, an unknown one is Overview, and the tab row
 
 test("Setup: the page note says the tools are turned on and off here, and the tools section is wired in with the old row as the fallback", async () => {
 	const s = await setupPage({ mcp_deferred: true });
-	expect(pageText(await s.view())).toMatch(/Its schedule, limits, instructions and tools are changed here, and the session and skill actions work here too; for anything else, ask Admin\./);
+	expect(pageText(await s.view())).toMatch(/Its schedule, limits, instructions, memory and tools are changed here, and the session and skill actions work here too; for anything else, ask Admin\./);
 	expect(pageText(await s.view("tools"))).toMatch(/Tools\s+Memory, skills, files and messages\s+Finds its MCP tools with a search/);
 	s.S.setup.ops.tools = { hash: "h", always: [], by_admin: [], rows: toolRows() };
 	expect(findAll(await s.view("tools"), (n) => n.attrs.id === "tool-sw-oc").length).toBe(1);
@@ -468,7 +468,7 @@ test("Setup edit: a bad value is said in the form and nothing is sent; nothing c
 	await p.type("Longest run", "25 minutes");
 	await p.press("Save");
 	expect(pageText(p.root)).toMatch(/The longest run is a number and a unit: 90s, 25m or 2h\./);
-	expect(editChanges(EDIT as Any, "limits", { runs_per_hour: "", turns: "0", timeout: "25m", daily_tokens: "", session: "fresh", schedule: "", instructions: "" })).toBe("Tool rounds must be a whole number of 1 or more.");
+	expect(editChanges(EDIT as Any, "limits", { runs_per_hour: "", turns: "0", timeout: "25m", daily_tokens: "", session: "fresh", model: "", schedule: "", instructions: "" })).toBe("Tool rounds must be a whole number of 1 or more.");
 	await p.type("Longest run", "25m");
 	await p.press("Save");
 	expect(p.posts).toEqual([]);
@@ -478,11 +478,36 @@ test("Setup edit: a bad value is said in the form and nothing is sent; nothing c
 
 test("Setup edit: tokens a day sends a number, empty takes its own cap out, and a bad value is said", async () => {
 	const { editChanges } = await import("./Setup.tsx");
-	const form = { runs_per_hour: "", turns: "", timeout: "", daily_tokens: "", session: (EDIT as Any).session, schedule: "", instructions: "" };
+	const form = { runs_per_hour: "", turns: "", timeout: "", daily_tokens: "", session: (EDIT as Any).session, model: "", schedule: "", instructions: "" };
 	expect(editChanges(EDIT as Any, "limits", { ...form, daily_tokens: "2000000" })).toEqual({ daily_tokens: 2_000_000 });
 	expect(editChanges({ ...(EDIT as Any), daily_tokens: 500 }, "limits", form)).toEqual({ daily_tokens: null });
 	expect(editChanges({ ...(EDIT as Any), daily_tokens: 500 }, "limits", { ...form, daily_tokens: "500" })).toEqual({});
 	expect(editChanges(EDIT as Any, "limits", { ...form, daily_tokens: "many" })).toMatch(/^Tokens a day must be a whole number/);
+});
+
+const MODELS = [{ name: "local", id: "qwen-27b", provider: "OpenAI-compatible server", default: true }, { name: "claude", id: "claude-sonnet-4-5", provider: "Anthropic (Claude)", default: false }];
+
+test("Setup edit: with two models the Limits card names the one it runs on and the form picks another; empty is the house's default", async () => {
+	const p = await editPage({ ...EDIT, model: null, models: MODELS });
+	await p.view();
+	expect(pageText(p.root)).toMatch(/The house’s default, local \(qwen-27b\)/);
+	await p.press("Edit limits");
+	expect(p.field("Model").attrs.value).toBe("");
+	await fire(p.field("Model"), "change", { target: { value: "claude" } });
+	await p.press("Save");
+	await settle();
+	expect(p.posts).toEqual([{ hash: "e".repeat(64), set: { model: "claude" } }]);
+	const { editChanges } = await import("./Setup.tsx");
+	const form = { runs_per_hour: "", turns: "", timeout: "25m", daily_tokens: "", session: "fresh", model: "", schedule: "", instructions: "" };
+	expect(editChanges({ ...(EDIT as Any), model: "claude", models: MODELS }, "limits", form)).toEqual({ model: null });
+});
+
+test("Setup edit: a house with one model offers no choice and sends no model", async () => {
+	const p = await editPage({ ...EDIT, model: null, models: MODELS.slice(0, 1) });
+	await p.view();
+	await p.press("Edit limits");
+	expect(p.field("Model")).toBe(undefined);
+	expect(pageText(p.root)).not.toMatch(/house’s default/);
 });
 
 test("Setup edit: the schedule is one cron line per line, blank lines dropped; empty sends an empty list", async () => {
@@ -787,4 +812,63 @@ test("Setup, Knowledge: the archived memory is a read-only block beside memory, 
 	const none = await setupPage({ memory: "- I am Ops\n" });
 	await none.view("knowledge");
 	expect(none.text()).not.toMatch(/Archived memory/);
+});
+
+/** Ops's Knowledge tab with its memory form: POST .../memory answers with `post`, and a reload shows S as the test left it. */
+async function memoryPage(post: (body: Any) => unknown, memoryEdit: Record<string, unknown> = { hash: "a".repeat(64), text: "- I am Ops\n", max_chars: 16000 }) {
+	const s = await setupPage({ memory: "- I am Ops\n", memory_edit: memoryEdit });
+	const posts: Any[] = [];
+	s.on("POST", "/api/personas/ops/memory", (c) => { posts.push(c.body); return post(c.body); });
+	const box = () => findAll(s.root, (n) => n.tag === "textarea" && n.attrs["aria-label"] === "Memory")[0];
+	await s.view("knowledge");
+	return { ...s, posts, box, type: (value: string) => fire(box(), "input", { target: { value } }), press: (label: string) => fire(s.button(label), "click") };
+}
+
+test("Setup, Knowledge: Edit memory opens the whole file in a text box and saves it with the hash the page loaded", async () => {
+	const p = await memoryPage(() => ({ ok: true, changed: true, hash: "b".repeat(64), moved: 0, over: false }));
+	await p.press("Edit memory");
+	expect(p.focused()).toBe("setup-edit-memory");
+	expect(p.box().attrs.value).toBe("- I am Ops\n");
+	expect(p.text()).toMatch(/in every run's prompt up to 16000 characters/);
+	await p.type("- I am Ops\n- The printer is on floor 3\n");
+	await p.press("Save");
+	await settle();
+	expect(p.posts).toEqual([{ hash: "a".repeat(64), text: "- I am Ops\n- The printer is on floor 3\n" }]);
+	expect(p.box(), "the form closes on success").toBe(undefined);
+	expect(p.text()).toMatch(/Saved\. Ops sees it from its next run\./);
+});
+
+test("Setup, Knowledge: a stale hash keeps the typed text, shows what memory holds now, and the next Save goes with the fresh hash", async () => {
+	let n = 0;
+	const p = await memoryPage(() => (n++ === 0
+		? { status: 409, json: { error: "Ops saved to its memory while this page was open. Your text is kept, and what its memory holds now is under it: take in what you want to keep and save again.", hash: "c".repeat(64), text: "- I am Ops\n- 2026-12-04T10:00:00.000Z a note it saved\n" } }
+		: { ok: true, changed: true, hash: "d".repeat(64), moved: 0, over: false }));
+	await p.press("Edit memory");
+	await p.type("- I am Ops, edited\n");
+	await p.press("Save");
+	await settle();
+	expect(p.box().attrs.value, "a refusal keeps the text").toBe("- I am Ops, edited\n");
+	expect(p.text()).toMatch(/saved to its memory while this page was open/);
+	expect(p.text()).toMatch(/What its memory holds now[\s\S]*a note it saved/);
+	await p.press("Save");
+	await settle();
+	expect(p.posts.map((b: Any) => b.hash)).toEqual(["a".repeat(64), "c".repeat(64)]);
+	expect(p.box()).toBe(undefined);
+});
+
+test("Setup, Knowledge: while the persona runs, Save is off with a note; a 409 for a run keeps the typed text", async () => {
+	const p = await memoryPage(() => ({ status: 409, json: { error: "Ops is running; save when it finishes. Your text is kept.", running: true } }));
+	await p.press("Edit memory");
+	await p.type("- I am Ops, edited\n");
+	p.S.personas = p.S.personas.map((x: Any) => (x.id === "ops" ? { ...x, running: true } : x));
+	await p.draw();
+	expect(p.button("Save").attrs.disabled !== undefined || (p.button("Save") as Any).disabled).toBeTruthy();
+	expect(p.text()).toMatch(/Ops is running; save when it finishes\./);
+	p.S.personas = p.S.personas.map((x: Any) => (x.id === "ops" ? { ...x, running: false } : x));
+	await p.draw();
+	await p.press("Save");
+	await settle();
+	expect(p.box().attrs.value).toBe("- I am Ops, edited\n");
+	expect(p.text()).toMatch(/is running; save when it finishes\. Your text is kept\./);
+	expect(p.text()).not.toMatch(/What its memory holds now/);
 });

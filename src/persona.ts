@@ -30,7 +30,7 @@ const TOP_KEYS = new Set(["name", "description", "bots"]);
 export const RETIRED = new Set(["mode", "permission", "budget"]);
 /** The longest display name, in characters. */
 export const MAX_NAME = 40;
-export const BOTS_KEYS: ReadonlySet<string> = new Set(["schedule", "runs_per_hour", "daily_tokens", "turns", "timeout", "tools", "workers", "skills", "workdir", "mcp", "session", "reflect", "jobs", "shell", "connections", "runs_on"]);
+export const BOTS_KEYS: ReadonlySet<string> = new Set(["schedule", "runs_per_hour", "daily_tokens", "turns", "timeout", "tools", "workers", "skills", "workdir", "mcp", "session", "reflect", "jobs", "shell", "connections", "runs_on", "model"]);
 /**
  * `bots.runs_on`: where a persona's shell commands run: in a throwaway container, in its own workspace (a container that keeps its disk
  * between commands, src/workspace.ts), or directly on this Mac in a sandbox. The owner sets it on the persona's Setup page, or approves an Admin card that does.
@@ -82,6 +82,8 @@ export type Persona = {
 	shell?: ShellSpec;
 	/** `bots.runs_on` as written; absent is RUNS_ON_DEFAULT (`effectiveRunsOn`). */
 	runsOn?: RunsOn;
+	/** `bots.model`: the name of the bots.yaml model entry its runs, workers, upkeep and weekly review use. Absent: the house's default model. */
+	model?: string;
 	/** The instructions: the body after the frontmatter, trimmed. */
 	body: string;
 	raw: string;
@@ -128,6 +130,8 @@ export type McpCheck = {
 	core?: ReadonlySet<string>;
 	/** Why this computer cannot run shell or build (src/platform.ts): a proposal that would add either is refused with it, so no card promises what cannot run. Absent: nothing is refused. */
 	notHere?: (tool: "shell" | "build") => string | undefined;
+	/** The names of bots.yaml's model entries, to check `bots.model` against (one the house lacks fails the load). Absent: not checked (a house with no model). */
+	models?: ReadonlySet<string>;
 };
 
 /** `name:` checked: absent or null is no name; otherwise one line of 1 to 40 characters, trimmed, nothing hidden. */
@@ -215,6 +219,18 @@ function parseConnections(v: unknown, persona: string, check: McpCheck): { grant
 	return { grants, warnings };
 }
 
+/**
+ * `bots.model` checked: absent or null is the house's default; otherwise the name of a bots.yaml model entry. A name the house lacks fails the load
+ * rather than falling back: a persona put on a model of its own (a local one, for privacy) must never run on another without the owner's word.
+ */
+function parseModelName(v: unknown, names: ReadonlySet<string> | undefined): string | undefined {
+	if (v === undefined || v === null) return undefined;
+	if (typeof v !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(v.trim())) throw new Error("bots.model must be the name of a model entry in bots.yaml (lower case letters, digits and dashes)");
+	const name = v.trim();
+	if (names && !names.has(name)) throw new Error(`bots.model: bots.yaml has no model named ${name} (${[...names].join(", ")}); add it under models: or take bots.model out to use the house's default`);
+	return name;
+}
+
 export function parsePersona(id: string, raw: string, mcpCheck: McpCheck = {}, limits: LimitDefaults = DEFAULT_LIMITS): Persona {
 	if (!PERSONA.test(id)) throw new Error(`bad persona id ${JSON.stringify(id)}: use a-z, 0-9, _ and -, at most 32`);
 	if (RESERVED.includes(id)) throw new Error(`${id} is a reserved name (${RESERVED.join(", ")}); pick another persona id`);
@@ -300,6 +316,7 @@ export function parsePersona(id: string, raw: string, mcpCheck: McpCheck = {}, l
 	// waits in the file for the tool to come back, and no reader sees it.
 	if (bots.runs_on !== undefined && !RUNS_ON.includes(bots.runs_on as RunsOn)) throw new Error("bots.runs_on must be container, workspace or mac");
 	const runsOn = bots.runs_on as RunsOn | undefined;
+	const model = parseModelName(bots.model, mcpCheck.models);
 	const kept = parseShell(bots.shell);
 	const shell = tools.includes("shell") ? kept : undefined;
 	// A shell may use only what the owner opened to one: a definition with `shell`, so neither a persona nor a proposal can widen a broad token into a shell.
@@ -333,6 +350,7 @@ export function parsePersona(id: string, raw: string, mcpCheck: McpCheck = {}, l
 		jobs: parseJobs(bots.jobs, id),
 		...(shell ? { shell } : {}),
 		...(runsOn ? { runsOn } : {}),
+		...(model ? { model } : {}),
 		body: body.trim(),
 		raw,
 		hash: hashText(raw),

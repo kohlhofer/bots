@@ -4,7 +4,8 @@ import type { ReactNode } from "react";
 import { expanded } from "../lib/index.ts";
 import { useRerender } from "./rerender.ts";
 
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'")\]])/g;
+// A link of its own is only into this page, `[words](#/...)`, and opens in place; any other address is shown as it is and opens in a new tab.
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\*[^*\n]+\*)|(https?:\/\/[^\s<>()]+[^\s<>().,;:!?'")\]])|\[([^[\]\n]+)\]\((#\/[^\s()<>]*)\)/g;
 
 export function inline(text: string): ReactNode[] {
 	const out: ReactNode[] = [];
@@ -17,7 +18,8 @@ export function inline(text: string): ReactNode[] {
 		if (m[1]) out.push(<code key={k}>{m[1].slice(1, -1)}</code>);
 		else if (m[2]) out.push(<strong key={k}>{m[2].slice(2, -2)}</strong>);
 		else if (m[3]) out.push(<em key={k}>{m[3].slice(1, -1)}</em>);
-		else out.push(<a key={k} href={m[4]} target="_blank" rel="noopener noreferrer">{m[4]}</a>);
+		else if (m[4]) out.push(<a key={k} href={m[4]} target="_blank" rel="noopener noreferrer">{m[4]}</a>);
+		else out.push(<a key={k} href={m[6]}>{m[5]}</a>);
 		at = m.index + m[0].length;
 	}
 	if (at < text.length) out.push(text.slice(at));

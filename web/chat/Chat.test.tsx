@@ -169,6 +169,25 @@ describe("the thread", () => {
 		expect(strong(".msg.them")).toEqual(["theirs"]);
 	});
 
+	test("a receipt of the persona's own change is one line with Undo; an undone one says so, and a plain notice keeps its look", async () => {
+		const s = await shellPage();
+		s.S.feedback = { ops: [] };
+		s.S.messages = [
+			{ id: "rcpt-skill_01J00000000000000000000007", from: "bots", to: "alex", about: "ops", kind: "notice", done: true, receipt: "skill_01J00000000000000000000007", receipt_undo: "can", body: "ops changed its skill digest.", created: "2026-11-13T10:00:00" },
+			{ id: "rcpt-sched_01J00000000000000000000008", from: "bots", to: "alex", about: "ops", kind: "notice", done: true, receipt: "sched_01J00000000000000000000008", receipt_undo: "done", body: "ops removed its schedule weekly.", created: "2026-11-13T10:01:00" },
+			{ id: "n1", from: "bots", to: "alex", about: "ops", kind: "notice", done: true, body: "Something else.", created: "2026-11-13T10:02:00" },
+		];
+		await chat("ops", s);
+		const lines = [...main(s).querySelectorAll(".msg.sys .receipt")].map(words);
+		expect(lines[0]).toMatch(/^ops changed its skill digest\. · .* Undo$/);
+		expect(lines[1]).toMatch(/^ops removed its schedule weekly\. · .* Undone$/);
+		expect(words(main(s))).toMatch(/Notice · .*Something else\./);
+		s.on("POST", "/api/receipts/skill_01J00000000000000000000007/undo", () => ({ ok: true }));
+		await click(button(main(s), "Undo"));
+		await settle();
+		expect(s.calls.some((c) => c.method === "POST" && c.path === "/api/receipts/skill_01J00000000000000000000007/undo")).toBe(true);
+	});
+
 	test("a weekly-review line reads its verdict from the scorecard and links the review run when today's records no longer hold it", async () => {
 		const s = await shellPage();
 		s.S.feedback = { ops: [] };
@@ -375,5 +394,33 @@ describe("the owner's pause", () => {
 		await click(button(main(s), "Resume all"));
 		await settle();
 		expect(s.calls.filter((c) => c.path === "/api/resume").map((c) => c.body)).toEqual([{ all: true }]);
+	});
+});
+
+describe("the failure mute and a stalled goal", () => {
+	test("muted, the chat says why with Unmute, the state line names it, and Unmute asks the server for this persona", async () => {
+		const s = await shellPage();
+		s.on("POST", "/api/unmute", () => ({ ok: true }));
+		s.S.personas = [persona({ muted: { at: "2026-12-04T09:30:00+01:00", runs: ["a", "b", "c", "d", "e"] } })];
+		await chat("ops", s);
+		const note = words(main(s).querySelector(".paused-note"));
+		expect(note).toMatch(/^Ops is muted after 5 failures in an hour Since .+ Yours still run\./);
+		expect(words(bar(s).querySelector(".state"))).toBe("muted after 5 failures in an hour");
+		await click(button(main(s), "Unmute"));
+		await settle();
+		expect(s.calls.filter((c) => c.path === "/api/unmute").map((c) => c.body)).toEqual([{ persona: "ops" }]);
+	});
+
+	test("a stalled goal says why and offers Continue, which resumes it", async () => {
+		const s = await shellPage();
+		s.on("POST", /\/goal\/resume$/, () => ({ ok: true }));
+		s.S.personas = [persona({ goal: { state: "stalled", round: 3, max_rounds: 5, text: "Find the numbers", stalled: "2 rounds in a row made no successful tool call", ended_at: "2026-12-04T09:30:00+01:00" } })];
+		await chat("ops", s);
+		const g = main(s).querySelector(".goal")!;
+		expect(words(g)).toMatch(/Stalled/);
+		expect(words(g)).toMatch(/Why it stopped: 2 rounds in a row made no successful tool call\. Continue gives it another round\./);
+		await click(button(g, "Continue"));
+		await settle();
+		expect(s.calls.some((c) => c.path === "/api/personas/ops/goal/resume")).toBe(true);
 	});
 });

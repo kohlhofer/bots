@@ -294,7 +294,38 @@ export function writeAlexFire(house: House, persona: string, expr: string, dueAt
 	return meta;
 }
 
+/** A persona's schedule.json: `{version: 1, entries}`, or no entries when there is no file. Throws on a file that is not that shape. */
+export function readScheduleFile(file: string): { version: 1; entries: Entry[] } {
+	if (!fs.existsSync(file)) return { version: 1, entries: [] };
+	const data = JSON.parse(fs.readFileSync(file, "utf8"));
+	if (data?.version !== 1 || !Array.isArray(data.entries)) throw new Error("it is not version 1 with an entries list");
+	return data;
+}
+
+export function writeScheduleFile(file: string, entries: Entry[]): void {
+	writeAtomic(file, `${JSON.stringify({ version: 1, entries }, null, 2)}\n`);
+}
+
 type Told = Record<string, Record<string, string>>;
+
+/**
+ * Records that the owner knows of this entry as it is now (or that it is gone), so the sweep's notice does not tell him again: the entry's
+ * receipt in its chat already did, or he put it back himself with Undo.
+ */
+export function markNoticed(runsDir: string, persona: string, entry: string, e: Entry | undefined): void {
+	const file = path.join(runsDir, "schedules_noticed.json");
+	let told: Record<string, unknown> = {};
+	try {
+		told = JSON.parse(fs.readFileSync(file, "utf8")) ?? {};
+	} catch {}
+	const mine = told[persona];
+	// A persona still in the old list form is left to the sweep, which moves it to the new one.
+	if (Array.isArray(mine)) return;
+	const next: Record<string, string> = { ...((mine && typeof mine === "object" ? mine : {}) as Record<string, string>) };
+	if (e) next[entry] = noticeKey(e);
+	else delete next[entry];
+	writeAtomic(file, JSON.stringify({ ...told, [persona]: next }));
+}
 
 /** Tells the owner once about each schedule a persona set itself or changed (runs/schedules_noticed.json). */
 export function noticeNewSchedules(runsDir: string, all: Map<string, Own>, notice: (text: string, id: string, about?: string) => void): void {

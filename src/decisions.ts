@@ -2,7 +2,9 @@
 // "why did this run (or not run) without asking?" from one place: the gate's allowances of a write (a fresh run the owner alone started, a standing
 // grant, his own words), the cards shown and answered, the grants that did not hold, the held notes, the browser checker's verdicts, the words
 // check's refusals and Undo. runs/decisions/<YYYY-MM>.jsonl, append-only, one file per local month; only the runtime writes it (no tool reaches
-// runs/). A line is written where the decision is made, before the action it allows; a line that cannot be written never stops the action.
+// runs/). A line is written where the decision is made, before the action it allows; a line that cannot be written never stops the action,
+// except where the line is the record something else relies on: a grant's use (its hourly cap and Activity's Allowed read it) and an Undo
+// (a second press reads it), which write with writeDecision and stop when it throws.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -28,7 +30,7 @@ export type DecisionKind =
 	| "note"
 	/** One of the browser checker's verdicts on a step. */
 	| "checked"
-	/** The owner's Undo on a call a grant let through: before the call, and its outcome after. */
+	/** The owner's Undo on a call a grant let through, or on a receipt of a persona's change to its own skill or schedule: before, and its outcome after. */
 	| "undo";
 
 export type DecisionSource = "gate" | "grant" | "words" | "card" | "held-note" | "checker" | "undo" | "shell";
@@ -50,7 +52,15 @@ export type Decision = {
 	by?: string;
 	card?: string;
 	grant?: string;
+	/** On an `allowed` line of a grant or the words check: the use's id, which Activity's Allowed and Undo name. */
 	use?: string;
+	/** On an `undo` line for a persona's own change: the receipt's id (src/receipts.ts). */
+	receipt?: string;
+	/**
+	 * On an `allowed` line of a call that has an Undo (src/undo.ts): the call that takes it back, with its values. The one place the log keeps
+	 * values: only for tools in that table (today Gmail message and label ids), and only when it is at most MAX_INVERSE bytes.
+	 */
+	inverse?: { tool: string; args: Record<string, unknown> };
 	/** The call's arguments by name, and one hash of them all: what ran can be matched with a card or a use, and no value is kept. */
 	args?: { keys: string[]; sha: string };
 };
@@ -101,20 +111,30 @@ export function appendLine(file: string, line: string): void {
 	fs.appendFileSync(file, `${lead}${line}\n`);
 }
 
+/** The most bytes an `inverse` may take as JSON; a longer one is left out, and that use has no Undo. */
+export const MAX_INVERSE = 4096;
+
+/** Writes one decision and returns it; throws when it cannot be written. For a line something relies on: a grant's use, an Undo. */
+export function writeDecision(house: House, d: DecisionInput, now: number): Decision {
+	const { args, reason, inverse, ...rest } = d;
+	const line: Decision = {
+		at: localIso(now),
+		...rest,
+		op: short(d.op, 200),
+		reason: short(reason ?? "", 300),
+		...(args !== undefined ? { args: argsSummary(args) } : {}),
+		...(inverse && JSON.stringify(inverse).length <= MAX_INVERSE ? { inverse } : {}),
+	};
+	fs.mkdirSync(dir(house), { recursive: true });
+	appendLine(fileOf(house, now), JSON.stringify(line));
+	failing = false;
+	return line;
+}
+
 /** Writes one decision. Never throws: a line that cannot be written is one WARN, and the action it was about goes on. */
 export function recordDecision(house: House, d: DecisionInput, now: number): void {
 	try {
-		const { args, reason, ...rest } = d;
-		const line: Decision = {
-			at: localIso(now),
-			...rest,
-			op: short(d.op, 200),
-			reason: short(reason ?? "", 300),
-			...(args !== undefined ? { args: argsSummary(args) } : {}),
-		};
-		fs.mkdirSync(dir(house), { recursive: true });
-		appendLine(fileOf(house, now), JSON.stringify(line));
-		failing = false;
+		writeDecision(house, d, now);
 	} catch (err) {
 		if (failing) return;
 		failing = true;
@@ -160,6 +180,72 @@ export function runDecisions(house: House, run: string, date: string, cap = 500)
 	return out;
 }
 
+/** How far before `since` a backward read goes on: lines are appended in time order, but a checked step is stamped with its own time. */
+const SLACK_MS = 10 * 60_000;
+const CHUNK = 64 * 1024;
+
+/** The lines of one file from the end backwards; `visit` returns false to stop. False when it stopped. */
+function backwards(file: string, visit: (line: string) => boolean): boolean {
+	let fd: number;
+	try {
+		fd = fs.openSync(file, "r");
+	} catch {
+		return true;
+	}
+	try {
+		let pos = fs.fstatSync(fd).size;
+		let rest = Buffer.alloc(0);
+		while (pos > 0) {
+			const n = Math.min(CHUNK, pos);
+			pos -= n;
+			const buf = Buffer.alloc(n);
+			fs.readSync(fd, buf, 0, n, pos);
+			const all = Buffer.concat([buf, rest]);
+			// Split on newline bytes, which never occur inside a UTF-8 character; the first piece may be cut and waits for the next chunk.
+			let end = all.length;
+			for (let i = all.length - 1; i >= 0; i--) {
+				if (all[i] !== 10) continue;
+				const line = all.subarray(i + 1, end).toString("utf8");
+				end = i;
+				if (line && !visit(line)) return false;
+			}
+			rest = all.subarray(0, end);
+		}
+		const first = rest.toString("utf8");
+		return first ? visit(first) : true;
+	} finally {
+		fs.closeSync(fd);
+	}
+}
+
+/**
+ * The decisions from `since` to now, newest first, as `visit` sees them; it returns false to stop. Reads the month files from the end, so
+ * the last hour costs the last hour's lines however long the month is.
+ */
+export function scanBack(house: House, since: number, now: number, visit: (d: Decision) => boolean): void {
+	const months: string[] = [];
+	for (let m = localDate(now).slice(0, 7); m >= localDate(since - SLACK_MS).slice(0, 7); ) {
+		months.push(m);
+		const [y, mo] = m.split("-").map(Number);
+		m = mo === 1 ? `${y - 1}-12` : `${y}-${String(mo - 1).padStart(2, "0")}`;
+	}
+	for (const month of months) {
+		const go = backwards(path.join(dir(house), `${month}.jsonl`), (l) => {
+			let d: unknown;
+			try {
+				d = JSON.parse(l);
+			} catch {
+				return true;
+			}
+			if (!isDecision(d)) return true;
+			const at = Date.parse(d.at);
+			if (at < since - SLACK_MS) return false;
+			return at < since ? true : visit(d);
+		});
+		if (!go) return;
+	}
+}
+
 const REASON: Record<string, string> = {
 	trusted: "you alone started this fresh run and it had read nothing from outside",
 	"shell-path": "the connection opens that path to a shell",
@@ -194,7 +280,7 @@ export function decisionText(d: Decision, name: (id: string) => string, ownerId:
 		case "checked":
 			return `The browser checker said ${d.outcome ?? "?"} to ${d.op}${tail}.`;
 		case "undo":
-			return `${by} pressed Undo on ${d.use ?? "a use"} (${d.op})${d.outcome ? `: ${d.outcome}` : ""}.`;
+			return `${by} pressed Undo on ${d.use ?? d.receipt ?? "a use"} (${d.op})${d.outcome ? `: ${d.outcome}` : ""}.`;
 	}
 	return `${d.kind} ${d.op}${tail}.`;
 }

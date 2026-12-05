@@ -15,7 +15,8 @@ export const ownerOf = (m: Message): string | null => {
 	const id = m.from === "bots" ? m.about : canReply(m) ? m.from : null;
 	return id && isPersona(id) ? id : null;
 };
-export const unreadMessages = (): Message[] => (S.messages as Message[]).filter((m) => m.to === S.owner.id && !m.done);
+/** What the owner has not read: his inbox, but for a persona's answers in an agent's thread he has not joined (src/unread.ts), which the chat still shows. */
+export const unreadMessages = (): Message[] => (S.messages as Message[]).filter((m) => m.to === S.owner.id && !m.done && !m.agent_thread);
 /** The runtime's note that a run did not succeed: its id is `run-failed-<run id>`. */
 export const FAILED_PREFIX = "run-failed-";
 export const isFailedNotice = (m: Message) => m.from === "bots" && m.id.startsWith(FAILED_PREFIX);
@@ -85,11 +86,14 @@ export function workingOn(r: Run | null): string {
 export function pausedByOwner(p: Persona): string | null {
 	return S.housePaused || p.owner_paused || null;
 }
+/** The failure mute in the state line: the house's own hold, apart from the owner's pause and the rate's (docs/runs.md, Failure mute). */
+export const MUTED_WORDS = "muted after 5 failures in an hour";
 export function stateOf(p: Persona & { bots?: unknown }): PersonaState {
 	if (S.errors[p.id] && !p.bots) return { text: "persona.md has an error", hot: true };
 	if (p.running) return { text: workingOn(runningRun(p.id)), hot: true, busy: true };
 	if (pausedByOwner(p)) return { text: S.housePaused ? "paused, with every bot" : "paused by you", hot: true };
 	if (p.pending) return runsPaused() ? { text: "waiting for the model", hot: true } : capHolds(S.spend, p) ? { text: "waiting: the token cap is reached", hot: true } : { text: "about to start" };
+	if (p.muted) return { text: MUTED_WORDS, hot: true };
 	if (p.paused) return { text: "paused until " + clock(new Date(p.paused)), hot: true };
 	if (p.spend?.level === "reached") return { text: "used its tokens for today", hot: true };
 	if (p.next_fire) return { text: "next run " + soonAt(p.next_fire) };
@@ -100,7 +104,7 @@ export function stateOf(p: Persona & { bots?: unknown }): PersonaState {
 export function houseMood(): { mood: "needs" | "busy" | "quiet"; busy: boolean } {
 	const ps = S.personas as Persona[];
 	const busy = ps.some((p) => p.running);
-	const needs = (S.approvals as Any[]).some(needsApproval) || ps.some((p) => p.unread > 0);
+	const needs = (S.approvals as Any[]).some(needsApproval) || ps.some((p) => p.unread > 0 || !!p.muted);
 	return { mood: needs ? "needs" : busy ? "busy" : "quiet", busy };
 }
 /** What a persona's figure shows (web/ui/Bot.tsx), most pressing first: broken, waiting on the owner, working, news, paused, idle.
@@ -111,7 +115,7 @@ export function faceOf(p: Persona & { bots?: unknown }, unread = p.unread): BotS
 	if ((S.approvals as Any[]).some((a) => a.persona === p.id && needsApproval(a))) return "waiting";
 	if (p.running) return "working";
 	if (unread > 0) return "unread";
-	if (p.paused || pausedByOwner(p)) return "asleep";
+	if (p.paused || p.muted || pausedByOwner(p)) return "asleep";
 	return "idle";
 }
 const STATUS: Record<string, string> = { running: "running", succeeded: "finished", failed: "failed", timeout: "timed out", interrupted: "interrupted", stopped: "stopped", context_full: "context full" };
@@ -125,7 +129,7 @@ export function firstLine(s: string | null | undefined) { return (s || "").split
 export const plural = (n: number, one: string, many?: string) => n + " " + (n === 1 ? one : many || one + "s");
 const KIND: Record<string, string> = { goal: "goal", question: "asks you", notice: "notice", "worker-report": "worker report", "build-report": "build report", "workspace-job": "background command", schedule: "schedule", feedback: "feedback", job: "script output", voice: "asked by voice" };
 /** What kind of message it is, in a few words, or nothing: a request an agent passed on over MCP names the agent. */
-export const kindLabel = (m: Message & { voice?: { agent?: unknown } }) => (m.kind === "voice" && m.voice && typeof m.voice.agent === "string" ? "asked by " + m.voice.agent : KIND[m.kind ?? ""]);
+export const kindLabel = (m: Message & { voice?: { agent?: unknown } }) => (m.kind === "voice" && m.voice && typeof m.voice.agent === "string" ? "asked by " + m.voice.agent : m.agent_thread && m.kind === "message" ? "for " + m.agent_thread : KIND[m.kind ?? ""]);
 /** What counts as waiting on the owner: a browser card already sent waits for a persona, not the owner. */
 export function needsApproval(a: { kind?: string; state?: string }) { return !(a.kind === "browser" && a.state !== "waiting" && a.state !== "later"); }
 /** A count of tokens as the bar shows it: 12k. */

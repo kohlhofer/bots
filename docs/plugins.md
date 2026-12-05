@@ -1,6 +1,6 @@
 # Plugins: Extending bots
 
-**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 8. A plugin says which version it needs (`api: 8`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
+**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 13. A plugin says which version it needs (`api: 13`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
 
 A plugin is how bots grows without the core growing: trusted code you install that adds tools, and may own a bots.yaml key, add a house feature that runs on the house's own loop, run a service with routes and a socket, add pages to the web page, and (in this repo) provide models. Bots decides which persona gets a tool and enforces what the plugin declared. A plugin runs in the bots process as you, with your files and your Keychain; nothing here is a sandbox. Install only code you have read.
 
@@ -172,8 +172,10 @@ A feature that does its work as runs (a task is a message to its assignee, a rev
 
 - `config`: what its `config.parse` returned. `hopLimit`: the house's `hop_limit`.
 - `dataDir`: `<house>/runs/<plugin>`, its own files, made when missing (the tasks plugin keeps `runs/tasks/<id>.json` and `_boards.json` there).
-- `personas()`: each persona as `{id, name, tools, broken, admin, schedules, paused}`; `broken` is one whose persona.md has an error (it is there, and its messages wait); `schedules` (API 8) the cron expressions it runs on, persona.md's `bots.schedule` and its own schedule.json's repeating entries; `paused` (API 11) whether the owner paused it, alone or with the whole house ([Pause](runs.md#pause)).
-- `runs(since)` (API 8): the records of runs that started at or after `since` (epoch ms), oldest first, at most the last 60 days, each `{id, persona, worker, triggers, status, started, outcome, compactions, contextStopped}`; a worker's run has its parent as `persona`. Read only. The digest plugin is the example.
+- `personas()`: each persona as `{id, name, tools, broken, admin, schedules, paused, capped}`; `broken` is one whose persona.md has an error (it is there, and its messages wait); `schedules` (API 8) the cron expressions it runs on, persona.md's `bots.schedule` and its own schedule.json's repeating entries; `paused` (API 11) whether the owner paused it, alone or with the whole house ([Pause](runs.md#pause)); `capped` (API 13) whether a spend cap holds its work now, its own day's or the house's ([Spend caps](model.md#spend-caps)).
+- `runs(since)` (API 8): the records of runs that started at or after `since` (epoch ms), oldest first, at most the last 60 days, each `{id, persona, worker, triggers, status, started, outcome, compactions, contextStopped}`, and since API 13 `summary` (the run's last answer, at most 2 KB, or null), `browsed` and, on a build's run, `build: {persona, title, pr}`; a worker's run has its parent as `persona`, a build's run `build:<id>`. Read only. The digest plugin is the example.
+- `waiting()` (API 13): what waits on the owner on the Approvals page now, each `{id, kind, persona}` in the page's order: a card (its kind), a held note (`note`), a run to continue or an hourly limit (`limit`). A browser card already sent is not in it.
+- `reports(since)` (API 13): what every other loaded plugin's `report` hook says of the time from `since` on, each `{persona, text, href?, needs?}`. The daily digest reads the Board's tasks this way.
 - `mail`: `send({id, to, kind, thread, hop, body, data?, authors?, owner?})` writes a message from bots into a persona's inbox or the owner's, of one of its kinds, or a `notice` to the owner. It writes each id once, so a send repeated after a crash writes nothing. `data` is its own JSON (at most 4 KB) and comes back on the message; `authors` are whose words the body carries, which a card the run makes names instead of bots; `owner: true` marks work the owner asked for, which runs at the owner's priority and outside the hourly rate and is no more trusted. `exists(box, id)` and `waiting(box, id)` say whether a message is there, and whether it still waits for a run.
 - `emit(type, data)`: an event `<plugin>.<type>` on the page's stream; the plugin's pages get it (`event(ctx, e)`), and the sidebar's counts are read again.
 
@@ -185,6 +187,7 @@ It returns hooks, each optional and synchronous, each called inside the core's o
 - `retries(messages)`: a run of its own that it retries itself. The sentence it returns is why: the run gets no Continue card, a context that filled up sends no notice, and Retry answers with the sentence (`this run was working on a task; try the task again on the Board`).
 - `frame(m)`: the words bots puts above one of its messages in a run's input, what the message is and how to end it; the body follows quoted, as another author's words.
 - `badge(page)`: the number its sidebar page shows, what waits for the owner there.
+- `report(since)` (API 13): what its own work came to from `since` (epoch ms) on, a line per thing, each `{persona, text, href?, needs?}`: `text` one plain sentence, `href` an address in the page (`#/board/<id>`; any other is dropped), `needs` true for something that waits on the owner. Read only and quick: it is asked inside the sweep. The Board gives each task a persona finished and each that waits on the owner.
 - `holds(id)`: whether an id names open work it holds. A memory rewrite that drops a line naming one keeps the line.
 - `release(optIn, persona)`: why a persona may not lose one of its opt-ins now, or nothing.
 - `recall`: a second ranking for `recall`, by meaning (API 4), as `{sync(added, removed), search(query, limit, allow)}`; the first plugin that gives one is used. The core keeps every document and who may see it, and gives the plugin texts only, by key (a hash of the text): `sync` gets what came and went (every text at start) and must return at once, indexing in the background; `search` is async and answers with keys, best first, each one `allow(key)` says the asker may see (the core filters again). Recall merges its word hits and these by reciprocal rank fusion, and answers with words alone when `search` throws or takes over 8 seconds. `plugins/embeddings` is the example ([Search by meaning](learning.md#search-by-meaning)).
@@ -278,6 +281,7 @@ A plugin that declares `apps: true` (and has a `start`) adds apps to connections
 - 10: the page SDK (`/ui/app/sdk-v1.js`): a page module with `sdk = 1` and a default React component.
 - 11: `paused` on each of `personas()`, the owner's pause.
 - 12: `personas()` in the service env, every persona with its name and the face the page draws.
+- 13: `summary`, `browsed` and `build` on `runs(since)`, `capped` on `personas()`, `waiting()` and `reports(since)` in the house env, and the `report` house hook.
 
 A change that would break a plugin written for an earlier version (a field removed or changed in meaning) is named in the release's notes and in [Known Issues](known-issues.md) before it ships; the version only ever adds.
 

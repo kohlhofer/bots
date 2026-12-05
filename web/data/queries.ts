@@ -16,7 +16,8 @@ type Any = any;
 /** `housePaused`: since when the owner paused every persona (Pause all), or null. */
 export type Personas = { personas: PersonaFull[]; errors: Record<string, unknown>; owner: { id: string; name: string | null }; pages: PluginPage[]; housePaused?: string | null; spend?: Spend | null };
 export type Conns = { connections: Any[]; info: Any };
-export type Tx = { run?: RunFull; messages?: TxMessage[]; error?: string; opencode?: boolean };
+/** `pruned`: the run's session was deleted past the retention window; `text` is what recall keeps of it (docs/retention.md). */
+export type Tx = { run?: RunFull; messages?: TxMessage[]; error?: string; opencode?: boolean; pruned?: { days: number; text?: string } };
 export type Ptx = { run: string; messages: { type: string; content?: { type: string }[] }[] };
 export type Outcome = { id: string; verdict?: string; review?: { run: string; date: string; status: string; reflect?: Reflect } };
 

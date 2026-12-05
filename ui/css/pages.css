@@ -221,6 +221,7 @@ a.item:hover .head .name { text-decoration: underline; text-underline-offset: 3p
 /* The row's controls sit on its head line, at the right, so a row is not two lines taller for them. */
 .needs-group .item .head { align-items: center; }
 .needs-group .head .btn.sm { margin-left: auto; }
+.needs-group .actions.unmute { margin-top: 8px; }
 .needs-group .group-note { margin: 0 0 4px; font-size: 14px; color: var(--muted); }
 .needs-group .error-line { font-size: 14px; }
 .needs-group .item { border-top-color: var(--tint-2); }
@@ -668,7 +669,7 @@ textarea.app-in { resize: vertical; font-family: var(--mono); font-size: 13px; }
 .set-card .set-card-h h2 { margin: 0; font-size: 16px; font-weight: 650; letter-spacing: -.01em; color: var(--fg); }
 .set-card .set-row { border-top-color: var(--tint-2); }
 .set-card .set-card-h + .set-row { border-top: 0; }
-.set-card .app-in { background: var(--bg); }
+.set-card .app-in, .set-card .del-in { background: var(--bg); }
 .set-card .btn { background: var(--bg); }
 .set-card .btn:hover:not(:disabled) { background: var(--tint-2); }
 .set-card .btn.primary { background: var(--brand); color: var(--on-brand); }
@@ -802,3 +803,4 @@ button.switch:disabled { opacity: .45; cursor: default; }
 .pause-all { margin: 40px 0 0; font-size: 14px; }
 .pause-all .link { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
 .home .needs > .paused-note:first-child + h2 { margin-top: 0; }
+.set-fresh { margin: 10px 0; padding: 6px 0 6px 12px; border-left: 3px solid var(--rule); }

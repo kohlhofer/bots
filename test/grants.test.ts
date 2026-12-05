@@ -92,10 +92,12 @@ test("Always allow on a card: the grant pins what the owner kept, and a later un
 	assert.equal(free[0].isError, false, free[0].text);
 	assert.equal(s.server.seen.length, 2);
 	assert.equal(readPendingCards(s.h).length, 0);
-	const uses = fs.readFileSync(path.join(s.h.runsDir(), "grants", `${localDate(Date.now())}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
-	assert.deepEqual([uses.length, uses[0].grant, uses[0].persona], [1, grant.id, "dev"]);
-	assert.equal(uses[0].args, '{"body":{"title":"second"},"owner":"o","repo":"r"}', "the use keeps what it ran with");
-	assert.deepEqual(recentUses(s.h, Date.now()).map((u) => u.grant), [grant.id], "Activity reads it");
+	assert.equal(fs.existsSync(path.join(s.h.runsDir(), "grants", `${localDate(Date.now())}.jsonl`)), false, "the older use file is not written");
+	const uses = recentUses(s.h, Date.now());
+	assert.deepEqual(uses.map((u) => [u.grant, u.persona, u.server, u.tool]), [[grant.id, "dev", "github", "create_issue"]], "Activity reads the decision log");
+	assert.match(uses[0].id ?? "", /^use_[0-9A-Z]{26}$/);
+	assert.deepEqual(uses[0].keys, ["body", "owner", "repo"], "the use keeps the argument names, never a value");
+	assert.equal(uses[0].args, undefined);
 	// Another repo is outside it.
 	const asked = await callTools(s.h, "dev", [write("other", "x")], "chief", s.opts);
 	assert.match(asked[0].text, /needs Alex's approval/);

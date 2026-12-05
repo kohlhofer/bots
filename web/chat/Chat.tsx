@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
 	api, chatState, clock, dayLabel, faceOf, draft, firstLine, hopLine, kindLabel, kTokens, modelWords, needsApproval,
-	pausedByOwner, pluginSections, plural, runLink, runningRun, runsPaused, runTask, S, sendTo, setPaused, soon, stateOf, statusWord,
+	pausedByOwner, pluginSections, unmute, plural, runLink, runningRun, runsPaused, runTask, S, sendTo, setPaused, soon, stateOf, statusWord,
 	taskName, taskVerb, toBottom, who, workingOn, ago, type Message, type PersonaFull, type Run, type Session,
 } from "../lib/index.ts";
 import { Avatar } from "../shell/Avatar.tsx";
@@ -12,6 +12,7 @@ import { DomHost } from "../shell/DomHost.tsx";
 import { useViewSections } from "../plugins/View.tsx";
 import { Files } from "../ui/Files.tsx";
 import { PassButton, StopButton } from "../ui/Actions.tsx";
+import { ReceiptUndo } from "../ui/Receipt.tsx";
 import { Clamped, Markdown } from "../ui/Markdown.tsx";
 import { render } from "../ui/rerender.ts";
 import { put, QK, queryClient } from "../data/cache.ts";
@@ -83,6 +84,18 @@ async function pause(id: string | null, on: boolean) {
 	try { await setPaused(id, on); } catch (err) { alert((err as Error).message); }
 }
 
+/** What the chat says while the failure mute holds the persona, with the button that lifts it. */
+function MutedNote({ p }: { p: PersonaFull }) {
+	if (!p.muted) return null;
+	return (
+		<div className="paused-note" role="status">
+			<Icon name="pause" size={18} />
+			<div><div className="lead">{who(p.id) + " is muted after 5 failures in an hour"}</div><div className="muted">{"Since " + clock(new Date(p.muted.at)) + ". Its schedule and jobs are skipped, and messages from other bots and agents wait. Yours still run."}</div></div>
+			<Act className="btn" onClick={async () => { try { await unmute(p.id); } catch (err) { alert((err as Error).message); } }}>Unmute</Act>
+		</div>
+	);
+}
+
 /** What the chat says while the owner's pause holds the persona, its own or the house's, with the button that lifts it. */
 function PausedNote({ p }: { p: PersonaFull }) {
 	const all = S.housePaused;
@@ -135,6 +148,7 @@ export function ChatMain({ id }: { id: string }) {
 		<main className="chat">
 			{p && p.description ? <p className="desc">{p.description}</p> : null}
 			{p ? <PausedNote p={p} /> : null}
+			{p ? <MutedNote p={p} /> : null}
 			{p ? <GoalView p={p} /> : null}
 			{err ? <div className="error-line">{"persona.md has an error: " + err}</div> : null}
 			{p && p.warnings.length ? p.warnings.map((w, i) => <div key={i} className="error-line">{w}</div>) : null}
@@ -205,7 +219,7 @@ function Cards({ id }: { id: string }) {
 // ---- the thread ----
 
 /** Why the session before this one ended, as the "New session" divider says it. */
-const ENDED: Record<string, string> = { alex: "you started it", recovery: "the last one kept failing", upgrade: "sessions began", deleted: "the persona was made again", mode: "it went from fresh to continuous", browsed: "its last run used the browser" };
+const ENDED: Record<string, string> = { alex: "you started it", recovery: "the last one kept failing", upgrade: "sessions began", deleted: "the persona was made again", mode: "it went from fresh to continuous", browsed: "its last run used the browser", model: "it moved to a model with less room" };
 
 type Item = { t: number; k: string; m?: Message; at?: string; session?: Session; prev?: Session; compaction?: Session["compactions"] extends (infer C)[] | undefined ? C : never; upkeep?: Run; goalRun?: Run };
 
@@ -249,6 +263,12 @@ function Thread({ id }: { id: string }) {
 		if (m.from === "bots" && m.kind === "reflect") { out.push(<ReflectItem key={m.id} m={m} />); lastWho = ""; continue; }
 		// The owner's answer on a surface shows on the surface itself, answered, not as a line of its own.
 		if (m.from === "bots" && m.kind === "ui-action") continue;
+		// A persona's own change to a skill or schedule: one line, with Undo while it is as the change left it.
+		if (m.from === "bots" && m.to === h.owner.id && m.receipt) {
+			out.push(<Sys key={m.id}><div className="receipt"><span>{firstLine(m.body)}</span>{" · "}<Time at={m.created} /> <ReceiptUndo id={m.receipt} state={m.receipt_undo} what={m.receipt.startsWith("skill_") ? "the skill" : "the schedule"} link /></div></Sys>);
+			lastWho = "";
+			continue;
+		}
 		if (m.from === "bots" && m.to === h.owner.id) {
 			out.push(<Sys key={m.id}><div>Notice · <Time at={m.created} /></div><Clamped id={m.id} text={m.body} lines={2} /></Sys>);
 			lastWho = "";
@@ -511,7 +531,7 @@ function RetryLine({ p }: { p: PersonaFull }) {
 
 // ---- the goal: set by the owner, judged after each round, ended here ----
 
-const GOAL_END: Record<string, string> = { done: "Done", exhausted: "Not done after every round", stopped: "Ended by you", failed: "Failed" };
+const GOAL_END: Record<string, string> = { done: "Done", exhausted: "Not done after every round", stopped: "Ended by you", failed: "Failed", stalled: "Stalled" };
 const goalKeys = (id: string) => ["goal:text:" + id, "goal:rounds:" + id];
 
 export async function goalAction(id: string, what: "" | "end" | "resume", body?: object): Promise<boolean> {
@@ -575,7 +595,8 @@ function GoalView({ p }: { p: PersonaFull }) {
 			<p className="head">{open ? "Goal, round " + g.round + " of " + g.max_rounds : "Last goal, " + plural(g.round, "round")}{st}</p>
 			<p className="text">{g.text}</p>
 			{g.reason ? <p className="why">{"The judge said: “" + g.reason + "”"}</p> : null}
-			{g.failure && !open ? <p className="why">{"Why it failed: " + g.failure}</p> : null}
+			{g.failure && !open && g.state === "failed" ? <p className="why">{"Why it failed: " + g.failure}</p> : null}
+			{g.state === "stalled" && g.stalled ? <p className="why">{"Why it stopped: " + g.stalled + ". Continue gives it another round."}</p> : null}
 			{open && ending ? (
 				<>
 					<p className="why">{p.running ? "End the goal? The round going now stops, and the goal cannot be picked up again." : "End the goal? It cannot be picked up again."}</p>
@@ -587,6 +608,7 @@ function GoalView({ p }: { p: PersonaFull }) {
 			) : (
 				<div className="actions">
 					{g.state === "paused" ? <Act onClick={() => goalAction(p.id, "resume")}>Judge again</Act> : null}
+					{g.state === "stalled" ? <Act onClick={() => goalAction(p.id, "resume")} disabled={!!pausedByOwner(p)} title={pausedByOwner(p) ? "It is paused; resume it first" : undefined}>Continue</Act> : null}
 					{open ? <button className="link" onClick={() => setEnding(true)}>End goal</button> : setLink}
 				</div>
 			)}

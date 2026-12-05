@@ -581,6 +581,14 @@ describe("the folds and the limit cards", () => {
 		expect(words(p.cards()[0])).toContain("Continuing.");
 	});
 
+	test("a stalled Continue card says why and still offers Continue", async () => {
+		const p = await page();
+		const cont = { kind: "limit", id: "c2", persona: "ops", limit: "continue", stopped: "turn_limit", attempt: 3, picks_up: true, tool_calls: 0, summary: null, run: "r2", run_started: "2026-11-30T10:00:00Z", asked_at: "2026-11-30T10:00:00Z", stalled: "2 rounds in a row made no successful tool call" };
+		const row = await rowOf(p, cont);
+		expect(words(row)).toContain("Stalled: 2 rounds in a row made no successful tool call.");
+		expect(button(row, "Continue")).toBeTruthy();
+	});
+
 	test("the page says what was refused over the list, and an outcome under it", async () => {
 		const p = await page();
 		const note = { kind: "note", id: "note_x", persona: "ops", run: "r1", line: "l", why: "tainted", asked: "x", origin: { from: "bots", hop: 0, quote: "q", via: "schedule" }, hash: "h", asked_at: "2026-11-26T09:00:00+01:00" };

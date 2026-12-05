@@ -25,7 +25,9 @@ export function companionPlugin(opts: CompanionOpts = {}): Plugin {
 		start(env) {
 			const house = houses.get(env.work);
 			if (!house) throw new Error("the house has not opened");
-			return new CompanionService(env, house, env.config as CompanionSettings, opts);
+			// Listed in `plugins:` with no `companion:` block, it runs on the defaults.
+			const cfg = (env.config as CompanionSettings | undefined) ?? parseCompanionBlock(undefined, "bots.yaml");
+			return new CompanionService(env, house, cfg, opts);
 		},
 		ui: "ui",
 		pages: [{ id: "devices", label: "Companion", module: "companion.js", styles: ["companion.css"], place: "settings" }],

@@ -27,8 +27,11 @@ export type MemoryChange = {
 	id: string;
 	at: string;
 	persona: string;
-	/** `archived`: bots moved lines to memory.archive.md (src/memory-archive.ts); `dropped` is then empty and `moved` lists them. */
-	action: "rewritten" | "archived";
+	/**
+	 * `archived`: bots moved lines to memory.archive.md (src/memory-archive.ts); `dropped` is then empty and `moved` lists them.
+	 * `edited`: the owner changed it on the Setup page (src/memory-edit.ts); `by` is the owner's id.
+	 */
+	action: "rewritten" | "archived" | "edited";
 	by: string;
 	run?: string;
 	/** Made by a weekly review. */

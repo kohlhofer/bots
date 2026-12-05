@@ -1,5 +1,7 @@
 // Undo on a call a grant let through: the opposite Gmail label change, made once as the owner, through the use's own server.
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { test } from "node:test";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -10,6 +12,7 @@ import { readCard, readPendingCards } from "../src/approval.ts";
 import { recentUses } from "../src/grants.ts";
 import type { Connector, McpConfig } from "../src/mcp.ts";
 import { inverseOf, readUndone } from "../src/undo.ts";
+import { localDate, localIso } from "../src/records.ts";
 import { callTools, makeHouse, openRuntime, persona, until } from "./helpers.ts";
 
 const config: McpConfig = { file: "(test)", servers: new Map([["composio-gmail", { url: "https://x", headers: {} }]]), skipped: [] };
@@ -59,10 +62,37 @@ test("Undo makes the opposite call once through the same server, and a second pr
 	const out = await rt2.undoUse(use.id!);
 	assert.equal(out.status, 200, JSON.stringify(out.body));
 	assert.deepEqual(calls.at(-1), { name: "GMAIL_BATCH_MODIFY_MESSAGES", args: { messageIds: ["m2", "m3"], addLabelIds: ["UNREAD", "INBOX"], removeLabelIds: ["Label_40"] } });
-	assert.equal(readUndone(h).get(use.id!)?.ok, true);
+	assert.equal(readUndone(h, Date.now()).get(use.id!)?.ok, true);
 	assert.equal((await rt2.undoUse(use.id!)).status, 409);
 	assert.equal(calls.length, 3, "once");
 	await rt2.close();
+	assert.equal(fs.existsSync(path.join(h.runsDir(), "grants")), false, "no use or undo file is written: the decision log holds both");
+	const log = fs.readFileSync(path.join(h.runsDir(), "decisions", `${localDate(Date.now()).slice(0, 7)}.jsonl`), "utf8").trim().split("\n").map((l) => JSON.parse(l));
+	const allowed = log.find((d) => d.kind === "allowed" && d.use === use.id);
+	assert.deepEqual(allowed.inverse, { tool: "GMAIL_BATCH_MODIFY_MESSAGES", args: { messageIds: ["m2", "m3"], addLabelIds: ["UNREAD", "INBOX"], removeLabelIds: ["Label_40"] } }, "the one value the log keeps: what Undo calls");
+	assert.deepEqual(log.filter((d) => d.kind === "undo").map((d) => d.outcome), ["making the call that takes it back", "it went through"]);
+});
+
+test("a use and an undo from before the switch are still read from the older files: Activity lists it, and Undo works once", async () => {
+	const calls: { name: string; args: unknown }[] = [];
+	const opts = { mcp: { config, connector: server(calls) } };
+	const h = makeHouse({ desk: DESK });
+	const now = Date.now();
+	const dir = path.join(h.runsDir(), "grants");
+	fs.mkdirSync(dir, { recursive: true });
+	const old = (id: string, ms: number) => ({ id, at: localIso(ms), grant: "grant_01KB0000000000000000000000", persona: "desk", run: "R", server: "composio-gmail", tool: "GMAIL_BATCH_MODIFY_MESSAGES", args: '{"addLabelIds":["A"],"messageIds":["m9"]}' });
+	const a = "use_01KB0000000000000000000001";
+	const b = "use_01KB0000000000000000000002";
+	fs.writeFileSync(path.join(dir, `${localDate(now - 60_000)}.jsonl`), `${JSON.stringify(old(a, now - 60_000))}\n${JSON.stringify(old(b, now - 30_000))}\n`);
+	fs.writeFileSync(path.join(dir, "undone.jsonl"), `${JSON.stringify({ at: localIso(now - 10_000), use: b, ok: true })}\n`);
+	assert.deepEqual(recentUses(h, now).map((u) => u.id), [b, a]);
+	const { rt } = await openRuntime(h, [], opts);
+	assert.equal((await rt.undoUse(b)).status, 409, "undone before the switch");
+	assert.equal((await rt.undoUse(a)).status, 200);
+	assert.deepEqual(calls.at(-1), { name: "GMAIL_BATCH_MODIFY_MESSAGES", args: { messageIds: ["m9"], addLabelIds: [], removeLabelIds: ["A"] } });
+	assert.equal((await rt.undoUse(a)).status, 409);
+	await rt.close();
+	assert.equal(fs.readFileSync(path.join(dir, "undone.jsonl"), "utf8").trim().split("\n").length, 1, "the older file is not written");
 });
 
 test("an undo the server refuses is not tried again and says it may not have gone through", async () => {
@@ -79,7 +109,7 @@ test("an undo the server refuses is not tried again and says it may not have gon
 	const [use] = recentUses(h, Date.now());
 	const { rt: rt2 } = await openRuntime(h, [], { mcp: { config, connector: server(calls, true) } });
 	assert.equal((await rt2.undoUse(use.id!)).status, 502);
-	assert.equal(readUndone(h).get(use.id!)?.ok, false);
+	assert.equal(readUndone(h, Date.now()).get(use.id!)?.ok, false);
 	assert.equal((await rt2.undoUse(use.id!)).status, 409);
 	await rt2.close();
 });

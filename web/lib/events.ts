@@ -36,6 +36,7 @@ export function onEvent(ev: Any) {
 	if (ev.type === "messages.read" && !(route().view === "persona" && route().id === ev.persona)) soon("messages", "personas");
 	if (ev.type.startsWith("approval.")) soon("approvals", "status", "decisions");
 	if (ev.type === "grant.changed") soon("grants", "decisions", ...onFeed());
+	if (ev.type === "receipt.changed") soon("messages", "decisions", ...onFeed());
 	if (ev.type === "schedule.changed") soon("personas");
 	if (ev.type === "personas.changed") soon("personas", "status", "settings", ...onFeed());
 	if (ev.type === "model.changed") soon("status", "model", "settings");

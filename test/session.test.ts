@@ -152,7 +152,7 @@ test("at the first start with sessions, a conversation from before them is archi
 
 test("a context overflow compacts and retries; the run's transcript shows the compaction", async () => {
 	const house = makeHouse({ cont: persona("Cont.") });
-	const faux = fauxProvider({ models: [{ id: "small", contextWindow: 6700 }] });
+	const faux = fauxProvider({ models: [{ id: "small", contextWindow: 6800 }] });
 	let overflowed = false;
 	const { seen, steps } = recorder((ctx) => {
 		if (isSummary(ctx)) return fauxAssistantMessage([fauxText("SUMMARY: Alex sent three long notes.")]);

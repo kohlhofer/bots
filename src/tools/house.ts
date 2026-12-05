@@ -14,7 +14,9 @@ import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema"
 import { formatHits, OPEN_UNKNOWN, pageOpen } from "../recall.ts";
 import { checkAttachments } from "../attachments.ts";
 import { PERSONA, TOKEN, ulid, writeAtomic, type Meta } from "../house.ts";
-import { checkCron, checkSet, fireId, localSeconds, MAX_ENTRIES, MAX_PER_DAY_TOTAL, type Entry } from "../own-schedule.ts";
+import { checkCron, checkSet, fireId, localSeconds, markNoticed, MAX_ENTRIES, MAX_PER_DAY_TOTAL, readScheduleFile, writeScheduleFile, type Entry } from "../own-schedule.ts";
+import { entryText, noticeReceipt, readReceipt, redoSchedule, saveReceipt, type Receipt } from "../receipts.ts";
+import { localIso } from "../records.ts";
 import { RESERVED } from "../persona.ts";
 import { cleanField } from "../problems.ts";
 import { logMemoryChange, memoryChange, writeSnapshot, type MemoryChange } from "../memory-log.ts";
@@ -22,6 +24,7 @@ import { applyStep, movedSentence, planStep, type ArchiveStep, type Moved } from
 import { chars, HIDDEN } from "../text.ts";
 import { caller, MAX_TEXT, personaOf, text, type ToolEnv } from "./common.ts";
 import { problemParams, recordAttempt } from "./problems.ts";
+import { agentOf, agentThread } from "../unread.ts";
 
 const pause = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -71,8 +74,15 @@ export async function sendMessage(
 	const hop = c.run ? c.run.hop + 1 : env.config.hopLimit;
 	const fixed = await api.memo<{ id: string; created: string }>("message", { id: ulid(env.now()), created: new Date(env.now()).toISOString() }, context);
 	const replyThread = c.run?.replyThreads[to];
-	const threadId = input.thread ?? (replyThread && TOKEN.test(replyThread) ? replyThread : fixed.id);
+	// A run for an agent's request that asks another persona with no thread of its own asks in the request's thread: the answer comes back in
+	// it, and so does what the run then tells the owner (src/unread.ts).
+	const agentAsk = c.run?.replyThreads[owner];
+	const handOff = to !== owner && !replyThread && agentAsk && agentOf(env.house, me, agentAsk) ? agentAsk : undefined;
+	const threadId = input.thread ?? (replyThread && TOKEN.test(replyThread) ? replyThread : (handOff ?? fixed.id));
 	const meta: Meta = { id: fixed.id, from: me, to, thread: threadId, hop, created: fixed.created, kind: input.kind };
+	// An answer in an agent's thread the owner has not written in is the agent's: it does not count as unread for him.
+	const agent = to === owner ? agentThread(env.house, me, threadId) : undefined;
+	if (agent) meta.agent_thread = agent;
 	// Another persona's message says which run wrote it: a hand-off is found by that, not by when its file was written.
 	if (to !== owner && c.run) meta.run = c.run.runId;
 	if (attachments.length) meta.attachments = attachments;
@@ -200,11 +210,26 @@ export function houseTools(env: ToolEnv) {
 const seenToken = (text: string) => createHash("sha256").update(text).digest("hex").slice(0, 12);
 
 /** The persona's schedule.json; throws when it exists but cannot be read as one. */
-function readSchedule(file: string): { version: 1; entries: Entry[] } {
-	if (!fs.existsSync(file)) return { version: 1, entries: [] };
-	const data = JSON.parse(fs.readFileSync(file, "utf8"));
-	if (data?.version !== 1 || !Array.isArray(data.entries)) throw new Error("it is not version 1 with an entries list");
-	return data;
+/** After a schedule change: the owner is not told again by the sweep, and the receipt's line goes to the persona's chat. */
+function scheduleReceipt(env: ToolEnv, r: Receipt, entry: Entry | undefined): void {
+	try {
+		markNoticed(env.house.runsDir(), r.persona, r.name, entry);
+		noticeReceipt(env.house, r);
+		env.receipt?.(r);
+	} catch (err) {
+		env.log(`WARN receipt: the notice of ${r.id} was not written: ${(err as Error).message}`);
+	}
+}
+
+/** The rerun of a schedule change whose receipt was written: the change made again, and its notice. */
+function redone(env: ToolEnv, r: Receipt, verb: string): string {
+	try {
+		redoSchedule(env.house, r);
+	} catch (err) {
+		return `Not ${verb === "Set" ? "set" : "removed"}: schedule.json is unreadable (${(err as Error).message}); it was left as it is.`;
+	}
+	scheduleReceipt(env, r, r.after === null ? undefined : (JSON.parse(r.after) as Entry));
+	return `${verb} ${r.name}.`;
 }
 
 /** Drops one-time entries whose time passed and whose fire is already written. */
@@ -316,17 +341,22 @@ export function moreHouseTools(env: ToolEnv) {
 		}),
 		replay: "safe",
 		execute: async ({ id, note, when }, api, context) => {
-			const me = personaOf(await caller(api, context));
+			const c = await caller(api, context);
+			const me = personaOf(c);
 			if (!me) return text("Not set: workers have no schedules.");
 			const now = await api.memo<number>("now", env.now(), context);
+			const rid = await api.memo<string>("receipt", `sched_${ulid(now)}`, context);
 			return text(
 				await once(api, context, () => {
+					// A rerun after a crash between the receipt and the result: the receipt holds the change, which is made again exactly.
+					const done = readReceipt(env.house, rid);
+					if (done) return redone(env, done, "Set");
 					const checked = checkSet(id, note, when, new Date(now));
 					if ("error" in checked) return `Not set: ${checked.error}.`;
 					const file = path.join(env.house.personaDir(me), "schedule.json");
 					let data;
 					try {
-						data = readSchedule(file);
+						data = readScheduleFile(file);
 					} catch (err) {
 						return `Not set: schedule.json is unreadable (${(err as Error).message}); it was left as it is.`;
 					}
@@ -343,7 +373,15 @@ export function moreHouseTools(env: ToolEnv) {
 					const stamp = localSeconds(new Date(now));
 					const entry = { ...checked.entry, created: old?.created ?? stamp, updated: stamp } as Entry;
 					const next = old ? entries.map((e) => (e.id === entry.id ? entry : e)) : [...entries, entry];
-					writeAtomic(file, `${JSON.stringify({ version: 1, entries: next }, null, 2)}\n`);
+					const r: Receipt = { id: rid, at: localIso(now), persona: me, ...(c.run ? { run: c.run.runId } : {}), what: "schedule", name: entry.id, action: old ? "changed" : "set", before: entryText(old), after: entryText(entry) };
+					if (r.before === r.after) {
+						writeScheduleFile(file, next);
+						return `Set ${entry.id}: ${describeSet(entry)}, as it was. Its note comes back to you as a message when it fires.`;
+					}
+					// The receipt first, so a crash before the write is made good by the rerun; its notice once the change is made.
+					saveReceipt(env.house, r);
+					writeScheduleFile(file, next);
+					scheduleReceipt(env, r, entry);
 					const replaced = old ? ` (replaced: ${whenText(old)} — ${old.note})` : "";
 					return `Set ${entry.id}: ${describeSet(entry)}${replaced}. Its note comes back to you as a message when it fires.`;
 				}),
@@ -357,21 +395,29 @@ export function moreHouseTools(env: ToolEnv) {
 		parameters: obj({ id: str({ description: "The id of the schedule." }) }),
 		replay: "safe",
 		execute: async ({ id }, api, context) => {
-			const me = personaOf(await caller(api, context));
+			const c = await caller(api, context);
+			const me = personaOf(c);
 			if (!me) return text("Not removed: workers have no schedules.");
+			const now = await api.memo<number>("now", env.now(), context);
+			const rid = await api.memo<string>("receipt", `sched_${ulid(now)}`, context);
 			return text(
 				await once(api, context, () => {
+					const done = readReceipt(env.house, rid);
+					if (done) return redone(env, done, "Removed");
 					const file = path.join(env.house.personaDir(me), "schedule.json");
 					let data;
 					try {
-						data = readSchedule(file);
+						data = readScheduleFile(file);
 					} catch (err) {
 						return `Not removed: schedule.json is unreadable (${(err as Error).message}); it was left as it is.`;
 					}
-					const entries = prune(env, me, data.entries, env.now());
-					if (!entries.some((e) => e.id === id))
-						return entries.length ? `Not removed: no schedule ${id}. Yours: ${entries.map((e) => e.id).join(", ")}.` : "Not removed: you have no schedules.";
-					writeAtomic(file, `${JSON.stringify({ version: 1, entries: entries.filter((e) => e.id !== id) }, null, 2)}\n`);
+					const entries = prune(env, me, data.entries, now);
+					const old = entries.find((e) => e.id === id);
+					if (!old) return entries.length ? `Not removed: no schedule ${id}. Yours: ${entries.map((e) => e.id).join(", ")}.` : "Not removed: you have no schedules.";
+					const r: Receipt = { id: rid, at: localIso(now), persona: me, ...(c.run ? { run: c.run.runId } : {}), what: "schedule", name: old.id, action: "removed", before: entryText(old), after: null };
+					saveReceipt(env.house, r);
+					writeScheduleFile(file, entries.filter((e) => e.id !== id));
+					scheduleReceipt(env, r, undefined);
 					return `Removed ${id}.`;
 				}),
 			);

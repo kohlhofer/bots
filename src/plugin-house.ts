@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { MAX_PLUGIN_DATA, PERSONA, TOKEN, type House, type Message, type Meta } from "./house.ts";
-import type { HouseEnv, HouseHooks, PluginEnv, PluginOwnMessage, PluginPersona, PluginRunRecord } from "./plugin-api.ts";
+import type { HouseEnv, HouseHooks, PluginEnv, PluginOwnMessage, PluginPersona, PluginReport, PluginRunRecord, PluginWaiting } from "./plugin-api.ts";
 import type { Active } from "./plugin.ts";
 
 type Hooked = { name: string; kinds: ReadonlySet<string>; hooks: HouseHooks };
@@ -18,6 +18,8 @@ export type HouseSide = {
 	log(line: string): void;
 	personas(): readonly PluginPersona[];
 	runs(since: number): readonly PluginRunRecord[];
+	/** What waits on the owner on the Approvals page now. */
+	waiting(): readonly PluginWaiting[];
 	/** Tells the page: `<plugin>.<type>`. */
 	emit(type: string, data: unknown): void;
 	/** A message was written: the page hears it as any other. */
@@ -78,6 +80,8 @@ export class Houses {
 			dataDir,
 			personas: () => side.personas(),
 			runs: (since: number) => side.runs(since),
+			waiting: () => side.waiting(),
+			reports: (since: number) => this.reports(since, a.name),
 			emit: (type: string, data?: unknown) => side.emit(`${a.name}.${type}`, data ?? null),
 			mail: Object.freeze({
 				send: (m: Parameters<HouseEnv["mail"]["send"]>[0]) => {
@@ -120,6 +124,16 @@ export class Houses {
 			} catch (err) {
 				this.side.log(`ERROR plugin ${h.name}: ${what}: ${(err as Error).message}`);
 			}
+		return out;
+	}
+
+	/** What every plugin's `report` hook but `except`'s says of the time from `since` on; a hook that throws, or a line not of the shape, is left out. */
+	reports(since: number, except?: string): PluginReport[] {
+		const out: PluginReport[] = [];
+		for (const lines of this.each("report", (h) => (h.name === except || !h.hooks.report ? [] : h.hooks.report(since))))
+			for (const l of Array.isArray(lines) ? lines : [])
+				if (l && typeof l.persona === "string" && typeof l.text === "string" && l.text.trim())
+					out.push({ persona: l.persona, text: l.text, ...(typeof l.href === "string" && l.href.startsWith("#/") ? { href: l.href } : {}), ...(l.needs === true ? { needs: true } : {}) });
 		return out;
 	}
 

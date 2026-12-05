@@ -26,7 +26,7 @@ export type Config = {
 	memoryChars: number;
 	/** The default model: the `model:` block, or the entry of `models:` that `default_model:` names (the only one when there is one). Absent: no model. */
 	model?: ModelSettings;
-	/** Every model entry, the default among them; empty with no model. Every persona runs on the default for now. */
+	/** Every model entry, the default among them; empty with no model. A persona runs on the one its `bots.model` names, else the default. */
 	models: ModelSettings[];
 	/** How bots.yaml writes its models: one `model:` block, or a `models:` list. Absent with neither. */
 	modelShape?: "block" | "list";
@@ -38,8 +38,10 @@ export type Config = {
 	pluginsEmpty?: true;
 	/** Plugin folders that are installed but off (`plugins_off:`), absolute: not loaded even when `plugins:` lists one or its bots.yaml key would load a bundled one. Absent when the key is. */
 	pluginsOff?: string[];
-	/** A continuous session past this many tokens gets an upkeep run: a turn to save, then a compaction. */
+	/** A continuous session on the default model past this many tokens gets an upkeep run: a turn to save, then a compaction. Another model's is `sessionCompactFor`. */
 	sessionCompactTokens: number;
+	/** bots.yaml sets `session_compact_tokens`: every model's sessions compact there. Absent: each model's own default. */
+	sessionCompactSet?: true;
 	allowedHosts: string[];
 	/** MCP servers: bots.yaml's mcp_config, else ~/.pi/agent/mcp.json. */
 	mcpConfig: string;
@@ -184,10 +186,14 @@ function parseConfigText(text: string, house: string, env: NodeJS.ProcessEnv): C
 	const hosts = raw.allowed_hosts ?? [];
 	if (!Array.isArray(hosts) || hosts.some((h) => typeof h !== "string")) throw new Error(`parsing ${file}: allowed_hosts must be a list of strings`);
 	const { models, model, shape } = parseModels(raw, file);
-	// The session threshold sits below the line where a run of this model stops: its default follows the model, an explicit one may not pass it.
-	const stop = model ? budgetFor(model.contextWindow, model.maxTokens).stop : undefined;
-	if (model && stop !== undefined && typeof raw.session_compact_tokens === "number" && raw.session_compact_tokens >= stop)
-		throw new Error(`parsing ${file}: session_compact_tokens (${raw.session_compact_tokens}) must be below ${stop}, where a run of this model stops: remove session_compact_tokens or raise model.context_window`);
+	// The session threshold sits below the line where a run of each model stops: its default follows the model, an explicit one may pass none.
+	if (typeof raw.session_compact_tokens === "number")
+		for (const m of models) {
+			const stop = budgetFor(m.contextWindow, m.maxTokens).stop;
+			const at = shape === "list" ? `models entry ${m.name}` : "this model";
+			if (raw.session_compact_tokens >= stop)
+				throw new Error(`parsing ${file}: session_compact_tokens (${raw.session_compact_tokens}) must be below ${stop}, where a run of ${at} stops: remove session_compact_tokens or raise ${shape === "list" ? "its" : "model."}context_window`);
+		}
 	const cfg: Config = {
 		house,
 		owner: parseOwner(raw.owner, house),
@@ -201,6 +207,7 @@ function parseConfigText(text: string, house: string, env: NodeJS.ProcessEnv): C
 		models,
 		...(shape ? { modelShape: shape } : {}),
 		sessionCompactTokens: Math.max(1000, uint(raw, "session_compact_tokens", model ? sessionDefault(budgetFor(model.contextWindow, model.maxTokens)) : 100_000)),
+		...(raw.session_compact_tokens !== undefined && raw.session_compact_tokens !== null ? { sessionCompactSet: true as const } : {}),
 		allowedHosts: hosts as string[],
 		mcpConfig: DEFAULT_MCP_CONFIG,
 		reflectAt: "0 19 * * 0",
@@ -246,6 +253,12 @@ function parseConfigText(text: string, house: string, env: NodeJS.ProcessEnv): C
 		cfg.port = p;
 	}
 	return cfg;
+}
+
+/** Where a continuous session on model `m` gets its upkeep: bots.yaml's `session_compact_tokens` when set, else the model's own default. */
+export function sessionCompactFor(config: Pick<Config, "sessionCompactTokens" | "sessionCompactSet">, m: Pick<ModelSettings, "contextWindow" | "maxTokens"> | undefined): number {
+	if (config.sessionCompactSet || !m) return config.sessionCompactTokens;
+	return Math.max(1000, sessionDefault(budgetFor(m.contextWindow, m.maxTokens)));
 }
 
 /** `Ns`, `Nm` or `Nh`, in milliseconds. */

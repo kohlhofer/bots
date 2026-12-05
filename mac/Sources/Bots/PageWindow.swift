@@ -1,17 +1,19 @@
 // The window onto the page bots serves on this Mac. It signs in once per launch with a one-time code (Client.signInURL), keeps its storage
 // as a browser would, and sends every link off 127.0.0.1, or one that asks for a new window, to the default browser: OpenAI's sign-in page,
-// a GitHub link, a page a persona names.
+// a GitHub link, a page a persona names. A download the page starts (a persona's Export, a file from work/, both blob: URLs) is saved
+// in ~/Downloads under a name nothing there has yet, and shown in Finder.
 import AppKit
 import WebKit
 
 @MainActor
-final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDelegate {
+final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate, NSWindowDelegate {
 	private let client: Client
 	private var window: NSWindow?
 	private var web: WKWebView?
 	private var signedIn = false
 	private var signingIn = false
 	private var wanted: String?
+	private var saving: [ObjectIdentifier: URL] = [:]
 
 	init(client: Client) {
 		self.client = client
@@ -113,9 +115,67 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, NSWindowDe
 
 	func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
 		guard let url = action.request.url else { return decisionHandler(.cancel) }
-		if url.scheme == "about" || url.host == "127.0.0.1" && url.port == client.place.port { return decisionHandler(.allow) }
+		let ours = url.host == "127.0.0.1" && url.port == client.place.port
+		// A link with a download attribute: the page's own blob: and data: URLs too, which the default browser cannot open.
+		if action.shouldPerformDownload, ours || url.scheme == "blob" || url.scheme == "data" { return decisionHandler(.download) }
+		if url.scheme == "about" || ours { return decisionHandler(.allow) }
 		NSWorkspace.shared.open(url)
 		decisionHandler(.cancel)
+	}
+
+	/** A response the window cannot show, or one bots sends as an attachment, is saved rather than shown. */
+	func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse, decisionHandler: @escaping @MainActor (WKNavigationResponsePolicy) -> Void) {
+		let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+		let attachment = disposition.lowercased().hasPrefix("attachment")
+		decisionHandler(response.isForMainFrame && (!response.canShowMIMEType || attachment) ? .download : .allow)
+	}
+
+	func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+		download.delegate = self
+	}
+
+	func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+		download.delegate = self
+	}
+
+	func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String, completionHandler: @escaping @MainActor (URL?) -> Void) {
+		let folder = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first ?? client.place.home.appendingPathComponent("Downloads")
+		let to = Self.freeName(in: folder, suggested: suggestedFilename) { FileManager.default.fileExists(atPath: $0.path) }
+		saving[ObjectIdentifier(download)] = to
+		completionHandler(to)
+	}
+
+	func downloadDidFinish(_ download: WKDownload) {
+		guard let to = saving.removeValue(forKey: ObjectIdentifier(download)) else { return }
+		// The Downloads stack in the Dock bounces for this, as it does for Safari's downloads; Finder shows the file.
+		DistributedNotificationCenter.default().post(name: .init("com.apple.DownloadFileFinished"), object: to.path)
+		NSWorkspace.shared.activateFileViewerSelecting([to])
+	}
+
+	func download(_ download: WKDownload, didFailWithError error: any Error, resumeData: Data?) {
+		guard let to = saving.removeValue(forKey: ObjectIdentifier(download)) else { return }
+		try? FileManager.default.removeItem(at: to)
+		let alert = NSAlert()
+		alert.messageText = "The download did not finish"
+		alert.informativeText = "\(to.lastPathComponent): \(error.localizedDescription)"
+		alert.runModal()
+	}
+
+	/** Where a download is saved in `folder`: the page's name, kept to one file name (no folders, no leading dot), and numbered as Finder
+	 *  does ("ops 2.zip") when a file of that name is there already. */
+	static func freeName(in folder: URL, suggested: String, exists: (URL) -> Bool) -> URL {
+		var name = suggested.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: "-").trimmingCharacters(in: .whitespacesAndNewlines)
+		while name.hasPrefix(".") { name.removeFirst() }
+		if name.isEmpty { name = "download" }
+		let ext = (name as NSString).pathExtension
+		let stem = (name as NSString).deletingPathExtension
+		var to = folder.appendingPathComponent(name)
+		var n = 2
+		while exists(to) {
+			to = folder.appendingPathComponent(ext.isEmpty ? "\(stem) \(n)" : "\(stem) \(n).\(ext)")
+			n += 1
+		}
+		return to
 	}
 
 	func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {

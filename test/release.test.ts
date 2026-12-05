@@ -258,6 +258,17 @@ test("the release's .node-version is an exact Node the engines field allows, and
 	assert.equal(spawnSync("bash", ["-n", path.join(root, "install", "install.sh")]).status, 0);
 });
 
+test("the post-release smoke check parses, refuses an unknown argument before the network, and installs with no login agent", () => {
+	const script = path.join(import.meta.dirname, "release-smoke.sh");
+	assert.equal(spawnSync("bash", ["-n", script]).status, 0);
+	const r = spawnSync("bash", [script, "--bogus"], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: "/nonexistent" } });
+	assert.equal(r.status, 64);
+	assert.match(r.stderr, /unknown argument --bogus/);
+	const code = fs.readFileSync(script, "utf8").split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
+	assert.match(code, /install\.sh" --version "\$TAG" --no-service --no-open/);
+	assert.doesNotMatch(code, /launchctl|service install|\/Applications/);
+});
+
 // ---- The data format: an older bots never runs over a house a newer one changed (src/data-format.ts) ----
 
 test("the installer's data format check passes a computer with no house yet, under the installer's set -euo pipefail, and stops on a newer house", () => {

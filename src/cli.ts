@@ -15,6 +15,8 @@
 //                                         what runs, a new release, a signed-in browser, the login agent (src/update-cli.ts, src/service.ts)
 //   node src/cli.ts skill import <persona> <path> [--name x] [--summary y] [--replace]
 //                                         an agentskills.io SKILL.md, local and text only, as a persona's skill
+//   node src/cli.ts fixture [--dir d] [--port n] [--model-url u [--model-id i] | --no-model] [--keep] [--json]
+//                                         a throwaway house for a check on a free port, removed on Ctrl-C (src/fixture.ts)
 //   node src/cli.ts persona export <persona> [folder|file.zip] | persona import <folder|file.zip|github url> [--as id]
 //                                         a persona to share, and one shared, as a card on Approvals (src/persona-share.ts)
 import "./pool-size.ts";
@@ -24,6 +26,7 @@ import { ensureToken, loadConfig, tokenPath } from "./config.ts";
 import { browserCommand } from "./browser-cli.ts";
 import { configCommand } from "./config-cli.ts";
 import { connectionCommand } from "./connection-cli.ts";
+import { fixtureCommand } from "./fixture.ts";
 import { initCommand } from "./init.ts";
 import { House, PERSONA, TOKEN, ulid } from "./house.ts";
 import { pluginCommand } from "./plugin-cli.ts";
@@ -91,6 +94,9 @@ switch (cmd) {
 	case "up":
 		await up();
 		break;
+	case "fixture":
+		process.exitCode = await fixtureCommand(args);
+		break;
 	case "status":
 		console.log(JSON.stringify(await api("GET", "/api/status"), null, 2));
 		break;
@@ -147,6 +153,6 @@ switch (cmd) {
 		process.exitCode = await serviceCommand(args, realServiceEnv(portOf()));
 		break;
 	default:
-		console.error("usage: cli.ts init [path] | up | status | version | update [--check] [--to <tag>] | open | service install|uninstall|status | send <to> <text...> | run <persona> | pause [persona] | resume [persona] | migrate-reflect | config check | connection list|set|delete | skill import <persona> <path> | persona export <persona> [dir] | persona import <path|url> | browser setup | plugins [folder]");
+		console.error("usage: cli.ts init [path] | up | fixture [--dir d] [--port n] [--keep] [--json] | status | version | update [--check] [--to <tag>] | open | service install|uninstall|status | send <to> <text...> | run <persona> | pause [persona] | resume [persona] | migrate-reflect | config check | connection list|set|delete | skill import <persona> <path> | persona export <persona> [dir] | persona import <path|url> | browser setup | plugins [folder]");
 		process.exit(2);
 }

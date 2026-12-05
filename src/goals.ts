@@ -14,6 +14,7 @@ import { lastText, localIso, type Status } from "./records.ts";
 import { escapeControls, quote, truncateBytes } from "./text.ts";
 import { reach, type Owner } from "./owner.ts";
 import { chargeTo } from "./spend.ts";
+import { stalledWhy, stepStall, type RoundProgress, type Stall } from "./stall.ts";
 
 export const DEFAULT_ROUNDS = 5;
 export const MAX_ROUNDS = 20;
@@ -29,7 +30,7 @@ const JUDGE_TIMEOUT_MS = 180_000;
 /** One short generation. The local model thinks before it answers (measured: 77 to 900 output tokens), so the cap leaves it room. */
 const JUDGE_MAX_TOKENS = 2000;
 
-export type GoalState = "active" | "paused" | "done" | "exhausted" | "stopped" | "failed";
+export type GoalState = "active" | "paused" | "done" | "exhausted" | "stopped" | "failed" | "stalled";
 /** Which goal and round a run works on: on the RunDoc, the record and a continuation's card. */
 export type GoalMark = { id: string; round: number; of: number };
 
@@ -55,6 +56,12 @@ export type Goal = {
 	/** The last run's reply, kept so a judge cut off by a crash reads the same text again. */
 	reply?: string;
 	last_run?: { id: string; started: string; conversation: number; session: "continuous" | "fresh" };
+	/** The stall guard's count (src/stall.ts): rounds with no successful tool call, and errors that came back. */
+	stall?: Stall;
+	/** Why the goal stalled, in words: set with the state `stalled`. */
+	stalled?: string;
+	/** Times the owner pressed Continue on a stalled goal: names each end's notice, so a second end is told too. */
+	continued?: number;
 	set_at: string;
 	ended_at?: string;
 };
@@ -96,6 +103,8 @@ export const isCurrent = (g: Goal | undefined, m: GoalMark): g is Goal => g?.sta
 /** The first round's message and each continuation's card: deterministic, so a crash finds the one it already wrote. */
 export const goalMessageId = (g: Pick<Goal, "id">) => `goal-${g.id}-1`;
 export const goalCardId = (g: Pick<Goal, "id" | "round">) => `goal-${g.id}-${g.round}`;
+/** The id of the owner's notice of a goal's end: one for each time it ended. */
+export const endNoticeId = (g: Pick<Goal, "id" | "continued">) => (g.continued ? `goal-end-${g.id}-${g.continued}` : `goal-end-${g.id}`);
 
 /**
  * What the persona said at the end of the run: its last message to the owner and its final note. Personas answer the owner with
@@ -158,7 +167,9 @@ export function endNotice(g: Goal, name: (id: string) => string): string {
 				? `${who} used all ${rounds(g.max_rounds)} on its goal and the judge does not say it is done.`
 				: g.state === "failed"
 					? `${who}'s goal failed after ${rounds(g.round)}: ${g.failure ?? "its runs did not finish"}.`
-					: `${who}'s goal ended after ${rounds(g.round)}: you stopped it.`;
+					: g.state === "stalled"
+						? `${who}'s goal stalled after ${rounds(g.round)}: ${g.stalled ?? "it made no progress"}. Continue on its page gives it another round.`
+						: `${who}'s goal ended after ${rounds(g.round)}: you stopped it.`;
 	// The reason is a model's words after reading the persona's reply: quoted, so it never reads as the house's own.
 	return `${what} ${g.reason ? `The judge, after reading the persona's reply, said: “${g.reason}”.` : "The judge gave no reason yet."} Goal: ${firstLine(g.text)}`;
 }
@@ -243,11 +254,25 @@ export class Goals {
 		return { status: 200, body: { ok: true, goal: this.view(key) } };
 	}
 
-	/** Judge again, after a goal paused because the judge could not be read. */
+	/**
+	 * Judge again, after a goal paused because the judge could not be read; or Continue, after a goal stalled: the stall count
+	 * starts over and the next round is written as advance would (the round first, then its card).
+	 */
 	resume(key: string): { status: number; body: unknown } {
 		const { house, log } = this.env;
 		const g = readGoal(house, key);
-		if (g?.state !== "paused") return { status: 409, body: { error: `${key} has no paused goal` } };
+		if (g?.state === "stalled") {
+			if (!house.isThere(key)) return { status: 409, body: { error: `${key} is gone` } };
+			g.state = "active";
+			g.continued = (g.continued ?? 0) + 1;
+			delete g.stall;
+			delete g.stalled;
+			delete g.ended_at;
+			log(`EVENT goal-continued ${key} ${g.id} round=${g.round}`);
+			this.advance(g);
+			return { status: 200, body: { ok: true, goal: this.view(key) } };
+		}
+		if (g?.state !== "paused") return { status: 409, body: { error: `${key} has no paused or stalled goal` } };
 		g.state = "active";
 		writeGoal(house, g);
 		log(`EVENT goal-resumed ${key} ${g.id}`);
@@ -260,7 +285,7 @@ export class Goals {
 	view(key: string): Record<string, unknown> | null {
 		const g = readGoal(this.env.house, key);
 		if (!g) return null;
-		return { id: g.id, text: g.text, round: g.round, max_rounds: g.max_rounds, state: g.state, phase: g.phase, reason: g.reason, failure: g.failure ?? null, set_at: g.set_at, ended_at: g.ended_at ?? null, waiting: g.state === "active" && g.phase === "run" && this.env.paused(key) };
+		return { id: g.id, text: g.text, round: g.round, max_rounds: g.max_rounds, state: g.state, phase: g.phase, reason: g.reason, failure: g.failure ?? null, stalled: g.stalled ?? null, set_at: g.set_at, ended_at: g.ended_at ?? null, waiting: g.state === "active" && g.phase === "run" && this.env.paused(key) };
 	}
 
 	/** The first round's message among what a batch would take; a goal message for no goal running now goes to done/. */
@@ -283,10 +308,12 @@ export class Goals {
 	 * to the judge; a run that did not finish counts toward GOAL_FAILURES and otherwise moves on, because the round cap
 	 * has to bound every run, finished or not.
 	 */
-	runOver(run: RunState, status: Status, reply: string, conv: number): void {
+	runOver(run: RunState, status: Status, reply: string, conv: number, progress?: RoundProgress): void {
 		const g = readGoal(this.env.house, run.key);
 		if (!run.goal || !isCurrent(g, run.goal)) return;
 		g.last_run = { id: run.runId, started: localIso(run.started), conversation: conv, session: run.session ?? "continuous" };
+		// Counted in the same write as the phase, so a finalizer run again (isCurrent false by then) does not count it twice.
+		if (progress) g.stall = stepStall(g.stall, progress, g.round > 1);
 		if (status === "stopped") return this.finish(g, "stopped");
 		if (status === "succeeded") {
 			g.failures = 0;
@@ -323,7 +350,7 @@ export class Goals {
 				continue;
 			}
 			if (!open) {
-				this.env.notice(endNotice(g, this.env.name), `goal-end-${g.id}`, g.persona);
+				this.env.notice(endNotice(g, this.env.name), endNoticeId(g), g.persona);
 				continue;
 			}
 			if (g.state === "paused") {
@@ -347,7 +374,7 @@ export class Goals {
 		g.state = state;
 		g.ended_at = localIso(this.env.now());
 		writeGoal(this.env.house, g);
-		this.env.notice(endNotice(g, this.env.name), `goal-end-${g.id}`, g.persona);
+		this.env.notice(endNotice(g, this.env.name), endNoticeId(g), g.persona);
 		this.env.log(`EVENT goal-end ${g.persona} ${g.id} ${state} round=${g.round}`);
 		this.env.changed();
 	}
@@ -390,9 +417,17 @@ export class Goals {
 		writeLimit(house, card);
 	}
 
-	/** Not done and rounds left: the round goes up first, then the card; a crash between is finished by reconcile. */
+	/**
+	 * Not done and rounds left: the round goes up first, then the card; a crash between is finished by reconcile. A chain
+	 * the stall guard stopped ends `stalled` instead (src/stall.ts); the judge's done still wins, since it is asked first.
+	 */
 	private advance(g: Goal): void {
 		if (g.round >= g.max_rounds) return this.finish(g, "exhausted");
+		const why = stalledWhy(g.stall);
+		if (why) {
+			g.stalled = why;
+			return this.finish(g, "stalled");
+		}
 		g.round += 1;
 		g.phase = "run";
 		writeGoal(this.env.house, g);

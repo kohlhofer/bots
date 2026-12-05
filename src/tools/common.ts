@@ -21,6 +21,7 @@ import type { Classifier } from "../gate.ts";
 import type { Mcp } from "../mcp.ts";
 import type { MemoryChange } from "../memory-log.ts";
 import type { SkillChange } from "../skills.ts";
+import type { Receipt } from "../receipts.ts";
 import type { AboutCard } from "../about.ts";
 import type { Installed } from "../plugin.ts";
 import type { Host } from "../platform.ts";
@@ -59,10 +60,14 @@ export type ToolEnv = {
 	/** The board: the runtime's one instance, also behind the sweep and the API. */
 	/** Whether an id names open work a plugin holds (a task): a memory rewrite keeps a line that names it (src/plugin-house.ts holds). */
 	openWork(id: string): boolean;
-	/** The model this runtime runs, stamped on every line of a persona's problem record. */
+	/** The default model's id, stamped on every line of a persona's problem record when `modelIdOf` is not given. */
 	model: string;
-	/** Where a run's context stops (src/budget.ts): always the model's own, never a default. */
+	/** The id of the model a persona runs on (its `bots.model`, else the default). Absent: `model`. */
+	modelIdOf?(persona: string): string;
+	/** Where a run's context stops on the default model (src/budget.ts): always the model's own, never a default. */
 	budget: Budget;
+	/** Where a run's context stops on the model of a persona (a worker's: its parent's). Absent: `budget`. */
+	budgetOf?(persona: string | undefined): Budget;
 	/** The model's context of a conversation, edits applied. */
 	contextOf(id: ConversationId): Promise<ContextView>;
 	/** Writes one `bots.clear` entry with context edits, placed at the round's next boundary; the same `requestId` writes it once. */
@@ -71,6 +76,8 @@ export type ToolEnv = {
 	problemChanged?(persona: string, run: string | null, data: { problem: string | null; kinds: string[] }): void;
 	/** A skill was saved or deleted (the runtime emits skill.changed). */
 	skillChanged?(change: SkillChange): void;
+	/** A persona's change to its own skill or schedule left a receipt (the runtime emits receipt.changed). */
+	receipt?(r: Receipt): void;
 	/** A memory rewrite was logged (the runtime emits memory.changed). */
 	memoryChanged?(change: MemoryChange): void;
 	/** A persona wrote a message to another persona with bots_send (the runtime announces it at once, stamped with the run, so a reader need not wait for the sweep). */

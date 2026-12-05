@@ -1,10 +1,12 @@
 // What was said and done in each run, from Pi Durable's own store (runs/pi-bots.sqlite), for recall: the run's input, the model's answers, its tool
 // calls and what they returned, cut short where they are long. The summaries recall already had say what a run concluded; these are the run itself,
-// which a summary or a compaction loses. Read only, through a read-only connection of its own, from the last entry read on: the store only grows.
+// which a summary or a compaction loses. Read only, through a read-only connection of its own, from the last entry read on: the store only grows while bots runs (a prune deletes at the start, and ids are never reused).
+// Runs whose sessions were pruned (src/session-prune.ts) come from the text kept for them in runs/transcripts/ instead.
 // Thinking is left out (it is the model's, long, and says again what the answer says), and so are recall's own calls and results, which only
 // repeat a query and copies of other documents. Which persona a run is and whether it opened a web page
 // come from the run records (src/recall.ts decides who may find it); this module only turns entries into text per run.
 import fs from "node:fs";
+import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
 /** The most of a run's input, a tool call's arguments and a tool's result that is kept. */
@@ -66,6 +68,8 @@ export class Transcripts {
 	private readonly parts = new Map<string, string[]>();
 	/** Bumped per run on each entry, so a caller can tell which runs changed. */
 	private readonly version = new Map<string, number>();
+	/** The runs whose transcript was kept when their session was pruned, read once: entries of theirs still in the store add nothing. */
+	private kept: Set<string> | undefined;
 
 	constructor(file: string) {
 		this.file = file;
@@ -74,6 +78,15 @@ export class Transcripts {
 	/** Reads the entries written since the last call. Returns the runs whose text grew. A store that is not there (yet) or cannot be read is no change. */
 	refresh(): Set<string> {
 		const touched = new Set<string>();
+		if (!this.kept) {
+			this.kept = new Set();
+			for (const [run, text] of readKept(path.dirname(this.file))) {
+				this.kept.add(run);
+				this.parts.set(run, [text]);
+				this.version.set(run, 1);
+				touched.add(run);
+			}
+		}
 		if (!this.db) {
 			if (!fs.existsSync(this.file)) return touched;
 			try {
@@ -100,7 +113,7 @@ export class Transcripts {
 						if (!this.parts.has(rec.data.run)) this.parts.set(rec.data.run, []);
 					}
 					const run = this.convRun.get(r.conversation_id);
-					if (!run) continue;
+					if (!run || this.kept.has(run)) continue;
 					const text = renderEntry(rec);
 					if (!text) continue;
 					this.parts.get(run)!.push(text);
@@ -138,3 +151,61 @@ export class Transcripts {
 		this.db = undefined;
 	}
 }
+
+// The transcripts of runs whose sessions were pruned (src/session-prune.ts), kept as the text above before their entries were deleted.
+
+/** Where the transcripts of pruned runs are kept: one file per day a prune ran, a JSON line per run ({run, conv, text}). */
+export const transcriptsDir = (runsDir: string) => path.join(runsDir, "transcripts");
+
+/** Every kept transcript, by run: a run written twice (a prune cut off before its delete) is the same text. */
+export function readKept(runsDir: string): Map<string, string> {
+	const out = new Map<string, string>();
+	let names: string[];
+	try {
+		names = fs.readdirSync(transcriptsDir(runsDir)).filter((n) => n.endsWith(".jsonl")).sort();
+	} catch {
+		return out;
+	}
+	for (const n of names) {
+		let text: string;
+		try {
+			text = fs.readFileSync(path.join(transcriptsDir(runsDir), n), "utf8");
+		} catch {
+			continue;
+		}
+		for (const line of text.split("\n")) {
+			if (!line) continue;
+			try {
+				const l = JSON.parse(line) as { run?: unknown; text?: unknown };
+				if (typeof l.run === "string" && typeof l.text === "string") out.set(l.run, l.text);
+			} catch {}
+		}
+	}
+	return out;
+}
+
+/** One run's kept transcript, or undefined when it has none: the newest files first, only lines that name it parsed. */
+export function keptTranscript(runsDir: string, run: string): string | undefined {
+	let names: string[];
+	try {
+		names = fs.readdirSync(transcriptsDir(runsDir)).filter((n) => n.endsWith(".jsonl")).sort().reverse();
+	} catch {
+		return undefined;
+	}
+	const needle = `{"run":${JSON.stringify(run)},`;
+	for (const n of names) {
+		let text: string;
+		try {
+			text = fs.readFileSync(path.join(transcriptsDir(runsDir), n), "utf8");
+		} catch {
+			continue;
+		}
+		for (const line of text.split("\n"))
+			if (line.startsWith(needle))
+				try {
+					return (JSON.parse(line) as { text: string }).text;
+				} catch {}
+	}
+	return undefined;
+}
+

@@ -501,3 +501,30 @@ test("a worker's run past its timeout makes no card", async () => {
 	assert.equal(readPendingLimits(house).length, 0);
 	await rt.close();
 });
+
+test("the stall guard on a Continue chain: the third stop with no successful tool call says stalled, and Continue still works", async () => {
+	const failing: FauxResponseFactory = async () => fauxAssistantMessage([fauxToolCall("no_such_tool", {})], { stopReason: "toolUse" });
+	const house = makeHouse({ ops: persona("Ops.", "  turns: 1\n") });
+	message(house, "ops", "the original request", "chief");
+	const { rt } = await openRuntime(house, many(failing, 20));
+	rt.start();
+	const cards: ContinueCard[] = [];
+	for (let i = 1; i <= 3; i++) {
+		await until(() => readPendingLimits(house).length === 1 && !rt.queue.isRunning("ops"), 10_000, `card ${i}`);
+		const card = readPendingLimits(house)[0] as ContinueCard;
+		cards.push(card);
+		assert.equal(card.attempt, i);
+		if (i < 3) assert.equal((await rt.answerApproval(card.id, { decision: "once" })).status, 202);
+		await until(() => i === 3 || readLimit(house, card.id)?.done === true, 10_000, `card ${i} answered`);
+	}
+	assert.equal(cards[0].stalled, undefined, "the first run is no continuation");
+	assert.equal(cards[1].stalled, undefined, "one idle continuation is not a stall");
+	assert.equal(cards[1].stall?.idle, 1);
+	assert.match(cards[2].stalled!, /2 rounds in a row made no successful tool call/);
+	const view = ((await rt.approvals()) as { id: string; stalled?: string | null }[]).find((a) => a.id === cards[2].id)!;
+	assert.equal(view.stalled, cards[2].stalled);
+	// The owner can still press Continue: the guard only says so.
+	assert.equal((await rt.answerApproval(cards[2].id, { decision: "once" })).status, 202);
+	await until(() => readLimit(house, cards[2].id)?.done === true && !rt.queue.isRunning("ops"), 10_000, "the third continue");
+	await rt.close();
+});

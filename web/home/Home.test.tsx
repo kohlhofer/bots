@@ -114,6 +114,16 @@ describe("Needs you", () => {
 		expect(heads(s)).toEqual(["To fix 1", "Messages 1"]);
 	});
 
+	test("a persona's answer in an agent's thread the owner has not joined is not on Home (the badge is the server's count, src/unread.ts); a notice of its daily digest links into the page", async () => {
+		const s = await home();
+		s.S.messages = [msg("m1", { agent_thread: "Claude Code", body: "It is four." }), notice("digest-day-2026-11-21", { body: "The day in the house, Nov 21.\n\n[Ops](#/p/ops)\n- Needs you: A card waits for your answer. [Approvals](#/approvals)" })];
+		await s.draw();
+		expect(heads(s)).toEqual(["Notices 1"]);
+		const link = s.root.querySelector("section.needs-group a[href='#/approvals']");
+		expect(link?.textContent).toBe("Approvals");
+		expect(link?.getAttribute("target"), "a link into the page opens in place").toBe(null);
+	});
+
 	test("a build's notice stays an ordinary row under Messages", async () => {
 		const s = await home();
 		s.S.messages = [notice("build-B1", { about: "ops", body: "The build failed." })];
@@ -722,6 +732,20 @@ describe("the owner's pause", () => {
 		expect([...s.root.querySelectorAll(".needs h2")].map(words), "nothing comes up while all wait").not.toContain("Coming up");
 		await press([...s.root.querySelectorAll(".paused-note button")].find((b) => words(b) === "Resume all"));
 		expect(s.calls.filter((c) => c.path === "/api/resume").map((c) => c.body)).toEqual([{ all: true }]);
+	});
+});
+
+describe("the failure mute on Home", () => {
+	test("a muted bot is a Needs you row with how many runs failed and Unmute, which asks the server for it", async () => {
+		const s = await home();
+		s.on("POST", "/api/unmute", () => ({ ok: true }));
+		s.S.personas = [persona({ muted: { at: "2026-12-04T09:30:00+01:00", runs: ["a", "b", "c", "d", "e"] } })];
+		await s.draw();
+		expect(heads(s)).toContain("Muted 1");
+		const group = sections(s).find((g) => words(g.querySelector("h3")) === "Muted 1")!;
+		expect(words(group)).toMatch(/5 failed runs in an hour\. Its schedule and jobs are skipped; your messages still run\./);
+		await press([...group.querySelectorAll("button")].find((b) => words(b) === "Unmute"));
+		expect(s.calls.filter((c) => c.path === "/api/unmute").map((c) => c.body)).toEqual([{ persona: "ops" }]);
 	});
 });
 

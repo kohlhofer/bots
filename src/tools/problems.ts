@@ -47,10 +47,10 @@ export async function recordAttempt(
 			const made = typeof change === "function" ? change(views) : change;
 			if (typeof made === "string") return { sentence: made, lines: [], problem: null };
 			const at = new Date(env.now()).toISOString();
-			const plan = planAttempt(views, { ref: checked.ref, why: checked.why, expect: checked.expect, change: made, at, ...(c.run ? { run: c.run.runId } : {}), model: env.model, floor: highestProblem(env.house, me), attemptFloor: highestAttempt(env.house, me, "id" in checked.ref ? checked.ref.id : "") });
+			const plan = planAttempt(views, { ref: checked.ref, why: checked.why, expect: checked.expect, change: made, at, ...(c.run ? { run: c.run.runId } : {}), model: env.modelIdOf?.(me) ?? env.model, floor: highestProblem(env.house, me), attemptFloor: highestAttempt(env.house, me, "id" in checked.ref ? checked.ref.id : "") });
 			// A fix that names an existing problem for a Not right in this run: the attempt the reply is later than came back.
 			const view = "id" in checked.ref ? views.find((v) => v.id === (checked.ref as { id: string }).id) : undefined;
-			const marks = view && c.run ? backByName(view, wrongOf(env.house, me, c.run.messages), { at, run: c.run.runId, model: env.model }, env.house.owner) : [];
+			const marks = view && c.run ? backByName(view, wrongOf(env.house, me, c.run.messages), { at, run: c.run.runId, model: env.modelIdOf?.(me) ?? env.model }, env.house.owner) : [];
 			const sentence = [recordSuffix(plan), ...[...new Set(marks.map((m) => m.attempt.n))].map((n) => `Attempt ${n} is marked as came back.`)].join(" ");
 			return { sentence, lines: [...plan.lines, ...marks.map((m) => m.line)], problem: plan.problem };
 		})(),
@@ -103,7 +103,7 @@ export function problemTools(env: ToolEnv) {
 			const last = view.attempts.at(-1)!;
 			if (c.run && last.run === c.run.runId) return text("Not recorded: you made that change in this run; it is too early to tell.");
 			const fixed = await api.memo<{ id: string; at: string }>("outcome", { id: `out_${ulid(env.now())}`, at: new Date(env.now()).toISOString() }, context);
-			const line: OutcomeLine = { v: 1, type: "outcome", id: fixed.id, problem: view.id, attempt: last.id, at: fixed.at, ...(c.run ? { run: c.run.runId } : {}), model: env.model, result, by: me, seen: saw };
+			const line: OutcomeLine = { v: 1, type: "outcome", id: fixed.id, problem: view.id, attempt: last.id, at: fixed.at, ...(c.run ? { run: c.run.runId } : {}), model: env.modelIdOf?.(me) ?? env.model, result, by: me, seen: saw };
 			if (appendRecord(env.house, me, [line]).length) {
 				env.log(`EVENT problem-outcome ${me} ${view.id} ${result}`);
 				env.problemChanged?.(me, c.run?.runId ?? null, { problem: view.id, kinds: ["outcome"] });

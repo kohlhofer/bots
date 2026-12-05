@@ -54,6 +54,33 @@ describe("Activity", () => {
 		expect(items(s), "an unknown kind shows everything").toBe(4);
 	});
 
+	test("Allowed: a use from the decision log shows its argument names, and one the owner's words let through says so", async () => {
+		const s = await feed([
+			{ id: "gr2", kind: "grant", persona: "ops", grant: "words", server: "gmail", tool: "GMAIL_BATCH_MODIFY_MESSAGES", run: "r1", args: "", keys: ["addLabelIds", "messageIds"], source: "m:1", use: "use_01J00000000000000000000001", undo: "done", created: "2026-11-21T13:00:00" },
+		]);
+		await at(s, "#/feed/grant");
+		expect(words(main(s))).toMatch(/Your own words in that run asked for it/);
+		expect(words(main(s))).toMatch(/With addLabelIds, messageIds; its run shows the values/);
+		expect(words(main(s))).not.toMatch(/What it ran with|Allowed by you/);
+		expect(words(main(s))).toMatch(/Undone/);
+	});
+
+	test("a persona's own changes: a skill change and a schedule notice offer Undo of their receipt, and say when it is too late", async () => {
+		const s = await feed([
+			{ id: "skill_01J00000000000000000000004", kind: "skill", persona: "ops", by: "ops", action: "updated", name: "triage", diff: "+a\n", undo: "can", created: "2026-11-21T13:00:00" },
+			{ id: "skill_01J00000000000000000000005", kind: "skill", persona: "ops", by: "ops", action: "created", name: "old", diff: "+a\n", undo: "changed", created: "2026-11-21T12:00:00" },
+			msg("rcpt-sched_01J00000000000000000000006", { from: "bots", kind: "notice", about: "ops", receipt: "sched_01J00000000000000000000006", receipt_undo: "can", body: "ops set itself a schedule, weekly (recurring, cron 0 9 * * 1): \"Look back\"." }),
+		]);
+		await at(s, "#/feed");
+		expect([...main(s).querySelectorAll("button")].filter((b) => words(b) === "Undo").length).toBe(2);
+		expect(words(main(s))).toMatch(/Changed again since/);
+		s.on("POST", "/api/receipts/skill_01J00000000000000000000004/undo", () => ({ ok: true }));
+		s.on("POST", "/api/receipts/sched_01J00000000000000000000006/undo", () => ({ ok: true }));
+		for (const b of [...main(s).querySelectorAll("button")].filter((x) => words(x) === "Undo")) await click(b);
+		await settle();
+		expect(s.calls.filter((c) => c.method === "POST" && c.path.startsWith("/api/receipts/")).map((c) => c.path).sort()).toEqual(["/api/receipts/sched_01J00000000000000000000006/undo", "/api/receipts/skill_01J00000000000000000000004/undo"]);
+	});
+
 	test("Memory: lines bots moved to a persona's archive say how many and why, beside a rewrite", async () => {
 		const s = await feed([
 			{ id: "mem_2", kind: "memory", persona: "ops", by: "bots", archived: true, moved_full: 3, moved_expired: 1, before_chars: 900, after_chars: 300, dropped: 0, dropped_total: 0, kept: 0, diff: "-old\n", created: "2026-11-21T13:00:00" },
@@ -64,6 +91,14 @@ describe("Activity", () => {
 		expect(words(main(s))).toMatch(/Ops\s*:\s+3 older notes \(memory was full\) and 1 note past its until date moved to its memory archive/);
 		expect(words(main(s))).toMatch(/4 lines moved/);
 		expect(words(main(s))).toMatch(/Ops\s+rewrote its memory \(500 to 400 characters\)/);
+	});
+
+	test("Memory: the owner's own edit on the Setup page says You edited it, with the diff", async () => {
+		const s = await feed([{ id: "mem_3", kind: "memory", persona: "ops", by: "alex", from: "alex", action: "edited", before_chars: 40, after_chars: 52, dropped: 1, dropped_total: 1, kept: 0, diff: "-old line\n+new line\n", created: "2026-11-21T14:00:00" }]);
+		await at(s, "#/feed/memory");
+		expect(words(main(s))).toMatch(/You edited\s+Ops\s*’s memory \(40 to 52 characters\)/);
+		expect(words(main(s))).toMatch(/1 line taken out/);
+		expect(words(main(s))).not.toMatch(/rewrote/);
 	});
 
 	test("Memory: a note a persona kept without asking shows its line with Undo, which takes it out", async () => {

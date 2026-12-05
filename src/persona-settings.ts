@@ -1,5 +1,5 @@
 // The Setup page's own edits of a persona: when it runs (`bots.schedule`), its limits (`bots.runs_per_hour`, `bots.turns`, `bots.timeout`, `bots.daily_tokens`),
-// its conversation (`bots.session`) and its instructions (the body of persona.md). The owner's alone: a bearer-token request, persona.md
+// its conversation (`bots.session`), its model (`bots.model`) and its instructions (the body of persona.md). The owner's alone: a bearer-token request, persona.md
 // edited in place by persona-edit.ts (each value spliced in, every other byte, comment and key the same, the loader reading the result), and
 // for the instructions the frontmatter kept byte for byte. Admin and workers are refused, as for the tool switches.
 import YAML from "yaml";
@@ -16,10 +16,15 @@ export type PersonaSettingsEnv = {
 	mcpCheck(): McpCheck;
 	limits: LimitDefaults;
 	name(id: string): string;
+	/** The house's model entries a persona may run on, the default marked. Absent: none to choose from. */
+	models?: readonly ModelOption[];
 };
 
+/** One bots.yaml model entry as the Setup page offers it: its name, the model id and who serves it. Never a key or an address. */
+export type ModelOption = { name: string; id: string; provider: string; default: boolean };
+
 /** The keys of `bots` this page writes, and the instructions. */
-export const SETTING_KEYS = ["schedule", "runs_per_hour", "turns", "timeout", "daily_tokens", "session", "instructions"] as const;
+export const SETTING_KEYS = ["schedule", "runs_per_hour", "turns", "timeout", "daily_tokens", "session", "model", "instructions"] as const;
 type Key = (typeof SETTING_KEYS)[number];
 
 /** Instructions longer than this are refused: the whole of it goes into every prompt. */
@@ -40,6 +45,10 @@ export type PersonaSettingsView = {
 	/** Its own token cap a day; null: none of its own (only the house's). */
 	daily_tokens: number | null;
 	session: "continuous" | "fresh";
+	/** `bots.model` as written; null: the house's default model. */
+	model: string | null;
+	/** The models it may run on, the default marked; a choice is offered when there are two or more. */
+	models: readonly ModelOption[];
 	instructions: string;
 	defaults: { runs_per_hour: number; turns: number; timeout_secs: number };
 	/** Why nothing can change from this page: Admin, or a file that cannot be read. */
@@ -50,7 +59,7 @@ export type PersonaSettingsView = {
 export function personaSettingsView(env: PersonaSettingsEnv, p: Persona): PersonaSettingsView {
 	const read = readPersonaForEdit(env.house, p.id);
 	const defaults = { runs_per_hour: env.limits.runsPerHour, turns: env.limits.turns, timeout_secs: env.limits.timeoutMs / 1000 };
-	const base: PersonaSettingsView = { hash: null, schedule: p.schedule, runs_per_hour: null, turns: null, timeout: null, daily_tokens: null, session: p.session, instructions: p.body, defaults };
+	const base: PersonaSettingsView = { hash: null, schedule: p.schedule, runs_per_hour: null, turns: null, timeout: null, daily_tokens: null, session: p.session, model: p.model ?? null, models: env.models ?? [], instructions: p.body, defaults };
 	if (p.id === ADMIN) return { ...base, blocked: "Admin's setup is changed by hand in its persona.md, since it is the one that approves changes." };
 	if (read.kind !== "ok") return { ...base, blocked: readRefusal(read, env.name(p.id)) };
 	let bots: Record<string, unknown> = {};
@@ -112,6 +121,11 @@ function parseValue(key: Exclude<Key, "instructions">, v: unknown): { text: stri
 		case "session":
 			if (v !== "continuous" && v !== "fresh") return 'The conversation is "continuous" or "fresh".';
 			return { text: v, value: v };
+		case "model":
+			// null writes `model: null`: the house's default, which the loader reads as the key left out. Whether the house has the name is the loader's check.
+			if (v === null) return { text: "null", value: null };
+			if (typeof v !== "string" || !/^[a-z][a-z0-9-]{0,31}$/.test(v)) return "The model is the name of one of the house's models in Settings, Model.";
+			return { text: v, value: v };
 	}
 }
 
@@ -134,6 +148,8 @@ function holds(key: Exclude<Key, "instructions">, value: unknown, p: Persona): b
 			return (p.dailyTokens ?? null) === value;
 		case "session":
 			return p.session === value;
+		case "model":
+			return (p.model ?? null) === value;
 	}
 }
 
@@ -160,6 +176,8 @@ export function withSettings(raw: string, set: Partial<Record<Key, unknown>>, lo
 		if (typeof parsed === "string") throw refuse("value", parsed);
 		// No cap of its own where it has none: no `daily_tokens: null` line is added, so the file stays one older code reads.
 		if (key === "daily_tokens" && parsed.value === null && (persona ?? load(text)).dailyTokens === undefined) continue;
+		// The default where it already runs on it: no `model: null` line, so the file stays one older code reads.
+		if (key === "model" && parsed.value === null && (persona ?? load(text)).model === undefined) continue;
 		const splice = planValueSplice(text, key, parsed.text);
 		const out = verifiedChange(text, splice, load, { oldSpan: OLD_SPAN, differs: `${key}-differs`, holds: (p) => holds(key, parsed.value, p), set: (bots) => void (bots[key] = parsed.value) });
 		if (out.text !== text) changed.push(key);

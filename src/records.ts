@@ -481,6 +481,9 @@ export function pluginRuns(runsDir: string, since: number, now: number): PluginR
 				outcome: r.outcome,
 				compactions: r.compactions?.length ?? 0,
 				contextStopped: r.context_stopped === true,
+				summary: r.summary,
+				browsed: r.browsed === true,
+				...(r.build ? { build: { persona: r.build.persona, title: r.build.title, pr: r.build.pr } } : {}),
 			});
 		}
 	return out.sort((a, b) => Date.parse(a.started) - Date.parse(b.started));

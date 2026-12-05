@@ -7,14 +7,14 @@ import { createRegistry, Harness, LiveDoc, type ConversationId } from "@earendil
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { IndexDoc, RunDoc } from "./docs.ts";
 import { loadConfig } from "./config.ts";
-import { houseModels, resolveModel } from "./model.ts";
+import { houseModels } from "./model.ts";
 
 const house = process.env.BOTS_HOUSE ?? path.join(process.env.HOME!, "Bots");
 const all = process.argv.includes("--all");
 const only = process.argv.slice(2).find((a) => !a.startsWith("--"));
 const harness = await Harness.open(
 	await openNodeSqliteStorage(path.join(house, "runs", "pi-bots.sqlite")),
-	{ models: houseModels(resolveModel(loadConfig(house)).settings), registry: createRegistry(), readOnly: true },
+	{ models: houseModels(loadConfig(house).models), registry: createRegistry(), readOnly: true },
 	context,
 );
 const cut = (s: string, n = 160) => (s.length > n ? `${s.slice(0, n)}…` : s).replace(/\n/g, "⏎");

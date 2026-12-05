@@ -2,11 +2,11 @@
 // place, so a page names what it uses without knowing which module holds it.
 export * from "./types.ts";
 export { appsTabHref, appsTabOf, appsTabs, appsTabSection, pageHref, pageOf, pluginRemovesApp, pluginSections, pluginWide, settingsTabs, sidebarPages } from "../plugins/host.ts";
-export { archivedBody, load, loadCast, loadConnections, loadSettings, loadSetup, S, setPaused, shownRuns, soon } from "../data/server.ts";
+export { archivedBody, load, loadCast, loadConnections, loadSettings, loadSetup, S, setPaused, shownRuns, soon, unmute } from "../data/server.ts";
 export { draft, expanded, opened, picked, sending } from "../state/ui.ts";
 export { ICONS } from "../shell/icons.ts";
 export { focusOnRender } from "./late.ts";
-export { api, upload } from "./net.ts";
+export { api, upload, type ApiError } from "./net.ts";
 export { inSettings, OWN_VIEW_TABS, route, runLink, scrollPage, toBottom } from "./router.ts";
 export { ago, clock, dayLabel, dur, fullDate, shortDay, soonAt, today, ulidDay } from "./time.ts";
 export { hue, who } from "./people.ts";
