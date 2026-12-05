@@ -468,12 +468,21 @@ test("Setup edit: a bad value is said in the form and nothing is sent; nothing c
 	await p.type("Longest run", "25 minutes");
 	await p.press("Save");
 	expect(pageText(p.root)).toMatch(/The longest run is a number and a unit: 90s, 25m or 2h\./);
-	expect(editChanges(EDIT as Any, "limits", { runs_per_hour: "", turns: "0", timeout: "25m", session: "fresh", schedule: "", instructions: "" })).toBe("Tool rounds must be a whole number of 1 or more.");
+	expect(editChanges(EDIT as Any, "limits", { runs_per_hour: "", turns: "0", timeout: "25m", daily_tokens: "", session: "fresh", schedule: "", instructions: "" })).toBe("Tool rounds must be a whole number of 1 or more.");
 	await p.type("Longest run", "25m");
 	await p.press("Save");
 	expect(p.posts).toEqual([]);
 	expect(p.field("Longest run")).toBe(undefined);
 	expect(editChanges(EDIT as Any, "instructions", { instructions: "  \n" } as Any)).toBe("The instructions cannot be empty: they are what it is told it is.");
+});
+
+test("Setup edit: tokens a day sends a number, empty takes its own cap out, and a bad value is said", async () => {
+	const { editChanges } = await import("./Setup.tsx");
+	const form = { runs_per_hour: "", turns: "", timeout: "", daily_tokens: "", session: (EDIT as Any).session, schedule: "", instructions: "" };
+	expect(editChanges(EDIT as Any, "limits", { ...form, daily_tokens: "2000000" })).toEqual({ daily_tokens: 2_000_000 });
+	expect(editChanges({ ...(EDIT as Any), daily_tokens: 500 }, "limits", form)).toEqual({ daily_tokens: null });
+	expect(editChanges({ ...(EDIT as Any), daily_tokens: 500 }, "limits", { ...form, daily_tokens: "500" })).toEqual({});
+	expect(editChanges(EDIT as Any, "limits", { ...form, daily_tokens: "many" })).toMatch(/^Tokens a day must be a whole number/);
 });
 
 test("Setup edit: the schedule is one cron line per line, blank lines dropped; empty sends an empty list", async () => {
@@ -767,4 +776,15 @@ test("leaving a Setup page closes its confirms and a delete not yet sent; a dele
 	await s.go("#/p/ops/setup");
 	expect(s.root.querySelectorAll(".tk-modal").length, "kept while the delete runs").toBe(1);
 	expect(pageText(s.root.querySelector(".tk-modal")!)).toContain("Deleting…");
+});
+
+test("Setup, Knowledge: the archived memory is a read-only block beside memory, and absent when there is none", async () => {
+	const s = await setupPage({ memory: "- I am Ops\n", memory_archive: "- 2026-11-01T09:00:00.000Z the old printer was on tray 1\n" });
+	await s.view("knowledge");
+	expect(s.text()).toMatch(/Archived memory\s*1 line/);
+	expect(s.text()).toMatch(/Older notes moved out of its memory when it was full or past their until date/);
+	expect(s.text()).toContain("the old printer was on tray 1");
+	const none = await setupPage({ memory: "- I am Ops\n" });
+	await none.view("knowledge");
+	expect(none.text()).not.toMatch(/Archived memory/);
 });

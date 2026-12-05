@@ -30,7 +30,7 @@ const TOP_KEYS = new Set(["name", "description", "bots"]);
 export const RETIRED = new Set(["mode", "permission", "budget"]);
 /** The longest display name, in characters. */
 export const MAX_NAME = 40;
-export const BOTS_KEYS: ReadonlySet<string> = new Set(["schedule", "runs_per_hour", "turns", "timeout", "tools", "workers", "skills", "workdir", "mcp", "session", "reflect", "jobs", "shell", "connections", "runs_on"]);
+export const BOTS_KEYS: ReadonlySet<string> = new Set(["schedule", "runs_per_hour", "daily_tokens", "turns", "timeout", "tools", "workers", "skills", "workdir", "mcp", "session", "reflect", "jobs", "shell", "connections", "runs_on"]);
 /**
  * `bots.runs_on`: where a persona's shell commands run: in a throwaway container, in its own workspace (a container that keeps its disk
  * between commands, src/workspace.ts), or directly on this Mac in a sandbox. The owner sets it on the persona's Setup page, or approves an Admin card that does.
@@ -64,6 +64,8 @@ export type Persona = {
 	mcp: string[];
 	/** `bots.runs_per_hour`, else the house's: runs an hour before the persona pauses and asks. */
 	runsPerHour: number;
+	/** `bots.daily_tokens`: its own model tokens a day before its unattended work waits (src/spend.ts). Absent: only the house's caps. */
+	dailyTokens?: number;
 	/** `bots.turns`, else the house's: a run's tool rounds. */
 	turns: number;
 	timeoutMs: number;
@@ -268,6 +270,7 @@ export function parsePersona(id: string, raw: string, mcpCheck: McpCheck = {}, l
 	if (bad) throw new Error(`bots.skills: bad skill name ${JSON.stringify(bad)}: use letters, digits, ., _ and -, at most 64`);
 	const runsPerHour = atLeastOne(bots.runs_per_hour, "bots.runs_per_hour", limits.runsPerHour);
 	const turns = atLeastOne(bots.turns, "bots.turns", limits.turns);
+	const dailyTokens = bots.daily_tokens === undefined || bots.daily_tokens === null ? undefined : atLeastOne(bots.daily_tokens, "bots.daily_tokens", 0);
 	const timeoutMs = bots.timeout === undefined || bots.timeout === null ? limits.timeoutMs : parseDuration(String(bots.timeout));
 	let workers: Persona["workers"];
 	if (bots.workers !== undefined && bots.workers !== null) {
@@ -320,6 +323,7 @@ export function parsePersona(id: string, raw: string, mcpCheck: McpCheck = {}, l
 		tools,
 		mcp: [...new Set(mcp)],
 		runsPerHour,
+		...(dailyTokens !== undefined ? { dailyTokens } : {}),
 		turns,
 		timeoutMs,
 		workers,

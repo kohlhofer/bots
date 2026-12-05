@@ -54,6 +54,18 @@ describe("Activity", () => {
 		expect(items(s), "an unknown kind shows everything").toBe(4);
 	});
 
+	test("Memory: lines bots moved to a persona's archive say how many and why, beside a rewrite", async () => {
+		const s = await feed([
+			{ id: "mem_2", kind: "memory", persona: "ops", by: "bots", archived: true, moved_full: 3, moved_expired: 1, before_chars: 900, after_chars: 300, dropped: 0, dropped_total: 0, kept: 0, diff: "-old\n", created: "2026-11-21T13:00:00" },
+			{ id: "mem_1", kind: "memory", persona: "ops", by: "ops", before_chars: 500, after_chars: 400, dropped: 1, dropped_total: 1, kept: 0, diff: "-x\n", created: "2026-11-21T12:00:00" },
+		]);
+		await at(s, "#/feed/memory");
+		expect(items(s)).toBe(2);
+		expect(words(main(s))).toMatch(/Ops\s*:\s+3 older notes \(memory was full\) and 1 note past its until date moved to its memory archive/);
+		expect(words(main(s))).toMatch(/4 lines moved/);
+		expect(words(main(s))).toMatch(/Ops\s+rewrote its memory \(500 to 400 characters\)/);
+	});
+
 	test("Memory: a note a persona kept without asking shows its line with Undo, which takes it out", async () => {
 		const s = await feed([{ id: "note_01J00000000000000000000003", kind: "memory", note: true, persona: "ops", line: "Ana prefers mornings", why: "untrusted", run: "r1", undo: "can", created: "2026-11-21T13:00:00" }]);
 		await at(s, "#/feed/memory");

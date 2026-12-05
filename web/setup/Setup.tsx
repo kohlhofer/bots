@@ -2,13 +2,14 @@
 // and Knowledge (instructions, memory, skills, corrections). Its schedule, limits, instructions and tools are changed here; for anything else
 // the page sends the owner to Admin.
 import { useState, type ReactNode } from "react";
-import { ago, api, archivedBody, clock, focusOnRender, fullDate, kTokens, load, loadSetup, opened, plural, route, runLink, runStatus, S, shortDay, soon, soonAt, who } from "../lib/index.ts";
+import { ago, api, archivedBody, clock, focusOnRender, fullDate, kTokens, load, loadSetup, opened, plural, route, runLink, runStatus, S, shortDay, soon, soonAt, tokensShort, usdWords, useWords, who } from "../lib/index.ts";
 import { Avatar } from "../shell/Avatar.tsx";
 import { Bar, Card, Row, Sub, TabsNav } from "../ui/Card.tsx";
 import { useEscape } from "../ui/escape.ts";
 import { render } from "../ui/rerender.ts";
 import { Time } from "../ui/Time.tsx";
 import { KeepNotesRow, SetBlock, ToolsTab } from "./Tools.tsx";
+import { ExportCard } from "./Share.tsx";
 import { canEditSetup, forgetSetup, setupError, setupOf, skillsOf, spanOf as spanIn, type Edit, type Problem, type Schedule, type SetupData, type SetupPersona, type Skill } from "./types.ts";
 import { useConnections, useHouse, useSetup, useSkills } from "../data/queries.ts";
 import { useUi } from "../state/ui.ts";
@@ -26,16 +27,16 @@ const lineCount = (t: string) => (t.trim() ? t.replace(/\n$/, "").split("\n").le
 // ---- the page's own forms: when it runs, its limits and its instructions ----
 
 type Which = "schedule" | "limits" | "instructions";
-type Form = { schedule: string; runs_per_hour: string; turns: string; timeout: string; session: string; instructions: string };
+type Form = { schedule: string; runs_per_hour: string; turns: string; timeout: string; daily_tokens: string; session: string; instructions: string };
 /** One form open per persona, with what is typed, whether it is saving, its refusal, and the line a save leaves. */
 type EditState = { open: Which | ""; form: Form; busy: boolean; err: string; msg: string };
-const blank: EditState = { open: "", form: { schedule: "", runs_per_hour: "", turns: "", timeout: "", session: "", instructions: "" }, busy: false, err: "", msg: "" };
+const blank: EditState = { open: "", form: { schedule: "", runs_per_hour: "", turns: "", timeout: "", daily_tokens: "", session: "", instructions: "" }, busy: false, err: "", msg: "" };
 
 /** The form's values, from the setup JSON's `edit` block (persona.md as written). */
 function formOf(e: Edit, which: Which): Form {
 	const f = { ...blank.form };
 	if (which === "schedule") f.schedule = e.schedule.join("\n");
-	else if (which === "limits") Object.assign(f, { runs_per_hour: e.runs_per_hour == null ? "" : String(e.runs_per_hour), turns: e.turns == null ? "" : String(e.turns), timeout: e.timeout || "", session: e.session });
+	else if (which === "limits") Object.assign(f, { runs_per_hour: e.runs_per_hour == null ? "" : String(e.runs_per_hour), turns: e.turns == null ? "" : String(e.turns), timeout: e.timeout || "", daily_tokens: e.daily_tokens == null ? "" : String(e.daily_tokens), session: e.session });
 	else f.instructions = e.instructions;
 	return f;
 }
@@ -64,6 +65,13 @@ export function editChanges(e: Edit, which: Which, form: Form): Record<string, u
 	if (t !== "" && t !== (e.timeout || "")) {
 		if (!/^\d+[smh]$/.test(t) || /^0+[smh]$/.test(t)) return "The longest run is a number and a unit: 90s, 25m or 2h.";
 		set.timeout = t;
+	}
+	// Its own token cap: empty is none of its own (only the house's caps hold it).
+	const d = String(form.daily_tokens).trim();
+	if (d !== (e.daily_tokens == null ? "" : String(e.daily_tokens))) {
+		if (d === "") set.daily_tokens = null;
+		else if (!/^\d+$/.test(d) || Number(d) < 1) return "Tokens a day must be a whole number of 1 or more, or empty for no cap of its own.";
+		else set.daily_tokens = Number(d);
 	}
 	if (form.session !== e.session) set.session = form.session;
 	return set;
@@ -122,7 +130,7 @@ const EditLink = ({ c, e, which, label }: { c: SetupData | undefined; e: Edits; 
 	canEditSetup(c) && e.st.open !== which ? <button className="link" aria-label={label} onClick={() => e.open(which)}>Edit</button> : null;
 const Saved = ({ e }: { e: Edits }) => (!e.st.open && e.st.msg ? <span className="sub" role="status">{e.st.msg}</span> : null);
 
-function EditInput({ pid, e, k, attrs }: { pid: string; e: Edits; k: "runs_per_hour" | "turns" | "timeout"; attrs: React.InputHTMLAttributes<HTMLInputElement> }) {
+function EditInput({ pid, e, k, attrs }: { pid: string; e: Edits; k: "runs_per_hour" | "turns" | "timeout" | "daily_tokens"; attrs: React.InputHTMLAttributes<HTMLInputElement> }) {
 	return <input type="text" className="app-in" value={e.st.form[k]} autoComplete="off" spellCheck={false} data-key={"setup-edit:" + pid + ":" + k} onChange={(ev) => e.put({ [k]: ev.target.value })} {...attrs} />;
 }
 
@@ -135,6 +143,7 @@ function LimitsForm({ id, c, e }: { id: string; c: SetupData & { edit: Edit }; e
 			<Row k="Runs per hour"><EditInput pid={id} e={e} k="runs_per_hour" attrs={{ id: "setup-edit-limits", inputMode: "numeric", placeholder: String(d.runs_per_hour), "aria-label": "Runs per hour" }} /><Sub>{"It pauses and asks you past this. The house uses " + d.runs_per_hour + "."}</Sub></Row>
 			<Row k="Tool rounds"><EditInput pid={id} e={e} k="turns" attrs={{ inputMode: "numeric", placeholder: String(d.turns), "aria-label": "Tool rounds per run" }} /><Sub>{"Per run. The house uses " + d.turns + "."}</Sub></Row>
 			<Row k="Longest run"><EditInput pid={id} e={e} k="timeout" attrs={{ placeholder: shortSpan(d.timeout_secs), "aria-label": "Longest run" }} /><Sub>{"Like 90s, 25m or 2h. The house uses " + spanOf(d.timeout_secs) + "."}</Sub></Row>
+			<Row k="Tokens a day"><EditInput pid={id} e={e} k="daily_tokens" attrs={{ inputMode: "numeric", placeholder: "No cap of its own", "aria-label": "Tokens a day" }} /><Sub>Past this, its schedules, jobs, messages from other bots, goals and agents’ requests wait until midnight; your own messages still run. Empty: only the house’s caps.</Sub></Row>
 			<Row k="Conversation">
 				<select className="app-in" aria-label="Conversation" data-key={"setup-edit:" + id + ":session"} value={e.st.form.session} onChange={(ev) => e.put({ session: ev.target.value })}>
 					{[["continuous", "Keeps one conversation from run to run"], ["fresh", "Starts each run fresh"]].map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -170,7 +179,9 @@ function NowCard({ id, p, c, conf }: { id: string; p: SetupPersona; c: SetupData
 		<Card title="Now">
 			{p.name ? <Row k="Id"><span className="mono">{id}</span></Row> : null}
 			<Row k="This hour"><b>{p.runs_last_hour}</b>{" of " + p.bots.runs_per_hour + " runs"}</Row>
-			{p.paused ? <Row k="Paused"><span className="accent">{"until " + clock(new Date(p.paused))}</span></Row> : null}
+			{p.owner_paused || S.housePaused ? <Row k="Paused by you"><span className="accent">{(p.owner_paused ? "since " + clock(new Date(p.owner_paused)) : "with every bot, since " + clock(new Date(S.housePaused!))) + "; resume it in its chat"}</span></Row> : null}
+			{p.paused ? <Row k="Paused"><span className="accent">{"until " + clock(new Date(p.paused)) + ", for its hourly runs"}</span></Row> : null}
+			{p.spend ? <Row k="Today"><span className={p.spend.level === "ok" ? "" : "accent"}>{useWords(p.spend) + usdWords(p.spend.cost)}</span>{p.spend.level === "reached" ? <Sub>Its unattended work waits until midnight; your messages still run.</Sub> : p.spend.level === "near" ? <Sub>Near its cap for today.</Sub> : null}</Row> : null}
 			<Row k="Next run">{p.next_fire ? <b><Time at={p.next_fire} as={soonAt} /></b> : "Wakes only for messages"}</Row>
 			{last ? <Row k="Last run"><a className="link" href={runLink(last.id, last.started)}>{runStatus(last).text + " " + ago(last.started)}</a></Row> : null}
 			{c ? <Row k="Conversation">{c.session === "fresh" ? "Starts each run fresh, with only its memory, skills and files" : "Keeps one conversation from run to run, and summarizes it when it gets long"}</Row> : null}
@@ -208,6 +219,7 @@ function LimitsCard({ id, p, c, e }: { id: string; p: SetupPersona; c: SetupData
 					<Saved e={e} />
 					<Row k="Runs per hour">{"Pauses and asks you past " + p.bots.runs_per_hour}</Row>
 					<Row k="Each run">{"Up to " + plural(p.bots.turns, "tool round") + " and " + spanOf(p.bots.timeout_secs)}</Row>
+					<Row k="Tokens a day">{p.spend && p.spend.cap != null ? "Its unattended work waits past " + tokensShort(p.spend.cap) + " tokens" : "No cap of its own"}</Row>
 				</>
 			)}
 		</Card>
@@ -378,6 +390,7 @@ function KnowledgeTab({ id, c, e, confirmSkill, setConfirmSkill }: { id: string;
 				)}
 				<Saved e={e} />
 				{c.memory.trim() ? <SetBlock k={"setup:" + id + ":memory"} title="Memory" note={plural(lineCount(c.memory), "line") + ", " + kb(new Blob([c.memory]).size)}><pre className="setup-text">{c.memory}</pre></SetBlock> : <Row k="Memory">Nothing saved yet</Row>}
+				{c.memory_archive && c.memory_archive.trim() ? <SetBlock k={"setup:" + id + ":memory-archive"} title="Archived memory" note={plural(lineCount(c.memory_archive), "line") + ", " + kb(new Blob([c.memory_archive]).size)}><Sub>Older notes moved out of its memory when it was full or past their until date. It no longer sees them in every run, and finds them with recall.</Sub><pre className="setup-text">{c.memory_archive}</pre></SetBlock> : null}
 				{c.keep_notes && c.keep_notes.applies ? <KeepNotesRow id={id} on={c.keep_notes.on} /> : null}
 				<Row k="About you">Your profile applies to it too, and it can only add to that through a card you approve. <a className="link" href="#/settings/about">Open About you</a></Row>
 			</Card>
@@ -505,6 +518,7 @@ export function SetupMain({ id, tab }: { id: string; tab: string }) {
 					<>
 						<NowCard id={id} p={p} c={c} conf={{ newSession, setNewSession }} />
 						<LimitsCard id={id} p={p} c={c} e={e} />
+						{id !== "admin" ? <ExportCard id={id} /> : null}
 						{d && (d.allowed || /running/.test(d.why || "")) ? (
 							<section className="set-danger">
 								<h2>Danger zone</h2>

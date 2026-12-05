@@ -24,6 +24,7 @@ import type { Part, TxMessage } from "./transcript.ts";
 import { type Owner } from "./owner.ts";
 import { modelEnv, sh, startModelProxy, type BoxStep, type BuildBox } from "./build-box.ts";
 import type { ShellResult } from "./tools/shell.ts";
+import { useOfPiEvent, type Use } from "./spend.ts";
 
 export const MAX_TITLE = 80;
 export const MAX_BRIEF = 8 * 1024;
@@ -127,6 +128,8 @@ export type BuildEnv = {
 	exists(persona: string): boolean;
 	/** The build's run record was written (running or final). */
 	recorded?(rec: RunRecord): void;
+	/** One of the coding agent's model calls ended, with what it used (from pi's log): counted against the spend caps (src/spend.ts). */
+	spent?(use: Use): void;
 };
 
 export const buildsDir = (house: House) => path.join(house.runsDir(), "builds");
@@ -399,6 +402,11 @@ export async function runBuild(b: Build, env: BuildEnv, signal: AbortSignal): Pr
 	};
 	/** A text with the model's key cut out, for anything saved, told or logged. */
 	const scrub = (text: string) => redact(text, deps.key());
+	/** What a model call of the coding agent used, from one event of its log. */
+	const spent = (ev: Record<string, unknown> | undefined) => {
+		const use = ev && useOfPiEvent(ev);
+		if (use) env.spent?.(use);
+	};
 	const trusted = { ...deps.env, GIT_TERMINAL_PROMPT: "0" };
 	// Trusted git never runs a hook or an fsmonitor the sandboxed agent could have planted.
 	const git = (args: string[], what: string, cwd = at.root, timeoutMs = 5 * 60_000) =>
@@ -498,6 +506,7 @@ export async function runBuild(b: Build, env: BuildEnv, signal: AbortSignal): Pr
 					const ev = log.event(line);
 					const text = ev && finalText(ev);
 					if (text) summary = text;
+					spent(ev);
 				}
 			} catch {
 			} finally {
@@ -528,7 +537,7 @@ export async function runBuild(b: Build, env: BuildEnv, signal: AbortSignal): Pr
 		} finally {
 			clearInterval(poll);
 			drain();
-			if (rest.trim()) log.event(rest);
+			if (rest.trim()) spent(log.event(rest));
 			try {
 				for (const line of fs.readFileSync(path.join(at.box, "pi.err"), "utf8").split("\n").slice(-200)) if (line.trim()) log.write({ type: "stderr", text: line });
 			} catch {}
@@ -623,6 +632,7 @@ export async function runBuild(b: Build, env: BuildEnv, signal: AbortSignal): Pr
 						const ev = log.event(line);
 						const text = ev && finalText(ev);
 						if (text) summary = text;
+						spent(ev);
 					},
 					onErr: (line) => log.write({ type: "stderr", text: line }),
 				},

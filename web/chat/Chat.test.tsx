@@ -340,3 +340,40 @@ describe("a question or form in the chat", () => {
 		expect(await whens(view({ origin: { trusted: false, tainted: true, browsed: false } }))).toBe(0);
 	});
 });
+
+describe("the owner's pause", () => {
+	test("Pause in the bar asks the server for this persona alone; paused, the chat says so, Run now is off and Resume lifts it", async () => {
+		const s = await shellPage();
+		s.on("POST", "/api/pause", () => ({ ok: true }));
+		s.on("POST", "/api/resume", () => ({ ok: true }));
+		await chat("ops", s);
+		expect(main(s).querySelector(".paused-note")).toBeNull();
+		await click(button(bar(s), "Pause"));
+		await settle();
+		expect(s.calls.filter((c) => c.path === "/api/pause").map((c) => c.body)).toEqual([{ persona: "ops" }]);
+		s.S.personas = [persona({ owner_paused: "2026-12-04T09:30:00+01:00" })];
+		await chat("ops", s);
+		expect(words(main(s).querySelector(".paused-note"))).toMatch(/^Ops is paused Since .+ Messages to it wait, and run when you resume\./);
+		expect(button(bar(s), "Pause"), "no Pause while it is paused").toBeUndefined();
+		expect(button(bar(s), "Run now")!.disabled).toBe(true);
+		expect(button(bar(s), "Run now")!.title).toBe("It is paused; resume it first");
+		expect(words(bar(s).querySelector(".state"))).toBe("paused by you");
+		await click(button(main(s), "Resume"));
+		await settle();
+		expect(s.calls.filter((c) => c.path === "/api/resume").map((c) => c.body)).toEqual([{ persona: "ops" }]);
+	});
+
+	test("while every bot is paused the chat says it of the house and offers Resume all; the bot sleeps", async () => {
+		const s = await shellPage();
+		s.on("POST", "/api/resume", () => ({ ok: true }));
+		s.S.housePaused = "2026-12-04T09:30:00+01:00";
+		await chat("ops", s);
+		const notes = [...main(s).querySelectorAll(".paused-note")].map(words);
+		expect(notes.length).toBe(1);
+		expect(notes[0]).toMatch(/^Every bot is paused/);
+		expect(bar(s).querySelector(".bot.s-asleep"), "the face in the bar sleeps").not.toBeNull();
+		await click(button(main(s), "Resume all"));
+		await settle();
+		expect(s.calls.filter((c) => c.path === "/api/resume").map((c) => c.body)).toEqual([{ all: true }]);
+	});
+});

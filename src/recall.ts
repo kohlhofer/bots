@@ -14,6 +14,7 @@ import { parse, readConfined } from "./house.ts";
 import { parseSkill, SKILL_NAME } from "./skills.ts";
 import type { RunRecord } from "./records.ts";
 import { ledgerTail } from "./memory-log.ts";
+import { ARCHIVE_NAME } from "./memory-archive.ts";
 import { RECALL_LEDGER_BYTES } from "./thresholds.ts";
 import { Transcripts } from "./transcripts.ts";
 
@@ -183,13 +184,13 @@ export class Recall {
 		const root = this.house.root;
 		const people = list(path.join(root, "personas"));
 		for (const id of people) {
-			for (const name of ["memory.md", "memory.prev.md"]) {
+			for (const name of ["memory.md", "memory.prev.md", ARCHIVE_NAME]) {
 				const file = path.join(root, "personas", id, name);
 				visit(file, (text) =>
 					chunks(text.replace(/^# Memory\s*\n/, "")).map((c) => ({
 						source: "memory" as const,
 						visible: [id],
-						label: name === "memory.md" ? `${id}'s memory` : `${id}'s earlier memory (memory.prev.md)`,
+						label: name === "memory.md" ? `${id}'s memory` : name === ARCHIVE_NAME ? `${id}'s archived memory (${ARCHIVE_NAME})` : `${id}'s earlier memory (memory.prev.md)`,
 						text: c,
 						link: { persona: id },
 						at: 0,

@@ -27,7 +27,8 @@ export type MemoryChange = {
 	id: string;
 	at: string;
 	persona: string;
-	action: "rewritten";
+	/** `archived`: bots moved lines to memory.archive.md (src/memory-archive.ts); `dropped` is then empty and `moved` lists them. */
+	action: "rewritten" | "archived";
 	by: string;
 	run?: string;
 	/** Made by a weekly review. */
@@ -39,6 +40,8 @@ export type MemoryChange = {
 	dropped_total?: number;
 	/** The new memory is under 40% of the old. */
 	shrink?: true;
+	/** An `archived` change: the lines moved, and why each moved. */
+	moved?: { text: string; why: "full" | "expired" }[];
 	/** The old memory.md, relative to the house root; absent when there was none. */
 	snapshot?: string;
 	diff: string;

@@ -36,6 +36,18 @@ test("each key is replaced where it is and nothing else changes, comments includ
 	assert.equal(set(doc("bots:\n  schedule: '0 9 * * *'\n"), { schedule: ["0 10 * * *"] }), doc('bots:\n  schedule: ["0 10 * * *"]\n'));
 });
 
+test("daily_tokens: a cap is set or changed in place; null takes it to none of its own, and adds no line where there was none", () => {
+	const raw = doc("description: x\nbots:\n  turns: 3\n");
+	const capped = set(raw, { daily_tokens: 2_000_000 });
+	assert.equal(load(capped).dailyTokens, 2_000_000);
+	assert.equal(set(capped, { daily_tokens: 500 }), capped.replace("2000000", "500"));
+	assert.equal(load(set(capped, { daily_tokens: null })).dailyTokens, undefined);
+	assert.match(set(capped, { daily_tokens: null }), /daily_tokens: null/);
+	assert.equal(set(raw, { daily_tokens: null }), raw, "nothing to take out: the file is the same");
+	refused(raw, { daily_tokens: 0 }, "value");
+	refused(raw, { daily_tokens: "lots" }, "value");
+});
+
 test("instructions replace the body only: the frontmatter stays byte for byte, a CRLF file keeps its endings, a leading blank line stays", () => {
 	const raw = doc("description: x\nbots:\n  turns: 3\n", "Old line.\n\nMore.");
 	assert.equal(set(raw, { instructions: "New line.\n---\nStill body.\n\n\n" }), "---\ndescription: x\nbots:\n  turns: 3\n---\nNew line.\n---\nStill body.\n");

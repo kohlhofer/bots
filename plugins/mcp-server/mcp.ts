@@ -13,7 +13,8 @@ const DEFAULT_WAIT_S = 25;
 const BOT = /^[a-z][a-z0-9-]{0,31}$/;
 const THREAD = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
-export type Bot = { id: string; name: string; broken: boolean; admin: boolean };
+/** `paused`: its owner paused it (alone or with the whole house); a request to it waits until the owner resumes it. */
+export type Bot = { id: string; name: string; broken: boolean; admin: boolean; paused?: boolean };
 export type ToolEnv = {
 	desk: AgentDesk;
 	client: { id: string; name: string };
@@ -48,7 +49,7 @@ export const TOOLS = [
 	{
 		name: "read_replies",
 		description:
-			"The status of a request and the bot's answers in its thread, oldest first. Waits up to `wait_seconds` (default 25, at most 50) for an answer while the bot is still working; call it again if the status is still queued, working or handed_off. Give `after` (the id of the last reply you read) to get only newer ones.",
+			"The status of a request and the bot's answers in its thread, oldest first. Waits up to `wait_seconds` (default 25, at most 50) for an answer while the bot is still working; call it again if the status is still queued, working or handed_off. A status of paused means its owner paused the bot: the request waits until the owner resumes it. Give `after` (the id of the last reply you read) to get only newer ones.",
 		inputSchema: {
 			type: "object",
 			properties: {
@@ -79,17 +80,25 @@ const MEANS: Record<string, string> = {
 	finished_silent: "The bot finished without writing back.",
 	failed: "The bot's run failed. Ask again, or ask its owner to look in bots.",
 	expired: "Nothing came back for hours; this request is no longer tracked.",
+	paused: "Its owner has paused this bot. The request waits and the bot starts on it when its owner resumes it; nothing is lost.",
 };
+const PAUSED_NOTE = "paused by its owner: requests wait until its owner resumes it";
+
+/** A request that has not started, to a bot its owner paused, says so: `paused` in place of `queued`. */
+const shown = (status: string, bot: string, env: ToolEnv) => (status === "queued" && env.bots().some((b) => b.id === bot && b.paused) ? "paused" : status);
 
 const text = (v: unknown, isError = false) => ({ content: [{ type: "text" as const, text: typeof v === "string" ? v : JSON.stringify(v, null, 2) }], ...(isError ? { isError: true } : {}) });
-const readJson = (r: Read) => ({ ...r, meaning: MEANS[r.status] ?? "" });
-const askJson = (a: Ask) => ({ thread: a.thread, bot: a.persona, status: a.state, at: new Date(a.at).toISOString(), replies: a.replies.length });
+const readJson = (r: Read, env: ToolEnv) => {
+	const status = shown(r.status, r.bot, env);
+	return { ...r, status, meaning: MEANS[status] ?? "" };
+};
+const askJson = (a: Ask, env: ToolEnv) => ({ thread: a.thread, bot: a.persona, status: shown(a.state, a.persona, env), at: new Date(a.at).toISOString(), replies: a.replies.length });
 
 /** One tool call. Exported for tests, which drive it without HTTP. */
 export async function callTool(env: ToolEnv, name: string, args: Record<string, unknown>): Promise<ReturnType<typeof text>> {
 	if (name === "list_bots") {
 		env.used(false);
-		return text({ bots: env.bots().map((b) => ({ id: b.id, name: b.name, ...(b.broken ? { note: "its persona.md has an error: requests wait until its owner fixes it" } : {}), working: env.desk.isRunning(b.id) })) });
+		return text({ bots: env.bots().map((b) => ({ id: b.id, name: b.name, ...(b.broken ? { note: "its persona.md has an error: requests wait until its owner fixes it" } : b.paused ? { note: PAUSED_NOTE } : {}), working: env.desk.isRunning(b.id) })) });
 	}
 	if (name === "ask_bot") {
 		const bot = typeof args.bot === "string" ? args.bot.trim() : "";
@@ -102,7 +111,8 @@ export async function callTool(env: ToolEnv, name: string, args: Record<string, 
 		const r = env.desk.ask(env.client, bot, request, thread);
 		if (!r.ok) return text(r.error, true);
 		env.used(true);
-		return text({ thread: r.ask.thread, request_id: r.ask.id, bot, status: r.ask.state, next: "Call read_replies with this thread to get the answer." });
+		const status = shown(r.ask.state, bot, env);
+		return text({ thread: r.ask.thread, request_id: r.ask.id, bot, status, ...(status === "paused" ? { meaning: MEANS.paused } : {}), next: "Call read_replies with this thread to get the answer." });
 	}
 	if (name === "read_replies") {
 		const thread = typeof args.thread === "string" ? args.thread.trim() : "";
@@ -113,15 +123,16 @@ export async function callTool(env: ToolEnv, name: string, args: Record<string, 
 		const end = Date.now() + wait;
 		let r = env.desk.read(env.client.id, thread, after);
 		if (!r) return text("That thread is not one of your requests.", true);
-		while (!r.replies.length && ["queued", "working", "handed_off"].includes(r.status) && Date.now() < end) {
+		// A paused bot will not start while the agent waits: it hears so at once.
+		while (!r.replies.length && ["queued", "working", "handed_off"].includes(shown(r.status, r.bot, env)) && Date.now() < end) {
 			await env.desk.changed(end - Date.now());
 			r = env.desk.read(env.client.id, thread, after)!;
 		}
-		return text(readJson(r));
+		return text(readJson(r, env));
 	}
 	if (name === "recent_requests") {
 		env.used(false);
-		return text({ requests: env.desk.recent(env.client.id).map(askJson) });
+		return text({ requests: env.desk.recent(env.client.id).map((a) => askJson(a, env)) });
 	}
 	return text(`There is no tool ${name}.`, true);
 }

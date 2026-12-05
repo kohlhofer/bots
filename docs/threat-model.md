@@ -157,6 +157,20 @@ What this does not stop, in [known issues, web API and token](known-issues.md#we
 
 What this does not stop, in [known issues, voice](known-issues.md#voice): anything the open microphone hears is heard as the owner while a conversation is on (a television, a radio, another person, a video on the same phone) and can start a request, whose protections are the request said back and shown on the page as an "Asked …" line, the untrusted run and the caps; a speaker that lags more than half a second behind the bridge's estimate (AirPlay, a cast, some Bluetooth) feeding the end of a reply back; the voice model being steered by words it reads back (a persona's reply that carries web text is quoted to it through `check_tasks`, and it can then write a `start_task` of its own on the owner's next real turn, which the model is told to say back to the owner in its own words, which a small model may do badly and which is no protection: the "Asked …" line on the page shows the request, but in hands-free the owner may not be looking at the page, so it is not a certain confirmation; the request is marked as made after reading outside text and its run is untrusted, but the gate cannot tell the model's words from the owner's), a voice server that holds the session for another client, and the phone check that has not been made.
 
+## Companion
+
+**What it is.** A voice device on the desk that is one more client of the voice bridge ([Companion](companion.md)). It reaches bots on a port of its own, on the local network, with a token it was given over USB. It is inert until `bots.yaml` has a `companion:` block.
+
+**What it stops.**
+
+- A device, or anyone on the network, getting more than voice: a token reaches the companion port only, is checked against a hash in constant time, and lets the device send the Voice page's own frames to the bridge and nothing else. A spoken request from it is exactly as untrusted as one from the page, for the same reasons ([Voice](#voice)). The bots token never goes down the port.
+- The Wi-Fi password or a device's token being kept or shown: setup runs only from a browser on the computer the device is plugged into, the password goes over the cable into the device and nowhere else, the token is shown to nobody (the page never sees it), and only its hash is kept.
+- Guessing tokens: ten refused tokens from one address in a minute drop that address for the minute, at most sixteen connections at once, a hello within five seconds, small frames.
+
+**You are responsible for.** The network the device is on: the port is plain TCP, so the network must be your own. Forgetting a device you gave away.
+
+What this does not stop, in [known issues, companion](known-issues.md#companion): someone on the same network reading a token and what is said off the wire, and the port being reachable on every interface of the computer.
+
 ## Agents over MCP
 
 **What it is.** The `mcp-server` plugin serves an MCP server another agent (Claude Code, any MCP client) uses to ask a persona for something and read its answer ([Agents](agents.md)). It is off until the owner adds the plugin, and an agent reaches it only with a token the owner made for it on the Agents tab of Settings.
@@ -172,6 +186,16 @@ What this does not stop, in [known issues, voice](known-issues.md#voice): anythi
 **You are responsible for.** Which agents you let in, and keeping each token where only that agent reads it (Claude Code keeps it in its own config file). An agent that reads the web or other people's text can pass their words on: a persona treats them as another persona's, and what that persona may do on its own is what an agent's request may do. The address is plain http on loopback or behind Tailscale Serve: do not expose the port elsewhere.
 
 What this does not stop, in [known issues, agents](known-issues.md#agents-over-mcp): an agent you let in being steered by what it read into asking a persona for something, within what that persona may do unasked.
+
+## The decision log
+
+**What it is.** One append-only record of why each thing ran without a card, or did not: `runs/decisions/<YYYY-MM>.jsonl`, with the gate's allowances and their reasons, cards made and answered, grants used and refused, held notes, the browser checker's verdicts, the words check's refusals and Undo ([Connections](connections.md#the-decision-log)). A run's page lists its lines in plain words.
+
+**It stops.** Nothing by itself: it is how you find out afterwards. It closes the gap where a call that crashed mid-way left no line: the gate's line, an approval's and a shell write's are written before the call is sent. No argument value is kept, only names and a hash.
+
+**You are responsible for.** Reading it when a run did something you did not expect, and keeping it: nothing prunes it.
+
+What this does not record, in [known issues, trust and taint](known-issues.md#trust-and-taint): calls that run because they only read (MCP and connection reads, and a shell's reads through the connection proxy, which are in the connection audit only), a plugin's read tool and the core tools, which no gate decides on, and the answers to cards other than MCP and held notes, which are written once the answer has been taken, not before.
 
 ## Not a control
 

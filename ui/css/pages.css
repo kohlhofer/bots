@@ -65,6 +65,22 @@ a.pane-h:hover { text-decoration: underline; text-underline-offset: 3px; }
 .bots-pick h2 { font-size: 20px; font-weight: 700; color: var(--fg); letter-spacing: -.015em; margin: 0 0 6px; }
 .bots-pick p { color: var(--muted); margin: 0 0 18px; }
 .bots-pick .sub { margin: 16px 0 0; font-size: 14px; }
+/* Import a bot: a link in the line that says how a bot is added, opening a small form in place; and the Share card's notes (web/setup/Share.tsx). */
+button.inline-link { font: inherit; color: inherit; text-decoration: underline; background: none; border: 0; padding: 0; cursor: pointer; }
+.import-form { display: flex; flex-direction: column; gap: 4px; width: 100%; max-width: 440px; margin: 18px 0 0; padding: 18px; border-radius: 16px; background: var(--tint); text-align: left; }
+.bots-pick .import-form { margin: 18px auto 0; }
+.import-form h3 { margin: 0 0 2px; font-size: 16px; color: var(--fg); }
+.bots-pick .import-form p { margin: 0 0 6px; }
+.import-form label { margin-top: 8px; font-size: 13px; font-weight: 600; color: var(--muted); }
+.import-form input[type="url"], .import-form input[type="text"] { border: 0; outline: none; background: var(--bg); border-radius: 10px; padding: 9px 12px; font: 14px var(--sans); color: var(--fg); }
+.import-form input:focus-visible { box-shadow: 0 0 0 2px var(--focus) inset; }
+.import-form input:disabled { opacity: .5; }
+.import-form input[type="file"] { font-size: 14px; color: var(--fg); }
+.import-form .actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.import-notes { margin: 6px 0 0; padding-left: 20px; font-size: 14px; color: var(--fg); }
+.import-notes li + li { margin-top: 4px; }
+.share-lede { margin: 0 0 12px; }
+.share-done { margin-top: 12px; }
 .pane .search { display: flex; align-items: center; gap: 8px; margin: 0 2px 14px; padding: 8px 12px; border-radius: 12px; background: var(--glass-on); color: var(--muted); box-shadow: var(--glass-on-shadow); }
 .pane .search input { flex: 1; min-width: 0; border: 0; outline: none; background: transparent; font-size: 14px; color: var(--fg); }
 .pane .search input::placeholder { color: var(--faint); }
@@ -187,6 +203,13 @@ a.item:hover .head .name { text-decoration: underline; text-underline-offset: 3p
 .home .hero h1 { font-size: 32px; text-align: center; margin-bottom: 22px; font-weight: 700; }
 .home .hint { text-align: center; color: var(--faint); font-size: 13px; margin-top: 10px; }
 .home .needs { max-width: 680px; margin: 48px auto 0; }
+/* The token caps (web/home/Home.tsx SpendNote): a soft panel from 80% of a cap, the warn tint when one is reached. */
+.home .spend-note { max-width: 680px; margin: 32px auto 0; padding: 12px 18px; border-radius: 18px; background: var(--tint); display: flex; flex-direction: column; gap: 2px; }
+.home .spend-note.reached { background: var(--warn-tint); }
+.home .spend-note .line { color: var(--fg); font-weight: 650; text-decoration: none; }
+.home .spend-note .line.reached { color: var(--warn-ink); }
+.home .spend-note .line:hover { text-decoration: underline; text-underline-offset: 3px; }
+.home .spend-note .why { margin: 2px 0 0; font-size: 14px; color: var(--muted); }
 .home .needs h2 { font-size: 19px; font-weight: 700; color: var(--fg); letter-spacing: -.01em; margin: 40px 0 4px; }
 .home .needs h2:first-child { margin-top: 0; }
 /* A group of Needs you: a soft panel on the neutral tint (a group mixes personas, so no persona hue) that says why its rows are there. */
@@ -609,6 +632,10 @@ textarea.app-in { resize: vertical; font-family: var(--mono); font-size: 13px; }
 .datebar input { border: 0; background: var(--tint); border-radius: 999px; padding: 5px 12px; font-size: 14px; }
 .facts-line { display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--muted); font-size: 14px; margin: 8px 0 18px; }
 .facts-line b { color: var(--fg); font-weight: 600; }
+.decisions { list-style: none; padding: 0; margin: 0 0 24px; }
+.decisions li { display: flex; gap: 12px; padding: 5px 0; overflow-wrap: anywhere; }
+.decisions li + li { border-top: 1px solid var(--rule); }
+.decisions .when { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; flex: none; min-width: 4.5em; padding-top: 1px; }
 .tx .turn { margin: 0 0 18px; }
 .tx .turn > details > summary, .tx .think > summary { cursor: pointer; color: var(--muted); font-size: 14px; }
 .tx .turn pre { font-family: var(--mono); font-size: 12.5px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
@@ -764,3 +791,14 @@ button.switch:disabled { opacity: .45; cursor: default; }
 .grant-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
 .grant-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .grant-row label { cursor: pointer; }
+
+/* The owner's pause: a warm note in a paused bot's chat and on Home, with the button that lifts it; Pause all at Home's foot. */
+.paused-note { display: flex; align-items: center; gap: 12px; margin: 12px 0; padding: 12px 16px; border-radius: 14px; background: var(--warn-tint); }
+.paused-note > svg { flex: none; color: var(--warn-ink); }
+.paused-note .lead { font-weight: 600; }
+.paused-note .muted { font-size: 14px; }
+.paused-note .btn { margin-left: auto; flex: none; }
+.home .needs > .paused-note:first-child { margin: 0 0 28px; }
+.pause-all { margin: 40px 0 0; font-size: 14px; }
+.pause-all .link { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.home .needs > .paused-note:first-child + h2 { margin-top: 0; }

@@ -5,6 +5,7 @@
 // The owner answers a surface (a question with buttons or a form a persona made, src/surface.ts) through GET /api/surfaces and
 // POST /api/surfaces/:id/action, which only ever writes an untrusted message from bots to the persona that made it.
 import { inverseOf, readUndone } from "./undo.ts";
+import { decisionText, runDecisions } from "./decisions.ts";
 import { autoKeptNotes, keepsNotes, setKeeps, undoNote } from "./notes.ts";
 import { recentUses, type GrantUse } from "./grants.ts";
 import type { PluginAppAnswer, PluginApps, PluginSecret } from "./plugin-api.ts";
@@ -22,6 +23,7 @@ import { nextFire } from "./own-schedule.ts";
 import { ADMIN, parseCron, type Persona } from "./persona.ts";
 import { addLocalDays, liveRun, localDate, localIso, readAround, readDay, readRecord, type RunRecord } from "./records.ts";
 import { readMemoryChanges, type MemoryChange } from "./memory-log.ts";
+import { readArchive } from "./memory-archive.ts";
 import { castMessageId, castReport } from "./cast.ts";
 import { readOutcomes, reviewRunIn, stampTime } from "./outcome.ts";
 import { FEED_MEMORY_BYTES, FEED_MEMORY_RECORDS } from "./thresholds.ts";
@@ -40,6 +42,7 @@ import { gitDefinition, matchesCard, pendingGitCard } from "./git-card.ts";
 import type { KeychainError } from "./keychain.ts";
 import { foldProblems, problemsJson, readRecord as readProblems } from "./problems.ts";
 import { losses } from "./proposal.ts";
+import { exportPersona, readGitHub, readZipBundle, zipOf, type Bundle } from "./persona-share.ts";
 import { MAX_BODY as TOOLS_BODY_MAX, readToolChanges, type ToolChange, type ToolsView } from "./tool-toggles.ts";
 import type { RunsOnView } from "./runs-on.ts";
 import type { WorkspaceView } from "./workspace-settings.ts";
@@ -246,6 +249,8 @@ function schedules(rt: Runtime, p: Persona, now: number) {
 async function personasJson(rt: Runtime, pages: PageView[]) {
 	const now = rt.now();
 	const unread = rt.unreadAll();
+	// What the model used today (and this month) against the caps, for the house and each persona (src/spend.ts).
+	const spend = rt.spend.view(rt.spendCaps(), [...rt.personas.personas.keys()]);
 	const list = [];
 	for (const p of rt.personas.personas.values()) {
 		const s = schedules(rt, p, now);
@@ -259,6 +264,9 @@ async function personasJson(rt: Runtime, pages: PageView[]) {
 			schedule_errors: s.errors,
 			runs_last_hour: rt.queue.runsInWindow(p.id, now),
 			paused: rt.pausedUntil(p.id),
+			// The owner's own pause of this persona (Pause on its page), apart from the rate's above and the house's below.
+			owner_paused: rt.ownerPausedSince(p.id),
+			spend: spend.personas[p.id],
 			running: rt.queue.isRunning(p.id),
 			pending: rt.queue.isPending(p.id),
 			unread: unread[p.id] ?? 0,
@@ -270,7 +278,8 @@ async function personasJson(rt: Runtime, pages: PageView[]) {
 	// Who the page calls the owner: the id its messages are from and to, and the name (null when the house has none, so the page greets without one).
 	const o = rt.house.owner;
 	// `pages`: the plugins' pages the sidebar shows now (src/plugin-web.ts).
-	return { personas: list, errors: Object.fromEntries(rt.personas.errors), owner: { id: o.id, name: o.named ? o.name : null }, pages };
+	// `house_paused`: since when the owner paused every persona (Pause all on Home), or null.
+	return { personas: list, errors: Object.fromEntries(rt.personas.errors), owner: { id: o.id, name: o.named ? o.name : null }, pages, house_paused: rt.housePaused(), spend: { today: spend.today, month: spend.month } };
 }
 
 /** What makes up a persona beyond /api/personas, for its read-only setup page. Text a persona or its files hold shows hidden characters. */
@@ -289,6 +298,8 @@ export function setupJson(rt: Runtime, p: Persona, mcpDeferred = false, tools?: 
 		reflect: p.reflect,
 		jobs: p.jobs.map((j) => ({ id: j.id, cron: j.cron, script: j.script, to: j.to, timeout_secs: j.timeoutMs / 1000, problem: scriptProblem(rt.house.root, j.script) ?? null })),
 		memory: escapeControls(rt.house.memory(p.id)),
+		// memory.archive.md: older notes moved out of memory.md when it was full or past their until date; read-only here.
+		memory_archive: escapeControls(readArchive(rt.house, p.id)),
 		// Whether its notes can be held for the owner (it holds a gated tool or a plugin tool that acts outside), and the owner's standing keep.
 		keep_notes: { applies: rt.gate.holdsGated(p) || p.tools.some((t) => rt.plugins.catalog.get(t)?.effect === "write"), on: keepsNotes(rt.house, p.id) },
 		mcp: p.mcp.map((entry) => {
@@ -444,6 +455,7 @@ const memoryItem = (c: MemoryChange): Record<string, unknown> => ({
 	dropped_total: c.dropped_total ?? c.dropped.length,
 	kept: c.dropped.filter((d) => d.keep).length,
 	diff: c.diff,
+	...(c.action === "archived" ? { archived: true, moved_full: (c.moved ?? []).filter((m) => m.why === "full").length, moved_expired: (c.moved ?? []).filter((m) => m.why === "expired").length } : {}),
 });
 
 /** Every message of these inboxes and their done/, newest first by created, then id. */
@@ -663,7 +675,10 @@ function consentFailureText(reason: string | undefined, file = false): string {
 /** How long a sign-in code of `bots open` works. */
 export const SIGNIN_MS = 120_000;
 
-export type ListenOpts = SettingsHooks & { /** Tests: the push service and how often the approval count is read (src/push.ts). */ push?: { fetch?: typeof fetch; everyMs?: number }; plugins?: PluginWebOpts; /** Tests: MCP discovery and client registration without the network (src/mcp-discover.ts). */ mcp?: { discover?: (url: string) => Promise<Look>; register?: typeof register } };
+export type ListenOpts = SettingsHooks & { /** Tests: the push service and how often the approval count is read (src/push.ts). */ push?: { fetch?: typeof fetch; everyMs?: number }; plugins?: PluginWebOpts; /** Tests: MCP discovery and client registration without the network (src/mcp-discover.ts). */ mcp?: { discover?: (url: string) => Promise<Look>; register?: typeof register }; /** Tests: GitHub without the network, for a persona import (src/persona-share.ts). */ share?: { fetch?: typeof fetch } };
+
+/** The largest body of POST /api/personas/import: a zip of MAX_ZIP in base64, with room. */
+const IMPORT_BODY_MAX = 4 * 1024 * 1024;
 
 export async function listen(config: Config, token: string, opts: ListenOpts = {}): Promise<Web> {
 	let rt: Runtime | undefined;
@@ -1437,6 +1452,50 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			return json(res, out.status, out.body, { "cache-control": "no-store" });
 		}
 
+		// GET /api/personas/<id>/export: a copy of the persona to share (src/persona-share.ts), a zip in base64 with what was left out and scrubbed.
+		const exportRoute = method === "GET" && /^\/api\/personas\/([^/]+)\/export$/.exec(route);
+		if (exportRoute) {
+			const id = decodeURIComponent(exportRoute[1]);
+			if (!PERSONA.test(id)) return error(res, 400, "bad persona id");
+			if (id === ADMIN) return error(res, 403, "The admin is the house's own, and every house has one: it is not shared.");
+			if (!r.house.isPersona(id)) return error(res, 404, `no persona ${id}`);
+			const ex = exportPersona(r.house, id, [token]);
+			return json(res, 200, { persona: id, file: `${id}.zip`, zip: zipOf(ex).toString("base64"), files: ex.files.map((f) => f.path), left_out: ex.leftOut, scrubbed: ex.scrubbed, warnings: ex.warnings }, { "cache-control": "no-store" });
+		}
+		// POST /api/personas/import {url} | {zip, name} | {files, name, source}, with `as` for the id: a card on Approvals, never a write. The bearer token, JSON of at most 4 MB.
+		if (method === "POST" && route === "/api/personas/import") {
+			if ((req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase() !== "application/json") return error(res, 415, "The request must be JSON.");
+			let raw: Buffer;
+			try {
+				raw = await readRaw(req, IMPORT_BODY_MAX, 30_000);
+			} catch (err) {
+				return (err as { status?: number }).status === 408 ? error(res, 408, "The request body did not arrive in time.") : error(res, 413, "The request is too large.");
+			}
+			let b: Record<string, unknown>;
+			try {
+				b = JSON.parse(raw.toString("utf8"));
+			} catch {
+				return error(res, 400, "The body is not valid JSON.");
+			}
+			if (!b || typeof b !== "object" || Array.isArray(b)) return error(res, 400, "The body must be a JSON object.");
+			if (b.as !== undefined && typeof b.as !== "string") return error(res, 400, "as is the persona id to give it.");
+			const as = typeof b.as === "string" && b.as.trim() ? b.as.trim() : undefined;
+			let bundle: Bundle;
+			try {
+				if (typeof b.url === "string") bundle = await readGitHub(b.url, opts.share?.fetch ?? fetch);
+				else if (typeof b.zip === "string") bundle = readZipBundle(Buffer.from(b.zip, "base64"), typeof b.name === "string" && b.name ? b.name : "imported.zip");
+				else if (b.files && typeof b.files === "object" && !Array.isArray(b.files)) {
+					const files = new Map<string, Buffer | null>();
+					for (const [p, v] of Object.entries(b.files as Record<string, unknown>)) files.set(p, typeof v === "string" ? Buffer.from(v, "base64") : null);
+					bundle = { files, source: typeof b.source === "string" ? b.source : "a folder", name: typeof b.name === "string" ? b.name : "" };
+				} else return error(res, 400, "Give url (a public GitHub address), zip (a zip in base64) or files.");
+			} catch (err) {
+				return error(res, 400, escapeControls((err as Error).message.split("\n")[0]));
+			}
+			const out = r.importPersona(bundle, as);
+			return json(res, out.status, out.body, { "cache-control": "no-store" });
+		}
+
 		// DELETE /api/personas/<id> {confirm: <id>}: the owner deletes a persona; its folder moves to archive/personas/ like an approved delete proposal.
 		const personaRoute = method === "DELETE" && /^\/api\/personas\/([^/]+)$/.exec(route);
 		if (personaRoute) {
@@ -1788,8 +1847,24 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			const persona = String(body?.persona ?? "");
 			if (!PERSONA.test(persona)) return error(res, 400, "bad persona id");
 			if (!r.personas.personas.has(persona)) return error(res, 404, `no persona ${persona}`);
+			if (r.ownerHeld(persona)) return error(res, 409, `${persona} is paused; resume it first`);
 			r.runNow(persona);
 			return json(res, 202, { queued: persona });
+		}
+
+		// POST /api/pause and /api/resume {persona} or {all: true}: the owner pauses or resumes one persona or the whole house (src/owner-pause.ts).
+		// Pausing stops what it holds by Stop's path. The bearer token, as every route here: no persona tool and no agent over MCP reaches it.
+		if (method === "POST" && (route === "/api/pause" || route === "/api/resume")) {
+			const body = (await readJson(req)) ?? {};
+			let persona: string | undefined;
+			if (body.all === true && body.persona === undefined) persona = undefined;
+			else if (typeof body.persona === "string" && body.all === undefined) {
+				persona = body.persona;
+				if (!PERSONA.test(persona) || persona === r.house.owner.id) return error(res, 400, "bad persona id");
+				if (route === "/api/pause" && !r.house.isPersona(persona)) return error(res, 404, `no persona ${persona}`);
+			} else return error(res, 400, "send {persona: <id>} or {all: true}");
+			const out = route === "/api/pause" ? await r.pause(persona) : r.resume(persona);
+			return json(res, out.status, out.body);
 		}
 
 		// The owner's Stop for a run going, and his Retry of a persona's latest run that did not finish.
@@ -1810,6 +1885,16 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			const messages = await r.transcript(run);
 			if (messages === undefined) return json(res, 200, { run, messages: [], opencode: true });
 			return json(res, 200, { run, messages });
+		}
+
+		// A run's decisions (src/decisions.ts), each with its line in plain words: the run's page lists them.
+		if (method === "GET" && (m = /^\/api\/runs\/([^/]+)\/decisions$/.exec(route))) {
+			const id = decodeURIComponent(m[1]);
+			if (!TOKEN.test(id)) return error(res, 400, "bad run id");
+			const date = url.searchParams.get("date") ?? localDate(r.now());
+			if (!DATE.test(date)) return error(res, 400, "date must be YYYY-MM-DD");
+			const decisions = runDecisions(r.house, id, date).map((d) => ({ ...d, text: decisionText(d, r.displayName, r.house.owner.id) }));
+			return json(res, 200, { run: id, decisions });
 		}
 
 		if (route === "/api/about" && (method === "GET" || method === "PUT")) {

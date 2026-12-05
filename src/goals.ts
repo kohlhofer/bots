@@ -13,6 +13,7 @@ import { longLocal, youAre } from "./prompt.ts";
 import { lastText, localIso, type Status } from "./records.ts";
 import { escapeControls, quote, truncateBytes } from "./text.ts";
 import { reach, type Owner } from "./owner.ts";
+import { chargeTo } from "./spend.ts";
 
 export const DEFAULT_ROUNDS = 5;
 export const MAX_ROUNDS = 20;
@@ -191,6 +192,8 @@ export type GoalEnv = {
 	start: (key: string) => void;
 	/** Whether a rate card is pausing the persona. */
 	paused: (key: string) => boolean;
+	/** Whether the owner paused the persona or the house: its judge waits too. */
+	held: (key: string) => boolean;
 	modelReady: () => boolean;
 	takeSlot: (key: string) => boolean;
 	freeSlot: (key: string) => void;
@@ -328,7 +331,7 @@ export class Goals {
 				continue;
 			}
 			if (g.phase === "judge") {
-				if (this.env.modelReady() && !this.judging.has(g.id)) this.judge(g);
+				if (this.env.modelReady() && !this.env.held(g.persona) && !this.judging.has(g.id)) this.judge(g);
 			} else if (g.round === 1) this.ensureMessage(g);
 			else this.writeCard(g);
 		}
@@ -400,7 +403,7 @@ export class Goals {
 
 	/** One tool-less judge request. The answer is only text, read by parseVerdict; no model output is ever run. */
 	private async judgeOnce(g: Goal): Promise<string> {
-		const res = await this.env.complete(judgeContext(g, this.env.now()), { maxTokens: JUDGE_MAX_TOKENS, signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(JUDGE_TIMEOUT_MS)]) });
+		const res = await chargeTo(g.persona, () => this.env.complete(judgeContext(g, this.env.now()), { maxTokens: JUDGE_MAX_TOKENS, signal: AbortSignal.any([this.abort.signal, AbortSignal.timeout(JUDGE_TIMEOUT_MS)]) }));
 		// Only a finished answer is a verdict: one cut off at the token cap is unreadable, whatever it starts with.
 		if (res.stopReason !== "stop") throw new Error(res.errorMessage ?? `the judge call ended ${res.stopReason}`);
 		return res.content

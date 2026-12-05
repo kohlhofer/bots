@@ -115,15 +115,15 @@ export function revokeGrant(house: House, id: string): boolean {
 
 export type Call = { persona: string; server: string; tool: string; args: JsonObject; via?: "connection"; def_hash?: string };
 
-/** The grant that covers a call: same persona, call and kind, the definition unchanged for a connection, and every pinned argument equal. */
-export function matchGrant(grants: readonly Grant[], call: Call): Grant | undefined {
+/** The grant that covers a call: same persona, call and kind, the definition unchanged for a connection, and every pinned argument equal. `anyDef` leaves the definition out: the decision log's "a grant would have, but the definition changed". */
+export function matchGrant(grants: readonly Grant[], call: Call, anyDef = false): Grant | undefined {
 	return grants.find(
 		(g) =>
 			g.persona === call.persona &&
 			g.server === call.server &&
 			g.tool === call.tool &&
 			(g.via ?? "") === (call.via ?? "") &&
-			(g.via !== "connection" || (!!call.def_hash && g.def_hash === call.def_hash)) &&
+			(anyDef || g.via !== "connection" || (!!call.def_hash && g.def_hash === call.def_hash)) &&
 			Object.entries(g.pinned).every(([k, v]) => Object.hasOwn(call.args, k) && canonical(call.args[k]) === canonical(v)) &&
 			Object.entries(g.deny ?? {}).every(([k, vals]) => !holds(call.args[k], vals)),
 	);

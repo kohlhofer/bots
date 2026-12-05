@@ -15,6 +15,7 @@ import { answerLines, isUiAction, personaWords, type OpenQuestion } from "./surf
 import { askedJson, isVoice } from "./voice-ask.ts";
 import { clip, escapeControls, quote } from "./text.ts";
 import { MAX_BACKGROUND, SLOTS } from "./workspace-limits.ts";
+import { ARCHIVE_NAME, memoryView } from "./memory-archive.ts";
 
 export type PromptInput = {
 	runId: string;
@@ -47,15 +48,7 @@ export type PromptInput = {
 	openQuestions?: OpenQuestion[];
 };
 
-/** The last `max` characters of memory, starting at a line boundary, and whether it was cut. */
-export function memoryTail(memory: string, max: number): { tail: string; cut: boolean } {
-	const cs = [...memory];
-	if (cs.length <= max) return { tail: memory, cut: false };
-	let tail = cs.slice(cs.length - max).join("");
-	const nl = tail.indexOf("\n");
-	if (nl >= 0 && nl + 1 < tail.length) tail = tail.slice(nl + 1);
-	return { tail, cut: true };
-}
+export { memoryTail } from "./memory-archive.ts";
 
 const isFire = (m: Message) => m.meta.kind === "schedule" && m.meta.from === "bots";
 export const isFeedback = (m: Message, ownerId: string) => m.meta.kind === "feedback" && m.meta.from === ownerId;
@@ -195,18 +188,22 @@ export function longLocal(ms: number): string {
 }
 
 /**
- * The memory section: memory.md as it was when the context began, its tail when long, quoted like a message body (a
- * header in memory.md is the persona's text, not ours).
+ * The memory section: memory.md as it was when the context began, quoted like a message body (a header in memory.md is the
+ * persona's text, not ours). Lines past their `until` date are left out; over the budget it shows what the next save
+ * leaves (the oldest dated notes move to the archive), or the tail when the lines without a date alone are over.
  */
-export function memorySection(memory: string, memoryChars: number): string {
+export function memorySection(memory: string, memoryChars: number, opts: { now?: number; archive?: boolean } = {}): string {
 	const out = ["## Your memory", ""];
-	const { tail, cut } = memoryTail(memory, memoryChars);
-	if (!tail.trim()) out.push("(empty)");
+	const view = memoryView(memory, memoryChars, opts.now ?? Date.now());
+	if (!view.text.trim()) out.push("(empty)");
 	else {
 		out.push("memory.md as it was when this conversation began or was last summarized, quoted with `> `. What you save now is kept and shows here the next time.");
-		if (cut) out.push(`[earlier notes cut: showing the last ${memoryChars} characters of memory.md]`);
-		out.push("", quote(tail));
+		if (view.cut)
+			out.push(`[earlier notes cut: showing the last ${memoryChars} characters of memory.md. Its lines without a date stamp alone are over that, so no dated note can move to ${ARCHIVE_NAME}; shorten them with bots_rewrite_memory]`);
+		if (view.waiting) out.push(`[${view.waiting} older dated note${view.waiting === 1 ? " is" : "s are"} not shown: memory.md is over ${memoryChars} characters, and ${view.waiting === 1 ? "it moves" : "they move"} to ${ARCHIVE_NAME} at your next save]`);
+		out.push("", quote(view.text));
 	}
+	if (opts.archive || view.waiting) out.push("", `Older notes are in ${ARCHIVE_NAME}, moved there when memory was full or past their until date; recall searches them.`);
 	return out.join("\n");
 }
 
@@ -328,7 +325,7 @@ export function guide(memoryChars: number, owner: Owner): Record<string, string>
 	return {
 		bots_send:
 			`bots_send(to, text, thread?, attachments?): message a persona or ${owner.id}; attachments are work/ paths sent with it. To answer a message, send to its sender; the thread is kept for you. Nothing you write in this chat reaches anyone else.`,
-		bots_remember: "bots_remember(note, problem?, why?, expect?): add a line to your memory, shown whenever your conversation starts over or is summarized.",
+		bots_remember: "bots_remember(note, problem?, why?, expect?): add a line to your memory, shown whenever your conversation starts over or is summarized. End a temporary fact with until YYYY-MM-DD.",
 		recall: "recall(query, scope?, open?, thread?, from?): search your memory, earlier memory, your skills, your messages, work/, your past runs' summaries and the summaries of your compacted conversation by words; use it before saying you do not know. A hit's open id reads it in full; thread: true adds its message thread.",
 		bots_ask: `bots_ask(question): ask ${owner.id} for a decision, then end your turn.`,
 		bots_ui_choice: `bots_ui_choice(question, options): when ${owner.id} must pick one of 2 to 8 known options, a yes or no too, ask with buttons, not a list in a message, then end your turn. Ask once: not again while it waits, and do not ask the same thing again after the answer.`,

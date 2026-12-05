@@ -8,18 +8,19 @@ import { QK, queryClient } from "./cache.ts";
 import { api } from "../lib/net.ts";
 import { today } from "../lib/time.ts";
 import { ui } from "../state/ui.ts";
-import type { Approval, FeedItem, Message, PersonaFull, PluginPage, Reflect, RunFull, SearchHit, Session, Status, SurfaceRow, TxMessage } from "../lib/types.ts";
+import type { Approval, Decision, FeedItem, Message, PersonaFull, PluginPage, Reflect, RunFull, SearchHit, Session, Spend, Status, SurfaceRow, TxMessage } from "../lib/types.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
 
-export type Personas = { personas: PersonaFull[]; errors: Record<string, unknown>; owner: { id: string; name: string | null }; pages: PluginPage[] };
+/** `housePaused`: since when the owner paused every persona (Pause all), or null. */
+export type Personas = { personas: PersonaFull[]; errors: Record<string, unknown>; owner: { id: string; name: string | null }; pages: PluginPage[]; housePaused?: string | null; spend?: Spend | null };
 export type Conns = { connections: Any[]; info: Any };
 export type Tx = { run?: RunFull; messages?: TxMessage[]; error?: string; opencode?: boolean };
 export type Ptx = { run: string; messages: { type: string; content?: { type: string }[] }[] };
 export type Outcome = { id: string; verdict?: string; review?: { run: string; date: string; status: string; reflect?: Reflect } };
 
-export const PERSONAS0: Personas = { personas: [], errors: {}, owner: { id: "", name: null }, pages: [] };
+export const PERSONAS0: Personas = { personas: [], errors: {}, owner: { id: "", name: null }, pages: [], housePaused: null };
 
 /** The page's build: the first status names the code this page was loaded from; a later one that names another means bots restarted on new page code. */
 export function noteBuild(build: string | undefined) {
@@ -38,7 +39,7 @@ export const FETCH = {
 	personas: async (): Promise<Personas> => {
 		const d = await api("/api/personas");
 		const was = queryClient.getQueryData<Personas>(QK.personas) ?? PERSONAS0;
-		return { personas: d.personas.sort((a: Any, b: Any) => a.id.localeCompare(b.id)), errors: d.errors || {}, owner: d.owner || was.owner, pages: Array.isArray(d.pages) ? d.pages : [] };
+		return { personas: d.personas.sort((a: Any, b: Any) => a.id.localeCompare(b.id)), errors: d.errors || {}, owner: d.owner || was.owner, pages: Array.isArray(d.pages) ? d.pages : [], housePaused: typeof d.house_paused === "string" ? d.house_paused : null, spend: d.spend ?? null };
 	},
 	messages: async (): Promise<Message[]> => (await api("/api/messages?limit=500")).messages,
 	approvals: async (): Promise<Approval[]> => (await api("/api/approvals")).approvals,
@@ -47,6 +48,7 @@ export const FETCH = {
 	feed: async (): Promise<FeedItem[]> => (await api("/api/feed")).messages,
 	runs: async (date: string): Promise<RunFull[]> => byStarted((await api("/api/runs?date=" + date)).runs),
 	tx: (run: string, date: string): Promise<Tx> => api("/api/runs/" + enc(run) + "/transcript?date=" + date),
+	decisions: async (run: string, date: string): Promise<Decision[]> => { const d = await api("/api/runs/" + enc(run) + "/decisions?date=" + date); return Array.isArray(d.decisions) ? d.decisions : []; },
 	ptx: async (run: string, date: string): Promise<Ptx> => ({ run, messages: (await api("/api/runs/" + enc(run) + "/transcript?date=" + date)).messages || [] }),
 	sessions: async (id: string): Promise<Session[]> => (await api("/api/personas/" + enc(id) + "/sessions")).sessions,
 	feedback: async (id: string): Promise<{ message: string; verdict: string }[]> => (await api("/api/feedback?persona=" + enc(id))).feedback,
@@ -95,6 +97,8 @@ export const useGrants = () => use<Any[]>(QK.grants, FETCH.grants, [], { fresh: 
 export const useFeed = (fresh = true) => use<FeedItem[] | null>(QK.feed, FETCH.feed, null, { fresh });
 /** A finished run's transcript does not change; a running one's is read again on its events (soon("tx")). */
 export const useTranscript = (run: string, date: string) => use<Tx | null>(QK.tx(run, date), () => FETCH.tx(run, date), null, { enabled: !!run });
+/** A run's decisions: read each time its page opens, and again when a run or a card changes (an answer comes after the run ended). */
+export const useDecisions = (run: string, date: string) => use<Decision[]>(QK.decisions(run, date), () => FETCH.decisions(run, date), [], { enabled: !!run, fresh: true });
 export const useSettings = (o: Opts = { fresh: true }) => use<Any | null>(QK.settings, FETCH.settings, null, o);
 export const useConnections = (o: Opts = { fresh: true }) => use<Conns>(QK.connections, FETCH.connections, { connections: [], info: null }, o);
 export const useAbout = (fresh = true) => use<Any | null>(QK.about, FETCH.about, null, { fresh });
@@ -124,7 +128,7 @@ export const usePersonaTx = (id: string, run: { id: string; started?: string | n
 export function useHouse() {
 	const p = usePersonas();
 	return {
-		status: useStatus(), model: useModel(), personas: p.personas, errors: p.errors, owner: p.owner, pages: p.pages,
+		status: useStatus(), model: useModel(), personas: p.personas, errors: p.errors, owner: p.owner, pages: p.pages, housePaused: p.housePaused ?? null, spend: p.spend ?? null,
 		messages: useMessages(), approvals: useApprovals(), surfaces: useSurfaces(), runs: useRuns().data,
 	};
 }

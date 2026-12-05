@@ -18,9 +18,12 @@ bots service install|uninstall|start|stop|status  # the login agent that keeps b
 bots init ~/Bots --name "Your Name"          # make a house from house-template/ (see below)
 bots send example "say hi"
 bots run ops                                 # a run at the owner's priority
+bots pause ops | bots pause                  # pause one persona, or every one; resume takes the same (see Runs, Pause)
 bots migrate-reflect                         # drop the personas' own tidy-memory schedules (once; the weekly review does it now)
 bots connection list|set|delete              # the secrets behind ~/.config/bots/connections.json, in the Keychain
 bots skill import ops ./my-skill [--name x] [--summary y] [--replace]   # an agentskills.io SKILL.md as a persona's skill
+bots persona export ops [folder|ops.zip]      # a copy of a persona to share, without what is this house's
+bots persona import <folder|file.zip|github url> [--as id]   # a shared persona, as a card on Approvals (bots must be running)
 bots browser setup                           # check Apple's container tool, pull the browser's image, run a smoke test
 bots config check                            # load bots.yaml, print the model it resolves to (no key), exit 1 on an error
 node src/inspect.ts [persona|worker:<id>]    # from a clone: what the storage holds, read-only
@@ -82,7 +85,8 @@ Newer versions add keys to `bots.yaml` and `persona.md`, and new values to `bots
 
 - After an upgrade, add a new key only when the new code is running (`node src/cli.ts status` shows it). Check the file first with `node src/cli.ts config check` and, for plugins, `node src/cli.ts plugins`.
 - Before a downgrade, remove those keys without restarting (a running process has already read the file), then run the older code.
-- The keys added since the daemon bots replaced: in `bots.yaml` `model`, `models`, `default_model`, `owner`, `plugins`, `plugins_off`, `voice` and `tasks_daily`; in `persona.md` `bots.jobs`, `bots.shell`, `bots.shell.connections`, `bots.connections` and `bots.runs_on` (and its value `workspace`, newer than the key: older code fails a persona that has it); and the `bots.tools` values `script_propose`, `tasks` and `browser`, plus any name a plugin gives. A model's `kind` gained the values `anthropic` and `chatgpt`: older code refuses an entry that has one.
+- The keys added since the daemon bots replaced: in `bots.yaml` `model`, `models`, `default_model`, `owner`, `plugins`, `plugins_off`, `voice`, `tasks_daily`, `daily_tokens` and `monthly_tokens`; in `persona.md` `bots.jobs`, `bots.shell`, `bots.shell.connections`, `bots.connections`, `bots.runs_on` and `bots.daily_tokens` (and its value `workspace`, newer than the key: older code fails a persona that has it); and the `bots.tools` values `script_propose`, `tasks` and `browser`, plus any name a plugin gives. A model's `kind` gained the values `anthropic` and `chatgpt`: older code refuses an entry that has one.
+- A persona import's card carries its skills (`skills`, `source` and `notes` in the proposal file). Older code reads the card and, approved there, writes persona.md without the skills: answer import cards before a downgrade.
 - A persona named `owner` made after a downgrade to code that does not reserve the name fails to load when you upgrade again.
 - A new house rolled back to code from before the owner setting is read as one that has an `alex/` folder. Rolling forward again then refuses with both folders: move `owner/inbox` into `alex/inbox`, or move `alex/` and `about-alex.md` out first ([The Owner](owner.md)).
 

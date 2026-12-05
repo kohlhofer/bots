@@ -2,7 +2,8 @@
 // crash: what it will write (a message id, a memory line) is memoized, committed, before the write, and the write is
 // skipped when it is already there.
 import type { Block } from "../block.ts";
-import { holdNote, KEEPABLE, keepsNotes, recordAutoKept } from "../notes.ts";
+import { heldReason, holdNote, KEEPABLE, keepsNotes, recordAutoKept } from "../notes.ts";
+import { recordDecision } from "../decisions.ts";
 import { saveBlock } from "./save-rule.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -17,6 +18,7 @@ import { checkCron, checkSet, fireId, localSeconds, MAX_ENTRIES, MAX_PER_DAY_TOT
 import { RESERVED } from "../persona.ts";
 import { cleanField } from "../problems.ts";
 import { logMemoryChange, memoryChange, writeSnapshot, type MemoryChange } from "../memory-log.ts";
+import { applyStep, movedSentence, planStep, type ArchiveStep, type Moved } from "../memory-archive.ts";
 import { chars, HIDDEN } from "../text.ts";
 import { caller, MAX_TEXT, personaOf, text, type ToolEnv } from "./common.ts";
 import { problemParams, recordAttempt } from "./problems.ts";
@@ -92,15 +94,33 @@ export async function sendMessage(
 	return error ? `${sent} Warning: ${to} has an error in persona.md: ${error}; the message waits until it loads.` : sent;
 }
 
-/** Appends `- <time> <line>` to memory.md once: the line is memoized under `name` first. */
-export async function appendMemory(env: ToolEnv, api: ToolExecutionApi, context: Context, me: string, name: string, line: string): Promise<void> {
+/**
+ * Appends `- <time> <line>` to memory.md once: the line is memoized under `name` first. Then, when memory is over its budget
+ * or holds a line past its until date, moves lines to memory.archive.md (src/memory-archive.ts), the move memoized too so a
+ * rerun moves and logs it once. Returns what moved.
+ */
+export async function appendMemory(env: ToolEnv, api: ToolExecutionApi, context: Context, me: string, name: string, line: string): Promise<Moved[]> {
 	const entry = await api.memo<string>(name, `- ${new Date(env.now()).toISOString()} ${line}\n`, context);
 	const file = path.join(env.house.personaDir(me), "memory.md");
 	let old = "";
 	try {
 		old = fs.readFileSync(file, "utf8");
 	} catch {}
-	if (!old.includes(entry)) fs.appendFileSync(file, entry);
+	if (!old.includes(entry)) fs.appendFileSync(file, `${old && !old.endsWith("\n") ? "\n" : ""}${entry}`);
+	return archiveNow(env, api, context, me, name);
+}
+
+/** Moves what must go to memory.archive.md now, memoized under `<name>-archive`. Returns what moved. */
+async function archiveNow(env: ToolEnv, api: ToolExecutionApi, context: Context, me: string, name: string): Promise<Moved[]> {
+	const step = await api.memo<ArchiveStep | null>(`${name}-archive`, planStep(env.house, me, env.config.memoryChars, env.now()) ?? null, context);
+	if (!step) return [];
+	const c = await caller(api, context);
+	const change = applyStep(env.house, me, step, c.run ? { run: c.run.runId } : {});
+	if (change) {
+		env.log(`EVENT memory-archived ${me} ${change.before_chars} ${change.after_chars} moved=${step.moved.length}`);
+		env.memoryChanged?.(change);
+	}
+	return step.moved;
 }
 
 export function houseTools(env: ToolEnv) {
@@ -120,7 +140,7 @@ export function houseTools(env: ToolEnv) {
 
 	const remember = defineTool({
 		name: "bots_remember",
-		description: `Append one note to your memory.md. It is shown to you whenever your conversation starts over or is summarized. When the note fixes something ${env.house.owner.name} corrected, you may give problem, why and expect too, as with bots_skill_save.`,
+		description: `Append one note to your memory.md. It is shown to you whenever your conversation starts over or is summarized. End a note that holds only for a while with until YYYY-MM-DD. When the note fixes something ${env.house.owner.name} corrected, you may give problem, why and expect too, as with bots_skill_save.`,
 		parameters: obj({ note: str({ description: "One line worth keeping." }), ...problemParams }),
 		replay: "safe",
 		execute: async ({ note, problem, why, expect }, api, context) => {
@@ -137,10 +157,13 @@ export function houseTools(env: ToolEnv) {
 			const held = persona ? saveBlock(env, c.run, persona) : undefined;
 			const kept = held !== undefined && KEEPABLE.includes(held) && keepsNotes(env.house, me);
 			if (held && !kept) return text(await holdNote(env, api, context, { persona: me, run: c.run, line, why: held }));
-			await appendMemory(env, api, context, me, "line", line);
+			// The decision log's line goes before the append: a note the standing keep let in is a decision the owner made once, ahead of it.
+			if (held) recordDecision(env.house, { kind: "note", source: "held-note", persona: me, run: c.run?.runId ?? "", op: "memory", outcome: "kept by your standing keep", reason: heldReason(held, env.house.owner.name) }, env.now());
+			const moved = await appendMemory(env, api, context, me, "line", line);
 			if (held) await recordAutoKept(env, api, context, { persona: me, run: c.run, line, why: held });
 			const sentence = await recordAttempt(env, api, context, me, c, { problem, why, expect }, { tool: "bots_remember", line: cleanField(line) }, false);
-			return text(sentence ? `Saved to memory. ${sentence}` : "Saved to memory.");
+			const archived = moved.length ? ` ${movedSentence(moved, env.config.memoryChars)}` : "";
+			return text(`Saved to memory.${archived}${sentence ? ` ${sentence}` : ""}`);
 		},
 	});
 
@@ -276,7 +299,9 @@ export function moreHouseTools(env: ToolEnv) {
 				}
 				await memoryPause(context);
 			}
-			return text(`Memory replaced (${chars(body)} characters).`);
+			// A line past its until date that the rewrite kept moves to the archive at once.
+			const moved = await archiveNow(env, api, context, me, "memory");
+			return text(`Memory replaced (${chars(body)} characters).${moved.length ? ` ${movedSentence(moved, max)}` : ""}`);
 		},
 	});
 

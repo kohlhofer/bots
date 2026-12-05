@@ -49,6 +49,21 @@ describe("a run's page", () => {
 		expect(failed).not.toMatch(/may not have finished/);
 	});
 
+	test("lists the run's decisions in plain words, and no Decisions heading for a run with none", async () => {
+		const s = await shellPage();
+		s.on("GET", /^\/api\/runs\/A\/decisions/, () => ({ decisions: [{ at: "2026-11-20T09:00:05", kind: "card", source: "card", persona: "ops", run: "A", op: "github/create_issue", reason: "", card: "mcp_1", text: "github/create_issue asked on card mcp_1: Alex did not start this run alone." }] }));
+		s.on("GET", /^\/api\/runs\/B\/decisions/, () => ({ decisions: [] }));
+		s.S.tx = { run: run("A"), messages: [] };
+		await s.go("#/runs/A");
+		const text = words(main(s));
+		expect(text).toMatch(/Decisions/);
+		expect(text).toMatch(/asked on card mcp_1: Alex did not start this run alone\./);
+		expect(s.calls.some((c) => c.path.startsWith("/api/runs/A/decisions?date=2026-11-20")), "the run's own day").toBe(true);
+		s.S.tx = { run: run("B"), messages: [] };
+		await s.go("#/runs/B");
+		expect(words(main(s))).not.toMatch(/Decisions/);
+	});
+
 	test("says how many tool results the model stopped seeing, and the transcript marks where", async () => {
 		const s = await shellPage();
 		const r = run("A", { cleared: { results: 12, bytes: 150_000 } });

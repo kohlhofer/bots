@@ -2,6 +2,17 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.6
+
+- A companion: a small voice device for your desk. An AIPI Lite running the bots companion firmware shows your voice bot as the page draws it, moving with what the bot is doing, and talks to it. Hold its right button and speak, or tap it and just talk; the left button shows all your bots. Turn it on in Settings, General (voice must be on too), then set it up in Settings, Companion with the device plugged in: choose the Wi-Fi network, type its password, and it connects. The password goes over the cable to the device and nowhere else ([Companion](docs/companion.md)).
+- Each companion can talk to a bot of its own: choose it under Talks to in Settings, Companion. The Voice page keeps the voice bot.
+- Pause a bot, or every bot at once. A paused bot stops what it is doing, sleeps in the sidebar and says "paused by you"; its messages wait and its schedules are skipped until you press Resume in its chat or on Home. `bots pause` and `bots resume` do the same from Terminal, and an agent asking a paused bot over MCP is told it is paused.
+- Spend caps: set a daily or monthly token cap for the house in Settings, General, Limits, or for one bot on its Setup page. At a cap, work nobody is waiting on (schedules, jobs, bots messaging each other, agents) stays queued while what you ask still runs. Home warns from 80%, and Settings, Model shows the tokens used, with a price when one is known.
+- A bot's memory no longer gets cut off when it grows too long: the oldest dated notes move to an archive that recall still searches, and a note with "until" a date leaves after that day. Setup shows the archive, and Activity shows what moved.
+- Share a bot: Export on its Setup page downloads its persona, skills and a README, with its memory, secrets and grants left out and your name replaced by "the owner". Import a bot on the Bots page takes a zip or a GitHub address and asks you on a card first.
+- Every run's page lists its decisions: one line for each thing the house let a bot do without a card, and why, and for each card, grant and refusal.
+- Plugins get API 11 (`paused` on each persona) and API 12: a service can read every bot's name and face (`personas()`).
+
 ## 0.7.5
 
 - Bots come in more shapes: besides round, squat and tall, a bot can now be a rounded square, a pentagon, a cloud or a pear. The name still picks the shape, so some of your bots will look a little different.

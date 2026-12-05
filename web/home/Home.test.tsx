@@ -690,3 +690,61 @@ describe("the Bots place", () => {
 		expect(badge("ops")).toBe("");
 	});
 });
+
+describe("the owner's pause", () => {
+	test("Pause every bot sits at the foot and asks first; only Pause all in the dialog sends it", async () => {
+		const s = await home();
+		s.on("POST", "/api/pause", () => ({ ok: true }));
+		await s.draw();
+		const link = [...s.root.querySelectorAll(".pause-all button")];
+		expect(link.map(words)).toEqual(["Pause every bot"]);
+		await press(link[0]);
+		expect(s.calls.some((c) => c.path === "/api/pause"), "nothing sent before the confirm").toBe(false);
+		expect(words(document.querySelector(".dlg"))).toMatch(/Pause every bot\?/);
+		await press(document.getElementById("dlg-go"));
+		expect(s.calls.filter((c) => c.path === "/api/pause").map((c) => c.body)).toEqual([{ all: true }]);
+	});
+
+	test("paused, Home says so first with Resume all and hides Pause every bot; a bot paused alone is listed under Paused", async () => {
+		const s = await home();
+		s.on("POST", "/api/resume", () => ({ ok: true }));
+		s.S.personas = [persona({ owner_paused: "2026-12-04T09:30:00+01:00" }), persona({ id: "chief", name: "Chief", next_fire: "2099-01-01T08:00:00Z" })];
+		await s.draw();
+		const h2 = [...s.root.querySelectorAll(".needs h2")].map(words);
+		expect(h2).toContain("Paused");
+		expect(h2, "chief still comes up").toContain("Coming up");
+		expect(words(s.root.querySelector(".needs .list .item .name"))).toBeTruthy();
+		expect(s.root.querySelector(".needs > .paused-note")).toBeNull();
+		s.S.housePaused = "2026-12-04T09:30:00+01:00";
+		await s.draw();
+		expect(words(s.root.querySelector(".needs > .paused-note"))).toMatch(/^Every bot is paused/);
+		expect(s.root.querySelector(".pause-all")).toBeNull();
+		expect([...s.root.querySelectorAll(".needs h2")].map(words), "nothing comes up while all wait").not.toContain("Coming up");
+		await press([...s.root.querySelectorAll(".paused-note button")].find((b) => words(b) === "Resume all"));
+		expect(s.calls.filter((c) => c.path === "/api/resume").map((c) => c.body)).toEqual([{ all: true }]);
+	});
+});
+
+describe("the token caps on Home", () => {
+	const line = (tokens: number, cap: number | null, level: string) => ({ tokens, cost: 0, cap, level });
+	test("say nothing under 80%; near is a soft note, reached the warm one, each line linking where its cap is set", async () => {
+		const s = await home();
+		s.S.spend = { today: line(1000, 5_000_000, "ok"), month: line(1000, null, "ok") } as Any;
+		await s.draw();
+		expect(s.root.querySelector(".spend-note")).toBe(null);
+		s.S.spend = { today: line(4_200_000, 5_000_000, "near"), month: line(4_200_000, null, "ok") } as Any;
+		await s.draw();
+		const near = s.root.querySelector(".spend-note")!;
+		expect(near.className).toBe("spend-note");
+		expect(words(near)).toMatch(/^The house is near its tokens for today: 4\.2M of 5M tokens/);
+		expect(near.querySelector("a")!.getAttribute("href")).toBe("#/settings/general");
+		s.S.personas = [persona({ spend: line(60_000, 50_000, "reached") }), persona({ id: "chief", name: "Chief" })];
+		await s.draw();
+		const reached = s.root.querySelector(".spend-note")!;
+		expect(reached.className).toBe("spend-note reached");
+		const links = [...reached.querySelectorAll("a")];
+		expect(links.map(words)).toEqual(["The house is near its tokens for today: 4.2M of 5M tokens", "Ops used its tokens for today: 60k of 50k tokens"]);
+		expect(links[1].getAttribute("href")).toBe("#/p/ops/setup");
+		expect(words(reached)).toMatch(/Your own messages still run\.$/);
+	});
+});

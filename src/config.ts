@@ -57,6 +57,10 @@ export type Config = {
 	turns: number;
 	/** How long a run may take; bots.timeout overrides it. */
 	timeoutMs: number;
+	/** `daily_tokens`: the house's model tokens a day before unattended work waits (src/spend.ts). Absent: no cap. */
+	dailyTokens?: number;
+	/** `monthly_tokens`: the same over a calendar month. Absent: no cap. */
+	monthlyTokens?: number;
 };
 
 export type LimitDefaults = Pick<Config, "runsPerHour" | "turns" | "timeoutMs">;
@@ -89,6 +93,8 @@ export const CORE_KEYS: ReadonlySet<string> = new Set([
 	"runs_per_hour",
 	"turns",
 	"timeout",
+	"daily_tokens",
+	"monthly_tokens",
 ]);
 
 function uint(raw: Record<string, unknown>, key: string, fallback: number): number {
@@ -204,6 +210,8 @@ function parseConfigText(text: string, house: string, env: NodeJS.ProcessEnv): C
 		turns: atLeastOne(raw, "turns", DEFAULT_LIMITS.turns),
 		timeoutMs: raw.timeout === undefined || raw.timeout === null ? DEFAULT_LIMITS.timeoutMs : parseDuration(String(raw.timeout)),
 	};
+	for (const [key, field] of [["daily_tokens", "dailyTokens"], ["monthly_tokens", "monthlyTokens"]] as const)
+		if (raw[key] !== undefined && raw[key] !== null) cfg[field] = atLeastOne(raw, key, 0);
 	if (Object.keys(extra).length) cfg.extra = extra;
 	if (raw.plugins !== undefined && raw.plugins !== null) cfg.plugins = parsePlugins(raw.plugins, house, file, env.HOME ?? "/");
 	else if (raw.plugins === null) cfg.pluginsEmpty = true;

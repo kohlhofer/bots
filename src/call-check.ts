@@ -8,6 +8,7 @@ import { isObj } from "./approval.ts";
 import { echoed, isBare, ownerWords, verifyQuote, type Entry, type RunLike } from "./browser-trust.ts";
 import type { House } from "./house.ts";
 import { escapeControls } from "./text.ts";
+import { chargeTo } from "./spend.ts";
 
 /** Words checks per run: past this, every gated call of the run makes its card. */
 export const CALL_CHECKS_PER_RUN = 6;
@@ -84,7 +85,7 @@ export async function checkCall(env: CallCheckEnv, persona: { id: string; body: 
 	let text: string | undefined;
 	try {
 		const ctx: Context = { systemPrompt: callCheckPrompt(env.house.owner.name), messages: [{ role: "user", content: input, timestamp: env.now() }] };
-		const res = await env.check(ctx, { reasoning: "medium", maxTokens: 16_384, signal: AbortSignal.timeout(env.checkMs ?? CALL_CHECK_MS) });
+		const res = await chargeTo(persona.id, () => env.check(ctx, { reasoning: "medium", maxTokens: 16_384, signal: AbortSignal.timeout(env.checkMs ?? CALL_CHECK_MS) }));
 		if (res.stopReason === "stop") text = res.content.map((c) => (c.type === "text" ? c.text : "")).join("");
 	} catch (err) {
 		env.log(`WARN call check could not be asked (${persona.id}): ${escapeControls(String((err as Error)?.message ?? err)).slice(0, 200)}`);

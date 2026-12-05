@@ -313,6 +313,7 @@ export async function personaOptions(env: ToolEnv): Promise<string> {
 		"- bots: a block with these keys, all optional:",
 		`  - schedule: ${cap(n)}'s cron expressions, e.g. ["0 7 * * *"]; only ${n} sets these. Default none.`,
 		`  - runs_per_hour: runs in an hour before the persona pauses and ${n} is asked, a whole number of at least 1. Default ${env.config.runsPerHour}. ${cap(n)}'s messages, Run now, session upkeep, workers and the weekly review do not count.`,
+		`  - daily_tokens: the model tokens the persona may use in a day (its runs, its workers, its builds and the checks made for it), a whole number of at least 1. Past it, its runs that ${n} did not ask for (schedules, jobs, messages from other personas, goals, agents' requests) wait until midnight; ${n}'s own messages still run. Default none: only the house's caps.`,
 		`  - turns: tool rounds a run may take, a whole number of at least 1. Default ${env.config.turns}.`,
 		`  - timeout: per run, like 15m or 1h. Default ${formatDuration(env.config.timeoutMs)}.${needs}`,
 		"  - session: continuous (default; one conversation that goes on run to run, summarized when long) or fresh (starts over every run).",

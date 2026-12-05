@@ -2,7 +2,7 @@
 import type { ReactNode } from "react";
 import { render } from "../ui/rerender.ts";
 import { clock, dur, firstLine, plural, route, runLink, runOwner, runStatus, runWho, today, TRIGGER, who, type RunFull, type TxMessage } from "../lib/index.ts";
-import { useHouse, useRuns, useTranscript } from "../data/queries.ts";
+import { useDecisions, useHouse, useRuns, useTranscript } from "../data/queries.ts";
 import { live as liveLines, ui, useLive, useUi } from "../state/ui.ts";
 import { Avatar } from "../shell/Avatar.tsx";
 import { StopButton } from "../ui/Actions.tsx";
@@ -91,6 +91,25 @@ function TxTurn({ m, i, r }: { m: TxMessage; i: number; r: RunFull }) {
 	return null;
 }
 
+/** What was decided in a run about running without a card (src/decisions.ts), in plain words, oldest first; nothing when nothing was. */
+function Decisions({ id, date }: { id: string; date: string }) {
+	const { data } = useDecisions(id, date);
+	if (!data.length) return null;
+	return (
+		<>
+			<h2>Decisions</h2>
+			<ul className="decisions">
+				{data.map((d, i) => (
+					<li key={i} className={"decision-" + d.kind}>
+						<span className="when">{clock(new Date(d.at))}</span>
+						<span>{d.text}</span>
+					</li>
+				))}
+			</ul>
+		</>
+	);
+}
+
 /** A run's transcript and record: a run link may carry its date (#/runs/<id>/<date>); without one the run is looked up in Activity, under Runs's day. */
 function useRun(id: string) {
 	useHouse(); // the names
@@ -146,6 +165,7 @@ export function RunMain({ id }: { id: string }) {
 			{r.cleared ? <div className="muted">{"To make room, " + who(owner) + " stopped seeing " + plural(r.cleared.results, "older tool result") + " (" + kb(r.cleared.bytes) + "); the transcript below still has them."}</div> : null}
 			{(r.cut_results || []).map((c, i) => <div key={i} className="error-line">{c.tool + "’s result was cut: the model saw " + c.kept.toLocaleString() + " of " + c.total.toLocaleString() + " bytes (" + (c.why === "context" ? "the run's context was nearly full" : "the size cap") + ")."}</div>)}
 			{w ? <><h2>Brief</h2><Markdown text={w.brief} /></> : null}
+			<Decisions id={r.id} date={route().date || (r.started || "").slice(0, 10) || today()} />
 			<h2>Transcript</h2>
 			{tx && tx.error ? <div className="error-line">{"The transcript did not load: " + tx.error}</div> : null}
 			{tx && tx.opencode ? <p className="muted">This run used opencode; its transcript was not kept.</p> : null}

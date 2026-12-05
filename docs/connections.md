@@ -28,6 +28,27 @@ A use whose call can be taken back has Undo on its Activity item (`src/undo.ts`,
 
 The Approvals page lists the grants above the cards ("Allowed without asking"), with their pinned values and the uses today, and Revoke on each. `GET /api/grants` lists them and `DELETE /api/grants/:id` takes one back (bearer token, as every route), with a `grant.changed` event. Deploy: one step. Old code never reads `runs/grants.json`, and an old page sends no `always`.
 
+### The decision log
+
+Each time the house decides whether something runs without a card, it writes one line to `runs/decisions/<YYYY-MM>.jsonl` (`src/decisions.ts`, one file per local month, append-only). The lines:
+
+- `allowed`: a write ran with no card, and why: `trusted` (a fresh run the owner alone started that had read nothing from outside, also for a plugin's write tool), a standing grant (`source: grant`, with its id), the words check (`source: words`, with the id of the owner's message it quoted, never the quote), or a shell's write through the connection proxy on a path the definition opens (`source: shell`).
+- `card`: a card was made, with why the call was not free (the owner did not start the run alone, a continuous session, a run that read outside text through a connection or opened a page), or the same call found its card already waiting. Every other kind of card (script, persona, about, app, git, port, settings, limit) gets a line when it is added.
+- `answered`: the owner approved or rejected a card (`by` the owner's id), or bots ended an MCP card as stale.
+- `grant-refused`: a grant matched but did not hold: its hourly cap, a workflow that changed, a connection whose definition changed, a run that opened a web page. `grant-added` and `grant-revoked`: the owner made or took back a grant.
+- `refused`: refused with no card: a plugin's write tool outside a trusted fresh run, the words check's no (with its reason), five cards of the persona already waiting, 20 held notes.
+- `note`: a memory note held, kept, discarded, kept by the owner's standing keep, or taken out by Undo. The note's text is never in the line.
+- `checked`: each verdict of the browser checker, mirrored from `runs/browser/<date>.jsonl`: the step and its site, the verdict and how the step ended, without the checker's sentence.
+- `undo`: the owner's Undo on a grant's use, before the call and again with its outcome.
+
+A call that runs only because it reads (an MCP tool on the read list, a connection operation marked `read`) gets no line: one per read would flood a persona that works through an inbox.
+
+Each line has `at`, `kind`, `source`, `persona`, `run`, `op` (`server/tool`, `connection/operation`, `connection METHOD /path` for the shell, `browser press on <site>`, `memory`, `<kind> card`) and a short `reason`, with `outcome`, `by`, `card`, `grant` and `use` where they apply. The call's arguments are kept as their top-level names and a 16-hex-digit sha256 of the whole (`args: {keys, sha}`), so a line can be matched to its card or use and holds no value. A line is written where the decision is made: the gate's before the tool runs, an approval's before its call is made, a shell write's before it is sent, so a crash during the call still leaves the intent. A held note kept by the standing keep is written before the note is appended; the answers to other kinds of card are written once the answer is taken. A line that cannot be written never stops the action: the log gets one WARN, and another only after a line has been written again. A run recovered after a crash may repeat a gate line. Only the runtime writes the file; no tool reaches `runs/`.
+
+A run's page (Activity, Runs) lists that run's lines under Decisions, oldest first, each in a sentence (`GET /api/runs/:id/decisions?date=<the day it started>`, which reads that month and the next, so an answer given later is there). A run with none shows no heading.
+
+Activity's Allowed and Undo keep reading their own files. The log is meant to replace, in a later release, the uses in `runs/grants/<date>.jsonl`, `runs/grants/undone.jsonl` and the browser's `runs/browser/<date>.jsonl` as the place to look; they are still written and still read (the hourly cap, Undo and Activity read the grant files), so nothing is removed yet. The connection audit (`runs/connections/`), `runs/tool-changes.jsonl` and `runs/skill-changes.jsonl` record other things (calls and their answers, Setup changes, skill edits) and stay.
+
 ## Connections
 
 On a Mac the secrets are in the login Keychain (about 1.4 KB at most each); on Linux they are in the encrypted files described in On Linux (64 KB at most each), and the Apps page says which. `auth.keychain` is macOS only.

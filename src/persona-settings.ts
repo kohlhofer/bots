@@ -1,4 +1,4 @@
-// The Setup page's own edits of a persona: when it runs (`bots.schedule`), its limits (`bots.runs_per_hour`, `bots.turns`, `bots.timeout`),
+// The Setup page's own edits of a persona: when it runs (`bots.schedule`), its limits (`bots.runs_per_hour`, `bots.turns`, `bots.timeout`, `bots.daily_tokens`),
 // its conversation (`bots.session`) and its instructions (the body of persona.md). The owner's alone: a bearer-token request, persona.md
 // edited in place by persona-edit.ts (each value spliced in, every other byte, comment and key the same, the loader reading the result), and
 // for the instructions the frontmatter kept byte for byte. Admin and workers are refused, as for the tool switches.
@@ -19,7 +19,7 @@ export type PersonaSettingsEnv = {
 };
 
 /** The keys of `bots` this page writes, and the instructions. */
-export const SETTING_KEYS = ["schedule", "runs_per_hour", "turns", "timeout", "session", "instructions"] as const;
+export const SETTING_KEYS = ["schedule", "runs_per_hour", "turns", "timeout", "daily_tokens", "session", "instructions"] as const;
 type Key = (typeof SETTING_KEYS)[number];
 
 /** Instructions longer than this are refused: the whole of it goes into every prompt. */
@@ -37,6 +37,8 @@ export type PersonaSettingsView = {
 	runs_per_hour: number | null;
 	turns: number | null;
 	timeout: string | null;
+	/** Its own token cap a day; null: none of its own (only the house's). */
+	daily_tokens: number | null;
 	session: "continuous" | "fresh";
 	instructions: string;
 	defaults: { runs_per_hour: number; turns: number; timeout_secs: number };
@@ -48,7 +50,7 @@ export type PersonaSettingsView = {
 export function personaSettingsView(env: PersonaSettingsEnv, p: Persona): PersonaSettingsView {
 	const read = readPersonaForEdit(env.house, p.id);
 	const defaults = { runs_per_hour: env.limits.runsPerHour, turns: env.limits.turns, timeout_secs: env.limits.timeoutMs / 1000 };
-	const base: PersonaSettingsView = { hash: null, schedule: p.schedule, runs_per_hour: null, turns: null, timeout: null, session: p.session, instructions: p.body, defaults };
+	const base: PersonaSettingsView = { hash: null, schedule: p.schedule, runs_per_hour: null, turns: null, timeout: null, daily_tokens: null, session: p.session, instructions: p.body, defaults };
 	if (p.id === ADMIN) return { ...base, blocked: "Admin's setup is changed by hand in its persona.md, since it is the one that approves changes." };
 	if (read.kind !== "ok") return { ...base, blocked: readRefusal(read, env.name(p.id)) };
 	let bots: Record<string, unknown> = {};
@@ -68,6 +70,7 @@ export function personaSettingsView(env: PersonaSettingsEnv, p: Persona): Person
 		runs_per_hour: int(bots.runs_per_hour),
 		turns: int(bots.turns),
 		timeout: typeof bots.timeout === "string" || typeof bots.timeout === "number" ? String(bots.timeout) : null,
+		daily_tokens: int(bots.daily_tokens),
 		instructions: body.replace(/^\r?\n/, ""),
 	};
 }
@@ -88,6 +91,12 @@ function parseValue(key: Exclude<Key, "instructions">, v: unknown): { text: stri
 		case "runs_per_hour":
 		case "turns": {
 			if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 10_000) return `${key === "turns" ? "Tool rounds" : "Runs per hour"} must be a whole number from 1 to 10,000.`;
+			return { text: String(v), value: v };
+		}
+		case "daily_tokens": {
+			// null writes `daily_tokens: null`: no cap of its own, which the loader reads as the key left out.
+			if (v === null) return { text: "null", value: null };
+			if (!Number.isInteger(v) || (v as number) < 1 || (v as number) > 1_000_000_000_000) return "Tokens a day must be a whole number of at least 1, or empty for no cap of its own.";
 			return { text: String(v), value: v };
 		}
 		case "timeout": {
@@ -121,6 +130,8 @@ function holds(key: Exclude<Key, "instructions">, value: unknown, p: Persona): b
 			return p.turns === value;
 		case "timeout":
 			return p.timeoutMs === parseDuration(value as string);
+		case "daily_tokens":
+			return (p.dailyTokens ?? null) === value;
 		case "session":
 			return p.session === value;
 	}
@@ -147,6 +158,8 @@ export function withSettings(raw: string, set: Partial<Record<Key, unknown>>, lo
 		if (key === "instructions" || !(key in set)) continue;
 		const parsed = parseValue(key, set[key]);
 		if (typeof parsed === "string") throw refuse("value", parsed);
+		// No cap of its own where it has none: no `daily_tokens: null` line is added, so the file stays one older code reads.
+		if (key === "daily_tokens" && parsed.value === null && (persona ?? load(text)).dailyTokens === undefined) continue;
 		const splice = planValueSplice(text, key, parsed.text);
 		const out = verifiedChange(text, splice, load, { oldSpan: OLD_SPAN, differs: `${key}-differs`, holds: (p) => holds(key, parsed.value, p), set: (bots) => void (bots[key] = parsed.value) });
 		if (out.text !== text) changed.push(key);

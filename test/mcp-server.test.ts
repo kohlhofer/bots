@@ -235,6 +235,28 @@ test("the tools check what they are given, and read_replies waits for an answer 
 	assert.equal((await callTool(env, "nope", {})).isError, true);
 });
 
+test("a request to a bot its owner paused says so: paused in place of queued, with what it means, and read_replies does not wait", async () => {
+	const r = rig();
+	let paused = true;
+	const env: ToolEnv = { desk: r.desk, client: AGENT, owner: OWNER, bots: () => [{ id: "chief", name: "Chief", broken: false, admin: false, paused }], used: () => {} };
+	const text = (x: { content: { text: string }[] }) => x.content[0].text;
+	assert.match(text(await callTool(env, "list_bots", {})), /paused by its owner/);
+	const asked = JSON.parse(text(await callTool(env, "ask_bot", { bot: "chief", request: "hello" })));
+	assert.equal(asked.status, "paused");
+	assert.match(asked.meaning, /owner has paused this bot.*resumes it/);
+	const t0 = Date.now();
+	const read = JSON.parse(text(await callTool(env, "read_replies", { thread: asked.thread, wait_seconds: 5 })));
+	assert.ok(Date.now() - t0 < 1000, "no wait on a bot that will not start");
+	assert.equal(read.status, "paused");
+	assert.match(read.meaning, /waits/);
+	assert.equal(JSON.parse(text(await callTool(env, "recent_requests", {}))).requests[0].status, "paused");
+	paused = false;
+	assert.equal(JSON.parse(text(await callTool(env, "read_replies", { thread: asked.thread, wait_seconds: 0 }))).status, "queued", "resumed, it is queued again");
+	r.emit("run.started", "chief", "run1", { consumed: [asked.request_id] });
+	paused = true;
+	assert.equal(JSON.parse(text(await callTool(env, "read_replies", { thread: asked.thread, wait_seconds: 0 }))).status, "working", "a request already started keeps its status");
+});
+
 // ---- the whole loop: a house, the plugin, HTTP and the SDK's client ----
 
 const freePort = (): Promise<number> =>

@@ -2,14 +2,15 @@
 // the owner's name, the limits and the default model's entry (the keys every model has, and the fields its provider plugin declares). bind, port
 // and allowed_hosts decide who can open the page, so a wrong value locks the owner out: they are shown, never written. mcp_config, build_repo,
 // reflect_at, session_compact_tokens, a model's provider, api, compat, name and kind, and the models list itself stay by hand.
-// No key here is new: each is already one bots.yaml and persona.md readers accept, so older code reads the file this writes.
+// Every key here but the two token caps (`daily_tokens`, `monthly_tokens`, newer than the page) is one older code reads too.
 import { isDeepStrictEqual } from "node:util";
 import type { Op } from "./config-edit.ts";
 import { providers } from "./providers.ts";
 import type { PluginSetting } from "./plugin-api.ts";
 import { formatDuration, type Config } from "./config.ts";
 
-export type LimitField = { key: string; label: string; kind: "int" | "duration"; min: number; help: string };
+/** `optional`: left out of bots.yaml means none (a cap), and an empty field on the page takes it out. */
+export type LimitField = { key: string; label: string; kind: "int" | "duration"; min: number; help: string; optional?: true };
 
 export const LIMITS: readonly LimitField[] = [
 	{ key: "concurrency", label: "Runs at once", kind: "int", min: 1, help: "How many personas may work at once, sharing the one model." },
@@ -21,10 +22,12 @@ export const LIMITS: readonly LimitField[] = [
 	{ key: "memory_chars", label: "Memory shown to a persona", kind: "int", min: 0, help: "A persona sees only the last this-many characters of its memory." },
 	{ key: "builds_daily", label: "Builds a day", kind: "int", min: 0, help: "Code changes personas may ask for in a day, together." },
 	{ key: "build_timeout", label: "Longest build", kind: "duration", min: 1, help: "How long a build may run, like 90m or 2h." },
+	{ key: "daily_tokens", label: "Tokens a day", kind: "int", min: 1, optional: true, help: "The model tokens the house may use in a day before schedules, jobs, messages between personas, goals and agents wait until midnight. Your own messages always run. Empty: no cap." },
+	{ key: "monthly_tokens", label: "Tokens a month", kind: "int", min: 1, optional: true, help: "The same over a calendar month. Empty: no cap." },
 ];
 
 /** A limit's value in a parsed bots.yaml, as the page shows it: a number, or a length of time such as 15m. */
-export function limitValue(c: Pick<Config, "concurrency" | "hopLimit" | "runsPerHour" | "turns" | "timeoutMs" | "maxMessagesPerRun" | "memoryChars" | "buildsDaily" | "buildTimeoutMs">, key: string): number | string {
+export function limitValue(c: Pick<Config, "concurrency" | "hopLimit" | "runsPerHour" | "turns" | "timeoutMs" | "maxMessagesPerRun" | "memoryChars" | "buildsDaily" | "buildTimeoutMs" | "dailyTokens" | "monthlyTokens">, key: string): number | string | null {
 	switch (key) {
 		case "concurrency": return c.concurrency;
 		case "hop_limit": return c.hopLimit;
@@ -34,6 +37,8 @@ export function limitValue(c: Pick<Config, "concurrency" | "hopLimit" | "runsPer
 		case "max_messages_per_run": return c.maxMessagesPerRun;
 		case "memory_chars": return c.memoryChars;
 		case "builds_daily": return c.buildsDaily;
+		case "daily_tokens": return c.dailyTokens ?? null;
+		case "monthly_tokens": return c.monthlyTokens ?? null;
 		default: return formatDuration(c.buildTimeoutMs);
 	}
 }

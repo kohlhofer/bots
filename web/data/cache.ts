@@ -4,7 +4,7 @@
 import { notifyManager, QueryClient, type QueryKey } from "@tanstack/react-query";
 import { live, ui, type Always } from "../state/ui.ts";
 import { today } from "../lib/time.ts";
-import type { Approval, FeedItem, Message, PersonaFull, PluginPage, Reflect, RunFull, Session, Status, SurfaceRow } from "../lib/types.ts";
+import type { Approval, FeedItem, Message, PersonaFull, PluginPage, Reflect, RunFull, Session, Spend, Status, SurfaceRow } from "../lib/types.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 type Any = any;
@@ -19,7 +19,7 @@ export const queryClient = new QueryClient({ defaultOptions: { queries: { staleT
 /** The query of each resource. A persona's own resources take its id, a day's runs the date, a transcript its run and day. */
 export const QK = {
 	status: ["status"], model: ["model"], personas: ["personas"], messages: ["messages"], approvals: ["approvals"], grants: ["grants"], surfaces: ["surfaces"], feed: ["feed"],
-	runs: (date: string) => ["runs", date], tx: (run: string, date: string) => ["tx", run, date], ptx: (persona: string) => ["ptx", persona],
+	runs: (date: string) => ["runs", date], tx: (run: string, date: string) => ["tx", run, date], decisions: (run: string, date: string) => ["decisions", run, date], ptx: (persona: string) => ["ptx", persona],
 	sessions: (id: string) => ["sessions", id], feedback: (id: string) => ["feedback", id], outcomes: (id: string) => ["outcomes", id], setup: (id: string) => ["setup", id], skills: (id: string) => ["skills", id],
 	settings: ["settings"], connections: ["connections"], about: ["about"], review: ["review"], cast: ["cast"], search: (q: string) => ["search", q],
 } as const;
@@ -29,7 +29,7 @@ export const put = (key: QueryKey, v: unknown) => { queryClient.setQueryData(key
 
 // ---- S: the cache as the pages read it ----
 
-type Personas = { personas: Any[]; errors: Record<string, unknown>; owner: { id: string; name: string | null }; pages: Any[] };
+type Personas = { personas: Any[]; errors: Record<string, unknown>; owner: { id: string; name: string | null }; pages: Any[]; housePaused?: string | null; spend?: Spend | null };
 type Conns = { connections: Any[]; info: Any };
 const PERSONAS0: Personas = { personas: [], errors: {}, owner: { id: "", name: null }, pages: [] };
 const personas = (): Personas => get<Personas>(QK.personas) ?? PERSONAS0;
@@ -66,6 +66,10 @@ export const S = {
 	get errors() { return personas().errors; }, set errors(v: Record<string, unknown>) { setPersonas({ errors: v }); },
 	get owner() { return personas().owner; }, set owner(v: { id: string; name: string | null }) { setPersonas({ owner: v }); },
 	get pages(): PluginPage[] { return personas().pages; }, set pages(v: PluginPage[]) { setPersonas({ pages: v }); },
+	/** Since when the owner paused every persona (Pause all), or null. */
+	get housePaused(): string | null { return personas().housePaused ?? null; }, set housePaused(v: string | null) { setPersonas({ housePaused: v }); },
+	/** The house's model use today and this month against its caps; null before the first load. */
+	get spend(): Spend | null { return personas().spend ?? null; }, set spend(v: Spend | null) { setPersonas({ spend: v }); },
 	get messages(): Message[] { return get<Message[]>(QK.messages) ?? []; }, set messages(v: Message[]) { put(QK.messages, v); },
 	get approvals(): Approval[] { return get<Approval[]>(QK.approvals) ?? []; }, set approvals(v: Approval[]) { put(QK.approvals, v); },
 	get grants() { return get<Any[]>(QK.grants) ?? []; }, set grants(v: Any[]) { put(QK.grants, v); },

@@ -38,6 +38,13 @@ const SAID: Record<VoiceReason, string> = {
 	model: "The voice server does not list the voice model.",
 };
 
+/** The voice service that runs now, for the companion plugin (docs/companion.md): a companion device is one more client of the same bridge and desk,
+ *  so there is one realtime session and one list of waiting answers whichever device the owner talks to. Undefined when voice is off. */
+let running: VoiceService | undefined;
+export function liveVoice(): VoiceService | undefined {
+	return running;
+}
+
 /** What GET /api/plugins/voice/status answers in a house with no voice block. */
 export const OFF: VoiceStatus = { configured: false, reason: "off", said: SAID.off };
 
@@ -87,6 +94,7 @@ export class VoiceService implements PluginService {
 			get name() {
 				return speakableName(host.name(voice.persona), voice.persona);
 			},
+			nameOf: (id) => speakableName(host.name(id), id),
 			connect: opts.connect ?? ((events) => realtimeConnector(voice, self.env)(events)),
 			secrets,
 			now: () => host.now(),
@@ -94,6 +102,7 @@ export class VoiceService implements PluginService {
 			...(opts.timing ? { opts: opts.timing } : {}),
 		});
 		this.socket = { maxPayload: MAX_FRAME_BYTES, accept: (s) => this.accept(s) };
+		running = this;
 	}
 
 	nav(): boolean {
@@ -141,6 +150,7 @@ export class VoiceService implements PluginService {
 
 	/** The model's session and the desk; the core closes the sockets. */
 	close(): void {
+		if (running === this) running = undefined;
 		this.bridge.shutdown();
 		this.desk.stop();
 	}

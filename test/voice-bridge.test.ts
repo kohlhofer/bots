@@ -79,7 +79,7 @@ function rig(opts: Partial<BridgeDeps["opts"]> = {}, deskOver: Partial<DeskDeps>
 	const desk = new VoiceDesk(deskDeps);
 	desk.start();
 	const up = fakeUpstream();
-	const bridge = new VoiceBridge({ desk, name: "Chief", connect: (e) => up.connect(e), secrets: () => [KEY, TOKEN], now: () => clock, log: (l) => logs.push(l), opts: { quietMs: 0, graceMs: 40, idleMs: 60_000, ...opts } });
+	const bridge = new VoiceBridge({ desk, name: "Chief", nameOf: (p) => (p === "scout" ? "Scout" : "Chief"), connect: (e) => up.connect(e), secrets: () => [KEY, TOKEN], now: () => clock, log: (l) => logs.push(l), opts: { quietMs: 0, graceMs: 40, idleMs: 60_000, ...opts } });
 	const owner = house.owner.id;
 	/** The persona's reply, as the sweep announces it. */
 	const reply = (thread: string, body: string) => {
@@ -95,9 +95,9 @@ function rig(opts: Partial<BridgeDeps["opts"]> = {}, deskOver: Partial<DeskDeps>
 		return id;
 	};
 	/** A page that is open, with the model's session ready. */
-	const open = (id = "page-1") => {
+	const open = (id = "page-1", persona?: string) => {
 		const client = fakeClient();
-		const link = bridge.attach(client.c, id)!;
+		const link = bridge.attach(client.c, id, persona)!;
 		up.ready();
 		return { client, link };
 	};
@@ -245,6 +245,33 @@ test("the tool output of a start_task that ran tells the model to say back what 
 	r.done("r1");
 	assert.match(r.outputs().at(-1)!.output as string, /^Asked Chief\..*what you asked Chief, in your own words/);
 	assert.match(instructions("Chief"), /what you asked, in your own words/);
+});
+
+test("a client that talks to a persona of its own gets a session that names it, and its requests go to that persona; another client gets a new session", async () => {
+	const to: string[] = [];
+	const r = rig({}, { ask: (p, _t, o) => (to.push(p), { ok: true, id: ulid(Date.now()), thread: o.thread ?? "T" }), name: (id) => (id === "scout" ? "Scout" : "Chief") });
+	const dev = r.open("companion-D1", "scout");
+	assert.equal(r.up.of("session.update")[0].session.instructions, instructions("Scout"));
+	assert.equal(dev.client.of("session")[0].name, "Scout");
+	r.speak(dev);
+	r.respond("r1");
+	r.call("r1", "start_task", { question: "What is new?" });
+	r.done("r1");
+	assert.deepEqual(to, ["scout"]);
+	assert.match(r.outputs().at(-1)!.output as string, /^Asked Scout\./);
+	assert.equal(dev.client.last("ask")?.name, "Scout");
+	// The device goes; the page comes within the grace: the session told about Scout is not kept for it.
+	dev.link.closed();
+	const before = r.up.closed();
+	const page = r.open("page-1");
+	assert.equal(r.up.closed(), before + 1, "the Scout session was closed");
+	assert.equal(r.up.of("session.update").at(-1)!.session.instructions, instructions("Chief"));
+	r.speak(page);
+	r.respond("r2");
+	r.call("r2", "start_task", { question: "And today?" });
+	r.done("r2");
+	assert.deepEqual(to, ["scout", "chief"]);
+	clean(page);
 });
 
 function audio(r: ReturnType<typeof rig>, rid: string, bytes = 960) {

@@ -9,6 +9,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import http from "node:http";
 import https from "node:https";
+import type { DecisionInput } from "./decisions.ts";
 import type { Broker } from "./broker.ts";
 import { within } from "./broker.ts";
 import { shellAllows } from "./connections.ts";
@@ -33,10 +34,13 @@ export class ConnectionProxy {
 	private server?: http.Server;
 	private starting?: Promise<string>;
 	private caps = new Set<Cap>();
+	/** The decision log (src/decisions.ts): a write a shell sends gets its line here, before the send. */
+	private decide: (d: DecisionInput) => void;
 
-	constructor(broker: Broker, log: (line: string) => void = () => {}) {
+	constructor(broker: Broker, log: (line: string) => void = () => {}, decide: (d: DecisionInput) => void = () => {}) {
 		this.broker = broker;
 		this.log = log;
+		this.decide = decide;
 	}
 
 	/** Listens on 127.0.0.1 and an ephemeral port, once; returns `127.0.0.1:<port>`. */
@@ -177,6 +181,9 @@ export class ConnectionProxy {
 				audit(undefined, false, this.broker.redact(name, (err as Error).message), "failed");
 				return fail(502, `the connection has no usable credential; tell ${this.broker.ownerName}`);
 			}
+			// A write's intent, before anything is sent: the audit line above comes only with the answer, and a crash before it leaves none.
+			// The path under the base URL, as the audit has it, never the query or a body.
+			if (write) this.decide({ kind: "allowed", source: "shell", persona: cap.persona, run: cap.run ?? "", op: `${name} ${method} ${rest || "/"}`, reason: "shell-path" });
 			for (let hops = 0; ; hops++) {
 				const target = new URL(url);
 				// The client's own value of a query credential never stands in for the connection's.

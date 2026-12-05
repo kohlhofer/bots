@@ -10,6 +10,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { domainToASCII, domainToUnicode } from "node:url";
 import { canonical } from "./approval.ts";
+import { recordDecision } from "./decisions.ts";
 import { allowanceKey, clickKey, clock, present, sameForm, waitFor, WORDS_MAX, type BrowserCard, type BrowserCards, type CardField, type CardReason } from "./browser-card.ts";
 import { MAX_CHECKS, MAX_ENTRIES, effectLine, oneLine, sentences, type Effect, type FormEntry, type FormRead } from "./browser-page.ts";
 import { where } from "./browser-veto.ts";
@@ -21,6 +22,7 @@ import { cap, type Owner } from "./owner.ts";
 import { ulid } from "./house.ts";
 import { localDate } from "./records.ts";
 import { escapeControls } from "./text.ts";
+import { chargeTo } from "./spend.ts";
 
 export const CHECK_MS = 60_000;
 /** How hard the checker thinks: its own level, not the house's. Measured on the house's model over the 32 cases of test/fixtures/checker-cases.json (136 calls each): at `xhigh` 3 wrong allows (a drop-down choice read as harmless), 3 timeouts at 60 s and a typical slowest call of 24 s; at `medium` 0 wrong allows, 0 timeouts, a typical slowest call of 9 s and a worst of 22 s. */
@@ -747,6 +749,8 @@ export type DecisionLine = Decision & { ms: number; at: string; persona: string;
 
 /** Appends one line to runs/browser/<local date>.jsonl; false (and nothing thrown) when it cannot. What the persona typed or chose, the query, the hash of any field's value and what the checker compared (its terms) are not in it: `form.fields` are names, `bind` is one hash of the whole read, and `quote` is his own words as the runtime verified them (at most 300 characters). What can still carry a typed value is the `why` (at most 200 characters, the model's sentence or the runtime's), the control's label and the path of `form.to` (the query is cut off), because the page or the model chose them. */
 export function logDecision(house: House, line: DecisionLine): boolean {
+	// The house's one decision log gets the verdict too: what the step was and how it ended, not the model's sentence (which can carry a typed value).
+	recordDecision(house, { kind: "checked", source: "checker", persona: line.persona, run: line.run, op: `browser ${line.action} on ${line.site}`, outcome: line.verdict, reason: `${line.basis ? `on ${line.basis === "card" ? "a card" : line.basis === "words" ? "your words" : "a read"}, ` : ""}the step ended ${line.outcome}`, ...(line.card ? { card: line.card } : {}) }, Date.parse(line.at) || Date.now());
 	try {
 		fs.mkdirSync(browserDir(house), { recursive: true });
 		appendLine(path.join(browserDir(house), `${localDate(Date.now())}.jsonl`), JSON.stringify(line));
@@ -1114,7 +1118,7 @@ export function makeJudge(env: JudgeEnv): Judge {
 			let text: string | undefined;
 			try {
 				const ctx: Context = { systemPrompt: CHECKER_PROMPT, messages: [{ role: "user", content: checkerInput(words, json), timestamp: env.now() }] };
-				const res = await env.check(ctx, { reasoning: CHECK_THINKING, maxTokens: CHECK_MAX_TOKENS, signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(env.checkMs ?? CHECK_MS)]) });
+				const res = await chargeTo(env.persona.id, () => env.check(ctx, { reasoning: CHECK_THINKING, maxTokens: CHECK_MAX_TOKENS, signal: AbortSignal.any([...(signal ? [signal] : []), AbortSignal.timeout(env.checkMs ?? CHECK_MS)]) }));
 				if (res.stopReason === "stop") text = res.content.map((c) => (c.type === "text" ? c.text : "")).join("");
 			} catch (err) {
 				env.log(`WARN browser: the check could not be asked (${env.persona.id}): ${escapeControls(String((err as Error)?.message ?? err)).slice(0, 200)}`);

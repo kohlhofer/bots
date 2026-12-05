@@ -16,10 +16,12 @@ Stop bots before you delete anything by hand, and keep a copy of what you remove
 | `runs/proposals/*/done/` | `readDoneScriptCards` (a job's `approved_at` decides when it may fire), card id checks on rerun, Approvals | job firing and idempotency | 288 KB | Never for script cards. |
 | `runs/browser/commits.jsonl` | every form check (the 6-day rule, read whole, fails closed) and the cards | the 6-day rule and the cards | under 12 KB | Never while the rule matters. |
 | `runs/browser/<date>.jsonl` (decisions) | nothing in the code reads it: only the decision log writes it | the audit trail | under 12 KB | Yes. |
+| `runs/decisions/<YYYY-MM>.jsonl` | a run's page, the month the run started and the next | that month's record of why things ran without a card; nothing else reads it | new; one line per gated call, card or checked step | Yes, months you no longer need. |
 | `runs/grants.json` | the gate, on every call that would make a card; the Approvals page | every standing grant: those calls ask on cards again | new | Revoke on the Approvals page instead. |
 | `runs/grants/undone.jsonl` | Activity (which uses were undone) and the Undo route (refuses a second) | a second Undo of the same use | new | Not advised within 14 days of the use. |
 | `runs/grants/<date>.jsonl` | the gate's hourly cap (the last hour) and the Approvals page's uses today | the cap and the count; nothing else | new | Yes, files older than two days. |
 | `runs/connections/<date>.jsonl` | the Apps page reads the newest 14 date files, the last 256 KB of each | the audit trail; what the page shows does not change past the newest 14 | 76 KB | Yes, files past the newest 14. |
+| `runs/spend.json` | the spend caps at every start and every call ([Spend caps](model.md#spend-caps)) | today's and this month's counts start from zero, so the caps allow a full day and month again | one line per day and persona, cut to the last 62 days by bots | Not advised while a cap is set. |
 | `runs/opencode-orphans.done` | each start, to skip the opencode-era scan of every run record | the next start scans every record once and writes it again | under 100 bytes | Yes, at the cost of one slow start. |
 | `runs/tasks/*.json` | the sweep, the daily `task_create` count, `task_list`, `GET /api/plugins/tasks/tasks` | the Board and `task_list` | 16 KB | Not advised. |
 | `runs/jobs/*.json` | `fire()` looks at a claim only for fires due within 10 minutes, and `recover()` reads claims without a result | nothing, for a finished claim | none yet | A finished claim (one with a `result`) older than a day, yes. Never one without a result. A job every minute leaves 1,440 files a day. |
@@ -29,6 +31,7 @@ Stop bots before you delete anything by hand, and keep a copy of what you remove
 | `runs/skill-use.jsonl` | skill reads, the stale (30 days) and archive (90 days) rules, probation (the last 2 MB) | earlier archiving | 5.5 KB | Not advised. |
 | `runs/feedback.jsonl` and `runs/outcomes.jsonl` | the review digest, the scorecards, the problems' evidence, the "since" section | the scorecards | 4 KB and 8 KB | Not advised. |
 | `runs/memory-changes.jsonl` and `personas/<id>/memory.history/` | `/api/feed` (the last 2 MB), recall (the last 16 MB); that folder is already cut to the newest 8 or under 14 days | recall of dropped memory lines | 268 KB | The ledger never; it is what recall of dropped lines reads. |
+| `personas/<id>/memory.archive.md` | recall, the Setup page, the weekly digest, the upload sweep (a file over 8 MB makes the sweep remove nothing) | recall of archived memory lines | new | Yes, lines you no longer want recalled; no prompt reads it. |
 | `personas/*/problems.jsonl` | Not right runs, the digest, Setup, saves | the correction record, which is append-only by design | 8 KB | Never. |
 | `runs/tool-changes.jsonl` and `runs/workers/` | Activity and workers | the audit trail | small | Not advised. |
 | `work/<persona>/browser/*.png` | messages may name them | a message that names one shows nothing | not measured | Only what no message names. |

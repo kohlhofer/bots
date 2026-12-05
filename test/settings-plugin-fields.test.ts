@@ -77,7 +77,7 @@ test("a plugin that is not loaded has no settings on the page and its key cannot
 	try {
 		// Only the bundled plugins with settings are offered while their key is absent, off: two on the Model tab, the digest on General.
 		const ps = (await r.get()).body.edit.fields.plugins;
-		assert.deepEqual(ps.map((p: { plugin: string; on: boolean; place: string }) => [p.plugin, p.on, p.place]), [["voice", false, "model"], ["embeddings", false, "model"], ["digest", false, "general"]]);
+		assert.deepEqual(ps.map((p: { plugin: string; on: boolean; place: string }) => [p.plugin, p.on, p.place]), [["voice", false, "model"], ["embeddings", false, "model"], ["digest", false, "general"], ["companion", false, "general"]]);
 		assert.equal((await change(r, { tasks_daily: 5 })).status, 400);
 	} finally {
 		await r.close();
@@ -170,7 +170,7 @@ test("a plugin's own server and key are checked as the house model's: an address
 test("a plugin turned off is not offered, and one already loaded is shown as on", async () => {
 	const off = await rig({ yaml: MODEL + `plugins_off: [${path.join(import.meta.dirname, "..", "plugins", "voice")}]\n`, plugins: [] });
 	try {
-		assert.deepEqual((await off.get()).body.edit.fields.plugins.map((p: { plugin: string }) => p.plugin), ["embeddings", "digest"]);
+		assert.deepEqual((await off.get()).body.edit.fields.plugins.map((p: { plugin: string }) => p.plugin), ["embeddings", "digest", "companion"]);
 	} finally {
 		await off.close();
 	}

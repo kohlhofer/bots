@@ -12,6 +12,7 @@ import { parseCron } from "./persona.ts";
 import { cap, type Owner } from "./owner.ts";
 import { BROWSED_SUMMARY, longLocal, youAre } from "./prompt.ts";
 import { days, localDate, readDay, type RunRecord } from "./records.ts";
+import { ARCHIVE_NAME, readArchive } from "./memory-archive.ts";
 import { ARCHIVE_DAYS, archivedText, parseSkill, skillStatuses, STALE_DAYS } from "./skills.ts";
 import { chars, escapeControls, quote, truncateBytes } from "./text.ts";
 
@@ -168,6 +169,8 @@ export function reflectDigest(house: House, persona: string, now: number, memory
 	}
 	const memory = house.memory(persona);
 	out.push("", "## Your memory", "", `memory.md is ${chars(memory)} characters; the prompt shows up to ${memoryChars}.`);
+	const archive = readArchive(house, persona);
+	if (archive.trim()) out.push(`${ARCHIVE_NAME} holds ${archive.replace(/\n$/, "").split("\n").length} older lines, moved there when memory was full or past their until date; recall searches them. Keep a fact in memory.md without a date stamp if it must stay in view.`);
 	return out.join("\n").replace(/\n{3,}/g, "\n\n");
 }
 

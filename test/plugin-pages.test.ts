@@ -222,6 +222,13 @@ test("a service's routes answer behind the token with the parsed request; a thro
 		assert.equal(env.personaProblem("chief"), undefined);
 		assert.equal(env.personaProblem("nobody"), "missing");
 		assert.equal(env.message("../etc", relayed.id), undefined, "a box that is not the owner's or a persona's reads nothing");
+		// personas (API 12): every persona with its name and the face the page draws; the relayed request has woken chief or it has answered.
+		const faces = await env.personas();
+		const chief = faces.find((p) => p.id === "chief");
+		assert.ok(chief, "chief is listed");
+		assert.equal(typeof chief.name, "string");
+		assert.ok(["working", "unread", "idle"].includes(chief.face), `chief's face is ${chief.face}`);
+		assert.ok(faces.every((p) => ["failed", "waiting", "working", "unread", "asleep", "idle"].includes(p.face)));
 	} finally {
 		await r.close();
 	}

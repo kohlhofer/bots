@@ -9,7 +9,8 @@ import type { ConvInfo } from "../docs.ts";
 import { ConvDoc, RunDoc, type RunState } from "../docs.ts";
 import { keepResult } from "../kept-results.ts";
 import { readDetails, requestCard } from "../approval.ts";
-import { GRANT_PER_HOUR, recordUse, useGrant, type Call, type Grant } from "../grants.ts";
+import { GRANT_PER_HOUR, matchGrant, readGrants, recordUse, useGrant, type Call, type Grant } from "../grants.ts";
+import { recordDecision, type DecisionInput } from "../decisions.ts";
 import { CALL_CHECKS_PER_RUN, checkCall } from "../call-check.ts";
 import { roomAt, SAVE_TOOLS, stopFor } from "../budget.ts";
 import { calibrationOf, noteText, noted, planClear, readClass, sizeOf, type ClearView } from "../clear.ts";
@@ -17,6 +18,7 @@ import { ADMIN, CORE_OPT_INS, effectiveRunsOn, type Persona } from "../persona.t
 import type { Declared, Reserved } from "../plugin.ts";
 import { loadOwn } from "../own-schedule.ts";
 import { readSettings } from "../workspace-settings.ts";
+import { hasArchive } from "../memory-archive.ts";
 import { houseSection, memorySection, schedulesSection, UPKEEP_TOOLS, workerSection } from "../prompt.ts";
 import { listSkills, skillsSection } from "../skills.ts";
 import { REFLECT_TOOLS } from "../reflect.ts";
@@ -257,7 +259,7 @@ export function botsExtension(env: AdminEnv) {
 				async (input, context) => {
 					if (input.shown.memory !== undefined) return input.shown.memory;
 					const persona = await personaOf(input, context);
-					return persona ? memorySection(env.house.memory(persona.id), env.config.memoryChars) : undefined;
+					return persona ? memorySection(env.house.memory(persona.id), env.config.memoryChars, { now: env.now(), archive: hasArchive(env.house, persona.id) }) : undefined;
 				},
 				{ tag: false },
 			),
@@ -326,6 +328,12 @@ export function botsExtension(env: AdminEnv) {
 						// A standing grant the owner made from a card (src/grants.ts) lets a gated call run without one, in any run but one that opened a web page.
 						// Past its hourly cap the call asks on a card again, with the reason told to the persona after the card's words.
 						let capped = "";
+						// The decision log (src/decisions.ts): each allowance, refusal and card of the gate, written here, before the call runs.
+						const decide = (d: Omit<DecisionInput, "persona" | "run">) => recordDecision(env.house, { persona: persona.id, run: run?.runId ?? "", ...d }, env.now());
+						const free = run?.trusted === true && fresh;
+						/** Why a gated call is not free in this run, for its card's line. */
+						const whyAsk = (taintedHere: boolean): string =>
+							!run ? "no run on record" : run.browsed === true ? "this run opened a web page" : run.trusted !== true ? `${env.house.owner.name} did not start this run alone` : !fresh ? "a continuous session holds earlier runs' text" : taintedHere ? "this run read outside text through a connection" : "";
 						// A grant bound to a workflow's version reads the workflow now, as an approval does, and holds only while it is unchanged.
 						const current = async (g: Grant) => {
 							if (!env.mcp || !g.details) return false;
@@ -333,14 +341,30 @@ export function botsExtension(env: AdminEnv) {
 							return details?.updatedAt === g.details.updatedAt && details.version === g.details.version;
 						};
 						const granted = async (c: Call): Promise<boolean> => {
-							if (run?.browsed === true) return false;
+							const op = `${c.server}/${c.tool}`;
+							if (run?.browsed === true) {
+								const would = matchGrant(readGrants(env.house), c);
+								if (would) decide({ kind: "grant-refused", source: "grant", op, grant: would.id, reason: "this run opened a web page", args: c.args });
+								return false;
+							}
 							const g = await useGrant(env.house, { ...c, run: run?.runId ?? "" }, env.now(), current);
 							if (g && "grant" in g) {
+								decide({ kind: "allowed", source: "grant", op, grant: g.grant.id, reason: "standing grant", args: c.args });
 								env.log(`EVENT grant-used ${g.grant.id} ${c.persona} ${c.server}/${c.tool} run ${run?.runId ?? "-"}`);
 								return true;
 							}
-							if (g && "capped" in g) capped = ` (Your standing permission for it has run ${GRANT_PER_HOUR} times in the last hour, so this one asks.)`;
-							if (g && "changed" in g) capped = " (Your standing permission was for the workflow as it was then; it has changed since, so this one asks.)";
+							if (g && "capped" in g) {
+								capped = ` (Your standing permission for it has run ${GRANT_PER_HOUR} times in the last hour, so this one asks.)`;
+								decide({ kind: "grant-refused", source: "grant", op, grant: g.capped.id, reason: `it ran ${GRANT_PER_HOUR} times in the last hour`, args: c.args });
+							}
+							if (g && "changed" in g) {
+								capped = " (Your standing permission was for the workflow as it was then; it has changed since, so this one asks.)";
+								decide({ kind: "grant-refused", source: "grant", op, grant: g.changed.id, reason: "the workflow changed since it was granted", args: c.args });
+							}
+							if (!g && c.via === "connection") {
+								const near = matchGrant(readGrants(env.house), c, true);
+								if (near) decide({ kind: "grant-refused", source: "grant", op, grant: near.id, reason: "the operation's definition changed since it was granted", args: c.args });
+							}
 							// The words check (src/call-check.ts): only where the run would be free but for what it read through a connection.
 							if (!run || run.trusted !== true || !fresh || run.tainted !== true || !env.check || !env.modelReady?.()) return false;
 							const n = callChecks.get(run.runId) ?? 0;
@@ -351,35 +375,54 @@ export function botsExtension(env: AdminEnv) {
 							env.log(`EVENT call-check ${c.persona} ${c.server}/${c.tool} run ${run.runId} ${v.run ? "run" : "card"}`);
 							if (!v.run) {
 								capped = ` (${env.house.owner.name}'s words in this run did not cover it: ${v.why})`;
+								decide({ kind: "refused", source: "words", op, reason: v.why, args: c.args });
 								return false;
 							}
+							decide({ kind: "allowed", source: "words", op, reason: `quoted from ${v.source}`, args: c.args });
 							recordUse(env.house, { ...c, run: run.runId }, "words", env.now(), { because: v.because, source: v.source });
 							return true;
 						};
 						// A write through a connection asks unless the owner alone started a fresh persona's run and nothing outside came back through a connection in it.
-						if (conn && !("refused" in conn) && conn.write && !(run?.trusted === true && fresh && run.tainted !== true) && !(await granted({ persona: persona.id, server: conn.connection, tool: conn.operation, args: conn.args, via: "connection", def_hash: defHash(conn.def, conn.op) })))
-							return {
-								block: (await requestCard(env, api, context, {
-									persona: persona.id,
-									run,
-									server: conn.connection,
-									tool: conn.operation,
-									args: conn.args,
-									connection: { def_hash: defHash(conn.def, conn.op), request: `${conn.op.method} ${conn.def.base_url}${conn.op.path}` },
-								})) + capped,
-							};
+						if (conn && !("refused" in conn)) {
+							const op = `${conn.connection}/${conn.operation}`;
+							// A read is not logged: one line per read would flood a persona that works through an inbox.
+							if (!conn.write) {
+								/* a read runs */
+							} else if (free && run?.tainted !== true) decide({ kind: "allowed", source: "gate", op, reason: "trusted", args: conn.args });
+							else if (!(await granted({ persona: persona.id, server: conn.connection, tool: conn.operation, args: conn.args, via: "connection", def_hash: defHash(conn.def, conn.op) })))
+								return {
+									block: (await requestCard(env, api, context, {
+										persona: persona.id,
+										run,
+										server: conn.connection,
+										tool: conn.operation,
+										args: conn.args,
+										connection: { def_hash: defHash(conn.def, conn.op), request: `${conn.op.method} ${conn.def.base_url}${conn.op.path}` },
+										why: whyAsk(run?.tainted === true),
+									})) + capped,
+								};
+						}
 						// A plugin's tool that acts outside the house (or declares nothing, which counts as that) runs only in a fresh run the owner alone started
 						// in which nothing from outside has come back. There is no card for it yet: the run is told to ask.
 						const declared = env.plugins?.catalog.get(call.name);
-						if (declared?.effect === "write" && !(run?.trusted === true && fresh && run.tainted !== true))
+						if (declared?.effect === "write" && !(free && run?.tainted !== true)) {
+							decide({ kind: "refused", source: "gate", op: call.name, reason: `it acts outside the house: ${whyAsk(run?.tainted === true)}`, args: call.arguments });
 							return { block: `Not run: ${call.name} acts outside the house, and it runs only in a fresh run that ${env.house.owner.name} alone started and that has read nothing from outside. Do not retry; tell ${env.house.owner.id} with bots_ask what it should do.` };
+						}
+						if (declared?.effect === "write") decide({ kind: "allowed", source: "gate", op: call.name, reason: "trusted", args: call.arguments });
 						const from = inner ?? env.mcp?.origin(call.name);
 						// A continuous session always gets a card (by the run's session or persona.md's): an earlier run's untrusted text is still in its context.
 						// Past a connection's server a trusted fresh run asks too once anything outside has come back through a connection in it.
 						const tainted = !!from && env.gate.isConnection(from.server) && run?.tainted === true;
 						const mcpArgs = inner?.args ?? (call.arguments as JsonObject);
-						if (from && env.gate.isGated(from.server, from.tool) && !(run?.trusted === true && fresh && !tainted) && !(await granted({ persona: persona.id, server: from.server, tool: from.tool, args: mcpArgs })))
-							return { block: (await requestCard(env, api, context, { persona: persona.id, run, server: from.server, tool: from.tool, args: mcpArgs })) + capped };
+						if (from) {
+							const op = `${from.server}/${from.tool}`;
+							if (!env.gate.isGated(from.server, from.tool)) {
+								/* a read runs, and is not logged */
+							} else if (free && !tainted) decide({ kind: "allowed", source: "gate", op, reason: "trusted", args: mcpArgs });
+							else if (!(await granted({ persona: persona.id, server: from.server, tool: from.tool, args: mcpArgs })))
+								return { block: (await requestCard(env, api, context, { persona: persona.id, run, server: from.server, tool: from.tool, args: mcpArgs, why: whyAsk(tainted) })) + capped };
+						}
 						const upkept = run?.triggers.includes("upkeep") || run?.triggers.includes("reflect");
 						// What the run started with or what persona.md says now: a gated tool dropped mid-run leaves what it read in the context.
 						// A run with no stamp (started before it existed) reads persona.md alone, as it always did.

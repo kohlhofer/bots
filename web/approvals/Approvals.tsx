@@ -129,6 +129,18 @@ function DeleteCard({ a, answer }: { a: Card; answer(d: "once" | "reject"): Prom
 	);
 }
 
+/** An import's own lines: what was left out, and each skill that comes with it, whole, since approving writes them too. */
+function ImportFacts({ a }: { a: Card }) {
+	const skills: { name: string; summary: string; body: string }[] = a.skills || [];
+	const notes: string[] = a.notes || [];
+	return (
+		<>
+			{notes.length ? <Disclose k={"notes:" + a.id} summary={"Left out (" + notes.length + ")"}><ul className="import-notes">{notes.map((n, i) => <li key={i}>{n}</li>)}</ul></Disclose> : null}
+			{skills.length ? <Disclose k={"skills:" + a.id} summary={"With " + plural(skills.length, "skill") + ": " + skills.map((k) => k.name).join(", ")}>{skills.map((k) => <div key={k.name}><h3 className="mono">{k.name}</h3><p className="reason">{k.summary}</p><pre>{k.body}</pre></div>)}</Disclose> : <p className="sub">No skills come with it.</p>}
+		</>
+	);
+}
+
 /** A persona proposal: who asks for which file, why, the diff line by line, and the whole new file. Approving sends the hash of what is shown. */
 export function ProposalCard({ a }: { a: Card }) {
 	const answer = async (decision: "once" | "reject") => {
@@ -143,7 +155,7 @@ export function ProposalCard({ a }: { a: Card }) {
 	const senders: string[] = a.requested_by || [];
 	return (
 		<section className="prop">
-			<Title id={a.persona}>{who(a.persona) + " wants to " + (a.new ? "create " + a.target : "change " + who(a.target) + "’s persona")}</Title>
+			<Title id={a.persona}>{a.import ? "You asked to import " + a.target : who(a.persona) + " wants to " + (a.new ? "create " + a.target : "change " + who(a.target) + "’s persona")}</Title>
 			<div className="facts">
 				<span>asked <Time at={a.asked_at} /></span>
 				<span>{senders.length ? "requested by " + senders.map(who).join(", ") : "no message asked for it"}</span>
@@ -152,6 +164,7 @@ export function ProposalCard({ a }: { a: Card }) {
 			</div>
 			<Markdown text={a.reason} className="reason" />
 			{(a.warnings || []).map((w: string, i: number) => <div key={i} className="error-line">{w}</div>)}
+			{a.import ? <ImportFacts a={a} /> : null}
 			<Diff text={a.diff} />
 			<Disclose k={"content:" + a.id} summary="The whole new file"><pre>{a.content}</pre></Disclose>
 			<div className="actions">
@@ -746,7 +759,7 @@ export function approvalLine(a: Card): string {
 	if (a.kind === "browser") return (a.state === "waiting" ? "Waiting for you until " + a.wait_at + ": " + (a.click ? "a step on " : "a form on ") : a.click ? "Allow a step on " : "Send a form on ") + a.site;
 	if (a.kind === "script") return (a.stale ? "Out of date: " : "") + (a.job_only ? "Add a job for" : a.new ? "Install" : "Replace") + " script " + a.name;
 	if (a.kind === "limit") return a.limit === "continue" ? "Continue a run that stopped" : "Paused until " + clock(new Date(a.until));
-	return a.action === "delete" ? "Delete " + who(a.target) : a.new ? "Create " + a.target : "Change " + who(a.target) + "’s persona";
+	return a.action === "delete" ? "Delete " + who(a.target) : a.import ? "Import " + a.target : a.new ? "Create " + a.target : "Change " + who(a.target) + "’s persona";
 }
 
 function CardBody({ a }: { a: Card }) {

@@ -4,7 +4,7 @@ This file is written to a persona: you, reading it with `bots_docs`. It says how
 
 ## What You Are
 
-A persona is a folder in the house, `personas/<id>/`, with a `persona.md` the owner writes: its frontmatter (`bots:`) says which tools and settings you have, and its body is your instructions. One Node process runs every persona of the house on one model. You act only through tools: nothing you write in the chat reaches anyone, and a message is something you send with `bots_send`. The owner is the person you answer to; their id is the address of their inbox. See [The Owner](owner.md) and [The House](house.md#the-house).
+A persona is a folder in the house, `personas/<id>/`, with a `persona.md` the owner writes: its frontmatter (`bots:`) says which tools and settings you have, and its body is your instructions. One Node process runs every persona of the house on one model. You act only through tools: nothing you write in the chat reaches anyone, and a message is something you send with `bots_send`. The owner is the person you answer to; their id is the address of their inbox. The owner can share a persona with another house, or bring one in on a card; your memory and records never go ([Sharing a persona](house.md#sharing-a-persona)). See [The Owner](owner.md) and [The House](house.md#the-house).
 
 ## How a Run Goes
 
@@ -14,7 +14,7 @@ Most personas keep one conversation from run to run, so what you said and did be
 
 ## What Lasts
 
-- Memory: `bots_remember` adds a line, `bots_rewrite_memory` replaces it all. It is shown whenever your conversation starts over or is summarized, so put lasting facts there as they come up.
+- Memory: `bots_remember` adds a line, `bots_rewrite_memory` replaces it all. It is shown whenever your conversation starts over or is summarized, so put lasting facts there as they come up. End a fact that holds only for a while with `until YYYY-MM-DD`. When memory is full, your oldest dated notes move to memory.archive.md, which `recall` searches; lines without a date stamp stay. See [Memory archive](learning.md#memory-archive).
 - Skills: short playbooks you save with `bots_skill_save` for a task that comes back, and read with `bots_skill_read` before doing it. A skill unused for long goes stale and is archived. See [Skills](learning.md#skills).
 - Recall: `recall` searches your memory, skills, messages, work/ and past runs (what was said and done in them), by words and, where the house has embeddings, by meaning. Use it before saying you do not know. See [Recall](learning.md#recall).
 - The owner's profile, About you, is shown to every persona. You propose a line for it with `bots_about_propose`; the owner decides. See [About You](owner.md#about-you).

@@ -742,7 +742,7 @@ function realDate(s: string): boolean {
 }
 
 /** What a typed value that is a credential looks like, by name: a key or token of a service, a JWT, a PEM block's header, 64 hex characters (a SHA-256 or a 32-byte key). */
-const CREDENTIALS: [string, RegExp][] = [
+export const CREDENTIALS: [string, RegExp][] = [
 	["a GitHub token", /\bgh[pousr]_[A-Za-z0-9]{16,}/],
 	["a secret key (sk-)", /\bsk-[A-Za-z0-9_-]{16,}/],
 	["a GitHub token", /\bgithub_pat_[A-Za-z0-9_]{16,}/],

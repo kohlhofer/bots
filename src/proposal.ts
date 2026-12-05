@@ -18,6 +18,7 @@ import { ADMIN, effectiveRunsOn, optInNames, parsePersona, RESERVED, RETIRED, SH
 import type { ToolCatalog } from "./plugin.ts";
 import { localIso } from "./records.ts";
 import { LOCAL_HOST, type ShellSpec } from "./shell-box.ts";
+import type { Skill } from "./skills.ts";
 import { escapeControls, hasHidden } from "./text.ts";
 import { dropAnswered } from "./pending-cards.ts";
 
@@ -45,6 +46,10 @@ export type Proposal = {
 	archived?: string;
 	/** A delete the owner approved while its persona was running: carried out when that run ends. */
 	approved_at?: string;
+	/** An import (src/persona-share.ts): where it came from, the skills written with persona.md, and what was left out. */
+	source?: string;
+	skills?: Skill[];
+	notes?: string[];
 };
 
 export const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -260,6 +265,9 @@ export function check(
 		const to = value(parsed);
 		if (to > from) raised.set(key, `raises bots.${key} from ${show(from)} to ${show(to)}`);
 	}
+	// Its own token cap: raised, or taken out (then only the house's caps hold it).
+	const capFrom = before?.dailyTokens;
+	if (capFrom !== undefined && (parsed.dailyTokens ?? Infinity) > capFrom) raised.set("daily_tokens", `raises bots.daily_tokens from ${capFrom} to ${parsed.dailyTokens ?? "no cap of its own"}`);
 	const added = parsed.tools.filter((t) => !before?.tools.includes(t));
 	// A name no plugin gives may stay where persona.md already has it, and cannot be added: a typo would otherwise pass as a tool.
 	if (mcpCheck.catalog) {
@@ -480,7 +488,7 @@ export function isProposal(p: unknown): p is Proposal {
 	const strs = (v: unknown) => Array.isArray(v) && v.every((x) => typeof x === "string");
 	for (const k of ["id", "from", "run", "target", "content", "reason", "hash", "asked_at"]) if (typeof o[k] !== "string") return false;
 	// A record from before deletes existed has no `action`; it was a write, and `written` says so before any reader sees it.
-	return (o.action === undefined || o.action === "write" || o.action === "delete") && (o.base === null || typeof o.base === "string") && strs(o.requested_by) && strs(o.warnings) && (o.approved_at === undefined || typeof o.approved_at === "string");
+	return (o.action === undefined || o.action === "write" || o.action === "delete") && (o.base === null || typeof o.base === "string") && strs(o.requested_by) && strs(o.warnings) && (o.approved_at === undefined || typeof o.approved_at === "string") && (o.notes === undefined || strs(o.notes)) && (o.source === undefined || typeof o.source === "string") && (o.skills === undefined || (Array.isArray(o.skills) && o.skills.every((k) => k && typeof k === "object" && ["name", "summary", "body"].every((f) => typeof (k as Record<string, unknown>)[f] === "string"))));
 }
 
 function readDir(dir: string): Proposal[] {
@@ -534,6 +542,7 @@ export function toJson(house: House, p: Proposal, running: boolean) {
 		warnings: p.warnings,
 		hash: p.hash,
 		asked_at: p.asked_at,
+		...(p.source !== undefined ? { import: true, source: p.source, skills: p.skills ?? [], notes: p.notes ?? [] } : {}),
 		...(p.action === "delete" ? { loses: losses(house, p.target, p.base ?? ""), running, approved: !!p.approved_at } : {}),
 	};
 }

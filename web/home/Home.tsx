@@ -2,9 +2,9 @@
 // working now and what is coming up. And the Bots place: every bot with what it is doing. A plugin's section on Home is its module's DOM.
 import { useState, type ReactNode } from "react";
 import {
-	api, canReply, clock, faceOf, FAILED_PREFIX, firstLine, focusOnRender, hopLine, isFailedNotice, kindLabel, needsApproval, ownerOf,
-	passedHere, pluginSections, plural, replyTo, runLink, runOwner, runWho, S, scrollToMessage, sendTo, soon, soonAt, stateOf, statusWord,
-	today, ulidDay, unreadFailures, unreadNotices, who, type Approval, type Message, type PersonaFull, type SurfaceRow,
+	api, ask, canReply, clock, faceOf, FAILED_PREFIX, firstLine, focusOnRender, hopLine, isFailedNotice, kindLabel, needsApproval, ownerOf,
+	passedHere, pluginSections, plural, replyTo, runLink, runOwner, runWho, S, scrollToMessage, sendTo, setPaused, soon, soonAt, spendNotes, stateOf, statusWord,
+	today, ulidDay, unreadFailures, unreadNotices, who, type Approval, type Message, type PersonaFull, type Spend, type SurfaceRow,
 } from "../lib/index.ts";
 import { Avatar } from "../shell/Avatar.tsx";
 import { Icon } from "../shell/Icon.tsx";
@@ -19,6 +19,7 @@ import { render } from "../ui/rerender.ts";
 import { useHouse } from "../data/queries.ts";
 import { useUi } from "../state/ui.ts";
 import { Time } from "../ui/Time.tsx";
+import { ImportForm } from "../setup/Share.tsx";
 
 // The system's "<id> has an error in persona.md" message while that persona is still in the errors list: its To fix row says the same.
 const loadError = (m: Message) => m.from === "bots" && m.id.startsWith("load-") && !!m.about && m.about in S.errors;
@@ -285,6 +286,22 @@ const GroupView = ({ g }: { g: Group }) => (
 );
 
 /** The first thing to do in a house that has not been used: the example persona and the admin, by the names this house gave them. */
+// The spend caps (docs/model.md, Spend caps): from 80% of a cap a soft note, at it a warmer one that says what waits. Each line goes where its
+// cap is set: the house's to Settings, General, a bot's own to its Setup page.
+function SpendNote({ spend, personas }: { spend: Spend | null; personas: PersonaFull[] }) {
+	const notes = spendNotes(spend, personas);
+	if (!notes.length) return null;
+	const reached = notes.some((n) => n.level === "reached");
+	return (
+		<section className={"spend-note" + (reached ? " reached" : "")} role="status" aria-label="Token caps">
+			{notes.map((n) => (
+				<a key={n.key} className={"line " + n.level} href={n.persona ? "#/p/" + encodeURIComponent(n.persona) + "/setup" : "#/settings/general"}>{n.text}</a>
+			))}
+			<p className="why">{reached ? "Until it resets, schedules, jobs, messages between bots, goals and agents’ requests wait in the inbox. Your own messages still run." : "At the cap, work nobody asked for just now waits until it resets. Your own messages always run."}</p>
+		</section>
+	);
+}
+
 function FirstRun({ ids }: { ids: string[] }) {
 	const hello = ids.includes("example") ? "say hello to " + who("example") + " in the box above" : "";
 	const ask = ids.includes("admin") ? "ask " + who("admin") + " for a new persona" : "";
@@ -305,6 +322,33 @@ function Picker({ ids }: { ids: string[] }) {
 			</select>
 			<span className="chev"><Icon name="chev" size={14} /></span>
 		</label>
+	);
+}
+
+/** Pause all asks first: it stops every run going and starts nothing until Resume all. */
+function askPauseAll() {
+	ask({
+		title: "Pause every bot?",
+		body: ["What runs now stops, as if you pressed Stop on it, and nothing new starts. Messages wait, schedules are skipped, and it holds across a restart until you resume."],
+		confirm: "Pause all",
+		danger: true,
+		run: () => setPaused(null, true),
+	});
+}
+
+/** What Home says while every bot is paused, with the button that lifts it. */
+function HousePaused({ since }: { since: string }) {
+	const [busy, setBusy] = useState(false);
+	return (
+		<div className="paused-note" role="status">
+			<Icon name="pause" size={18} />
+			<div><div className="lead">Every bot is paused</div><div className="muted">{"Since " + clock(new Date(since)) + ". Messages wait, and run when you resume."}</div></div>
+			<button className="btn" aria-disabled={busy ? "true" : undefined} onClick={async () => {
+				if (busy) return;
+				setBusy(true);
+				try { await setPaused(null, false); } catch (err) { alert((err as Error).message); } finally { setBusy(false); }
+			}}>Resume all</button>
+		</div>
 	);
 }
 
@@ -346,7 +390,9 @@ export function HomeMain() {
 	// The plugins' sections: each is drawn only when it has something waiting, so it counts against "Nothing needs you".
 	const plugged = pluginSections("home");
 	const now = personas.filter((p) => p.running || p.pending);
-	const next = personas.filter((p) => p.next_fire && !p.running && !p.pending).sort((a, b) => a.next_fire!.localeCompare(b.next_fire!)).slice(0, 3);
+	// Bots the owner paused one by one; while the whole house is paused its note says it for all of them.
+	const held = h.housePaused ? [] : personas.filter((p) => p.owner_paused && !p.running);
+	const next = personas.filter((p) => p.next_fire && !p.running && !p.pending && !p.owner_paused).sort((a, b) => a.next_fire!.localeCompare(b.next_fire!)).slice(0, 3);
 
 	return (
 		<main className="home">
@@ -355,7 +401,9 @@ export function HomeMain() {
 				<Composer id="home" placeholder="What should happen?" big picker={ids.length ? <Picker ids={ids} /> : null} onSend={async (text, files) => { await sendTo(homeTo, text, null, files); location.hash = chatHref(homeTo); }} />
 				<div className="hint">Enter sends · Shift+Enter for a new line</div>
 			</div>
+			<SpendNote spend={h.spend} personas={personas} />
 			<div className="needs">
+				{h.housePaused ? <HousePaused since={h.housePaused} /> : null}
 				<h2 id="needs-h" tabIndex={-1}>Needs you</h2>
 				{groups.length || plugged.length || viewed.n ? (
 					<>
@@ -377,7 +425,15 @@ export function HomeMain() {
 						</div>
 					</>
 				) : null}
-				{next.length ? (
+				{held.length ? (
+					<>
+						<h2>Paused</h2>
+						<div className="list">
+							{held.map((p) => <a key={p.id} className="item" href={chatHref(p.id)}><Avatar id={p.id} state="asleep" /><div><div className="head"><span className="name">{who(p.id)}</span><span>{"since " + clock(new Date(p.owner_paused!))}</span></div><div className="muted">Messages wait. Resume it in its chat.</div></div></a>)}
+						</div>
+					</>
+				) : null}
+				{next.length && !h.housePaused ? (
 					<>
 						<h2>Coming up</h2>
 						<div className="list">
@@ -385,6 +441,8 @@ export function HomeMain() {
 						</div>
 					</>
 				) : null}
+				{/* Out of the way at the foot, and it asks first: one press here stops the whole house. */}
+				{ids.length && !h.housePaused ? <p className="pause-all"><button className="link" onClick={askPauseAll}><Icon name="pause" size={14} />Pause every bot</button></p> : null}
 			</div>
 		</main>
 	);
@@ -405,6 +463,13 @@ export function BotsBar() {
 	);
 }
 
+/** How a bot is added: ask Admin, or import one someone shared (the form opens in place). */
+function AddBot() {
+	const [open, setOpen] = useState(false);
+	if (open) return <ImportForm onClose={() => setOpen(false)} />;
+	return <p className="sub">To add a bot, <a href="#/p/admin">ask admin</a>, or <button className="inline-link" onClick={() => setOpen(true)}>import one</button>.</p>;
+}
+
 export function BotsMain() {
 	const h = useHouse();
 	useUi();
@@ -419,7 +484,7 @@ export function BotsMain() {
 				<h2>{n ? "Pick a bot to talk to" : "No bots yet"}</h2>
 				<p>{n ? "Choose one from the list, or write to any of them at once." : "Ask admin to make the first one."}</p>
 				{n ? <a className="btn soft" href="#/"><Icon name="compose" size={16} />New message</a> : null}
-				<p className="sub">To add a bot, <a href="#/p/admin">ask admin</a>.</p>
+				<AddBot />
 			</div>
 			{n || broken.length ? (
 				<div className="list">
@@ -444,7 +509,7 @@ export function BotsMain() {
 			) : (
 				<div className="empty">No bots yet.</div>
 			)}
-			<p className="sub bots-new">To add a bot, <a href="#/p/admin">ask admin</a>.</p>
+			<div className="bots-new"><AddBot /></div>
 		</main>
 	);
 }

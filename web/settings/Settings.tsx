@@ -7,7 +7,7 @@
 // The page's own state (the open form, a plugin being added, an apply on its way, an update, a check) lives in SettingsMain, which stays
 // mounted while Settings is open, and reaches its sections through a context.
 import { createContext, useContext, useEffect, useReducer, useRef, type ReactNode } from "react";
-import { api, appsTabHref, appsTabOf, appsTabs, appsTabSection, clock, hue, kTokens, loadSettings, OWN_VIEW_TABS, route, S, settingsTabs, who, type Route } from "../lib/index.ts";
+import { api, appsTabHref, appsTabOf, appsTabs, appsTabSection, clock, hue, kTokens, loadSettings, OWN_VIEW_TABS, route, S, settingsTabs, usdWords, useWords, who, type Route } from "../lib/index.ts";
 import { AppsSection, PluginAppsSection } from "../apps/Apps.tsx";
 import { DomHost } from "../shell/DomHost.tsx";
 import { PluginViewBody } from "../plugins/View.tsx";
@@ -107,7 +107,7 @@ function useSettingsUi() {
 		const f = settingsOf()?.edit?.fields;
 		let form: Form = {};
 		if (f && which === "owner") form = { name: f.owner.explicit || "" };
-		else if (f && which === "limits") form = Object.fromEntries(f.limits.map((l: Json) => [l.key, String(l.file)]));
+		else if (f && which === "limits") form = Object.fromEntries(f.limits.map((l: Json) => [l.key, l.file == null ? "" : String(l.file)]));
 		else if (f && which.startsWith("plugin:")) {
 			const p = (f.plugins || []).find((x: Json) => "plugin:" + x.plugin === which);
 			form = p ? Object.fromEntries(p.fields.map((x: Json) => [x.id, x.kind === "yesno" ? (x.file == null ? x.default === true : x.file === true) : x.file == null ? "" : String(x.file)])) : {};
@@ -471,7 +471,7 @@ export function SettingsMain() {
 function TabBody({ tab, d, e }: { tab: string; d: Json; e: Json }) {
 	const placed = (where: string) => ((e && e.fields && e.fields.plugins) || []).filter((p: Json) => (p.place || "general") === where);
 	const pluginCards = (where: string) => placed(where).map((p: Json) => <CardOf key={p.plugin} label={cap(p.plugin)}><PluginSettings e={e} p={p} /></CardOf>);
-	if (tab === "model") return <><CardOf label="Model"><ModelSection m={d.model} e={e} /></CardOf>{pluginCards("model")}</>;
+	if (tab === "model") return <><CardOf label="Model"><ModelSection m={d.model} e={e} /></CardOf><CardOf label="Tokens used"><UseSection /></CardOf>{pluginCards("model")}</>;
 	if (tab === "plugins") return <PluginsSection p={d.plugins} e={e} />;
 	if (tab === "system") return <>{e ? <CardOf label="Who can open this page"><AccessSection e={e} /></CardOf> : null}<CardOf label="Updates"><UpdatesSection d={d} /></CardOf><CardOf label="Notifications"><PushSection /></CardOf><CardOf label="This computer"><ComputerSection c={d.computer} /></CardOf></>;
 	if (e && e.fields) return <><CardOf label="You"><YouSection e={e} /></CardOf><CardOf label="Limits"><LimitsSection e={e} /></CardOf>{pluginCards("general")}</>;
@@ -669,10 +669,12 @@ function LimitsSection({ e }: { e: Json }) {
 	const open = ui.ed.open === "limits";
 	const save = () => {
 		const form = ui.edRef.current.form;
-		const set: Record<string, string | number> = {};
+		const set: Record<string, string | number | null> = {};
 		for (const l of ls) {
 			const t = String(form[l.key] == null ? "" : form[l.key]).trim();
-			if (t === String(l.file)) continue;
+			if (t === (l.file == null ? "" : String(l.file))) continue;
+			// A cap left empty is no cap: the key comes out of bots.yaml.
+			if (l.optional && t === "") { set[l.key] = null; continue; }
 			if (l.kind === "int") {
 				if (!/^\d+$/.test(t)) { ui.setEd({ msg: l.label + " must be a whole number." }); return; }
 				set[l.key] = Number(t);
@@ -685,8 +687,28 @@ function LimitsSection({ e }: { e: Json }) {
 		<>
 			<Head title="Limits" aside={canEdit(e) && !open ? <EditLink which="limits" /> : null} />
 			{open
-				? <>{ls.map((l) => <Row key={l.key} k={l.label}><Field k={l.key} inputMode={l.kind === "int" ? "numeric" : "text"} label={l.label} /><Help>{l.help}</Help></Row>)}<FormActions save={save} /></>
-				: ls.map((l) => <Row key={l.key} k={l.label}>{String(l.running)}<Waits running={l.running} file={l.file} shown={false} /><Help>{l.help}</Help></Row>)}
+				? <>{ls.map((l) => <Row key={l.key} k={l.label}><Field k={l.key} inputMode={l.kind === "int" ? "numeric" : "text"} label={l.label} placeholder={l.optional ? "No cap" : undefined} /><Help>{l.help}</Help></Row>)}<FormActions save={save} /></>
+				: ls.map((l) => <Row key={l.key} k={l.label}>{l.running == null ? "No cap" : l.optional ? Number(l.running).toLocaleString("en-US") : String(l.running)}<Waits running={l.running} file={l.file} shown={false} /><Help>{l.help}</Help></Row>)}
+		</>
+	);
+}
+
+// ---- the tokens the model used (docs/model.md, Spend caps) ----
+// Today and this month against the house's caps, then each bot that used any today, most first. A price shows only for a model that has one.
+
+function UseSection() {
+	useHouse();
+	const s = S.spend;
+	if (!s) return <><Head title="Tokens used" /><Row k="Today">Not known yet</Row></>;
+	const used = S.personas.filter((p) => p.spend && p.spend.tokens > 0).sort((a, b) => b.spend!.tokens - a.spend!.tokens);
+	const level = (l: { level: string }) => (l.level === "reached" ? <Help>Reached: unattended work waits until it resets.</Help> : l.level === "near" ? <Help>Past 80% of the cap.</Help> : null);
+	return (
+		<>
+			<Head title="Tokens used" />
+			<Row k="Today"><span className={s.today.level === "ok" ? "" : "accent"}>{useWords(s.today) + usdWords(s.today.cost)}</span>{level(s.today)}</Row>
+			<Row k="This month"><span className={s.month.level === "ok" ? "" : "accent"}>{useWords(s.month) + usdWords(s.month.cost)}</span>{level(s.month)}</Row>
+			{used.length ? <Row k="Today, by bot">{used.map((p) => <div key={p.id}>{who(p.id) + ": " + useWords(p.spend!) + usdWords(p.spend!.cost)}</div>)}</Row> : null}
+			<Help>{"Every call to the model counts: runs, helpers, the checks, the goal judge, summaries and builds. Tokens are what the model was sent fresh and wrote; cache reads are left out, though the price includes them. The caps are under General, Limits" + (s.today.cap == null && s.month.cap == null ? "; none is set." : ".") + " A bot’s own cap is on its Setup page."}</Help>
 		</>
 	);
 }

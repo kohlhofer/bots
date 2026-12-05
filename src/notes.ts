@@ -12,9 +12,17 @@ import { askedLine, isObj, isOrigin, isStr, readCardFile } from "./approval.ts";
 import type { RunState } from "./docs.ts";
 import type { Origin } from "./gate.ts";
 import { ulid, writeAtomic, type House } from "./house.ts";
+import { ARCHIVE_NAME } from "./memory-archive.ts";
 import { dropAnswered } from "./pending-cards.ts";
 import { localIso } from "./records.ts";
 import { escapeControls } from "./text.ts";
+import { recordDecision } from "./decisions.ts";
+
+/** Why a note was held, as the decision log says it. */
+export const heldReason = (why: HeldWhy, owner: string): string => (why === "browsed" ? "the run opened a web page" : why === "tainted" ? "the run read text from outside" : `${owner} did not start the run alone`);
+/** One held-note line of the decision log: the note's text is never in it. */
+const decideNote = (house: House, c: Pick<NoteCard, "id" | "persona" | "run" | "why">, outcome: string, now: number, by?: string) =>
+	recordDecision(house, { kind: "note", source: "held-note", persona: c.persona, run: c.run, op: "memory", outcome, reason: heldReason(c.why, house.owner.name), card: c.id, ...(by ? { by } : {}) }, now);
 
 /** Held notes waiting per persona: past this, a note is not held and the persona is told to wait. */
 export const MAX_HELD_NOTES = 20;
@@ -86,7 +94,10 @@ export async function holdNote(env: HoldEnv, api: ToolExecutionApi, context: Con
 	if (readNote(env.house, fixed.id)) return heldText(owner, req.why);
 	const pending = readPendingNotes(env.house).filter((c) => c.persona === req.persona);
 	if (pending.some((c) => c.line === req.line)) return heldText(owner, req.why);
-	if (pending.length >= MAX_HELD_NOTES) return `Not saved: ${MAX_HELD_NOTES} of your notes already wait for ${owner}. Say what is worth keeping in your answer instead.`;
+	if (pending.length >= MAX_HELD_NOTES) {
+		recordDecision(env.house, { kind: "refused", source: "held-note", persona: req.persona, run: req.run?.runId ?? "", op: "memory", reason: `${MAX_HELD_NOTES} notes already wait` }, env.now());
+		return `Not saved: ${MAX_HELD_NOTES} of your notes already wait for ${owner}. Say what is worth keeping in your answer instead.`;
+	}
 	const card: NoteCard = {
 		id: fixed.id,
 		persona: req.persona,
@@ -99,6 +110,7 @@ export async function holdNote(env: HoldEnv, api: ToolExecutionApi, context: Con
 	};
 	card.hash = noteHash(card);
 	writeAtomic(path.join(dirs(env.house).pending, `${card.id}.json`), JSON.stringify(card, null, 2));
+	decideNote(env.house, card, "held for you", env.now());
 	env.log(`EVENT note-held ${card.id} ${req.persona} ${req.why}`);
 	env.noteAdded?.(card);
 	return heldText(owner, req.why);
@@ -119,7 +131,7 @@ export const noteJson = (c: NoteCard, name: (id: string) => string, ownerId: str
 });
 
 /** Keep appends the line to memory.md (once: a line already there is not added again); Drop ends the card. Nothing is told to the persona. */
-export function answerNote(env: { house: House; now(): number; log(line: string): void; changed?(c: NoteCard): void }, id: string, decision: string, body: Record<string, unknown>): { status: number; body: unknown } {
+export function answerNote(env: { house: House; now(): number; log(line: string): void; changed?(c: NoteCard): void; archive?(persona: string): void }, id: string, decision: string, body: Record<string, unknown>): { status: number; body: unknown } {
 	const found = readNote(env.house, id);
 	if (!found || found.done) return { status: 404, body: { error: `no pending approval ${id}` } };
 	const c = found.card;
@@ -132,12 +144,16 @@ export function answerNote(env: { house: House; now(): number; log(line: string)
 			old = fs.readFileSync(file, "utf8");
 		} catch {}
 		const already = old.split("\n").some((l) => isNoteLine(l, c.line));
+		decideNote(env.house, c, body.always === true && KEEPABLE.includes(c.why) ? "kept, and its notes from now on" : "kept", env.now(), env.house.owner.id);
 		if (!already) fs.appendFileSync(file, `${old && !old.endsWith("\n") ? "\n" : ""}- ${new Date(env.now()).toISOString()} ${c.line}\n`);
+		// Memory over its budget moves its oldest dated notes to the archive; the kept line, now the newest, stays.
+		if (!already) env.archive?.(c.persona);
 		// "Keep its notes from now on": the standing keep, for the reasons it covers.
 		if (body.always === true && KEEPABLE.includes(c.why)) setKeeps(env.house, c.persona, true, env.now());
 		env.log(`EVENT note-kept ${c.id} ${c.persona}${body.always === true ? " always" : ""}`);
 		return finish(env, c, "kept", { status: 200, body: { ok: true } });
 	}
+	decideNote(env.house, c, "discarded", env.now(), env.house.owner.id);
 	env.log(`EVENT note-dropped ${c.id} ${c.persona}`);
 	return finish(env, c, "dropped", { status: 200, body: { ok: true } });
 }
@@ -232,10 +248,25 @@ export function undoNote(env: { house: House; now(): number; log(line: string): 
 	} catch {
 		return { status: 409, body: { error: `${c.persona} has no memory any more` } };
 	}
-	const at = lines.findLastIndex((l) => isNoteLine(l, c.line));
-	if (at < 0) return { status: 409, body: { error: `the line is no longer in ${c.persona}'s memory; it may have been rewritten since` } };
-	lines.splice(at, 1);
-	writeAtomic(file, lines.join("\n"));
+	let at = lines.findLastIndex((l) => isNoteLine(l, c.line));
+	// A note that memory.archive.md took since (src/memory-archive.ts) is taken out of there, so recall does not find it either.
+	if (at < 0) {
+		const archive = path.join(env.house.personaDir(c.persona), ARCHIVE_NAME);
+		try {
+			lines = fs.readFileSync(archive, "utf8").split("\n");
+		} catch {
+			lines = [];
+		}
+		at = lines.findLastIndex((l) => isNoteLine(l, c.line));
+		if (at < 0) return { status: 409, body: { error: `the line is no longer in ${c.persona}'s memory; it may have been rewritten since` } };
+		decideNote(env.house, c, "taken out of memory by Undo", env.now(), env.house.owner.id);
+		lines.splice(at, 1);
+		writeAtomic(archive, lines.join("\n"));
+	} else {
+		decideNote(env.house, c, "taken out of memory by Undo", env.now(), env.house.owner.id);
+		lines.splice(at, 1);
+		writeAtomic(file, lines.join("\n"));
+	}
 	c.undone_at = localIso(env.now());
 	writeAtomic(path.join(dirs(env.house).done, `${c.id}.json`), JSON.stringify(c, null, 2));
 	env.log(`EVENT note-undone ${c.id} ${c.persona}`);

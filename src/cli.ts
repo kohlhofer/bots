@@ -4,6 +4,7 @@
 //   node src/cli.ts init [path] [flags]  make a house from house-template/ with the owner's name, a model block and the token
 //   node src/cli.ts send <to> <text...>   a message from the owner into a persona's inbox
 //   node src/cli.ts run <persona>         a manual run at the owner's priority
+//   node src/cli.ts pause [persona] | resume [persona]   the owner's pause of one persona, or with no persona of the whole house
 //   node src/cli.ts config check [--no-probe]  load bots.yaml, print the model it resolves to (no key) and ask the server; exit 1 file, 2 server
 //   node src/cli.ts migrate-reflect       remove every persona's own tidy-memory schedule (the weekly review does it)
 //   node src/cli.ts connection list | set <name> [slot] | delete <name> [slot]
@@ -14,6 +15,8 @@
 //                                         what runs, a new release, a signed-in browser, the login agent (src/update-cli.ts, src/service.ts)
 //   node src/cli.ts skill import <persona> <path> [--name x] [--summary y] [--replace]
 //                                         an agentskills.io SKILL.md, local and text only, as a persona's skill
+//   node src/cli.ts persona export <persona> [folder|file.zip] | persona import <folder|file.zip|github url> [--as id]
+//                                         a persona to share, and one shared, as a card on Approvals (src/persona-share.ts)
 import "./pool-size.ts";
 import fs from "node:fs";
 import path from "node:path";
@@ -26,6 +29,7 @@ import { House, PERSONA, TOKEN, ulid } from "./house.ts";
 import { pluginCommand } from "./plugin-cli.ts";
 import { migrateReflect } from "./reflect.ts";
 import { skillCommand } from "./skill-import.ts";
+import { personaCommand } from "./persona-share.ts";
 import { realServiceEnv, serviceCommand } from "./service.ts";
 import { onCrash, startUp, type Started } from "./up.ts";
 import { openCommand, updateCommand, versionCommand } from "./update-cli.ts";
@@ -96,6 +100,11 @@ switch (cmd) {
 	case "run":
 		console.log(JSON.stringify(await api("POST", "/api/runs", { persona: args[0] })));
 		break;
+	case "pause":
+	case "resume":
+		if (args.length > 1 || (args[0] !== undefined && !PERSONA.test(args[0]))) throw new Error(`usage: ${cmd} [persona]`);
+		console.log(JSON.stringify(await api("POST", `/api/${cmd}`, args[0] === undefined ? { all: true } : { persona: args[0] })));
+		break;
 	case "migrate-reflect": {
 		const lines = migrateReflect(new House(houseDir));
 		console.log(lines.length ? lines.join("\n") : "Nothing to remove: no persona has a tidy-memory schedule.");
@@ -110,6 +119,14 @@ switch (cmd) {
 	case "skill":
 		process.exitCode = skillCommand(houseDir, args);
 		break;
+	case "persona": {
+		let token: string | undefined;
+		try {
+			token = fs.readFileSync(tokenPath(), "utf8").trim();
+		} catch {}
+		process.exitCode = await personaCommand(new House(houseDir), args, { api, out: (l) => console.log(l), err: (l) => console.error(l), token });
+		break;
+	}
 	case "browser":
 		process.exitCode = await browserCommand(houseDir, args);
 		break;
@@ -130,6 +147,6 @@ switch (cmd) {
 		process.exitCode = await serviceCommand(args, realServiceEnv(portOf()));
 		break;
 	default:
-		console.error("usage: cli.ts init [path] | up | status | version | update [--check] [--to <tag>] | open | service install|uninstall|status | send <to> <text...> | run <persona> | migrate-reflect | config check | connection list|set|delete | skill import <persona> <path> | browser setup | plugins [folder]");
+		console.error("usage: cli.ts init [path] | up | status | version | update [--check] [--to <tag>] | open | service install|uninstall|status | send <to> <text...> | run <persona> | pause [persona] | resume [persona] | migrate-reflect | config check | connection list|set|delete | skill import <persona> <path> | persona export <persona> [dir] | persona import <path|url> | browser setup | plugins [folder]");
 		process.exit(2);
 }

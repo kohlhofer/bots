@@ -28,8 +28,9 @@ export type Effect = "read" | "write";
  * PluginPersona.schedules, the cron expressions a persona runs on. 9: declarative pages, a page drawn by the core from a view the plugin's
  * service answers (PluginPage.query, PluginService.views and actions), with no code of the plugin's in the page. 10: the page SDK, a page
  * module that imports /ui/app/sdk-v1.js and default-exports a React component (`sdk = 1`), drawn with the page's own React and cache.
+ * 11: PluginPersona.paused, the owner's pause. 12: ServiceEnv.personas, every persona with its name and the face the page draws for it, for a service that shows the house elsewhere.
  */
-export const PLUGIN_API = 10;
+export const PLUGIN_API = 12;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -222,11 +223,19 @@ export type ServiceEnv = PluginEnv & {
 	name(id: string): string;
 	/** Why a persona cannot take a request: not one of this house, or its persona.md has an error. Undefined when it can. */
 	personaProblem(id: string): "missing" | "broken" | undefined;
+	/** Every persona of the house (API 11): its id, its display name and its face as the page draws it (faceOf in web/lib/status.ts). */
+	personas(): Promise<readonly PluginPersonaState[]>;
 	/** Whether text carries the page's bearer token or any 16 characters of it. The core already refuses such a socket frame or route reply; this is for what a plugin sends elsewhere. */
 	holdsToken(text: string): boolean;
 	/** Writes the request to the persona as a relayed request (kind voice) and wakes it at the owner's priority. A saved secret in it is replaced first. */
 	relay(persona: string, request: string, opts: RelayOpts): { ok: true; id: string; thread: string } | { ok: false; error: string };
 };
+
+/**
+ * A persona as the page's sidebar shows it: `failed` its persona.md has an error, `waiting` a card waits on the owner, `working` a run is going,
+ * `unread` it wrote to the owner and he has not read it, `asleep` it is paused, else `idle`; the first that holds wins.
+ */
+export type PluginPersonaState = { readonly id: string; readonly name: string; readonly face: "failed" | "waiting" | "working" | "unread" | "asleep" | "idle" };
 
 /** A GET or POST to /api/plugins/<plugin>/<path>, after the core checked the bearer token. A POST's body is JSON of at most 64 KB. */
 export type PluginRequest = {
@@ -406,6 +415,8 @@ export type PluginPersona = {
 	readonly admin: boolean;
 	/** The cron expressions it runs on: persona.md's `bots.schedule` and its own schedule.json's repeating entries (API 8). */
 	readonly schedules: readonly string[];
+	/** The owner paused it, alone or with the whole house (API 11): nothing of it starts and its messages wait until the owner resumes it. Absent before API 11. */
+	readonly paused?: boolean;
 };
 
 /** One run as its record says (API 8): what started it and how it ended. Read only; a persona's own records are runs/YYYY-MM-DD/<id>.json. */

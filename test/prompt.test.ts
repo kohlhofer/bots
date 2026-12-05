@@ -100,7 +100,7 @@ test("the schedules section lists Alex's and the persona's own, and what does no
 test("a long memory shows its tail from a line boundary, with the cut marked", () => {
 	const memory = Array.from({ length: 50 }, (_, i) => `- note ${i}\n`).join("");
 	const p = memorySection(memory, 100);
-	assert.ok(p.includes("[earlier notes cut: showing the last 100 characters of memory.md]"));
+	assert.ok(p.includes("[earlier notes cut: showing the last 100 characters of memory.md. Its lines without a date stamp alone are over that"));
 	assert.ok(p.endsWith("\n> - note 49"));
 	assert.ok(!p.includes("- note 1\n"));
 	const { tail, cut } = memoryTail(memory, 100);

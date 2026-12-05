@@ -1,0 +1,24 @@
+.cp-page { max-width: 720px; }
+.cp-intro { display: flex; gap: 16px; align-items: center; margin: 0 0 18px; }
+.cp-intro p { margin: 0; line-height: 1.5; }
+.cp-intro-fig { flex: none; width: 64px; height: 64px; display: grid; place-items: center; }
+.cp-intro-fig .bot { width: 60px; height: 60px; }
+.cp-warn { padding: 10px 14px; margin: 0 0 14px; border-radius: 12px; background: var(--bg, #fff); line-height: 1.45; }
+.cp-list { list-style: none; margin: 0 0 20px; padding: 0; }
+.cp-row { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--rule); flex-wrap: wrap; }
+.cp-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--rule); }
+.cp-row.on .cp-dot { background: #3aa56b; box-shadow: 0 0 0 4px rgb(58 165 107 / .18); }
+.cp-who { flex: 1; min-width: 180px; }
+.cp-name { font-weight: 600; }
+.cp-talks { display: flex; align-items: center; gap: 8px; }
+.cp-vol { border: 0; background: var(--tint); border-radius: 10px; padding: 6px 10px; }
+.cp-setup, .cp-done, .cp-wait { padding: 4px 0 0; margin: 0 0 18px; }
+.cp-setup .app-in { margin-bottom: 10px; background: var(--bg, #fff); }
+.cp-label { display: block; font-size: 13px; margin: 8px 0 4px; }
+.cp-wait { display: flex; gap: 14px; align-items: center; }
+.cp-wait > div:nth-child(2) { flex: 1; }
+.cp-spin { flex: none; width: 22px; height: 22px; border-radius: 50%; border: 3px solid var(--rule); border-top-color: var(--accent, #e8603c); animation: cp-spin 0.9s linear infinite; }
+@keyframes cp-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .cp-spin { animation: none; } }
+.cp-notice { margin: 0 0 12px; }
+.cp-foot { margin-top: 18px; }

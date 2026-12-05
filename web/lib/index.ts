@@ -2,7 +2,7 @@
 // place, so a page names what it uses without knowing which module holds it.
 export * from "./types.ts";
 export { appsTabHref, appsTabOf, appsTabs, appsTabSection, pageHref, pageOf, pluginRemovesApp, pluginSections, pluginWide, settingsTabs, sidebarPages } from "../plugins/host.ts";
-export { archivedBody, load, loadCast, loadConnections, loadSettings, loadSetup, S, shownRuns, soon } from "../data/server.ts";
+export { archivedBody, load, loadCast, loadConnections, loadSettings, loadSetup, S, setPaused, shownRuns, soon } from "../data/server.ts";
 export { draft, expanded, opened, picked, sending } from "../state/ui.ts";
 export { ICONS } from "../shell/icons.ts";
 export { focusOnRender } from "./late.ts";
@@ -10,8 +10,9 @@ export { api, upload } from "./net.ts";
 export { inSettings, OWN_VIEW_TABS, route, runLink, scrollPage, toBottom } from "./router.ts";
 export { ago, clock, dayLabel, dur, fullDate, shortDay, soonAt, today, ulidDay } from "./time.ts";
 export { hue, who } from "./people.ts";
-export { canReply, faceOf, FAILED_PREFIX, houseMood, firstLine, isFailedNotice, kindLabel, kTokens, modelWords, needsApproval, ownerOf, plural, runningRun, runOwner, runsPaused, runStatus, runTask, runWho, stateOf, statusWord, taskName, taskVerb, TRIGGER, unreadFailures, unreadMessages, unreadNotices, workingOn, type BotState } from "./status.ts";
+export { canReply, faceOf, FAILED_PREFIX, houseMood, firstLine, isFailedNotice, kindLabel, kTokens, modelWords, needsApproval, ownerOf, pausedByOwner, plural, runningRun, runOwner, runsPaused, runStatus, runTask, runWho, stateOf, statusWord, taskName, taskVerb, TRIGGER, unreadFailures, unreadMessages, unreadNotices, workingOn, type BotState } from "./status.ts";
 export { hopLine, passedHere, sendTo } from "./messages.ts";
+export { capHolds, spendNotes, tokensShort, usdWords, useWords, type SpendNote } from "./spend.ts";
 export { replyTo, scrollToMessage } from "./chat.ts";
 export * as chatState from "./chat.ts";
 export { connState, secretFields, secretProblem } from "./conn.ts";

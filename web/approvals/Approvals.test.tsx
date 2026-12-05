@@ -525,6 +525,19 @@ describe("persona proposals", () => {
 		expect(posts(p.s).map((c: Any) => c.body)).toEqual([{ decision: "reject" }, { decision: "once", hash: "hp" }]);
 	});
 
+	test("an import says it was yours, what was left out and each skill it brings, and approves with the hash", async () => {
+		const p = await page();
+		const row = await rowOf(p, proposal({ persona: "bots", requested_by: ["alex"], import: true, new: true, target: "greeter", source: "https://github.com/o/r/tree/main/greeter", reason: "Imported from https://github.com/o/r/tree/main/greeter.", notes: ["tool made_up left out: no plugin here gives it"], skills: [{ name: "morning", summary: "Say good morning", body: "Say it." }] }));
+		const text = words(row);
+		expect(text).toMatch(/You asked to import greeter/);
+		expect(text).toContain("Left out (1)");
+		expect(text).toContain("With 1 skill: morning");
+		p.s.on("POST", /^\/api\/approvals\//, () => ({ ok: true }));
+		await press(button(row, "Approve"));
+		expect(posts(p.s).map((c: Any) => c.body)).toEqual([{ decision: "once", hash: "hp" }]);
+		expect(p.ap.approvalLine(proposal({ import: true, new: true, target: "greeter" }))).toBe("Import greeter");
+	});
+
 	test("a delete proposal says what goes, and once approved offers only to cancel it", async () => {
 		const p = await page();
 		const del = proposal({ action: "delete", loses: { memory_lines: 4, own_schedules: [{ id: "morning", what: "daily 07:00", note: "brief" }], alex_schedules: 1, inbox_waiting: 2 }, base: "persona text" });

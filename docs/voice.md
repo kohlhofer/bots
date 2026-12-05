@@ -62,6 +62,7 @@ For the first try in a room, each turn leaves one line in the house log (`~/Libr
 
 ## What it holds to
 
+- A companion device on the desk is one more client of this bridge and desk ([Companion](companion.md)): it speaks the page's own frames, holds the session only while it is used, and is busy for the page while it holds it, as a page is for it. A companion may be set to talk to a persona other than `voice.persona`: it attaches with that persona, and the bridge opens a session whose instructions name it and whose `start_task` asks it.
 - One page at a time: a second one is told "Voice is busy on another device" and closed. The same page coming back after a lock replaces its stale socket.
 - The model's session closes 20 seconds after the page goes, so the voice server's one realtime slot per model is not held for nothing; a page open 10 minutes with nothing said or heard (a turn that was cleared, a frame that only says audio is running and a cut reply do not count; a reply that was heard, an answer, a cancel and a play do), or a session of two hours, ends with a sentence. A turn is at most 60 seconds, a frame at most 64 KB.
 - Nothing the page is sent holds the voice key or the bots token. The voice server's errors reach the page as a code and a plain sentence, never its own text.

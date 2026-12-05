@@ -26,6 +26,10 @@ describe("the figures", () => {
 		expect(faceOf({ ...p, running: false })).toBe("unread");
 		expect(faceOf({ ...p, running: false, unread: 0 })).toBe("asleep");
 		expect(faceOf({ ...p, running: false, unread: 0, paused: null })).toBe("idle");
+		expect(faceOf({ ...p, running: false, unread: 0, paused: null, owner_paused: "2026-12-04T09:00:00Z" }), "paused by the owner, it sleeps too").toBe("asleep");
+		s.S.housePaused = "2026-12-04T09:00:00Z";
+		expect(faceOf({ ...p, running: false, unread: 0, paused: null }), "and while the whole house is paused").toBe("asleep");
+		s.S.housePaused = null;
 		s.S.approvals = [{ id: "a1", kind: "script", persona: "ops", asked_at: "2026-12-04T10:00:00Z" }];
 		expect(faceOf(p), "a card waiting on the owner beats working").toBe("waiting");
 		s.S.approvals = [{ id: "a2", kind: "browser", persona: "ops", state: "sent", asked_at: "2026-12-04T10:00:00Z" }];

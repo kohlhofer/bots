@@ -23,9 +23,9 @@ Four tools:
 - `read_replies` `{thread, after?, wait_seconds?}`: the request's status and the persona's answers in full, oldest first. It waits up to `wait_seconds` (default 25, at most 50) while the persona is still at work. `after` is the id of the last reply read.
 - `recent_requests`: the agent's last 20 requests and their status.
 
-A status is `queued`, `working`, `waiting_for_owner` (a step waits on a card for you), `handed_off` (the persona asked another persona and will answer once that one does), `answered`, `finished_silent`, `failed` or `expired` (nothing came back for 6 hours). An agent may have 5 requests open at once and make 30 an hour.
+A status is `queued`, `working`, `waiting_for_owner` (a step waits on a card for you), `handed_off` (the persona asked another persona and will answer once that one does), `answered`, `finished_silent`, `failed` or `expired` (nothing came back for 6 hours). A request that has not started to a bot you paused ([Pause](runs.md#pause)) shows `paused` in place of `queued`, in `ask_bot`, `read_replies` and `recent_requests`, with a meaning that says it waits until you resume the bot; `read_replies` answers at once instead of waiting, and `list_bots` notes the bot is paused. An agent may have 5 requests open at once and make 30 an hour. A request is not the owner's own work, so at a token cap it stays `queued` until the cap resets ([Spend caps](model.md#spend-caps)).
 
-An agent cannot answer a card, change a setting, read a persona's memory or files, or reach anything else of bots: its token works only at the MCP address.
+An agent cannot answer a card, change a setting, pause or resume a persona, read a persona's memory or files, or reach anything else of bots: its token works only at the MCP address.
 
 ## Never your words
 

@@ -14,7 +14,7 @@ export type Workspace = {
 	volume: { exists: boolean; used_bytes?: number; size_gb?: number };
 	jobs: { command: string; started: string }[]; ports: { url: string; port: number; since: string }[];
 };
-export type Edit = { schedule: string[]; runs_per_hour: number | null; turns: number | null; timeout: string | null; session: string; instructions: string; defaults: { runs_per_hour: number; turns: number; timeout_secs: number }; hash?: string; blocked?: string };
+export type Edit = { schedule: string[]; runs_per_hour: number | null; turns: number | null; timeout: string | null; daily_tokens?: number | null; session: string; instructions: string; defaults: { runs_per_hour: number; turns: number; timeout_secs: number }; hash?: string; blocked?: string };
 export type Skill = { name: string; summary?: string; state?: string; reads?: number; last_read?: string | null; body?: string };
 export type Outcome = { at: string; result: string; by?: string; seen?: string };
 export type Attempt = { at: string; change: { tool?: string; line?: string; action?: string; skill?: string }; why: string; expect: string; model: string; outcomes: Outcome[] };
@@ -23,7 +23,7 @@ export type Loses = { memory_lines?: number; memory_bytes?: number; own_schedule
 export type McpHeld = { entry: string; gated?: boolean; matches?: { tool: string; gated?: boolean }[] | null };
 export type SetupData = {
 	session: string; connections: { connection: string; operation: string; write: boolean }[]; mcp: McpHeld[]; mcp_deferred?: boolean;
-	skills: Skill[]; instructions: string; memory: string; jobs: { script: string; cron: string; to: string; timeout_secs: number; problem?: string }[];
+	skills: Skill[]; instructions: string; memory: string; memory_archive?: string; jobs: { script: string; cron: string; to: string; timeout_secs: number; problem?: string }[];
 	reflect: string; delete: { allowed: boolean; why?: string; loses?: Loses } | null; tools?: Tools; runs_on?: RunsOn; browser?: Probe; workspace?: Workspace;
 	edit?: Edit; keep_notes?: { applies: boolean; on: boolean }; problems?: Problem[]; model?: string;
 };

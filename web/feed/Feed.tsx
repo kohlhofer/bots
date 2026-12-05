@@ -39,7 +39,31 @@ function SkillItem({ m }: { m: FeedItem }) {
 	);
 }
 
+/** Lines bots moved from a persona's memory.md to memory.archive.md: when memory was full, or past their until date. */
+function archivedWhat(m: FeedItem): string {
+	const parts: string[] = [];
+	if (m.moved_full) parts.push(plural(m.moved_full, "older note") + " (memory was full)");
+	if (m.moved_expired) parts.push(plural(m.moved_expired, "note") + " past " + (m.moved_expired === 1 ? "its" : "their") + " until date");
+	return ": " + (parts.join(" and ") || "notes") + " moved to its memory archive";
+}
+
 function MemoryItem({ m }: { m: FeedItem }) {
+	if (m.archived)
+		return (
+			<div className="item">
+				<Avatar id={m.persona} />
+				<div>
+					<div className="head">
+						<span className="name"><NameLink id={m.persona} />{archivedWhat(m)}</span>
+						<Time at={m.created} />
+					</div>
+					<Disclose k={"memdiff:" + m.id} className="change" summary={<span>{plural((m.moved_full ?? 0) + (m.moved_expired ?? 0), "line") + " moved"}</span>}>
+						<Diff diff={m.diff} label={"Changes to " + who(m.persona) + "’s memory"} />
+					</Disclose>
+					{m.sent_in ? <div className="actions"><a className="link" href={runHref(m.sent_in)}>{"In " + who(m.persona) + "’s run"}</a></div> : null}
+				</div>
+			</div>
+		);
 	return (
 		<div className="item">
 			<Avatar id={m.persona} />
@@ -165,7 +189,7 @@ const LINE: Record<Kind, string> = {
 	all: "Every message in the house, every skill and memory the personas changed, every tool you turned on or off and every call you allowed always, newest first.",
 	messages: "Every message in the house, newest first.",
 	skill: "Every skill the personas saved, changed or deleted, newest first.",
-	memory: "Every time a persona rewrote its memory, newest first.",
+	memory: "Every time a persona rewrote its memory, kept a note without asking, or had older notes moved to its archive, newest first.",
 	tools: "Every tool you turned on or off for a persona, newest first.",
 	grant: "Every call a persona made without asking, because you allowed it always or your own words in that run asked for it, newest first.",
 };

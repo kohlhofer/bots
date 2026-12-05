@@ -226,9 +226,9 @@ export class VoiceDesk {
 		this.times = this.times.filter((t) => now - t < 60 * 60_000);
 	}
 
-	/** One spoken request to the persona. A follow-up in the same session goes in the same thread. `said` is a sentence the caller may speak or show when it was not made. */
-	ask(session: string, text: string): AskResult {
-		const persona = this.deps.persona;
+	/** One spoken request to the persona (voice.persona, or the one a companion talks to). A follow-up in the same session goes in the same thread. `said` is a sentence the caller may speak or show when it was not made. */
+	ask(session: string, text: string, to?: string): AskResult {
+		const persona = to ?? this.deps.persona;
 		const name = this.deps.name(persona);
 		this.expire();
 		if (this.openCount() >= MAX_OPEN) return { ok: false, said: `${MAX_OPEN} requests are still waiting for an answer. Wait for one before asking more.` };

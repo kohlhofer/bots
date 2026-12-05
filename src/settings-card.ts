@@ -303,7 +303,7 @@ export function settingsText(now: SettingsNow, ownerName: string): string {
 	const out: string[] = [now.staged ? `Settings as the next start reads them (a change is staged and waits for ${ownerName} to apply it):` : "Settings:"];
 	out.push(`- owner.name (Your name): ${v(current(now, "owner.name"))}`);
 	out.push("Limits:");
-	for (const l of LIMITS) out.push(`- ${l.key} (${l.label}): ${limitValue(cfg, l.key)}. ${l.help}`);
+	for (const l of LIMITS) out.push(`- ${l.key} (${l.label}): ${limitValue(cfg, l.key) ?? "not set"}. ${l.help}`);
 	out.push("Model (change with model: {...}):");
 	if (!cfg.model) out.push(`- none: ${ownerName} adds it on Settings, Model`);
 	else {

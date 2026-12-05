@@ -2,6 +2,7 @@
 import { S } from "../data/cache.ts";
 import { isPersona, who } from "./people.ts";
 import { clock, soonAt } from "./time.ts";
+import { capHolds } from "./spend.ts";
 import type { Message, Persona, PersonaState, Run, Status, Task } from "./types.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -80,11 +81,17 @@ export function workingOn(r: Run | null): string {
 	if (t === "reflect") return "on its weekly review";
 	return "working";
 }
+/** Since when the owner's pause holds a persona, its own or the house's (Pause on its page, Pause all on Home), or null. */
+export function pausedByOwner(p: Persona): string | null {
+	return S.housePaused || p.owner_paused || null;
+}
 export function stateOf(p: Persona & { bots?: unknown }): PersonaState {
 	if (S.errors[p.id] && !p.bots) return { text: "persona.md has an error", hot: true };
 	if (p.running) return { text: workingOn(runningRun(p.id)), hot: true, busy: true };
-	if (p.pending) return runsPaused() ? { text: "waiting for the model", hot: true } : { text: "about to start" };
+	if (pausedByOwner(p)) return { text: S.housePaused ? "paused, with every bot" : "paused by you", hot: true };
+	if (p.pending) return runsPaused() ? { text: "waiting for the model", hot: true } : capHolds(S.spend, p) ? { text: "waiting: the token cap is reached", hot: true } : { text: "about to start" };
 	if (p.paused) return { text: "paused until " + clock(new Date(p.paused)), hot: true };
+	if (p.spend?.level === "reached") return { text: "used its tokens for today", hot: true };
 	if (p.next_fire) return { text: "next run " + soonAt(p.next_fire) };
 	return { text: "idle" };
 }
@@ -104,7 +111,7 @@ export function faceOf(p: Persona & { bots?: unknown }, unread = p.unread): BotS
 	if ((S.approvals as Any[]).some((a) => a.persona === p.id && needsApproval(a))) return "waiting";
 	if (p.running) return "working";
 	if (unread > 0) return "unread";
-	if (p.paused) return "asleep";
+	if (p.paused || pausedByOwner(p)) return "asleep";
 	return "idle";
 }
 const STATUS: Record<string, string> = { running: "running", succeeded: "finished", failed: "failed", timeout: "timed out", interrupted: "interrupted", stopped: "stopped", context_full: "context full" };

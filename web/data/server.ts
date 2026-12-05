@@ -20,6 +20,12 @@ type Any = any;
 /** "persona/name" -> an archived skill's text (or an error), fetched when its block is opened. */
 export const archivedBody: Record<string, string> = {};
 
+/** The owner's Pause or Resume of one persona (`id`), or of every one (null); what it changed is read again at once. */
+export async function setPaused(id: string | null, on: boolean) {
+	await api("/api/" + (on ? "pause" : "resume"), { method: "POST", body: JSON.stringify(id === null ? { all: true } : { persona: id }) });
+	soon("personas", "status", "runs");
+}
+
 /** The open chat marks its messages read: at once in the cache, and the persona's unread count from the server's answer. */
 export async function markPersonaRead(id: string) {
 	try {
@@ -55,7 +61,7 @@ export async function loadConnections() {
 /** What an event's word names: the queries it makes stale. */
 const STALE: Record<string, QueryKey[]> = {
 	status: [QK.status], model: [QK.model], personas: [QK.personas], messages: [QK.messages], approvals: [QK.approvals], grants: [QK.grants], surfaces: [QK.surfaces], feed: [QK.feed],
-	runs: [["runs"]], tx: [["tx"], ["ptx"]], sessions: [["sessions"]], feedback: [["feedback"]], outcomes: [["outcomes"], QK.review], skills: [["skills"], ["setup"]],
+	runs: [["runs"]], tx: [["tx"], ["ptx"]], decisions: [["decisions"]], sessions: [["sessions"]], feedback: [["feedback"]], outcomes: [["outcomes"], QK.review], skills: [["skills"], ["setup"]],
 	settings: [QK.settings], connections: [QK.connections],
 };
 

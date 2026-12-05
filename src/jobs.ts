@@ -132,12 +132,27 @@ export class Jobs {
 		return path.join(this.house.runsDir(), "jobs", `${id}.json`);
 	}
 
-	/** Fires what is due in (since, now], the latest per job, by the rules of the owner's own schedules. */
-	pass(personas: Iterable<Persona>, since: number, now: number): void {
+	/**
+	 * Fires what is due in (since, now], the latest per job, by the rules of the owner's own schedules. `paused`: the owner's pause
+	 * of a persona (src/owner-pause.ts), whose fires are skipped, and when its last pause ended, which a fire is never looked for before.
+	 */
+	pass(personas: Iterable<Persona>, since: number, now: number, paused?: { held(id: string): boolean; resumed(id: string): number | undefined }): void {
 		if (this.closing) return;
 		// A script has real effects: after a sleep or a stall it stays inside the catch-up window, as it does at startup.
 		const from = Math.max(since, now - CATCH_UP_MS);
-		for (const p of personas) for (const job of p.jobs) for (const { due } of alexDue([job.cron], Math.max(from, this.addedAt(p.id, job.id) ?? -Infinity), now)) this.fire(p, job, due);
+		for (const p of personas) {
+			const held = paused?.held(p.id) ?? false;
+			const start = Math.max(from, paused?.resumed(p.id) ?? -Infinity);
+			for (const job of p.jobs)
+				for (const { due } of alexDue([job.cron], Math.max(start, this.addedAt(p.id, job.id) ?? -Infinity), now)) {
+					if (held) {
+						const id = claimId(p.id, job.id, due);
+						if (!fs.existsSync(this.claimFile(id))) this.log(`EVENT job-skip ${p.id} ${job.id} ${id}: paused`);
+						continue;
+					}
+					this.fire(p, job, due);
+				}
+		}
 	}
 
 	private fire(p: Persona, job: Job, due: number): void {

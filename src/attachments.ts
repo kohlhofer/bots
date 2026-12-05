@@ -132,7 +132,7 @@ const SWEEP_TEXT = [".md", ".txt", ".csv", ".json", ".jsonl", ".yaml", ".yml", "
 
 /**
  * Removes uploads (work/uploads/<ulid>/<file>) older than UPLOAD_KEEP_MS that nothing names: the folder's id appears in no
- * message (inbox/ or inbox/done/ of any persona or alex, attachments or body), in no persona's memory.md or memory.prev.md
+ * message (inbox/ or inbox/done/ of any persona or alex, attachments or body), in no persona's memory.md, memory.prev.md or memory.archive.md
  * and in no text file elsewhere in work/. It fails closed: anything it cannot read, or too much to read, ends the sweep
  * with nothing removed. Never follows a link; only a regular file directly inside a ulid folder is removed (then the
  * folder, if empty). Returns how many files it removed.
@@ -187,7 +187,7 @@ export function sweepUploads(house: House, now = Date.now(), log: (line: string)
 		for (const who of owners) {
 			const inbox = house.inbox(who);
 			for (const dir of [inbox, path.join(inbox, "done")]) for (const n of names(dir)) if (n.endsWith(".md")) seen(path.join(dir, n));
-			if (who !== house.owner.id) for (const m of ["memory.md", "memory.prev.md"]) if (names(house.personaDir(who)).includes(m)) seen(path.join(house.personaDir(who), m));
+			if (who !== house.owner.id) for (const m of ["memory.md", "memory.prev.md", "memory.archive.md"]) if (names(house.personaDir(who)).includes(m)) seen(path.join(house.personaDir(who), m));
 		}
 		walk(path.join(house.root, "work"), true);
 	} catch (err) {

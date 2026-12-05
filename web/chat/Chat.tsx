@@ -3,7 +3,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
 	api, chatState, clock, dayLabel, faceOf, draft, firstLine, hopLine, kindLabel, kTokens, modelWords, needsApproval,
-	pluginSections, plural, runLink, runningRun, runsPaused, runTask, sendTo, soon, stateOf, statusWord,
+	pausedByOwner, pluginSections, plural, runLink, runningRun, runsPaused, runTask, S, sendTo, setPaused, soon, stateOf, statusWord,
 	taskName, taskVerb, toBottom, who, workingOn, ago, type Message, type PersonaFull, type Run, type Session,
 } from "../lib/index.ts";
 import { Avatar } from "../shell/Avatar.tsx";
@@ -69,11 +69,41 @@ export function ChatBar({ id }: { id: string }) {
 				{p ? (
 					<div className="acts">
 						<a className="link" href={"#/p/" + encodeURIComponent(id) + "/setup"}>Setup</a>
-						<Act className="btn" onClick={runNow} disabled={!!p.running || !!p.pending || runsPaused()} title={p.running ? "It is running now" : p.pending ? "It is about to start" : runsPaused() ? WAIT_TITLE : undefined}>Run now</Act>
+						{p.owner_paused ? null : <Act onClick={() => pause(id, true)} title={"Stop what " + who(id) + " is doing and start nothing until you resume"}>Pause</Act>}
+						<Act className="btn" onClick={runNow} disabled={!!p.running || !!p.pending || runsPaused() || !!pausedByOwner(p)} title={pausedByOwner(p) ? "It is paused; resume it first" : p.running ? "It is running now" : p.pending ? "It is about to start" : runsPaused() ? WAIT_TITLE : undefined}>Run now</Act>
 					</div>
 				) : null}
 			</div>
 		</div>
+	);
+}
+
+/** Pause or Resume, from the chat or Home; what went wrong is said in an alert, as every button of the page does. */
+async function pause(id: string | null, on: boolean) {
+	try { await setPaused(id, on); } catch (err) { alert((err as Error).message); }
+}
+
+/** What the chat says while the owner's pause holds the persona, its own or the house's, with the button that lifts it. */
+function PausedNote({ p }: { p: PersonaFull }) {
+	const all = S.housePaused;
+	if (!all && !p.owner_paused) return null;
+	return (
+		<>
+			{p.owner_paused ? (
+				<div className="paused-note" role="status">
+					<Icon name="pause" size={18} />
+					<div><div className="lead">{who(p.id) + " is paused"}</div><div className="muted">{"Since " + clock(new Date(p.owner_paused)) + ". Messages to it wait, and run when you resume. Its schedule is skipped meanwhile."}</div></div>
+					<Act className="btn" onClick={() => pause(p.id, false)}>Resume</Act>
+				</div>
+			) : null}
+			{all ? (
+				<div className="paused-note" role="status">
+					<Icon name="pause" size={18} />
+					<div><div className="lead">Every bot is paused</div><div className="muted">{"Since " + clock(new Date(all)) + ". Messages wait, and run when you resume."}</div></div>
+					<Act className="btn" onClick={() => pause(null, false)}>Resume all</Act>
+				</div>
+			) : null}
+		</>
 	);
 }
 
@@ -104,6 +134,7 @@ export function ChatMain({ id }: { id: string }) {
 	return (
 		<main className="chat">
 			{p && p.description ? <p className="desc">{p.description}</p> : null}
+			{p ? <PausedNote p={p} /> : null}
 			{p ? <GoalView p={p} /> : null}
 			{err ? <div className="error-line">{"persona.md has an error: " + err}</div> : null}
 			{p && p.warnings.length ? p.warnings.map((w, i) => <div key={i} className="error-line">{w}</div>) : null}

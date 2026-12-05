@@ -14,6 +14,7 @@ import type { Mcp } from "./mcp.ts";
 import { localIso } from "./records.ts";
 import { escapeControls } from "./text.ts";
 import { dropAnswered } from "./pending-cards.ts";
+import { recordDecision } from "./decisions.ts";
 
 export const MAX_PENDING_CARDS = 5;
 
@@ -279,16 +280,24 @@ export async function requestCard(
 	env: CardEnv,
 	api: HookApi,
 	context: Context,
-	req: { persona: string; run: RunState | undefined; server: string; tool: string; args: JsonObject; connection?: { def_hash: string; request: string } },
+	req: { persona: string; run: RunState | undefined; server: string; tool: string; args: JsonObject; connection?: { def_hash: string; request: string }; /** Why the gate asks, for the decision log. */ why?: string },
 ): Promise<string> {
+	const decide = (kind: "card" | "refused", reason: string, card?: string) =>
+		recordDecision(env.house, { kind, source: "card", persona: req.persona, run: req.run?.runId ?? "", op: `${req.server}/${req.tool}`, reason, ...(card ? { card } : {}), args: req.args }, env.now());
 	const told = (id: string) => `Not run: ${req.server}/${req.tool} needs ${env.house.owner.name}'s approval, and card ${id} asks for it. End your turn; the result comes back as a message.`;
 	const fixed = await api.memo<{ id: string; asked_at: string }>("mcp-card", { id: `mcp_${ulid(env.now())}`, asked_at: localIso(env.now()) }, context);
 	const pending = readPendingCards(env.house);
 	const key = callKey(req.persona, req.server, req.tool, req.args, req.connection);
 	const same = pending.find((c) => c.id === fixed.id || c.key === key);
-	if (same) return told(same.id);
+	if (same) {
+		decide("card", "the same call already waits on this card", same.id);
+		return told(same.id);
+	}
 	if (readCard(env.house, fixed.id)) return told(fixed.id);
-	if (pending.filter((c) => c.persona === req.persona).length >= MAX_PENDING_CARDS) return `Not run: ${MAX_PENDING_CARDS} of your calls already wait for ${env.house.owner.name}'s approval. End your turn; ask again after they are answered.`;
+	if (pending.filter((c) => c.persona === req.persona).length >= MAX_PENDING_CARDS) {
+		decide("refused", `${MAX_PENDING_CARDS} cards of this persona already wait`);
+		return `Not run: ${MAX_PENDING_CARDS} of your calls already wait for ${env.house.owner.name}'s approval. End your turn; ask again after they are answered.`;
+	}
 	// A connection card has no workflow to read: what it shows is the destination and the arguments.
 	const { details, unknown } = req.connection ? {} : env.mcp ? await readDetails(env.mcp, req.server, req.tool, req.args) : { details: undefined, unknown: "MCP is not set up" };
 	const card: McpCard = {
@@ -308,6 +317,7 @@ export async function requestCard(
 		...(unknown ? { unknown } : {}),
 	};
 	writeCard(env.house, card);
+	decide("card", req.why ?? "", card.id);
 	env.log(`EVENT mcp-card ${card.id} ${req.persona} ${req.server}/${req.tool}`);
 	env.cardAdded?.(card);
 	return told(card.id);

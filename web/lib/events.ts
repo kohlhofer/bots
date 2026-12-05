@@ -29,13 +29,13 @@ const pluginOf = (type: string) => { const dot = type.indexOf("."); return dot >
 export function onEvent(ev: Any) {
 	if (ev.source !== "bots") return;
 	if (pluginOf(ev.type)) { soon("personas"); toPlugins(ev); return; }
-	if (ev.type.startsWith("run.")) soon("status", "personas", "runs", "tx", "approvals", ...onFeed());
+	if (ev.type.startsWith("run.")) soon("status", "personas", "runs", "tx", "decisions", "approvals", ...onFeed());
 	// Only mail to the owner moves a badge; the conversation open in this tab already marked its own read.
 	if (ev.type === "message.created") soon("messages", "surfaces", ...(ev.data && ev.data.to === S.owner.id ? ["personas"] : []), ...onFeed());
 	if (ev.type === "surface.changed") soon("messages", "surfaces");
 	if (ev.type === "messages.read" && !(route().view === "persona" && route().id === ev.persona)) soon("messages", "personas");
-	if (ev.type.startsWith("approval.")) soon("approvals", "status");
-	if (ev.type === "grant.changed") soon("grants", ...onFeed());
+	if (ev.type.startsWith("approval.")) soon("approvals", "status", "decisions");
+	if (ev.type === "grant.changed") soon("grants", "decisions", ...onFeed());
 	if (ev.type === "schedule.changed") soon("personas");
 	if (ev.type === "personas.changed") soon("personas", "status", "settings", ...onFeed());
 	if (ev.type === "model.changed") soon("status", "model", "settings");
