@@ -714,6 +714,87 @@ button.switch:disabled { opacity: .45; cursor: default; }
   .plug .confirm, .plug .error-line, .plug > details { margin-left: 0; }
 }
 
+/* ---- motion ---- */
+/* Subtle and physical (docs/ui.md): things have a little weight. The selection is one pill that slides to the place you pick
+   (web/ui/Pill.tsx); a control gives under the finger and springs back; a page settles into the sheet and a new message rises into the
+   chat (web/ui/motion.ts); a dialog lands; a count pops in. Everything that moves is under no-preference, so reduced motion is still. */
+.has-pill { position: relative; isolation: isolate; }
+.pill { position: absolute; left: 0; top: 0; z-index: -1; pointer-events: none; opacity: 0; border-radius: 14px; background: var(--glass-on); box-shadow: var(--glass-on-shadow); transition: opacity .2s ease; }
+.pill.shown { opacity: 1; }
+.pane .pill { border-radius: 12px; }
+.set-tabs .pill { border-radius: 999px; background: var(--bg); box-shadow: 0 1px 3px rgb(0 0 0 / .08), 0 2px 8px -4px rgb(60 40 20 / .12); }
+.has-pill > a.on, .has-pill > a.on:hover { background: transparent; box-shadow: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .pill.glide { transition: transform .6s var(--spring), width .6s var(--spring), height .6s var(--spring), opacity .2s ease; }
+
+  /* Press: a give under the finger, and a spring back when it lets go. */
+  .btn, .iconbtn, .rail-nav a, .rail-mark, .pane .nav a, .pane .who a, .set-tab, .composer .attach, .sf-go, .chip button {
+    transition: transform .5s var(--spring), background-color .2s ease, color .2s ease, box-shadow .35s var(--ease-out), opacity .2s ease;
+  }
+  :is(.btn, .iconbtn, .rail-nav a, .rail-mark, .pane .nav a, .pane .who a, .set-tab, .composer .attach, .sf-go):active:not(:disabled) {
+    transform: scale(.96); transition-duration: .09s, .2s, .2s, .2s, .2s; transition-timing-function: ease-out;
+  }
+  /* A pill button lifts to meet the pointer; the main action glows a little in its own colour. */
+  .btn:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 1px 1px rgb(60 40 20 / .05), 0 6px 14px -6px rgb(60 40 20 / .22); }
+  .btn.primary:hover:not(:disabled) { opacity: 1; background: color-mix(in srgb, var(--brand) 92%, var(--fg)); box-shadow: 0 1px 1px rgb(60 40 20 / .06), 0 8px 18px -8px color-mix(in srgb, var(--brand) 70%, transparent); }
+  .btn.danger:hover:not(:disabled) { opacity: 1; background: color-mix(in srgb, var(--accent) 92%, var(--fg)); box-shadow: 0 1px 1px rgb(60 40 20 / .06), 0 8px 18px -8px color-mix(in srgb, var(--accent) 70%, transparent); }
+  .btn:active:not(:disabled) { transform: translateY(0) scale(.96); box-shadow: none; }
+
+  /* The rail: an icon rises to the pointer, and lands with a small bounce on the place you pick. */
+  .rail-nav a .ic { transition: transform .55s var(--spring); }
+  .rail-nav a:hover .ic { transform: translateY(-2px); }
+  .rail-nav a.on .ic { animation: ic-land .7s var(--bounce); }
+  .rail-mark .swarm { transition: transform .7s var(--bounce); }
+  .rail-mark:hover .swarm { transform: rotate(-7deg) scale(1.06); }
+  /* A count pops in, and again each time it changes (Place keys it by its number). */
+  .rail .n, .pane .nav .n.hot, .pane .who .unread { animation: pop .55s var(--bounce) both; }
+
+  /* The bots in the pane perk up under the pointer; a quiet one wakes a little. */
+  .pane .who .bot { transition: transform .7s var(--bounce); }
+  .pane .who a:hover .bot { transform: translateY(-2px) rotate(-5deg); }
+  .pane .who a.quiet:hover .bot { transform: scale(.88) translateY(-1px) rotate(-5deg); }
+
+  /* Links: the underline drifts up into place rather than snapping on. */
+  .link, a.pane-h, .pane .foot-model, .pane .foot button { text-decoration-line: underline; text-decoration-color: transparent; text-underline-offset: 7px; transition: color .2s ease, text-decoration-color .25s ease, text-underline-offset .45s var(--spring); }
+  .link:hover, a.pane-h:hover, .pane .foot-model:hover, .pane .foot button:hover { text-decoration-color: currentColor; text-underline-offset: 3px; }
+
+  /* The focus ring draws in toward the control. */
+  :focus-visible { animation: ring-in .4s var(--spring); }
+
+  /* The composer: focus lifts it a little; the send button pops up when there is something to send. */
+  .composer { transition: box-shadow .4s var(--ease-out), background-color .2s ease; }
+  .composer:focus-within { box-shadow: 0 0 0 3px color-mix(in srgb, var(--brand) 16%, transparent), 0 10px 24px -14px rgb(60 40 20 / .35); }
+  .composer .send { transition: transform .55s var(--bounce), opacity .25s ease, box-shadow .3s ease; }
+  .composer .send:disabled { transform: scale(.82); }
+  .composer .send:hover:not(:disabled) { transform: scale(1.07); box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--brand) 75%, transparent); }
+  .composer .send:active:not(:disabled) { transform: scale(.9); transition-duration: .09s; transition-timing-function: ease-out; }
+
+  /* A switch: the knob stretches while pressed and springs across. */
+  button.switch { transition: background-color .3s ease; }
+  button.switch .knob { transition: transform .55s var(--spring), width .35s var(--spring); }
+  button.switch:active:not(:disabled) .knob { width: 25px; }
+  button.switch[aria-checked="true"]:active:not(:disabled) .knob { transform: translateX(13px); }
+
+  /* Disclosures: the chevron swings, and what opens unfolds from just above. */
+  .set-block > summary::before, .change > summary::before { transition: transform .5s var(--spring); }
+  details[open] > :not(summary) { animation: unfold .45s var(--ease-out); }
+
+  /* A dialog lands on a soft scrim. */
+  .dlg-scrim { animation: fade-in .25s ease-out; }
+  .dlg { animation: land .55s var(--spring); }
+
+  /* A message's actions slide out of the bubble's edge. */
+  .msg.them .actions { transform: translateX(-4px); transition: opacity .2s ease, transform .45s var(--spring); }
+  .msg.them:hover .actions, .msg.them:focus-within .actions { transform: none; }
+}
+@keyframes ic-land { 0% { transform: scale(.82); } 100% { transform: none; } }
+@keyframes pop { 0% { opacity: 0; transform: scale(.4); } 100% { opacity: 1; transform: none; } }
+@keyframes ring-in { from { outline-offset: 7px; outline-color: transparent; } }
+@keyframes unfold { from { opacity: 0; transform: translateY(-5px); } }
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes land { from { opacity: 0; transform: translateY(12px) scale(.96); } }
+
 /* ---- surfaces: a question or form a persona made, drawn in its chat ---- */
 .sf-wrap { --sf: hsl(var(--h) var(--av-s) var(--av-l)); --sf-ink: hsl(var(--h) var(--av-s) var(--sf-ink-l)); --sf-line: hsl(var(--h) 30% var(--sf-line-l)); margin: 6px 0 2px; max-width: 560px; }
 .sf-who { margin-bottom: 6px; font-size: 13px; color: var(--muted); }

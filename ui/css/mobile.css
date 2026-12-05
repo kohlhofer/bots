@@ -15,6 +15,7 @@
   .rail-nav { flex-direction: row; justify-content: space-around; gap: 0; }
   .rail-nav a { flex: 1 1 0; width: auto; min-width: 0; max-width: 84px; padding: 5px 0 4px; }
   .rail-nav a.on { background: none; box-shadow: none; color: var(--brand); }
+  .rail .pill { display: none; }
   .rail .w { font-size: 10px; letter-spacing: 0; max-width: 100%; }
   .rail .n { box-shadow: 0 0 0 2px var(--bg); }
   .pane { display: none; }

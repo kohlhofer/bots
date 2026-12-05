@@ -245,7 +245,7 @@ export type PluginRequest = {
 	readonly path: string;
 	readonly query: Readonly<Record<string, string>>;
 	readonly body?: unknown;
-	/** The request came from a browser on the computer bots runs on, by the Apps page's own test: where a secret may be typed. */
+	/** The request came from the owner's own device (a browser on the computer bots runs on, or one on its tailnet through Tailscale Serve), by the Apps page's own test: where a secret may be typed. */
 	readonly local: boolean;
 	/** The Host the page was opened on, one the house allows (127.0.0.1:<port>, or an allowed host such as a Tailscale name): for a link back to it. */
 	readonly host: string;

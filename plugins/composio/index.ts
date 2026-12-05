@@ -176,7 +176,7 @@ export function start(env: ServiceEnv, opts: { stateFile?: string; fetcher?: typ
 				};
 			}
 			if (req.method === "POST" && req.path === "key") {
-				if (!req.local) return refuse(403, `The key is set from the computer bots runs on: open http://127.0.0.1:${env.port}/#/settings/apps there.`);
+				if (!req.local) return refuse(403, `The key is set from the computer bots runs on or your own devices on its tailnet: open http://127.0.0.1:${env.port}/#/settings/apps there.`);
 				const value = typeof body.value === "string" ? body.value : "";
 				if (!value || value !== value.trim() || /[\0-\x1f\x7f]/.test(value) || value.length > 512) return refuse(400, "Paste the API key alone: no spaces or line breaks around it.");
 				// Tried before it is kept: a key Composio refuses is not stored.

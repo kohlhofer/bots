@@ -188,7 +188,7 @@ export default function Composio() {
   const logo = kit => (logos[kit.slug] ? h("img", { className: "cx-logo", src: logos[kit.slug], alt: "" }) : h("span", { className: "cx-logo cx-letter", "aria-hidden": "true" }, (kit.name || "?")[0].toUpperCase()));
 
   function keyView() {
-    if (!st.local) return h("p", { className: "muted" }, "The key is typed on the computer bots runs on, so a stolen page token cannot swap it from elsewhere. ",
+    if (!st.local) return h("p", { className: "muted" }, "The key is typed on the computer bots runs on or your own devices on its tailnet, so a stolen page token cannot swap it from elsewhere. ",
       h("a", { className: "link", href: "http://127.0.0.1:" + (st.port || 7766) + "/#/settings/plugin/composio/catalogue", target: "_blank", rel: "noopener noreferrer" }, "Open this page there"), ".");
     return h("div", { className: "cx-key" },
       h("p", { className: "muted" }, "Paste your Composio project's API key, from ", h("a", { className: "link", href: "https://dashboard.composio.dev", target: "_blank", rel: "noopener noreferrer" }, "Composio's dashboard"), " under Settings, API Keys. It is checked with Composio, then kept with your other app secrets."),

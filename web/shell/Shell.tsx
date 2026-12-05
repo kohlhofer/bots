@@ -6,6 +6,8 @@ import { Avatar, Unread } from "./Avatar.tsx";
 import { Icon } from "./Icon.tsx";
 import { DomHost } from "./DomHost.tsx";
 import { Dialog } from "../ui/Dialog.tsx";
+import { Pill } from "../ui/Pill.tsx";
+import { usePageEnter } from "../ui/motion.ts";
 import { useFrame, type Frame, type Pane } from "./store.ts";
 import { pageParts } from "../pages.tsx";
 import { useHouse, useModel, usePersonas, useStatus, type House } from "../data/queries.ts";
@@ -19,6 +21,8 @@ import { SettingsNav } from "../settings/Settings.tsx";
 
 export function Shell() {
 	const frame = useFrame();
+	// Each new address settles its page into the sheet (web/ui/motion.ts).
+	usePageEnter(frame && frame.signedIn ? JSON.stringify(frame.r) : "");
 	if (!frame) return null;
 	if (!frame.signedIn) return <Gate msg={frame.msg} signIn={frame.signIn} />;
 	const { r, pane, menuOpen, setMenu } = frame;
@@ -75,7 +79,7 @@ function Place({ href, name, ic, on, n = 0, hot = false, says }: { href: string;
 			<span className="w">{name}</span>
 			<span className="ic">
 				<Icon name={ic} size={21} />
-				{n ? <span className={"n" + (hot ? " hot" : "")}>{n > 99 ? "99+" : String(n)}</span> : null}
+				{n ? <span key={n} className={"n" + (hot ? " hot" : "")}>{n > 99 ? "99+" : String(n)}</span> : null}
 			</span>
 		</a>
 	);
@@ -94,6 +98,7 @@ function Rail({ r }: { r: Route }) {
 		<div className="rail">
 			<a href="#/" className="rail-mark" aria-label="Bots, home" title="Bots"><Swarm mood={house.mood} busy={house.busy} live label="" /></a>
 			<nav className="rail-nav" aria-label="Places">
+				<Pill />
 				<Place href="#/" name="Home" ic="home" on={r.view === "home"} n={notices} says={notices ? "Home, " + plural(notices, "notice") : null} />
 				<Place href="#/approvals" name="Approvals" ic="approvals" on={r.view === "approvals"} n={waiting} hot says={waiting ? "Approvals, " + waiting + " waiting" : null} />
 				<Place href="#/bots" name="Bots" ic="bots" on={r.view === "bots" || r.view === "persona" || r.view === "setup"} n={bots} hot says={bots ? "Bots, " + plural(bots, "unread message") : null} />
@@ -159,6 +164,7 @@ function Side({ r, pane }: { r: Route; pane: Pane }) {
 					<a href="#/" className="iconbtn" title="New message" aria-label="New message"><Icon name="compose" size={18} /></a>
 				</div>
 				<div className="who" role="list" aria-label="Bots">
+					<Pill />
 					{h.personas.map((p) => {
 						const st = stateOf(p);
 						const face = faceOf(p, unreadOf(h, p.id, p.unread));

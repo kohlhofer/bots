@@ -17,7 +17,7 @@ export type ConnInfo = {
 };
 
 /** What each app's row is doing, kept apart from the DOM and shared by the apps tabs and Setup (web/lib/conn.ts connState). */
-export type ConnUi = { open: boolean; more: boolean; slot: string; confirm: boolean; pending: boolean; msg: string; url: string; assign?: boolean };
+export type ConnUi = { open: boolean; more: boolean; slot: string; confirm: boolean; pending: boolean; msg: string; url: string; assign?: boolean; paste?: boolean };
 
 export const connections = (): Connection[] => (S as unknown as { connections: Connection[] }).connections;
 export const connInfo = (): ConnInfo | null => (S as unknown as { connInfo: ConnInfo | null }).connInfo;
@@ -56,7 +56,8 @@ export function connectionStatus(x: Connection): { text: string; tone: string; f
 export const atHome = (info: ConnInfo | null | undefined) => !!(info && (info.here || info.local));
 
 /** Whether a sign-in can start from this browser: its redirect must come back to this page's address. */
-export const canConnectHere = (x: Connection, info: ConnInfo) => x.connect === "anywhere" || (x.connect === "home" ? atHome(info) : info.local);
+// A loopback-only sign-in (`studio`) works from the owner's other device too: the page asks for the address it ended on (AppPanel).
+export const canConnectHere = (x: Connection, info: ConnInfo) => x.connect === "anywhere" || atHome(info);
 export const canSignIn = (x: Connection) => x.auth === "oauth2_code" && ["ready", "needs_connect", "needs_reconnect"].includes(x.status);
 
 /** What deleting an app does, in the dialog's words: who loses it first, and who only Admin can take it from. */

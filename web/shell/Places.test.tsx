@@ -47,7 +47,7 @@ describe("the Home place counts the notices Home lists", () => {
 		expect(s.root.querySelector("#dismiss-d1")!.parentElement!.className).toBe("head");
 		expect(homeCount(s)).toBe("2");
 		expect(heads(s).filter((h) => h.startsWith("Notices"))).toEqual(["Notices 2"]);
-		expect(s.root.querySelector(".rail nav")!.firstElementChild).toBe(homeRow(s));
+		expect(s.root.querySelector(".rail nav > a"), "the first place, after the selection pill").toBe(homeRow(s));
 		s.S.messages = [notice("d1")];
 		await s.draw();
 		expect(homeRow(s).getAttribute("aria-label")).toBe("Home, 1 notice");

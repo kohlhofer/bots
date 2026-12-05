@@ -6,6 +6,7 @@ import { ui, useUi } from "../state/ui.ts";
 import { Avatar } from "../shell/Avatar.tsx";
 import { Files } from "../ui/Files.tsx";
 import { Disclose } from "../ui/Disclose.tsx";
+import { Pill } from "../ui/Pill.tsx";
 import { Clamped } from "../ui/Markdown.tsx";
 import { NameLink } from "../ui/NameLink.tsx";
 import { Time } from "../ui/Time.tsx";
@@ -236,6 +237,7 @@ export function FeedNav() {
 	const count = (id: Kind) => (feed || []).filter((m) => id === "all" || kindOf(m) === id).length;
 	return (
 		<nav className="nav sections" aria-label="Kinds of activity">
+			<Pill />
 			{FEED_KINDS.map(([id, label]) => (
 				<a key={id} href={kindHref(id)} className={on === id ? "on" : ""} aria-current={on === id ? "page" : undefined}>
 					<span>{label}</span>

@@ -2,6 +2,11 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.8
+
+- From your own devices on your tailnet you can now do what you can on the computer bots runs on: set the Composio key, set up a companion, and connect an app whose sign-in only returns to that computer. For those, the sign-in tab ends on a page that does not load; copy its address into the field under the app and press Finish.
+- The page moves: the place you are on slides to the next one you pick, buttons give a little when pressed, a new page settles in, a message arriving in an open chat rises into place, and dialogs, switches and counts have a bit of spring. Nothing moves if your system asks for reduced motion.
+
 ## 0.7.7
 
 - A goal that stops getting anywhere ends on its own as stalled: two rounds with no tool call that worked, or the same error three rounds in a row. Continue picks it up again.

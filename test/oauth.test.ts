@@ -649,6 +649,53 @@ test("Connect from another address: a loopback redirect says to use the browser 
 	}
 });
 
+test("Connect from the tailnet with a loopback redirect: the address the browser ended on, pasted back, finishes the sign-in once, and only from the owner's device", async () => {
+	const p = await provider();
+	const port = await freePort();
+	const store = memoryStore({ "svc.client_secret": "client-secret-xyz" });
+	const house = makeHouse({ dev: persona("D.") });
+	const loop = `http://127.0.0.1:${port}/oauth/callback`;
+	const { rt } = await openRuntime(house, [], { connections: { config: connectionsOf({ svc: def(p.origin, { redirect_uri: loop }) }), secrets: store } });
+	const events: { type: string; data: unknown }[] = [];
+	rt.bus.subscribe((e) => events.push({ type: e.type, data: e.data }));
+	const TOKEN = "t".repeat(64);
+	const web = await listen({ ...rt.config, port, allowedHosts: [`bots.test:${port}`] }, TOKEN);
+	web.attach(rt);
+	const serve = { "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.64.0.9" };
+	const post = (route: string, body: unknown, extra: Record<string, string>) =>
+		new Promise<{ status: number; json: any }>((resolve, reject) => {
+			const req = http.request({ host: "127.0.0.1", port, path: route, method: "POST", headers: { host: `bots.test:${port}`, authorization: `Bearer ${TOKEN}`, "content-type": "application/json", ...extra } }, (res) => {
+				let text = "";
+				res.on("data", (c) => (text += c));
+				res.on("end", () => resolve({ status: res.statusCode!, json: JSON.parse(text) }));
+			});
+			req.on("error", reject);
+			req.end(JSON.stringify(body));
+		});
+	try {
+		const start = await post("/api/connections/svc/connect", {}, serve);
+		assert.equal(start.status, 200);
+		assert.equal(start.json.paste, true);
+		const url = new URL(start.json.url);
+		assert.equal(url.searchParams.get("redirect_uri"), loop);
+		const address = `${loop}?code=c&state=${url.searchParams.get("state")}`;
+		assert.equal((await post("/api/connections/svc/finish", { address }, {})).status, 403, "not the owner's device");
+		assert.equal((await post("/api/connections/svc/finish", { address: address.replace("127.0.0.1", "evil.test") }, serve)).status, 400, "only a loopback address");
+		assert.equal((await post("/api/connections/svc/finish", { address: "not a url" }, serve)).status, 400);
+		const done = await post("/api/connections/svc/finish", { address }, serve);
+		assert.equal(done.status, 200, JSON.stringify(done.json));
+		assert.deepEqual(done.json, { ok: true, name: "svc" });
+		assert.equal(p.tokenReqs.at(-1)!.form.get("redirect_uri"), loop, "the code is exchanged for the address it was issued to");
+		assert.deepEqual(events.filter((e) => e.type === "connection.changed").map((e) => e.data), [{ name: "svc", action: "connected" }]);
+		const again = await post("/api/connections/svc/finish", { address }, serve);
+		assert.equal(again.status, 400, "the state is single use");
+		assert.equal(typeof again.json.error, "string");
+	} finally {
+		await web.close();
+		await rt.close();
+	}
+});
+
 /** The web server over a runtime on `store`, with the page's route for one slot of svc. */
 async function page(p: Awaited<ReturnType<typeof provider>>, store: SecretStore) {
 	const house = makeHouse({ dev: persona("D.") });

@@ -1031,10 +1031,9 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			if (set.status >= 300) secretError = `${name} is added, but the client secret the provider issued was not stored: ${String(set.body.error ?? "refused")} Delete the app and add it again.`;
 		}
 		listing = undefined;
-		const away = loopbackOnly !== undefined && !fromThisMac(config, req);
-		const next = found.kind === "none" ? "ready" : found.kind === "token" ? "secret" : client?.token_auth !== "none" && !client?.client_secret ? "client_secret" : away ? "connect_here" : "connect";
-		const note = away ? `${new URL(found.url).host} only lets bots sign in from the computer bots runs on: press Connect on ${name} at http://127.0.0.1:${config.port}/#/settings/apps there.` : undefined;
-		return reply(201, { connection: name, version: r.connectionsHash, kind: found.kind, next, ...(secretError ? { error: secretError } : {}), ...(note ? { note } : {}) });
+		// A provider that took only the loopback address still connects from the owner's other device: Connect asks for the address pasted back.
+		const next = found.kind === "none" ? "ready" : found.kind === "token" ? "secret" : client?.token_auth !== "none" && !client?.client_secret ? "client_secret" : "connect";
+		return reply(201, { connection: name, version: r.connectionsHash, kind: found.kind, next, ...(secretError ? { error: secretError } : {}) });
 	}
 
 	/**
@@ -1212,6 +1211,24 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		}
 	}
 
+	/** A provider's answer to a sign-in (its redirect, or pasted back): one of our own sentences, never an echo of the query. The state decides. */
+	async function finishSignIn(q: URLSearchParams): Promise<{ ok: boolean; body: string; name?: string }> {
+		const r = rt!;
+		const [state, code, denied] = [q.get("state") ?? "", q.get("code") ?? "", q.get("error")];
+		if (denied) return { ok: false, body: denied === "access_denied" ? "Access was denied. Nothing was connected." : "The provider refused the sign-in, so nothing was connected. Close this tab and press Connect on the Apps page to try again." };
+		if (!state || !code) return { ok: false, body: "Could not connect. Close this tab and try again from the Apps page." };
+		try {
+			const name = await r.broker.finishConsent(state, code);
+			// A listing under way began before the sign-in: a later one must not join it.
+			listing = undefined;
+			r.bus.emitBots("connection.changed", null, null, { name, action: "connected" });
+			return { ok: true, name, body: `Connected ${name.replace(/[^a-z0-9_-]/g, "")}. You can close this tab.` };
+		} catch (err) {
+			r.log(`WARN oauth callback: ${String((err as Error).message).slice(0, 200)}`);
+			return { ok: false, body: consentFailureText((err as { reason?: string }).reason, r.broker.store.kind === "file") };
+		}
+	}
+
 	/** The one-time codes of `bots open`, each with when it stops working. */
 	const codes = new Map<string, number>();
 
@@ -1320,25 +1337,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 
 		// The provider's redirect after consent: one fixed page, never an echo of the query. The state alone decides.
 		if (method === "GET" && route === "/oauth/callback") {
-			const state = url.searchParams.get("state") ?? "";
-			const code = url.searchParams.get("code") ?? "";
-			const denied = url.searchParams.get("error");
-			let ok = false;
-			let body = "Could not connect. Close this tab and try again from the Apps page.";
-			if (denied) body = denied === "access_denied" ? "Access was denied. Nothing was connected." : "The provider refused the sign-in, so nothing was connected. Close this tab and press Connect on the Apps page to try again.";
-			else if (state && code) {
-				try {
-					const name = await r.broker.finishConsent(state, code);
-					ok = true;
-					// A listing under way began before the sign-in: a later one must not join it.
-					listing = undefined;
-					r.bus.emitBots("connection.changed", null, null, { name, action: "connected" });
-					body = `Connected ${name.replace(/[^a-z0-9_-]/g, "")}. You can close this tab.`;
-				} catch (err) {
-					r.log(`WARN oauth callback: ${String((err as Error).message).slice(0, 200)}`);
-					body = consentFailureText((err as { reason?: string }).reason, r.broker.store.kind === "file");
-				}
-			}
+			const { ok, body } = await finishSignIn(url.searchParams);
 			const html = `<!doctype html><meta charset="utf-8"><title>Connection</title><p>${body}</p>`;
 			res.writeHead(ok ? 200 : 400, { "content-type": "text/html; charset=utf-8", "content-length": Buffer.byteLength(html), "cache-control": "no-store", "referrer-policy": "no-referrer", "content-security-policy": "default-src 'none'", "x-content-type-options": "nosniff" });
 			res.end(html);
@@ -1378,10 +1377,26 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			// The definition's own redirect is used as it is. Else the sign-in comes back to the address this page was opened at: the loopback one
 			// on this Mac, the Tailscale Serve name on the owner's device (bots registered both where it registered itself).
 			const own = c.auth.redirect_uri && !isLoopback(new URL(c.auth.redirect_uri).hostname) ? c.auth.redirect_uri : undefined;
-			const back = own ?? (c.auth.redirect_uri ? (fromThisMac(config, req) ? c.auth.redirect_uri : undefined) : callbackFor(config, req));
+			// A loopback one from the owner's other device ends on an address it cannot open: the page asks for it pasted back (POST .../finish).
+			const loop = !own && !!c.auth.redirect_uri;
+			const back = own ?? (loop ? (fromOwnerDevice(config, req) ? c.auth.redirect_uri : undefined) : callbackFor(config, req));
 			if (!back)
 				return error(res, 409, `Connect from the computer bots runs on (http://127.0.0.1:${config.port}/#/settings/apps) or from your own device through Tailscale Serve: the sign-in comes back to one of those addresses.`);
-			return json(res, 200, { url: r.broker.startConsent(name, back) });
+			return json(res, 200, { url: r.broker.startConsent(name, back), ...(loop && !fromThisMac(config, req) ? { paste: true } : {}) });
+		}
+		// The address a loopback sign-in ended on, pasted from the owner's other device: read as the callback would read it.
+		if (method === "POST" && (m = /^\/api\/connections\/([^/]+)\/finish$/.exec(route))) {
+			if (!fromOwnerDevice(config, req)) return error(res, 403, `Finish a sign-in from the computer bots runs on or your own devices on its tailnet.`);
+			let address: URL;
+			try {
+				const body = JSON.parse((await readRaw(req, 8 * 1024, 10_000)).toString("utf8")) as { address?: unknown };
+				address = new URL(String(body?.address ?? "").trim());
+			} catch {
+				return error(res, 400, "Paste the whole address the browser ended on, starting with http://127.0.0.1.");
+			}
+			if (!isLoopback(address.hostname) || address.pathname !== "/oauth/callback") return error(res, 400, "That is not the address the sign-in ended on. It starts with http://127.0.0.1 and has /oauth/callback in it.");
+			const out = await finishSignIn(address.searchParams);
+			return json(res, out.ok ? 200 : 400, out.ok ? { ok: true, name: out.name } : { error: out.body }, { "cache-control": "no-store" });
 		}
 		// Add (POST {name, definition, version}) or delete (DELETE {version}) an app: connections.json is written and the running broker follows, no restart.
 		// POST /api/connections/look {url}: what an MCP server at that address asks for, read and changed nothing. POST .../mcp adds it.
@@ -2069,7 +2084,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 					} catch {
 						throw Object.assign(new Error("not JSON"), { status: 400 });
 					}
-				}, fromThisMac(config, req), req.headers.host ?? "");
+				}, fromOwnerDevice(config, req), req.headers.host ?? "");
 			} catch (err) {
 				const st = (err as { status?: number }).status;
 				if (st === 400) return error(res, 400, "The body is not valid JSON.");

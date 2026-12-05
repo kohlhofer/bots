@@ -808,16 +808,20 @@ test("Add MCP server from the tailnet: a provider that refuses the tailnet addre
 	try {
 		const a = await s.call("/api/connections/mcp", { method: "POST", headers: serve, body: JSON.stringify({ name: "photos", url: `${m.base}/mcp`, description: "", version: await s.version() }) });
 		assert.equal(a.status, 201, a.text);
-		assert.equal(jsonOf(a).next, "connect_here", "no sign-in started on a device it cannot come back to");
-		assert.match(jsonOf(a).note, /only lets bots sign in from the computer bots runs on: press Connect on photos at http:\/\/127\.0\.0\.1:\d+\/#\/settings\/apps there/);
+		assert.equal(jsonOf(a).next, "connect", "the sign-in goes on from the tailnet, pasted back");
+		assert.equal(jsonOf(a).note, undefined);
 		const regs = m.seen.filter((h) => h.path === "/register").map((h) => JSON.parse(h.body).redirect_uris);
 		assert.deepEqual(regs, [[`http://127.0.0.1:${s.port}/oauth/callback`, `https://bots.test:${s.port}/oauth/callback`], [`http://127.0.0.1:${s.port}/oauth/callback`]]);
 		const def = s.onDisk().connections.photos as { auth: Record<string, unknown> };
 		assert.equal(def.auth.redirect_uri, `http://127.0.0.1:${s.port}/oauth/callback`, "pinned to the address the provider took");
-		assert.equal((await s.call("/api/connections/photos/connect", { method: "POST", headers: serve, body: "{}" })).status, 409);
+		const away = await s.call("/api/connections/photos/connect", { method: "POST", headers: serve, body: "{}" });
+		assert.equal(away.status, 200, away.text);
+		assert.equal(jsonOf(away).paste, true, "the page asks for the address pasted back");
+		assert.equal(new URL(jsonOf(away).url).searchParams.get("redirect_uri"), `http://127.0.0.1:${s.port}/oauth/callback`);
 		const here = await s.call("/api/connections/photos/connect", { method: "POST", body: "{}" });
 		assert.equal(here.status, 200, here.text);
 		assert.equal(new URL(jsonOf(here).url).searchParams.get("redirect_uri"), `http://127.0.0.1:${s.port}/oauth/callback`);
+		assert.equal(jsonOf(here).paste, undefined, "this Mac's browser comes back by itself");
 		assert.equal((await listed(s)).connections.find((x) => x.name === "photos")!.connect, "studio");
 	} finally {
 		m.close();

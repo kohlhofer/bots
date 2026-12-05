@@ -10,7 +10,7 @@ import { pageInfo, sdkModuleFor } from "../plugins/host.ts";
 import { Row } from "../ui/Card.tsx";
 import { render } from "../ui/rerender.ts";
 import { Time } from "../ui/Time.tsx";
-import { askDelete, changed, connUi, note, removeFromPlugin, saveSecret, setGrant, slotPath, startConnect } from "./actions.ts";
+import { askDelete, changed, connUi, finishPasted, note, removeFromPlugin, saveSecret, setGrant, slotPath, startConnect } from "./actions.ts";
 import {
 	atHome, blankForm, blankOp, buildDefinition, canConnectHere, canSignIn, connectionStatus, connections, connInfo, deleteWords, formSlots, KIND_LABEL,
 	ownedBy, ownerTab, pluginTabs, SLOT_LABEL, storeWords, suggestName, tabHref, VIA_LABEL, type AppForm, type AuthFields, type Connection, type ConnInfo, type Grant, type Op,
@@ -30,7 +30,8 @@ export function AppPanel({ x, info }: { x: Connection; info: ConnInfo }) {
 	if (ui.url) {
 		let host = "the provider";
 		try { host = new URL(ui.url).host; } catch { /* the provider */ }
-		parts.push(<div key="url"><a className="link" href={ui.url} target="_blank" rel="noopener noreferrer">{"Continue to " + host + " to sign in"}</a><span className="sub">This tab refreshes when you come back.</span></div>);
+		parts.push(<div key="url"><a className="link" href={ui.url} target="_blank" rel="noopener noreferrer">{"Continue to " + host + " to sign in"}</a><span className="sub">{ui.paste ? "" : "This tab refreshes when you come back."}</span></div>);
+		if (ui.paste) parts.push(<PasteBack key="paste" name={x.name} busy={ui.pending} />);
 	}
 	if (ui.open && atHome(info)) {
 		const key = x.name + "." + ui.slot;
@@ -52,6 +53,22 @@ export function AppPanel({ x, info }: { x: Connection; info: ConnInfo }) {
 	} else if (ui.pending) parts.push(<span key="wait" className="sub" role="status">Waiting…</span>);
 	if (ui.msg) parts.push(<div key="msg" className="error-line" role="status">{ui.msg}</div>);
 	return parts.length ? <>{parts}</> : null;
+}
+
+/** For a sign-in that returns only to the computer bots runs on: the address the other tab ended on, pasted here, finishes it. */
+function PasteBack({ name, busy }: { name: string; busy: boolean }) {
+	const [address, setAddress] = useState("");
+	const send = () => { if (address.trim()) void finishPasted(name, address.trim()); };
+	return (
+		<div className="paste-back">
+			<span className="sub">This provider only returns to the computer bots runs on, so the other tab ends on a page that does not load. Copy that tab's whole address (it starts with http://127.0.0.1) and paste it here.</span>
+			<div className="actions">
+				<input type="text" className="app-in" value={address} placeholder="http://127.0.0.1:…/oauth/callback?…" autoComplete="off" autoCapitalize="off" spellCheck={false} aria-label={"The address the sign-in to " + name + " ended on"}
+					onChange={(e) => setAddress(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); send(); } }} />
+				<button className="btn primary" disabled={busy || !address.trim()} onClick={send}>Finish</button>
+			</div>
+		</div>
+	);
 }
 
 // ---- which bots hold an MCP app: one switch per persona, the server's word on each (a click does not flip it) ----

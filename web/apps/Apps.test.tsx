@@ -683,3 +683,34 @@ test("Add app keeps the form, saying it adds, until its secrets are stored, and 
 	await settle();
 	expect(p.form(), "cleared once the secrets are in").toBe(null);
 });
+
+test("Apps: a loopback-only sign-in from the tailnet shows Connect, asks for the address the other tab ended on, and Finish sends it", async () => {
+	const photos = app("photos", { type: "mcp", auth: "oauth2_code", status: "needs_connect", connect: "studio" });
+	const p = await appsPage({ connections: [photos], info: { local: false, here: true } });
+	p.on("POST", "/api/connections/photos/connect", () => ({ url: "https://photos.example/authorize?x", paste: true }));
+	await fire(findAll(p.row("photos"), (n) => n.tag === "button" && pageText(n).trim() === "Connect")[0], "click");
+	await settle();
+	await p.draw();
+	expect(p.text()).toMatch(/Continue to photos\.example to sign in/);
+	expect(p.text()).toMatch(/only returns to the computer bots runs on/);
+	const box = p.root.querySelector('[aria-label="The address the sign-in to photos ended on"]') as HTMLInputElement;
+	expect(box).toBeTruthy();
+	p.on("POST", "/api/connections/photos/finish", () => ({ ok: true, name: "photos" }));
+	await fire(box, "input", { target: { value: " http://127.0.0.1:7766/oauth/callback?code=c&state=s " } });
+	p.calls.length = 0;
+	await p.press("Finish");
+	await settle();
+	expect(p.calls.find((c) => c.path === "/api/connections/photos/finish")!.body).toEqual({ address: "http://127.0.0.1:7766/oauth/callback?code=c&state=s" });
+	await p.draw();
+	expect(p.root.querySelector('[aria-label="The address the sign-in to photos ended on"]'), "gone once finished").toBe(null);
+});
+
+test("Apps: from this Mac a loopback sign-in comes back by itself, so no paste field", async () => {
+	const p = await appsPage({ connections: [app("photos", { type: "mcp", auth: "oauth2_code", status: "needs_connect", connect: "studio" })] });
+	p.on("POST", "/api/connections/photos/connect", () => ({ url: "https://photos.example/authorize?x" }));
+	await fire(findAll(p.row("photos"), (n) => n.tag === "button" && pageText(n).trim() === "Connect")[0], "click");
+	await settle();
+	await p.draw();
+	expect(p.text()).toMatch(/This tab refreshes when you come back/);
+	expect(p.root.querySelector('[aria-label="The address the sign-in to photos ended on"]')).toBe(null);
+});

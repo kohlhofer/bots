@@ -69,7 +69,9 @@ test("Setup: one row per held connection with the Apps words, its reads and asks
 	s.S.connInfo = { local: false, here: true, invalid: {} };
 	expect(await connects(), "and on the owner's tailnet device").toBe(1);
 	s.S.connections = [{ ...s.S.connections[0], connect: "studio" }];
-	expect(await connects(), "a redirect the definition pins to this computer still needs this computer").toBe(0);
+	expect(await connects(), "a redirect the definition pins to this computer connects from the tailnet too, pasted back").toBe(1);
+	s.S.connInfo = { local: false, here: false, invalid: {} };
+	expect(await connects(), "but not from elsewhere").toBe(0);
 	for (const f of ["Setup.tsx", "Tools.tsx", "../apps/Apps.tsx", "../apps/actions.ts"]) expect(source(f)).not.toMatch(/window\.open\(/);
 });
 

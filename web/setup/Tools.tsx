@@ -411,7 +411,7 @@ export function ConnectionRows({ c }: { c: SetupData }) {
 							<span className="mono">{n}</span>{" · "}<span className={"tone-" + state.tone}>{state.text}</span>
 							{reads.length ? <Sub>{"Reads: " + reads.join(", ")}</Sub> : null}
 							{asksFor.length ? <Sub>{"Asks you first: " + asksFor.join(", ")}</Sub> : null}
-							{can && !here ? <Sub>Connect from the computer bots runs on: its sign-in comes back to that address.</Sub> : null}
+							{can && !here ? <Sub>Connect from the computer bots runs on or your own device on its tailnet: its sign-in comes back to one of those.</Sub> : null}
 							<span className="acts">
 								{can && here ? <button className="link" onClick={() => void startConnect(n)}>{x!.status === "ready" ? "Reconnect" : "Connect"}</button> : null}
 								<a className="link" href={href}>{tab}</a>

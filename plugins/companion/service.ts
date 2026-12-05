@@ -293,8 +293,9 @@ export class CompanionService implements PluginService {
 		if (req.method === "GET" && path === "status") return { body: { ...(await this.status()), local: req.local } };
 		if (path.startsWith("usb/")) {
 			if (req.method !== "POST") return { status: 405, body: { error: "POST only" } };
-			// A companion is set up from the computer it is plugged into: the Wi-Fi password goes from this page to the device and nowhere else.
-			if (!req.local) return { status: 403, body: { error: "Set a companion up from the computer it is plugged into, at http://127.0.0.1:" + this.env.port } };
+			// A companion is set up from the computer it is plugged into, or the owner's own device on its tailnet: the Wi-Fi password goes from the page
+			// to the device and is kept nowhere else.
+			if (!req.local) return { status: 403, body: { error: "Set a companion up from the computer it is plugged into, at http://127.0.0.1:" + this.env.port + ", or from your own device on its tailnet" } };
 			return this.usbRoute(path.slice(4), body);
 		}
 		const m = /^devices\/([0-9A-Z]{26})\/(ring|forget|volume|rename|persona)$/.exec(path);

@@ -15,6 +15,7 @@ import { PassButton, StopButton } from "../ui/Actions.tsx";
 import { ReceiptUndo } from "../ui/Receipt.tsx";
 import { Clamped, Markdown } from "../ui/Markdown.tsx";
 import { render } from "../ui/rerender.ts";
+import { useArrivals } from "../ui/motion.ts";
 import { put, QK, queryClient } from "../data/cache.ts";
 import { markPersonaRead } from "../data/server.ts";
 import { useFeedback, useHouse, useOutcomes, usePersonaTx, useSessions, type House } from "../data/queries.ts";
@@ -143,6 +144,9 @@ export function ChatMain({ id }: { id: string }) {
 	const err = h.errors[id] as string | undefined;
 	useChatScroll(id, h);
 	const viewed = useViewSections(h.pages, "chat", id);
+	// A message that comes in while the chat is open rises into place (web/ui/motion.ts).
+	const thread = useRef<HTMLDivElement>(null);
+	useArrivals(thread, id, ".msg");
 	if (!p && !err) return <main><p className="sub">There is no persona by that name.</p></main>;
 	return (
 		<main className="chat">
@@ -155,7 +159,7 @@ export function ChatMain({ id }: { id: string }) {
 			{p ? <DomHost nodes={pluginSections("chat", id)} /> : null}
 			{p ? viewed.nodes : null}
 			<Cards id={id} />
-			<div className="thread">
+			<div className="thread" ref={thread}>
 				<Thread id={id} />
 				{p ? <Working p={p} /> : null}
 			</div>

@@ -1,6 +1,7 @@
 // The pieces a page of cards is made of : a titled card, a row of a label and its value, a row of
 // tabs that are links, and the bar over a page.
 import type { ReactNode } from "react";
+import { Pill } from "./Pill.tsx";
 
 /** A card: a titled panel, with a word or an action at the right of its title. */
 export function Card({ title, aside, children }: { title: string; aside?: ReactNode; children?: ReactNode }) {
@@ -21,6 +22,7 @@ export const Row = ({ k, children }: { k: ReactNode; children?: ReactNode }) => 
 export function TabsNav({ label, tabs, on }: { label: string; tabs: [string, string, string, ReactNode?][]; on: string }) {
 	return (
 		<nav className="set-tabs" aria-label={label}>
+			<Pill />
 			{tabs.map(([id, text, href, mark]) => (
 				<a key={id} href={href} className={"set-tab" + (on === id ? " on" : "")} aria-current={on === id ? "page" : undefined}>{text}{mark || null}</a>
 			))}

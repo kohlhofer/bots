@@ -125,7 +125,7 @@ export default function Companion() {
 
   let setup;
   if (!s.local) {
-    setup = h("p", { className: "muted" }, "Set a companion up from the computer bots runs on, with the device plugged into it.");
+    setup = h("p", { className: "muted" }, "Set a companion up from the computer bots runs on or your own device on its tailnet, with the device plugged into the computer bots runs on.");
   } else if (step === "done" && made) {
     setup = h("div", { className: "cp-done", role: "status" },
       h("h3", { className: "about-h" }, `${made.name} is connected`),

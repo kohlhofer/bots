@@ -75,10 +75,31 @@ export async function startConnect(name: string) {
 	const ui = connUi(name);
 	ui.msg = "";
 	ui.url = "";
+	ui.paste = false;
 	ui.pending = true;
 	render();
 	try {
-		ui.url = ((await api("/api/connections/" + encodeURIComponent(name) + "/connect", { method: "POST", body: "{}" })) as { url: string }).url;
+		const d = (await api("/api/connections/" + encodeURIComponent(name) + "/connect", { method: "POST", body: "{}" })) as { url: string; paste?: boolean };
+		ui.url = d.url;
+		ui.paste = d.paste === true;
+	} catch (e) {
+		ui.msg = (e as Error).message;
+	}
+	ui.pending = false;
+	render();
+}
+
+/** A loopback sign-in finished on the owner's other device: the address its browser ended on, which only this Mac can open, read by bots. */
+export async function finishPasted(name: string, address: string) {
+	const ui = connUi(name);
+	ui.msg = "";
+	ui.pending = true;
+	render();
+	try {
+		await api("/api/connections/" + encodeURIComponent(name) + "/finish", { method: "POST", body: JSON.stringify({ address }) });
+		ui.url = "";
+		ui.paste = false;
+		await loadConnections();
 	} catch (e) {
 		ui.msg = (e as Error).message;
 	}

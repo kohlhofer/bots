@@ -2,6 +2,7 @@
 // checks, pages and their files, the bundled voice plugin a voice: block loads, and what the core guards on the plugin's behalf.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
@@ -174,6 +175,34 @@ async function serve(plugin: Plugin, ui?: Record<string, string>) {
 	};
 	return { ...t, port, call, close };
 }
+
+test("a route's local is the owner's own device: true from this Mac and from the tailnet through Tailscale Serve, false behind any other proxy", async () => {
+	const seen: { local: boolean }[] = [];
+	const plugin: Plugin = { name: "echo", start: () => ({ route: (req) => (seen.push(req), { body: { ok: true } }) }) };
+	const port = await freePort();
+	const t = await openRuntime(makeHouse({ chief: persona("Chief.") }, `port: ${port}\n`), [], { plugins: [loaded(plugin)] });
+	const web = await listen({ ...t.rt.config, port, allowedHosts: [`bots.test:${port}`] }, TOKEN);
+	web.attach(t.rt);
+	// node:http, because fetch does not let a request choose its Host.
+	const get = (host: string, extra: Record<string, string> = {}) =>
+		new Promise<boolean>((resolve, reject) => {
+			const req = http.request({ host: "127.0.0.1", port, path: "/api/plugins/echo/x", headers: { host, authorization: `Bearer ${TOKEN}`, ...extra } }, (res) => {
+				res.resume();
+				res.on("end", () => (res.statusCode === 200 ? resolve(seen.at(-1)!.local) : reject(new Error(String(res.statusCode)))));
+			});
+			req.on("error", reject);
+			req.end();
+		});
+	try {
+		assert.equal(await get(`127.0.0.1:${port}`), true, "this Mac");
+		assert.equal(await get(`bots.test:${port}`, { "tailscale-user-login": "owner@example.com", "x-forwarded-for": "100.64.0.9" }), true, "the owner's device on the tailnet");
+		assert.equal(await get(`bots.test:${port}`, { "x-forwarded-for": "100.64.0.9" }), false, "a proxy that names no tailnet user");
+		assert.equal(await get(`bots.test:${port}`, { "tailscale-user-login": "owner@example.com", "tailscale-funnel-request": "?1" }), false, "Funnel");
+	} finally {
+		await web.close();
+		await t.rt.close();
+	}
+});
 
 test("a service's routes answer behind the token with the parsed request; a throw is a plain 500, a reply holding the token is held back, and a body over 64 KB is refused", async () => {
 	const seen: unknown[] = [];

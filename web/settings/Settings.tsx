@@ -14,6 +14,7 @@ import { PluginViewBody } from "../plugins/View.tsx";
 import { SdkPage } from "../plugins/sdk.tsx";
 import { pageInfo, sdkModuleFor } from "../plugins/host.ts";
 import { Disclose } from "../ui/Disclose.tsx";
+import { Pill } from "../ui/Pill.tsx";
 import { render } from "../ui/rerender.ts";
 import { useHouse, useSettings } from "../data/queries.ts";
 import { useUi as usePageUi } from "../state/ui.ts";
@@ -417,6 +418,7 @@ export function SettingsNav() {
 	};
 	return (
 		<nav className="nav sections" aria-label="Settings sections">
+			<Pill />
 			{tabsNow().map(([id, label, , href]) => (
 				<a key={id} href={href || "#/settings" + (id === "general" ? "" : "/" + id)} className={on === id ? "on" : ""} aria-current={on === id ? "page" : undefined}><span>{label}</span>{mark(id)}</a>
 			))}
