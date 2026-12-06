@@ -4,6 +4,7 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { ago, api, clock, needsApproval, opened, plural, runLink, scrollPage, soon, who } from "../lib/index.ts";
 import { useGrants, useHouse } from "../data/queries.ts";
+import { loadApprovals } from "../data/server.ts";
 import { ui, useUi } from "../state/ui.ts";
 import { addFromCard, addGitFromCard } from "../apps/actions.ts";
 import { SecretField, secretField } from "../apps/secret.tsx";
@@ -20,28 +21,46 @@ type Origin = { via?: string; quote?: string; from?: string; inherited?: boolean
 
 const small = { fontSize: 14 };
 
-/** Posts an answer for a card; a refusal of the post is said over the list. Returns the server's answer, or undefined when it failed. */
+/** Posts an answer for a card; a refusal of the post is said on the card (the server's own words). Returns the server's answer, or undefined when it failed. */
 async function post(a: Card, body: object, failed: string): Promise<any> {
 	try {
-		const out = await api("/api/approvals/" + encodeURIComponent(a.id), { method: "POST", body: JSON.stringify(body) });
-		ui.flash = "";
-		return out ?? {};
+		return (await api("/api/approvals/" + encodeURIComponent(a.id), { method: "POST", body: JSON.stringify(body) })) ?? {};
 	} catch (err) {
-		ui.flash = failed + (err as Error).message;
+		ui.cardError[a.id] = failed + (err as Error).message;
 		return undefined;
 	}
 }
 
-/** A button that is off from the press until the page draws the card's outcome; a refused or cancelled press brings it back. */
+/** The card a button answers, given by CardView: every button of one card shares one answer in flight, wherever the card is drawn. */
+const CardId = createContext<string | null>(null);
+
+/**
+ * A button that answers its card. From the press until the cards are read again, every button of the card is off (on the Approvals page and
+ * in the chat alike), so two answers, or an answer and a second step of the first, never go together. Then they come back: the card is gone,
+ * or drawn in its new state, or (a refused press, a read that failed) as it was, to press again. Outside a card (a grant) it is off alone.
+ */
 function Btn({ className = "btn", onPress, disabled, children }: { className?: string; onPress(): Promise<boolean | void>; disabled?: boolean; children: ReactNode }) {
+	useUi();
+	const card = useContext(CardId);
 	const [busy, setBusy] = useState(false);
-	return (
-		<button className={className} disabled={disabled || busy} onClick={async () => {
+	const press = async () => {
+		if (!card) {
 			setBusy(true);
-			const kept = await onPress();
-			if (kept === false) setBusy(false);
-		}}>{children}</button>
-	);
+			if ((await onPress()) === false) setBusy(false);
+			return;
+		}
+		if (ui.answering[card]) return;
+		ui.answering[card] = true;
+		delete ui.cardError[card];
+		render();
+		try {
+			if ((await onPress()) !== false) await loadApprovals();
+		} finally {
+			delete ui.answering[card];
+			render();
+		}
+	};
+	return <button className={className} disabled={disabled || busy || (!!card && !!ui.answering[card])} onClick={() => void press()}>{children}</button>;
 }
 
 /** Asks for a reason to give the persona: null when the owner cancelled, which answers nothing. */
@@ -554,7 +573,7 @@ function AppCard({ a }: { a: Card }) {
 		if (decision === "once") {
 			const out = await addFromCard({ name: a.name, url: a.url, description: a.description, give: a.give });
 			if (!out.ok) {
-				ui.flash = "Could not add " + a.name + ": " + out.msg;
+				ui.cardError[a.id] = "Could not add " + a.name + ": " + out.msg;
 				soon("approvals");
 				return false;
 			}
@@ -592,7 +611,6 @@ function SettingsCard({ a }: { a: Card }) {
 	const stageIt = async (confirm: boolean): Promise<boolean> => {
 		try {
 			await api("/api/settings/card", { method: "POST", body: JSON.stringify({ id: a.id, hash: a.hash, ...(confirm ? { confirm: true } : {}) }) });
-			ui.flash = "";
 			ui.note = "Staged. It waits on the Settings page until you apply it with a restart.";
 		} catch (err) {
 			const e = err as Error & { data?: { needs_confirm?: boolean; comments_lost?: string[] } };
@@ -601,7 +619,7 @@ function SettingsCard({ a }: { a: Card }) {
 				soon("approvals", "status");
 				return false;
 			}
-			ui.flash = "Could not stage " + who(a.from) + "’s card: " + e.message;
+			ui.cardError[a.id] = "Could not stage " + who(a.from) + "’s card: " + e.message;
 			soon("approvals", "status");
 			return false;
 		}
@@ -647,7 +665,7 @@ function GitCard({ a }: { a: Card }) {
 		if (decision === "once") {
 			const out = await addGitFromCard({ id: a.id, name: a.name }, secretField(label, key));
 			if (!out.ok) {
-				ui.flash = "Could not add " + a.name + ": " + out.msg;
+				ui.cardError[a.id] = "Could not add " + a.name + ": " + out.msg;
 				soon("approvals");
 				return false;
 			}
@@ -864,7 +882,8 @@ export function CardView({ a, inChat = false }: { a: Card; inChat?: boolean }) {
 				</span>
 				{a.asked_at ? <span className="card-when"><Time at={a.asked_at} /></span> : null}
 			</div>
-			<Unfold.Provider value={() => show(true)}><CardBody a={a} /></Unfold.Provider>
+			<CardId.Provider value={a.id}><Unfold.Provider value={() => show(true)}><CardBody a={a} /></Unfold.Provider></CardId.Provider>
+			{ui.cardError[a.id] ? <div className="error-line" role="status">{ui.cardError[a.id]}</div> : null}
 			<button className="ask-more" aria-expanded={open} onClick={() => show(!open)}>{open ? "Hide details" : "Show details"}</button>
 		</article>
 	);

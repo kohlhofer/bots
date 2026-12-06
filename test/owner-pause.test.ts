@@ -188,3 +188,66 @@ test("pause: a persona's job fires are skipped and logged, its script not run; t
 	assert.deepEqual(side.personas().map((p) => p.paused), [false, false]);
 	await rt.close();
 });
+
+test("pause: a start already past the check when the owner pauses is stopped once its commit lands", async () => {
+	const house = makeHouse({ slow: persona("Slow.") });
+	message(house, "slow", "take your time");
+	const h = hanging();
+	let rt!: Awaited<ReturnType<typeof openRuntime>>["rt"];
+	let paused = false;
+	const opened = await openRuntime(house, [h.step], {
+		watchdogMs: 100,
+		faults: {
+			// Between the dispatcher's ownerHeld check and the commit: the owner presses Pause and nothing is in `active` yet.
+			beforeCommit: () => {
+				if (paused) return;
+				paused = true;
+				void rt.pause("slow");
+			},
+		},
+	});
+	rt = opened.rt;
+	rt.start();
+	await until(() => recs(house.root).some((r) => r.status === "stopped"), 10_000, "the start to be stopped");
+	assert.equal(rt.active.size, 0);
+	assert.ok(rt.ownerPausedSince("slow"));
+	await rt.close();
+});
+
+test("pause: a one-time schedule entry due while paused is skipped for good, logged once, and does not fire after the resume or a restart", async () => {
+	const house = makeHouse({ ops: persona("Ops.") });
+	const at = new Date(Date.now() - 60_000).toISOString();
+	fs.writeFileSync(path.join(house.personaDir("ops"), "schedule.json"), JSON.stringify({ version: 1, entries: [{ id: "once", kind: "once", at, note: "Check the thing" }] }));
+	fs.writeFileSync(pauseFile(house), JSON.stringify({ personas: { ops: new Date().toISOString() } }));
+	const first = await openRuntime(house, many(replier()), { sweepMs: 50 });
+	first.rt.start();
+	await until(() => first.logs.some((l) => /EVENT schedule-skip ops sched-once-/.test(l)), 5000, "the skip");
+	await sleep(400);
+	assert.equal(first.logs.filter((l) => /EVENT schedule-skip ops sched-once-/.test(l)).length, 1, "logged once, not every pass");
+	first.rt.resume("ops");
+	await sleep(400);
+	assert.equal(house.scan("ops").messages.length, 0, "no fire after the resume");
+	await first.rt.close();
+	// Long after: the resume's catch-up stamp is gone, and the entry is still due.
+	const second = await openRuntime(house, many(replier()), { now: () => Date.now() + 3_600_000 });
+	second.rt.start();
+	await sleep(400);
+	await second.rt.close();
+	assert.equal(house.scan("ops").messages.length, 0, "nor after a restart");
+	assert.equal(recs(house.root).length, 0, "no run at all");
+});
+
+test("pause: a one-time entry the persona moves to a new time after the skip fires then", async () => {
+	const house = makeHouse({ ops: persona("Ops.") });
+	const file = path.join(house.personaDir("ops"), "schedule.json");
+	// Fire ids are stamped to the minute: the skipped time is five minutes back, so the new one is always another fire.
+	fs.writeFileSync(file, JSON.stringify({ version: 1, entries: [{ id: "once", kind: "once", at: new Date(Date.now() - 300_000).toISOString(), note: "Check" }] }));
+	fs.writeFileSync(pauseFile(house), JSON.stringify({ personas: { ops: new Date().toISOString() } }));
+	const { rt, logs } = await openRuntime(house, many(replier()), { sweepMs: 50 });
+	rt.start();
+	await until(() => logs.some((l) => /EVENT schedule-skip ops sched-once-/.test(l)), 5000, "the skip");
+	rt.resume("ops");
+	fs.writeFileSync(file, JSON.stringify({ version: 1, entries: [{ id: "once", kind: "once", at: new Date(Date.now() - 1000).toISOString(), note: "Check" }] }));
+	await until(() => logs.some((l) => /EVENT schedule-fire ops sched-once-/.test(l)), 5000, "the new time's fire");
+	await rt.close();
+});

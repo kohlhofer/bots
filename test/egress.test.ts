@@ -8,7 +8,9 @@ import net from "node:net";
 import { after, test } from "node:test";
 import type { LookupAddress } from "node:dns";
 import type { NetworkInterfaceInfo } from "node:os";
+import os from "node:os";
 import { until } from "./helpers.ts";
+import { ShellBoxes } from "../src/shell-container.ts";
 import { createEgress, guardRefusesLoopbackName, LOOKUPS_PER_EGRESS, LOOKUPS_TOTAL, lookupsHeld, MAX_DIALS, type Egress, type EgressOptions } from "../src/egress.ts";
 
 const closers: (() => void)[] = [];
@@ -171,6 +173,30 @@ test("a run's bytes through the proxy are capped: past the cap the tunnels are c
 	assert.ok(r.received < 400_000, `received ${r.received}`);
 	assert.ok(egress.bytes() > 50_000);
 	assert.equal((await exchange(g, connect("pub.test", s.port))).received, 0, "a new connection is closed unserved");
+});
+
+test("a run's commands at once share its cap: each counts the others' bytes as they go, and a settled command counts once", async () => {
+	const s = await site({ chunk: 1024, everyMs: 5 });
+	const boxes = new ShellBoxes({ root: os.tmpdir(), egress: { port: s.port, allow: ["127.0.0.1"], maxBytes: 100_000, resolve: resolver({ "pub.test": ["127.0.0.1"] }) } });
+	const a = boxes.runEgress("r1");
+	const b = boxes.runEgress("r1");
+	assert.equal(b.left, 100_000, "nothing used yet");
+	const [ra, rb] = await Promise.all([exchange(await guest(a.egress), connect("pub.test", s.port), 1500), exchange(await guest(b.egress), connect("pub.test", s.port), 1500)]);
+	assert.ok(ra.closed && rb.closed, "both cut");
+	// Alone each would pass 100,000 before its cut; together they are cut near it.
+	assert.ok(a.egress.bytes() < 90_000 && b.egress.bytes() < 90_000, `${a.egress.bytes()} and ${b.egress.bytes()}`);
+	const used = boxes.usedBy("r1");
+	assert.equal(used, a.egress.bytes() + b.egress.bytes(), "running commands are read live");
+	a.settle();
+	a.settle();
+	b.settle();
+	assert.equal(boxes.usedBy("r1"), used, "settled once each");
+	const c = boxes.runEgress("r1");
+	assert.ok(c.left <= 0, "the next command of the run has nothing left");
+	const other = boxes.runEgress("r2");
+	assert.equal(other.left, 100_000, "another run is not charged");
+	c.egress.close();
+	other.egress.close();
 });
 
 test("checkUrl: https, no user name, port 443 and no private literal", () => {

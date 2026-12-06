@@ -52,6 +52,8 @@ export type RunRecord = {
 	/** A session upkeep run: what it was for, and how many saves its turn made. */
 	// why: "alex" is a state token, not the owner id (src/owner.ts).
 	upkeep?: { action: "compact" | "new"; why: "threshold" | "alex"; saved: number; error?: string };
+	/** bots gave up on the run (giveUp or abandon): the record is final and recovery does not adopt the run. */
+	given_up?: true;
 	/** The run's tools were stopped because its context was nearly full. */
 	context_stopped?: boolean;
 	/** Tool results the model saw only part of, and why: the 16 KB cap of an MCP result, or the run's context budget. */
@@ -263,6 +265,21 @@ export const STOPPED_BY_ALEX = "stopped by Alex";
 /** The outcome of a run whose context filled before it saved or sent anything; and what a run that stopped with something saved leaves for the next one. */
 export const CONTEXT_FULL = "context_full";
 export const CONTEXT_PARTIAL = "its context filled before it finished";
+
+/**
+ * The record at `file` when it is the failed one giveUp or abandon writes (`given_up`), else undefined. A run that ended faulted by
+ * itself has the same status and outcome and is finalized as usual; an older release's give-up has no mark, and its error is not
+ * settle()'s "the run failed: ...".
+ */
+export function givenUpRecord(file: string): RunRecord | undefined {
+	try {
+		const rec = JSON.parse(fs.readFileSync(file, "utf8")) as RunRecord;
+		if (rec.status !== "failed" || rec.outcome !== "faulted") return undefined;
+		return rec.given_up === true || !rec.error?.startsWith("the run failed:") ? rec : undefined;
+	} catch {
+		return undefined;
+	}
+}
 
 /** `scrub` cuts what must not be saved or told from the failure detail (the model's key, which a proxy may echo in an error body). */
 export function settle(sub: SubmissionRecord, timedOut: boolean, timeoutMs: number, stopped = false, scrub: (text: string) => string = (t) => t): Settled {

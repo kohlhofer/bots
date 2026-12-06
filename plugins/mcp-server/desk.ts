@@ -289,8 +289,11 @@ export class AgentDesk {
 		for (const a of this.asks) {
 			if (a.persona !== persona || !a.runs.includes(run) || a.ended.includes(run) || a.state === "expired") continue;
 			a.ended.push(run);
-			if (status !== "succeeded" && a.state !== "answered") a.state = "failed";
-			else if (a.state === "answered") continue;
+			if (status !== "succeeded" && a.state !== "answered") {
+				// Failed is its verdict: a hand-off's answer that comes later takes it up no more.
+				a.state = "failed";
+				a.handoffs = [];
+			} else if (a.state === "answered") continue;
 			else if (a.handoffs.length) a.state = "handed_off";
 			else if (a.cards > 0) a.state = "waiting_for_owner";
 			else a.state = "finished_silent";

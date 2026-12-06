@@ -575,6 +575,8 @@ export type ProposalsEnv = {
 /** The owner's answer to a proposal and what follows it: persona.md written or the persona archived, the admin told. */
 export class Proposals {
 	private env: ProposalsEnv;
+	/** Delete proposals being carried out: the folder is moved and the conversation archived across an await, and a Cancel then must not say kept. */
+	private readonly deleting = new Set<string>();
 
 	constructor(env: ProposalsEnv) {
 		this.env = env;
@@ -609,6 +611,7 @@ export class Proposals {
 		const found = /^prop_[0-9A-Z]{26}$/.test(id) ? readProposal(this.env.house, id) : undefined;
 		if (!found || found.done) return { status: 404, body: { error: `no pending approval ${id}` } };
 		const p = found.p;
+		if (this.deleting.has(id)) return { status: 409, body: { error: `${p.target} is being deleted now, so it can no longer be kept` } };
 		if (decision === "reject") {
 			const message = typeof body.message === "string" && body.message.trim() ? body.message.trim() : undefined;
 			const tail = message ? `: ${escapeControls(message.trim().replace(/\.+$/, ""))}` : "";
@@ -649,7 +652,7 @@ export class Proposals {
 	/** Carries out what the owner approved and the last process did not finish. Only his answer (approved_at) counts; file state alone never does. */
 	async reconcile(): Promise<void> {
 		for (const p of readPending(this.env.house)) {
-			if (!p.approved_at) continue;
+			if (!p.approved_at || this.deleting.has(p.id)) continue;
 			let now: string | null = null;
 			try {
 				now = fs.readFileSync(path.join(this.env.house.personaDir(p.target), "persona.md"), "utf8");
@@ -697,6 +700,15 @@ export class Proposals {
 	}
 
 	private async applyDelete(p: Proposal): Promise<string> {
+		this.deleting.add(p.id);
+		try {
+			return await this.carryOutDelete(p);
+		} finally {
+			this.deleting.delete(p.id);
+		}
+	}
+
+	private async carryOutDelete(p: Proposal): Promise<string> {
 		const t = p.target;
 		const archived = await this.env.archive(t);
 		const names = naming(this.env.house, t);

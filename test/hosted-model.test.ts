@@ -9,7 +9,7 @@ import { test } from "node:test";
 import YAML from "yaml";
 import { readCandidate } from "../src/config-apply.ts";
 import { HOSTED_WINDOW, houseModels, modelObject, parseModelEntry, probeModel } from "../src/model.ts";
-import { credentialStore, readSignIn, signInFile, SignIns, type LoginRunner } from "../src/signin.ts";
+import { credentialStore, readSignIn, signInFile, signOut, SignIns, type LoginRunner } from "../src/signin.ts";
 import { rig } from "./settings-rig.ts";
 
 const home = (t: { after(f: () => void): void }) => {
@@ -63,6 +63,50 @@ test("the credentials: a key file's key on every read, a sign-in written 0600 by
 	assert.equal((readSignIn("chatgpt", env) as { access: string }).access, "at-2");
 	await signin.delete("openai");
 	assert.equal(readSignIn("chatgpt", env), undefined);
+});
+
+test("two stores of one sign-in refresh one at a time, the second reads the first's token, and leaving it unchanged keeps the file", async (t) => {
+	const h = home(t);
+	const env = { HOME: h };
+	fs.writeFileSync(signInFile("chatgpt", env), JSON.stringify(OAUTH), { mode: 0o600 });
+	const a = credentialStore({ catalog: "openai", signIn: "chatgpt" }, env);
+	const b = credentialStore({ catalog: "openai", signIn: "chatgpt" }, env);
+	const spent: string[] = [];
+	let inside = 0;
+	// As pi-ai's refresh: spend the refresh token when it is the old one, else nothing to do (undefined).
+	const refresh = async (c: unknown) => {
+		const cur = c as typeof OAUTH;
+		assert.equal(++inside, 1, "one refresh at a time across stores");
+		await new Promise((r) => setTimeout(r, 20));
+		inside--;
+		if (cur.refresh !== "rt-1") return undefined;
+		spent.push(cur.refresh);
+		return { ...cur, access: "at-2", refresh: "rt-2" } as never;
+	};
+	const [ra, rb] = await Promise.all([a.modify("openai", refresh), b.modify("openai", refresh)]);
+	assert.deepEqual(spent, ["rt-1"], "the refresh token is spent once");
+	assert.equal((ra as { access: string }).access, "at-2");
+	assert.equal((rb as { access: string }).access, "at-2", "the second resolves with what is stored");
+	assert.equal((readSignIn("chatgpt", env) as { refresh: string }).refresh, "rt-2", "an unchanged answer does not remove the sign-in");
+});
+
+test("a sign-out during a refresh wins: the refreshed token is not written back, and a later sign-in is", async (t) => {
+	const h = home(t);
+	const env = { HOME: h };
+	fs.writeFileSync(signInFile("chatgpt", env), JSON.stringify(OAUTH), { mode: 0o600 });
+	const store = credentialStore({ catalog: "openai", signIn: "chatgpt" }, env);
+	let go!: () => void;
+	const gate = new Promise<void>((r) => (go = r));
+	let started!: () => void;
+	const inFlight = new Promise<void>((r) => (started = r));
+	const pending = store.modify("openai", async (c) => (started(), await gate, { ...(c as object), access: "at-late" }) as never);
+	await inFlight;
+	signOut("chatgpt", env);
+	go();
+	assert.equal(await pending, undefined);
+	assert.equal(readSignIn("chatgpt", env), undefined, "the file stays removed");
+	await store.modify("openai", async () => OAUTH as never);
+	assert.equal((readSignIn("chatgpt", env) as { access: string }).access, "at-1", "a sign-in after the sign-out is written");
 });
 
 test("the check: Anthropic is asked for its model list with the key; a refused key and no sign-in are each said", async (t) => {

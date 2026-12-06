@@ -19,7 +19,7 @@ import { useArrivals } from "../ui/motion.ts";
 import { put, QK, queryClient } from "../data/cache.ts";
 import { markPersonaRead } from "../data/server.ts";
 import { useFeedback, useHouse, useOutcomes, usePersonaTx, useSessions, type House } from "../data/queries.ts";
-import { live as liveLines, useLive, useUi } from "../state/ui.ts";
+import { live as liveLines, offline, useConnection, useLive, useUi } from "../state/ui.ts";
 import { keepBottom } from "../lib/router.ts";
 import { takeScrollTarget } from "../lib/chat.ts";
 import { ownerOf } from "../lib/status.ts";
@@ -35,6 +35,8 @@ import { Block } from "../blocks/Block.tsx";
 
 /** What a run button says on hover while the model does not answer: it is off, since a run would only wait. */
 export const WAIT_TITLE = "Runs wait for the model, which is not answering. Messages wait too, and nothing is lost.";
+/** What a run button says on hover while the page has lost bots: it is off until the page reconnects. */
+export const DOWN_TITLE = "This page lost its connection to bots and is reconnecting.";
 
 const personaOf = (h: House, id: string) => h.personas.find((x) => x.id === id) as PersonaFull | undefined;
 
@@ -53,6 +55,7 @@ function Act({ className = "link", onClick, children, disabled, title, ...rest }
 
 export function ChatBar({ id }: { id: string }) {
 	const h = useHouse();
+	useConnection();
 	const p = personaOf(h, id);
 	if (!p && !h.errors[id]) return <div className="bar plain"><div className="row"><div className="t"><h1>{id}</h1></div></div></div>;
 	const st = p ? stateOf(p) : { text: "persona.md has an error", hot: true, busy: false };
@@ -72,7 +75,7 @@ export function ChatBar({ id }: { id: string }) {
 					<div className="acts">
 						<a className="link" href={"#/p/" + encodeURIComponent(id) + "/setup"}>Setup</a>
 						{p.owner_paused ? null : <Act onClick={() => pause(id, true)} title={"Stop what " + who(id) + " is doing and start nothing until you resume"}>Pause</Act>}
-						<Act className="btn" onClick={runNow} disabled={!!p.running || !!p.pending || runsPaused() || !!pausedByOwner(p)} title={pausedByOwner(p) ? "It is paused; resume it first" : p.running ? "It is running now" : p.pending ? "It is about to start" : runsPaused() ? WAIT_TITLE : undefined}>Run now</Act>
+						<Act className="btn" onClick={runNow} disabled={!!p.running || !!p.pending || runsPaused() || offline() || !!pausedByOwner(p)} title={pausedByOwner(p) ? "It is paused; resume it first" : p.running ? "It is running now" : p.pending ? "It is about to start" : offline() ? DOWN_TITLE : runsPaused() ? WAIT_TITLE : undefined}>Run now</Act>
 					</div>
 				) : null}
 			</div>
@@ -518,6 +521,7 @@ function Working({ p }: { p: PersonaFull }) {
 
 /** The persona's latest run, when it did not finish and nobody has picked it up. */
 function RetryLine({ p }: { p: PersonaFull }) {
+	useConnection();
 	const r = useHouse().runs.find((x) => x.persona === p.id && !x.build && !x.triggers.some((t) => t === "upkeep" || t === "reflect"));
 	if (!r || !["failed", "timeout", "interrupted", "stopped"].includes(r.status) || (r.limit && r.limit.decision)) return null;
 	// A goal still going owns its next round; Retry would run outside its round cap.
@@ -530,7 +534,7 @@ function RetryLine({ p }: { p: PersonaFull }) {
 		try { await api("/api/runs/" + encodeURIComponent(r.id) + "/retry", { method: "POST" }); } catch (err) { alert((err as Error).message); }
 		soon("status", "personas", "runs", "approvals");
 	};
-	return <Sys>{head}{" · "}<Act onClick={retry} disabled={runsPaused()} title={runsPaused() ? WAIT_TITLE : undefined}>Retry</Act></Sys>;
+	return <Sys>{head}{" · "}<Act onClick={retry} disabled={runsPaused() || offline()} title={offline() ? DOWN_TITLE : runsPaused() ? WAIT_TITLE : undefined}>Retry</Act></Sys>;
 }
 
 // ---- the goal: set by the owner, judged after each round, ended here ----

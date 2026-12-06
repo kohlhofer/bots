@@ -231,7 +231,7 @@ export type ServiceEnv = PluginEnv & {
 	personas(): Promise<readonly PluginPersonaState[]>;
 	/** Whether text carries the page's bearer token or any 16 characters of it. The core already refuses such a socket frame or route reply; this is for what a plugin sends elsewhere. */
 	holdsToken(text: string): boolean;
-	/** Writes the request to the persona as a relayed request (kind voice; with `agent`, RELAY_KIND in src/voice-ask.ts) and wakes it at the owner's priority. A saved secret in it is replaced first. */
+	/** Writes the request to the persona as a relayed request (kind voice; with `agent`, kind relay) and wakes it at the owner's priority. A saved secret in it is replaced first. */
 	relay(persona: string, request: string, opts: RelayOpts): { ok: true; id: string; thread: string } | { ok: false; error: string };
 };
 

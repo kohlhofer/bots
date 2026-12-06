@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { fauxAssistantMessage, fauxText, type FauxResponseFactory } from "@earendil-works/pi-ai";
 import type { ConversationId } from "@earendil-works/pi-durable";
-import { IndexDoc } from "../src/docs.ts";
+import { ConvDoc, IndexDoc } from "../src/docs.ts";
 import type { House } from "../src/house.ts";
 import { Recall } from "../src/recall.ts";
 import { localDate, readDay } from "../src/records.ts";
@@ -128,6 +128,22 @@ test("an old archived session a pending continue card names stays; once the card
 	fs.rmSync(card);
 	({ rt, logs } = await openRuntime(h, answers, { now: later(SESSION_KEEP_DAYS + 1) }));
 	assert.equal(await rt.harness.conversation(oldConv as ConversationId, context), undefined);
+	await rt.close();
+});
+
+test("an old archived session with an upkeep left on it goes: an archived session's upkeep never runs", async () => {
+	const h = makeHouse({ cont: persona("Cont.") });
+	const { oldConv } = await twoSessions(h);
+	// What start1 left before: the session archived by a mode or model change while an upkeep waited on it.
+	let { rt } = await openRuntime(h, answers);
+	const conv = (await rt.harness.conversation(oldConv as ConversationId, context))!;
+	await conv.commit(async (tx) => void ((await tx.doc(ConvDoc, conv.id)).upkeep = { action: "compact", why: "threshold", save: true, requested: Date.now() }), context);
+	await rt.close();
+	let logs: string[];
+	({ rt, logs } = await openRuntime(h, answers, { now: later(SESSION_KEEP_DAYS + 1) }));
+	assert.ok(logs.some((l) => l.startsWith("EVENT pruned 1 sessions")), logs.join("\n"));
+	assert.equal(await rt.harness.conversation(oldConv as ConversationId, context), undefined);
+	assert.ok(!rt.queue.isPending("cont"), "and no upkeep is queued for it");
 	await rt.close();
 });
 

@@ -258,6 +258,31 @@ export function due(own: Own, since: number, now: number): Fire[] {
 	return out;
 }
 
+/**
+ * runs/schedule-skipped.json: persona → the ids of one-time fires skipped while it was paused or muted. A one-time entry is due at any
+ * age, so without this it would fire after the resume (skipped means not saved up). An older release does not read the file.
+ */
+export const skippedFile = (runsDir: string) => path.join(runsDir, "schedule-skipped.json");
+
+/** The skipped one-time fires on file; no file, or one that does not parse, is none. */
+export function readSkipped(runsDir: string): Record<string, string[]> {
+	try {
+		const v = JSON.parse(fs.readFileSync(skippedFile(runsDir), "utf8")) as unknown;
+		if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+		return Object.fromEntries(Object.entries(v).map(([k, ids]) => [k, Array.isArray(ids) ? ids.filter((x): x is string => typeof x === "string") : []]));
+	} catch {
+		return {};
+	}
+}
+
+/** Notes a skipped one-time fire. `current`: the persona's one-time fire ids still on its schedule; the others are dropped. */
+export function noteSkipped(runsDir: string, persona: string, id: string, current: string[]): void {
+	const all = readSkipped(runsDir);
+	all[persona] = [...new Set([...(all[persona] ?? []), id])].filter((x) => current.includes(x));
+	fs.mkdirSync(runsDir, { recursive: true });
+	writeAtomic(skippedFile(runsDir), JSON.stringify(all, null, 2) + "\n");
+}
+
 /** The fire as a message in the persona's inbox (the Rust daemon's schedule fire). */
 export function writeFire(house: House, persona: string, fire: Fire): Meta {
 	const id = fireId(fire);

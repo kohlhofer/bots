@@ -24,6 +24,7 @@ const get = (url: string) => fetch(url).then((r) => r.text());
 
 test("a shared port carries each connection into the workspace, several at once; unshare and a stop close it", async (t) => {
 	const { house, ws } = await wsRig(t);
+	await ws.run(house, "kb", spec(), "true", 20_000);
 	const port = await devServer(t, "hello from the workspace");
 	const hostPort = await ws.share(house, "kb", port);
 	assert.notEqual(hostPort, port);
@@ -45,6 +46,8 @@ test("a shared port carries each connection into the workspace, several at once;
 
 test("a port card: asked once with a reason, approved it shares the port and tells the persona the address, refused it says so", async (t) => {
 	const { house, ws } = await wsRig(t);
+	// Its files exist: a share starts the workspace but never makes them.
+	await ws.run(house, "kb", spec(), "true", 20_000);
 	const port = await devServer(t, "card");
 	const env = { house, now: Date.now, log: () => {} };
 	const fixed = newPortCardId(Date.now());
@@ -127,4 +130,37 @@ test("registries: a narrowed command keeps them unless the owner turned them off
 	assert.deepEqual(narrowedHosts(["example.com"], false, REGISTRY_HOSTS), ["example.com"]);
 	assert.equal(narrowedHosts(undefined, true, REGISTRY_HOSTS), undefined);
 	assert.ok(!REGISTRY_HOSTS.includes("github.com"), "github.com is listed by the persona, not given");
+});
+
+test("a port card whose workspace is gone goes stale on Open: nothing is shared or made, the persona is told, the owner hears why", async (t) => {
+	const { house, dir, ws } = await wsRig(t);
+	const env = { house, now: Date.now, log: () => {} };
+	const told: string[] = [];
+	let moved = false;
+	const answerEnv = { ...env, emit: () => {}, tell: (_p: string, text: string) => told.push(text), share: (p: string, n: number) => ws.share(house, p, n), stale: () => (moved ? "kb no longer works in a workspace of its own" : undefined) };
+	// Its files were never made, or deleted on Setup: the share refuses, and no volume is made.
+	const a = newPortCardId(Date.now());
+	askPort(env, a, "kb", "run1", 3000, "the preview");
+	const gone = await answerPort(answerEnv, a.id, "once", { hash: readPortCard(house, a.id)!.card.hash });
+	assert.equal(gone.status, 409);
+	assert.match((gone.body as { error: string }).error, /^the card went stale and nothing was shared: its workspace's files are gone/);
+	assert.equal(calls(dir).filter((c) => c[0] === "volume" && c[1] === "create").length, 0);
+	assert.ok(!ws.running("kb"));
+	const done = readPortCard(house, a.id)!;
+	assert.deepEqual([done.done, done.card.decision], [true, "stale"]);
+	assert.match(told[0], new RegExp(`^Card ${a.id} to share port 3000 went stale and nothing was shared: its workspace's files are gone`));
+	// Moved off its workspace: refused before anything starts, even with its files there.
+	await ws.run(house, "kb", spec(), "true", 20_000);
+	await ws.stop("kb");
+	moved = true;
+	const b = newPortCardId(Date.now() + 1);
+	askPort(env, b, "kb", "run1", 3001, "the preview");
+	const off = await answerPort(answerEnv, b.id, "once", { hash: readPortCard(house, b.id)!.card.hash });
+	assert.match((off.body as { error: string }).error, /kb no longer works in a workspace of its own$/);
+	assert.ok(!ws.running("kb"), "not started");
+	assert.equal(readPortCard(house, b.id)!.card.decision, "stale");
+	// A reject of such a card is still a plain reject.
+	const c = newPortCardId(Date.now() + 2);
+	askPort(env, c, "kb", "run1", 3002, "the preview");
+	assert.equal((await answerPort(answerEnv, c.id, "reject", {})).status, 200);
 });

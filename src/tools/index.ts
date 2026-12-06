@@ -9,7 +9,7 @@ import type { ConvInfo } from "../docs.ts";
 import { ConvDoc, RunDoc, type RunState } from "../docs.ts";
 import { keepResult } from "../kept-results.ts";
 import { readDetails, requestCard } from "../approval.ts";
-import { GRANT_PER_HOUR, matchGrant, readGrants, recordUse, useGrant, type Call, type Grant } from "../grants.ts";
+import { GRANT_PER_HOUR, matchGrant, readGrants, recordRan, recordUse, useGrant, type Call, type Grant } from "../grants.ts";
 import { recordDecision, type DecisionInput } from "../decisions.ts";
 import { CALL_CHECKS_PER_RUN, checkCall } from "../call-check.ts";
 import { roomAt, SAVE_TOOLS, stopFor, type Budget } from "../budget.ts";
@@ -157,6 +157,11 @@ export function botsExtension(env: AdminEnv) {
 	const callChecks = new Map<string, number>();
 	/** Runs whose context was measured once at their first tool call (see the stop line's warning). */
 	const sized = new Set<string>();
+	/**
+	 * A use a grant or the owner's words wrote for a call that has not answered yet, by conversation and call id: afterTool writes how it ended
+	 * (src/grants.ts recordRan), which Undo needs. Lost in a restart, which leaves that use with no Undo.
+	 */
+	const usesOpen = new Map<string, { use: string; source: "grant" | "words"; persona: string; run: string; op: string }>();
 	const h = houseTools(env);
 	const m = moreHouseTools(env);
 	const f = fileTools(env);
@@ -351,6 +356,10 @@ export function botsExtension(env: AdminEnv) {
 							const { details } = await readDetails(env.mcp, g.server, g.tool, inner?.args ?? (call.arguments as JsonObject));
 							return details?.updatedAt === g.details.updatedAt && details.version === g.details.version;
 						};
+						const opened = (use: string, source: "grant" | "words", c: Call) => {
+							if (usesOpen.size >= 1000) usesOpen.clear();
+							usesOpen.set(`${api.conversationId}\0${call.id}`, { use, source, persona: c.persona, run: run?.runId ?? "", op: `${c.server}/${c.tool}` });
+						};
 						const granted = async (c: Call): Promise<boolean> => {
 							const op = `${c.server}/${c.tool}`;
 							if (run?.browsed === true) {
@@ -361,6 +370,7 @@ export function botsExtension(env: AdminEnv) {
 							const g = await useGrant(env.house, { ...c, run: run?.runId ?? "" }, env.now(), current);
 							// useGrant wrote the use as the decision log's `allowed` line (src/grants.ts recordUse).
 							if (g && "grant" in g) {
+								opened(g.use, "grant", c);
 								env.log(`EVENT grant-used ${g.grant.id} ${c.persona} ${c.server}/${c.tool} run ${run?.runId ?? "-"}`);
 								return true;
 							}
@@ -389,7 +399,7 @@ export function botsExtension(env: AdminEnv) {
 								return false;
 							}
 							// The use is the decision log's `allowed` line, with the entry it quoted and never the quote.
-							recordUse(env.house, { ...c, run: run.runId }, "words", env.now(), { source: v.source });
+							opened(recordUse(env.house, { ...c, run: run.runId }, "words", env.now(), { source: v.source }), "words", c);
 							return true;
 						};
 						// A write through a connection asks unless the owner alone started a fresh persona's run and nothing outside came back through a connection in it.
@@ -458,6 +468,15 @@ export function botsExtension(env: AdminEnv) {
 					return undefined;
 				},
 				afterTool: async (call, result, api, context) => {
+					// A call a grant or the owner's words let through: how it ended, before anything else here can return. A block after the use was
+					// written (the stop line), a refusal, a failure or an interruption all count as not gone through.
+					const key = `${api.conversationId}\0${call.id}`;
+					const opened = usesOpen.get(key);
+					if (opened) {
+						usesOpen.delete(key);
+						const why = result.diagnostics?.find((d) => d.code)?.code ?? "the call returned an error";
+						recordRan(env.house, opened, result.isError !== true, why, env.now());
+					}
 					const output = result.output;
 					if (!output) return undefined;
 					const text = output.map((c) => (c.type === "text" ? c.text : "")).join("");

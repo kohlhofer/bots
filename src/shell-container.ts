@@ -362,11 +362,19 @@ export type Refused = { target: string; count: number; why: string };
 /** What the proxy legs of one command need: its egress, its host list and refusals, its open sockets. A Live is one; so is a workspace's command (src/workspace.ts). */
 export type Leg = { egress: Egress; hosts?: string[]; own: Map<string, Refused>; conns: Set<Socket>; exhausted?: boolean };
 
+/** A command's egress counted against its run (`ShellBoxes.runEgress`): `left` is what the run had when it started, `settle` adds its bytes to the run's once. */
+export type RunEgress = { egress: Egress; left: number; settle(): void };
+
+/** A run's network: what its ended commands carried, and the egresses of those still running, read live. */
+type RunBytes = { settled: number; live: Set<Egress> };
+
 type Live = {
 	name: string;
 	persona: string;
 	dir: string;
 	egress: Egress;
+	/** Adds what its egress carried to its run's count (once). */
+	settle: () => void;
 	/** The socket the guest's one connection comes to. */
 	server: net.Server;
 	/** The socket of the host's own legs, one for each stream of that connection; the guest cannot reach it. */
@@ -468,8 +476,8 @@ export class ShellBoxes {
 	/** The container CLI: its probe, removal and reap. */
 	private containers: ContainerCli;
 	private log: (line: string) => void;
-	/** Bytes through the egress by run, over its commands. */
-	private used = new Map<string, number>();
+	/** Bytes through the egress by run, over its commands: ended ones settled, running ones read live, so commands at once share one cap. */
+	private used = new Map<string, RunBytes>();
 	private guardSeen = new Map<string, Set<string>>();
 
 	constructor(opts: ShellBoxesOptions) {
@@ -656,8 +664,7 @@ export class ShellBoxes {
 				}
 			}
 			const upstream = box?.upstream ?? (usable.length && link ? await link.proxy.start() : undefined);
-			const before = opts.run ? (this.used.get(opts.run) ?? 0) : 0;
-			const left = (this.opts.egress?.maxBytes ?? MAX_BYTES) - before;
+			const left = (this.opts.egress?.maxBytes ?? MAX_BYTES) - (opts.run ? this.usedBy(opts.run) : 0);
 			// A command given connections can read through them, so it reaches only the persona's listed public hosts from its start, as a
 			// tainted or browsed run does: it must not be able to send what it reads to any site.
 			// A secret is held the same way: on the Mac it reaches only the listed hosts, and so it does here.
@@ -666,7 +673,7 @@ export class ShellBoxes {
 			// came from it, at most once, and only while the command's own time has not run out.
 			const began = Date.now();
 			for (let attempt = 0; ; attempt++) {
-				l = this.prepare(persona, left, left > 0 ? hosts : []);
+				l = this.prepare(persona, opts.run, left > 0 ? hosts : []);
 				l.exhausted = left <= 0;
 				if (upstream) l.upstream = upstream;
 				try {
@@ -715,7 +722,7 @@ export class ShellBoxes {
 			const outcome = await Promise.race([control.done, stop]);
 			const refused = this.refusals(l);
 			const lines = this.footer(l, refused);
-			if (opts.run) this.charge(opts.run, before + l.egress.bytes());
+			l.settle();
 			if (!outcome) {
 				// Cut off (a timeout or an abort): what the command had printed so far is returned, as on the Mac.
 				const part = control.partial();
@@ -754,21 +761,39 @@ export class ShellBoxes {
 		}
 	}
 
-	/** What a run has used of the network: at most MAX_RUNS runs are remembered. */
-	/** What a run has used of the network so far. */
+	/** What a run has used of the network so far: its ended commands and what those still running carried until now. At most MAX_RUNS runs are remembered. */
 	usedBy(run: string): number {
-		return this.used.get(run) ?? 0;
+		const b = this.used.get(run);
+		return b ? b.settled + [...b.live].reduce((n, e) => n + e.bytes(), 0) : 0;
 	}
 
-	/** @internal also for src/workspace.ts */
-	charge(run: string, bytes: number): void {
+	/**
+	 * @internal also for src/workspace.ts
+	 * A command's egress, its cap the run's: the other commands of the run, ended or still running, count against it as they go, so
+	 * commands at once together stay within MAX_BYTES. `settle` is called when the command is done with it; more calls do nothing.
+	 */
+	runEgress(run: string | undefined): RunEgress {
+		const max = this.opts.egress?.maxBytes ?? MAX_BYTES;
+		if (!run) return { egress: createEgress({ ...this.opts.egress, maxBytes: max }), left: max, settle: () => {} };
+		const b = this.used.get(run) ?? { settled: 0, live: new Set<Egress>() };
 		this.used.delete(run);
-		this.used.set(run, bytes);
+		this.used.set(run, b);
 		if (this.used.size > MAX_RUNS) this.used.delete(this.used.keys().next().value!);
+		const left = max - this.usedBy(run);
+		const egress: Egress = createEgress({ ...this.opts.egress, maxBytes: max, others: () => b.settled + [...b.live].reduce((n, e) => (e === egress ? n : n + e.bytes()), 0) });
+		b.live.add(egress);
+		let done = false;
+		const settle = () => {
+			if (done) return;
+			done = true;
+			b.live.delete(egress);
+			b.settled += egress.bytes();
+		};
+		return { egress, left, settle };
 	}
 
-	/** The folder and the Live of one container, registered. `left` is what the egress may still carry (a run that used it all gets a proxy that refuses everything). */
-	private prepare(persona: string, left: number, hosts?: string[]): Live {
+	/** The folder and the Live of one container, registered. Its egress is counted against `run` (a run that used it all is given no hosts: a proxy that refuses everything). */
+	private prepare(persona: string, run: string | undefined, hosts?: string[]): Live {
 		const tmp = this.opts.tmp ?? "/tmp";
 		const dir = fs.mkdtempSync(path.join(tmp, SOCKET_DIR_PREFIX));
 		fs.chmodSync(dir, 0o700);
@@ -776,11 +801,13 @@ export class ShellBoxes {
 			fs.rmSync(dir, { recursive: true, force: true });
 			throw new Error("the socket path is too long");
 		}
+		const { egress, settle } = this.runEgress(run);
 		const l: Live = {
 			name: `${NAME_PREFIX}${ulid().toLowerCase()}`,
 			persona,
 			dir,
-			egress: createEgress({ ...this.opts.egress, maxBytes: Math.min(this.opts.egress?.maxBytes ?? MAX_BYTES, Math.max(1, left)) }),
+			egress,
+			settle,
 			server: net.createServer(),
 			inner: net.createServer(),
 			innerPath: path.join(dir, "i.sock"),
@@ -1035,6 +1062,7 @@ export class ShellBoxes {
 			for (const c of l.conns) c.destroy();
 			l.server.close();
 			l.inner.close();
+			l.settle();
 			l.egress.close();
 		} catch {}
 		await this.containers.remove(l.name);

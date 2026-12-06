@@ -1300,7 +1300,7 @@ test("a 303 or 302 of a granted form lands on its page as a GET with no fields: 
 
 type Called = { step: CheckStep; meta: StepMeta };
 /** A judge that records what it was asked and answers as told: allow, refuse, throw, or do something to the page (or wait for the abort) while it judges. */
-function stub(over: { exact?: boolean; run?: false; sentence?: string; throws?: boolean; during?: (signal?: AbortSignal) => void | Promise<void>; commit?: () => void } = {}) {
+function stub(over: { exact?: boolean; site?: string; settleThrows?: boolean; run?: false; sentence?: string; throws?: boolean; during?: (signal?: AbortSignal) => void | Promise<void>; commit?: () => void } = {}) {
 	const s = {
 		calls: [] as Called[],
 		settled: [] as [string, boolean][],
@@ -1312,7 +1312,7 @@ function stub(over: { exact?: boolean; run?: false; sentence?: string; throws?: 
 			await over.during?.(signal);
 			if (over.throws) throw new Error("the model is down");
 			if (over.run === false) return { run: false, sentence: over.sentence ?? "Not done: the stub refused." };
-			return { run: true, line: "[browser] Checked: the stub allows it.", ...(over.exact ? { exact: true } : {}), commit: () => (s.commits++, over.commit?.()), settle: (o, sent) => void s.settled.push([o, sent]) };
+			return { run: true, line: "[browser] Checked: the stub allows it.", ...(over.exact ? { exact: true } : {}), ...(over.site ? { site: over.site } : {}), commit: () => (s.commits++, over.commit?.()), settle: (o, sent) => { s.settled.push([o, sent]); if (over.settleThrows) throw new Error("EIO: the card could not be written"); } };
 		},
 	};
 	return s satisfies Judge;
@@ -1682,6 +1682,33 @@ test("anything that throws after a checked key or an accepted dialog was dispatc
 	assert.equal(j2.commits, 1);
 	assert.deepEqual(j2.settled, [["failed", false]], "the answer to the dialog threw after it was sent");
 	await dlg.r.b.closeAll();
+});
+
+test("a grant goes with its step: a checked key or choice whose input fails leaves no grant behind", async () => {
+	const key = await formPage({}, NODES, { failOn: { sid: "S1", method: "Input.dispatchKeyEvent" } });
+	key.r.live({ focusId: 26 });
+	const j1 = stub({ site: "example.com" });
+	await withJudge(key, { action: "press", key: "Enter" }, j1).catch(() => undefined);
+	assert.deepEqual(j1.settled, [["failed", false]]);
+	assert.equal(grantLive(key).grant, undefined, "the key's site grant went with it");
+	await key.r.b.closeAll();
+	const sel = await formPage();
+	sel.r.live({ optionFails: true });
+	const ref = sel.ref("combobox", "Sort");
+	const j2 = stub({ site: "example.com" });
+	await withJudge(sel, { action: "select", ref, text: "B" }, j2).catch(() => undefined);
+	assert.deepEqual(j2.settled, [["failed", false]]);
+	assert.equal(grantLive(sel).grant, undefined, "a choice that failed leaves no grant");
+	await sel.r.b.closeAll();
+});
+
+test("a settle that throws (the card or its log could not be written) does not take the step's own result", async () => {
+	const f = await formPage();
+	const j = stub({ settleThrows: true });
+	const r = await withJudge(f, { action: "select", ref: f.ref("combobox", "Sort"), text: "B" }, j);
+	assert.equal(r.ok, true, r.text);
+	assert.deepEqual(j.settled, [["done", false]]);
+	await f.r.b.closeAll();
 });
 
 test("a choice and an accepted dialog keep their record right before the input: a record that cannot be kept refuses the step, the judge hears so, and the dialog is still there", async () => {

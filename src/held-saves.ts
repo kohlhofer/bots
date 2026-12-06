@@ -246,6 +246,16 @@ export function answerSave(env: SaveEnv, id: string, decision: string, body: Rec
 	return finish(env, c, "kept", { status: 200, body: { ok: true } });
 }
 
+/** The persona was deleted: its held skill and schedule changes end as stale, so Keep never writes them into one made again under its id. */
+export function forgetSaves(env: SaveEnv, persona: string, why: string): number {
+	const mine = readPendingSaves(env.house).filter((c) => c.persona === persona);
+	for (const c of mine) {
+		recordDecision(env.house, { kind: "answered", source: "card", persona: c.persona, run: c.run, op: `own ${thing(c)}`, outcome: "stale", reason: why, card: c.id, by: "bots" }, env.now());
+		finish(env, c, "stale", { status: 200, body: {} });
+	}
+	return mine.length;
+}
+
 function finish(env: SaveEnv, c: SaveCard, decision: string, out: { status: number; body: unknown }) {
 	c.decision = decision;
 	c.decided_at = localIso(env.now());

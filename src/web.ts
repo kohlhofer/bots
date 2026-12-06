@@ -25,6 +25,7 @@ import { aboutJson, saveAbout } from "./about.ts";
 import { sseWrite } from "./sse.ts";
 import { settingsWrites, type SettingsHooks } from "./settings-write.ts";
 import { holdsPiece, PluginWeb, type PluginWebOpts } from "./plugin-web.ts";
+import { pluginProblem } from "./plugin.ts";
 import { findAsset, newRelist, sendFile, uiAssets, uiBuild } from "./ui-files.ts";
 import { connectionRoutes, type McpDeps } from "./web-connections.ts";
 import { personaRoutes } from "./web-personas.ts";
@@ -471,7 +472,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			approvalPush = new ApprovalPush(() => x.approvalCount(), (note) => pushAll(note, { env: pushEnv, ...(opts.push?.fetch ? { fetch: opts.push.fetch } : {}), log: (l) => x.log(l) }));
 			approvalPush.start(opts.push?.everyMs);
 			const holdsToken = (t: string) => holdsPiece(t, token);
-			plugins = new PluginWeb({ port: config.port, hostAllowed: (host) => hostAllowed(config, host), holdsToken, now: () => x.now(), log: (l) => x.log(l), ...(opts.plugins ? { opts: opts.plugins } : {}) });
+			plugins = new PluginWeb({ port: config.port, hostAllowed: (host) => hostAllowed(config, host), holdsToken, now: () => x.now(), log: (l) => x.log(l), problem: (n, t) => pluginProblem(x.plugins.report, n, t), ...(opts.plugins ? { opts: opts.plugins } : {}) });
 			plugins.start(x.plugins.active, (c, a) => Object.freeze({ ...x.serviceEnv(c), holdsToken, ...(a.plugin.apps === true ? connections.pluginApps(x, a.name) : {}) }));
 		},
 		close: () =>

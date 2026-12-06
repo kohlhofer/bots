@@ -1,7 +1,7 @@
 // The server's event stream, what each event makes stale, and forget(), which drops the token and stops the stream.
 import { S } from "../data/cache.ts";
-import { archivedBody, soon } from "../data/server.ts";
-import { live, liveChanged } from "../state/ui.ts";
+import { archivedBody, soon, STALE_WORDS } from "../data/server.ts";
+import { connection, live, liveChanged, setConnection } from "../state/ui.ts";
 import { clearSecretFields } from "./conn.ts";
 import { rerender as render } from "./late.ts";
 import { setToken, token, TOKEN_KEY } from "./net.ts";
@@ -16,6 +16,7 @@ export function forget() {
 	streamGen++; // the running event loop stops after its next read
 	if (streamReader) { streamReader.cancel().catch(() => {}); streamReader = null; }
 	try { localStorage.removeItem(TOKEN_KEY); } catch { /* no storage */ }
+	setConnection("out");
 	render();
 }
 
@@ -68,6 +69,7 @@ let streamGen = 0;
 let streamReader: ReadableStreamDefaultReader<string> | null = null;
 export async function stream() {
 	const gen = ++streamGen;
+	if (connection() !== "down") setConnection("connecting");
 	for (;;) {
 		if (!token || gen !== streamGen) return;
 		try {
@@ -78,7 +80,15 @@ export async function stream() {
 			const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
 			streamReader = reader;
 			let buf = "";
-			soon("status", "personas", "messages", "approvals", "runs", "outcomes", "sessions", "feedback", "skills", "connections", ...onFeed());
+			const back = connection() === "down";
+			setConnection("up");
+			if (back) {
+				// Back after a drop: any event may have been missed meanwhile, so every query is stale, and a live line whose run.finished
+				// was lost goes (a run still going sends its next run.live within a second).
+				for (const k of Object.keys(live)) delete live[k];
+				liveChanged();
+				soon(...STALE_WORDS);
+			} else soon("status", "personas", "messages", "approvals", "runs", "outcomes", "sessions", "feedback", "skills", "connections", ...onFeed());
 			for (;;) {
 				const { value, done } = await reader.read();
 				if (gen !== streamGen) return;
@@ -94,8 +104,8 @@ export async function stream() {
 			}
 		} catch { /* down: retried below */ }
 		if (gen !== streamGen) return;
-		// Down and retrying: the foot says so; the reconnect's refresh brings the status back.
-		if (S.status) S.status = null;
+		// Down and retrying: the foot says so, and the last status stays (a running run keeps its Stop); the reconnect reads everything again.
+		setConnection("down");
 		await new Promise((r) => setTimeout(r, 3000));
 	}
 }

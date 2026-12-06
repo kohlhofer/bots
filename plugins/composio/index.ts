@@ -103,14 +103,21 @@ export function start(env: ServiceEnv, opts: { stateFile?: string; fetcher?: typ
 		fs.writeFileSync(tmp, `${JSON.stringify(s, null, 2)}\n`, { mode: 0o600 });
 		fs.renameSync(tmp, file);
 	};
+	/**
+	 * Every change to the file is read, changed and written with no await between, so two tabs polling at once cannot write back a state read
+	 * before the other's change (Node runs one of them at a time).
+	 */
+	const update = (change: (s: State) => void): State => {
+		const s = read();
+		change(s);
+		write(s);
+		return s;
+	};
 	/** Composio's user every account of this house is made under: bots.yaml's, else one made once and kept. */
-	const userOf = (s: State): string => {
+	const userOf = (): string => {
 		if (cfg.user) return cfg.user;
-		if (!s.user) {
-			s.user = `bots-${env.owner.id}-${env.ulid().slice(-8).toLowerCase()}`;
-			write(s);
-		}
-		return s.user;
+		const s = read();
+		return s.user || update((n) => (n.user ||= `bots-${env.owner.id}-${env.ulid().slice(-8).toLowerCase()}`)).user;
 	};
 
 	const refuse = (status: number, error: string): PluginReply => ({ status, body: { error } });
@@ -134,7 +141,7 @@ export function start(env: ServiceEnv, opts: { stateFile?: string; fetcher?: typ
 			const tools = await api.tools(p.slug);
 			if (!tools.length) return refuse(502, `Composio lists no tools for ${p.name}.`);
 			server = shared ?? (await api.mcpServer(`bots-${p.slug}-${env.ulid().slice(-6).toLowerCase()}`, p.slug, p.authConfig, tools.map((t) => t.slug)));
-			const url = await api.mcpUrl(server, account, userOf(read()));
+			const url = await api.mcpUrl(server, account, userOf());
 			const key = await secret.get();
 			if (!key) return refuse(409, "The Composio API key is gone. Set it again, then connect.");
 			const title = p.label ? `${p.name} (${p.label})` : p.name;
@@ -143,10 +150,10 @@ export function start(env: ServiceEnv, opts: { stateFile?: string; fetcher?: typ
 				if (!shared) await api.deleteMcpServer(server).catch(() => {});
 				return refuse(out.status, out.error);
 			}
-			const now = read();
-			delete now.pending[account];
-			now.apps[name] = { slug: p.slug, name: p.name, app: name, account, authConfig: p.authConfig, server, ...(p.label ? { label: p.label } : {}), bound: true, at: new Date(env.now()).toISOString() };
-			write(now);
+			update((now) => {
+				delete now.pending[account];
+				now.apps[name] = { slug: p.slug, name: p.name, app: name, account, authConfig: p.authConfig, server, ...(p.label ? { label: p.label } : {}), bound: true, at: new Date(env.now()).toISOString() };
+			});
 			env.log(`INFO plugin composio: added ${name} (${tools.length} tools, ${tools.filter((t) => t.readOnly).length} read-only)`);
 			return { body: { state: "ready", app: name, tools: tools.length, reads: tools.filter((t) => t.readOnly).length, ...(out.ok ? {} : { warning: out.error }) } };
 		} catch (err) {
@@ -226,10 +233,8 @@ export function start(env: ServiceEnv, opts: { stateFile?: string; fetcher?: typ
 				if (kit.noAuth) return refuse(400, `${kit.name} needs no sign-in, so there is nothing to connect.`);
 				if (!kit.managed) return refuse(400, `Composio does not sign in to ${kit.name} for you: it needs an auth config of your own, made in Composio's dashboard first.`);
 				const authConfig = await api.authConfig(slug);
-				const link = await api.link(authConfig, userOf(s), backTo(body.origin, req.host, env.port));
-				const now = read();
-				now.pending[link.account] = { slug, name: kit.name, authConfig, app: name, ...(label ? { label } : {}), at: new Date(env.now()).toISOString() };
-				write(now);
+				const link = await api.link(authConfig, userOf(), backTo(body.origin, req.host, env.port));
+				update((now) => void (now.pending[link.account] = { slug, name: kit.name, authConfig, app: name, ...(label ? { label } : {}), at: new Date(env.now()).toISOString() }));
 				return { body: { url: link.url, account: link.account } };
 			}
 			if (req.method === "GET" && req.path === "poll") {
@@ -238,8 +243,7 @@ export function start(env: ServiceEnv, opts: { stateFile?: string; fetcher?: typ
 				const a = await api.account(account);
 				if (a.status === "ACTIVE") return finish(s, account);
 				if (a.status === "FAILED" || a.status === "EXPIRED" || a.status === "INACTIVE") {
-					delete s.pending[account];
-					write(s);
+					update((now) => void delete now.pending[account]);
 					return { body: { state: "failed", why: a.status === "EXPIRED" ? "The sign-in link expired." : "The sign-in did not finish at Composio." } };
 				}
 				return { body: { state: "waiting" } };
@@ -248,8 +252,7 @@ export function start(env: ServiceEnv, opts: { stateFile?: string; fetcher?: typ
 				// A sign-in the owner gave up on.
 				const account = typeof body.account === "string" ? body.account : "";
 				if (s.pending[account]) {
-					delete s.pending[account];
-					write(s);
+					update((now) => void delete now.pending[account]);
 					await api.deleteAccount(account).catch(() => {});
 				}
 				return { body: { ok: true } };
@@ -266,9 +269,7 @@ export function start(env: ServiceEnv, opts: { stateFile?: string; fetcher?: typ
 				const others = Object.values(s.apps).some((o) => o.app !== m.app && o.server === m.server);
 				if (m.server && !others) await api.deleteMcpServer(m.server).catch((e) => errors.push((e as Error).message));
 				await api.deleteAccount(m.account).catch((e) => errors.push((e as Error).message));
-				const now = read();
-				delete now.apps[m.app];
-				write(now);
+				update((now) => void delete now.apps[m.app]);
 				return { body: { ok: true, ...(errors.length ? { warning: `Removed here, but Composio still has part of it; remove it in Composio's dashboard. ${errors[0]}` } : {}) } };
 			}
 			return refuse(404, "no such route");

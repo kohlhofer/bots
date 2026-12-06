@@ -176,6 +176,31 @@ test("a hand-off waits for the other persona, and the run that takes its answer 
 	assert.equal(r.desk.ask(AGENT, "chief", "thanks").ok && r.relayed.at(-1)!.opts.tainted, true);
 });
 
+test("a request whose run handed off and then failed stays failed: the hand-off's answer that comes later does not take it up again", () => {
+	const r = rig();
+	const a = r.desk.ask(AGENT, "chief", "weather?");
+	assert.ok(a.ok);
+	r.emit("run.started", "chief", "run1", { consumed: [a.ask.id] });
+	r.emit("message.created", "ops", null, { id: "H1", from: "chief", to: "ops", thread: "HT", run: "run1" });
+	r.emit("run.finished", "chief", "run1", { status: "failed", tainted: false });
+	assert.equal(r.desk.read("C1", a.ask.thread)?.status, "failed");
+	r.put("chief", { id: "B1", from: "ops", to: "chief", thread: "HT", body: "Sunny." });
+	r.emit("run.started", "chief", "run2", { consumed: ["B1"] });
+	assert.equal(r.desk.read("C1", a.ask.thread)?.status, "failed", "not back to working");
+	r.reply("chief", "SOME-OTHER-THREAD", "Ops says sunny.");
+	r.emit("run.finished", "chief", "run2", { status: "succeeded", tainted: false });
+	assert.deepEqual(r.desk.read("C1", a.ask.thread)?.replies, [], "the unlinked run's message is not its answer");
+	// A card's outcome is still the request's: the owner's OK takes even a failed request up again.
+	const b = r.desk.ask(AGENT, "chief", "send it");
+	assert.ok(b.ok);
+	r.emit("run.started", "chief", "run3", { consumed: [b.ask.id] });
+	r.emit("approval.added", null, "run3");
+	r.emit("run.finished", "chief", "run3", { status: "failed", tainted: false });
+	r.put("chief", { id: "OUT1", from: "bots", to: "chief", thread: "T9", kind: "mcp-result", body: "approved", origin: { from: "bots", thread: b.ask.thread, via: "voice" } });
+	r.emit("run.started", "chief", "run4", { consumed: ["OUT1"] });
+	assert.equal(r.desk.read("C1", b.ask.thread)?.status, "working");
+});
+
 test("a run that read outside text marks the agent's next request; a failed or silent run says so; the limits hold per agent", () => {
 	const r = rig();
 	const a = r.desk.ask(AGENT, "chief", "read that page");
@@ -319,8 +344,7 @@ test("over HTTP: the owner lets an agent in, the agent's MCP client asks a bot a
 		const asked = await call("ask_bot", { bot: "chief", request: "what is two plus two?\nShow your work." });
 		const [m] = delivered(house, "chief");
 		const v = m.meta.voice as { agent?: string; asked?: string } | undefined;
-		// Still kind voice until RELAY_KIND flips to relay in the next release (src/voice-ask.ts).
-		assert.deepEqual([m.meta.from, m.meta.kind, v?.agent, v?.asked], ["bots", "voice", "Claude Code", "what is two plus two?\nShow your work."]);
+		assert.deepEqual([m.meta.from, m.meta.kind, v?.agent, v?.asked], ["bots", "relay", "Claude Code", "what is two plus two?\nShow your work."]);
 		let read = await call("read_replies", { thread: asked.thread, wait_seconds: 10 });
 		await until(async () => (read = await call("read_replies", { thread: asked.thread, wait_seconds: 1 })).replies.length > 0, 15_000, "the answer");
 		assert.deepEqual(read.replies.map((x: { text: string }) => x.text), ["It is four."]);

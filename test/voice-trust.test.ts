@@ -407,16 +407,15 @@ test("a relay is kind relay, or kind voice with an agent as written until the fl
 	assert.deepEqual([back.meta.kind, back.meta.voice], ["relay", AGENT]);
 });
 
-test("relays are still written as kind voice: the next release flips RELAY_KIND to relay, and this test with it", () => {
-	// Flip both lines together once the release that reads `relay` is the oldest one a downgrade may go to (docs/known-issues.md).
-	assert.equal(RELAY_KIND, "voice");
+test("a relay is written as kind relay and a spoken request as kind voice", () => {
+	assert.equal(RELAY_KIND, "relay");
 	const house = makeHouse({ chief: persona("Chief.") });
 	return openRuntime(house, []).then(async ({ rt }) => {
 		const relayed = rt.voiceAsk("chief", "what is two plus two?", { session: SESSION, agent: "Claude Code" });
 		const spoken = rt.voiceAsk("chief", "what is two plus two?", { session: SESSION });
 		assert.ok(relayed.ok && spoken.ok);
 		const kinds = Object.fromEntries(delivered(house, "chief").map((m) => [m.meta.id, m.meta.kind]));
-		assert.deepEqual([kinds[relayed.id], kinds[spoken.id]], ["voice", "voice"]);
+		assert.deepEqual([kinds[relayed.id], kinds[spoken.id]], ["relay", "voice"]);
 		await rt.close();
 	});
 });

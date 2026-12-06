@@ -37,6 +37,24 @@ test("a note from a run Alex did not start waits; Keep appends it once, Drop lea
 	await rt.close();
 });
 
+test("Keep waits while the persona runs, as the owner's memory edit does; Drop does not, and Keep works once the run ends", async () => {
+	const h = makeHouse({ desk: persona("Desk.", "  session: fresh\n  connections: {github: [create_issue]}\n"), chief: persona("C.") });
+	await callTools(h, "desk", [["bots_remember", { note: "Ana prefers mornings" }], ["bots_remember", { note: "a second fact" }]], "chief");
+	const [a, b] = readPendingNotes(h);
+	const { rt } = await openRuntime(h, []);
+	rt.queue.adopt("desk");
+	const refused = await rt.answerApproval(a.id, { decision: "once", hash: a.hash });
+	assert.equal(refused.status, 409);
+	assert.match((refused.body as { error: string }).error, /is running; keep the note when it finishes/);
+	assert.ok(!h.memory("desk").includes("Ana"), "nothing written while the run could rewrite memory");
+	assert.equal(readNote(h, a.id)?.done, false, "the card still waits");
+	assert.equal((await rt.answerApproval(b.id, { decision: "reject" })).status, 200, "Drop writes nothing, so it is not held up");
+	rt.queue.finish("desk");
+	assert.equal((await rt.answerApproval(a.id, { decision: "once", hash: a.hash })).status, 200);
+	assert.match(h.memory("desk"), /^- \S+ Ana prefers mornings$/m);
+	await rt.close();
+});
+
 test("Alex's own run saves straight to memory; past the cap a note is refused with a sentence", async () => {
 	const h = makeHouse({ desk: persona("Desk.", "  session: fresh\n  connections: {github: [create_issue]}\n"), chief: persona("C.") });
 	assert.match((await callTools(h, "desk", [["bots_remember", { note: "from alex" }]], "alex"))[0].text, /^Saved to memory/);

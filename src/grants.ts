@@ -8,7 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { canonical, isStr, type McpCard } from "./approval.ts";
-import { scanBack, writeDecision, type Decision } from "./decisions.ts";
+import { recordDecision, scanBack, writeDecision, type Decision } from "./decisions.ts";
 import { ulid, type House } from "./house.ts";
 import { writeAtomic } from "./fsx.ts";
 import { inverseOfCall, type Inverse } from "./undo.ts";
@@ -46,7 +46,14 @@ export type Grant = {
  * file: `args`, the call's arguments as canonical JSON cut at 1 KB, and for `grant: "words"` the owner's words the check quoted (`because`).
  * `source` is the entry the words check quoted.
  */
-export type GrantUse = { id?: string; at: string; grant: string; persona: string; run: string; server: string; tool: string; keys?: string[]; inverse?: Inverse; args?: string; because?: string; source?: string };
+export type GrantUse = { id?: string; at: string; grant: string; persona: string; run: string; server: string; tool: string; keys?: string[]; inverse?: Inverse; args?: string; because?: string; source?: string; ran?: Ran };
+
+/**
+ * How a use's call ended, from its `ran` line (recordRan): `went` when the tool answered without an error, `failed` when it was refused, failed,
+ * was cut off or blocked after the use was written. A use with neither (bots stopped during the call, or a use from before outcomes were kept)
+ * is not known to have run, so it has no Undo.
+ */
+export type Ran = "went" | "failed";
 
 const file = (house: House) => path.join(house.runsDir(), "grants.json");
 const usesDir = (house: House) => path.join(house.runsDir(), "grants");
@@ -110,6 +117,14 @@ export function addGrant(house: House, c: McpCard, keys: string[], now: number, 
 	const same = (x: Grant) => x.persona === g.persona && x.server === g.server && x.tool === g.tool && (x.via ?? "") === (g.via ?? "") && canonical(x.pinned) === canonical(g.pinned) && canonical(x.deny ?? {}) === canonical(g.deny ?? {});
 	save(house, [...readGrants(house).filter((x) => !same(x)), g]);
 	return g;
+}
+
+/** Removes every grant of a persona that was deleted, so one made again under its id starts with none. Returns the grants removed. */
+export function forgetGrants(house: House, persona: string): Grant[] {
+	const all = readGrants(house);
+	const gone = all.filter((g) => g.persona === persona);
+	if (gone.length) save(house, all.filter((g) => g.persona !== persona));
+	return gone;
 }
 
 /** Removes a grant; false when there was none of that id. */
@@ -190,9 +205,15 @@ function useOf(d: Decision): GrantUse | undefined {
 /** The uses from `since` on, newest first, at most `cap`: the decision log's, then the older files' (no use is in both). */
 function usesSince(house: House, since: number, now: number, cap: number): GrantUse[] {
 	const out: GrantUse[] = [];
+	// A `ran` line is written after its use's `allowed` line, so the backward read meets it first.
+	const ran = new Map<string, Ran>();
 	scanBack(house, since, now, (d) => {
+		if (d.kind === "ran" && d.use && (d.outcome === "went" || d.outcome === "failed")) {
+			if (!ran.has(d.use)) ran.set(d.use, d.outcome);
+			return true;
+		}
 		const u = useOf(d);
-		if (u) out.push(u);
+		if (u) out.push(u.id && ran.has(u.id) ? { ...u, ran: ran.get(u.id) } : u);
 		return out.length < cap;
 	});
 	for (const u of oldUses(house, since, now).reverse()) {
@@ -211,14 +232,13 @@ export function readUses(house: House, since: number, now: number): GrantUse[] {
  * Whether a grant covers this call now: the grant that matches, under its hourly cap, recorded as used; or why it does not run on the grant
  * (`capped`), or nothing when no grant matches. The use is written before the call runs, so a crash counts it.
  */
-export async function useGrant(house: House, call: Call & { run: string }, now: number, current?: (g: Grant) => Promise<boolean>): Promise<{ grant: Grant } | { capped: Grant } | { changed: Grant } | undefined> {
+export async function useGrant(house: House, call: Call & { run: string }, now: number, current?: (g: Grant) => Promise<boolean>): Promise<{ grant: Grant; use: string } | { capped: Grant } | { changed: Grant } | undefined> {
 	const g = matchGrant(readGrants(house), call);
 	if (!g) return undefined;
 	if (readUses(house, now - 3_600_000, now).filter((u) => u.grant === g.id).length >= GRANT_PER_HOUR) return { capped: g };
 	// A grant bound to a workflow's version holds only while the workflow is that version; one that cannot be read does not hold either.
 	if (g.details && !(current && (await current(g)))) return { changed: g };
-	recordUse(house, call, g.id, now);
-	return { grant: g };
+	return { grant: g, use: recordUse(house, call, g.id, now) };
 }
 
 /**
@@ -245,6 +265,14 @@ export function recordUse(house: House, call: Call & { run: string }, grant: str
 		now,
 	);
 	return id;
+}
+
+/**
+ * Writes how a use's call ended, once the tool's result is in: the decision log's `ran` line with the use's id. Never throws: a use with no
+ * `ran` line has no Undo, which is the safe side.
+ */
+export function recordRan(house: House, u: { use: string; source: "grant" | "words"; persona: string; run: string; op: string }, ok: boolean, why: string, now: number): void {
+	recordDecision(house, { kind: "ran", source: u.source, persona: u.persona, run: u.run, op: u.op, use: u.use, outcome: ok ? "went" : "failed", reason: ok ? "" : why }, now);
 }
 
 /** The uses of the last `days` days, newest first, at most `cap`: what Activity lists. */

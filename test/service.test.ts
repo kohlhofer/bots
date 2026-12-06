@@ -150,6 +150,20 @@ test("stop unloads the agent and keeps its file; start loads it again; neither r
 	assert.deepEqual(ran.filter((r) => r[1] !== "print"), [], "a running agent is left alone");
 });
 
+test("stop of an agent that is not loaded unloads nothing, and refuses to call a bots that answers from a terminal stopped", async (t) => {
+	const outside = env(t, { busy: true });
+	fs.mkdirSync(path.join(outside.home, "Library/LaunchAgents"), { recursive: true });
+	fs.writeFileSync(path.join(outside.home, "Library/LaunchAgents/local.bots.plist"), "x");
+	assert.equal(await serviceCommand(["stop"], outside.e), 1);
+	assert.match(outside.err.join("\n"), /The login agent is not loaded.*port 7801 was started some other way/);
+	assert.deepEqual(outside.ran.filter((r) => r[1] !== "print"), [], "no bootout");
+	const quiet = env(t);
+	fs.mkdirSync(path.join(quiet.home, "Library/LaunchAgents"), { recursive: true });
+	fs.writeFileSync(path.join(quiet.home, "Library/LaunchAgents/local.bots.plist"), "x");
+	assert.equal(await serviceCommand(["stop"], quiet.e), 0);
+	assert.match(quiet.out.at(-1)!, /bots is not running: the login agent is not loaded/);
+});
+
 test("start refuses while a bots from a terminal holds the port; on Linux stop and start are systemctl's", async (t) => {
 	const busy = env(t, { busy: true });
 	fs.mkdirSync(path.join(busy.home, "Library/LaunchAgents"), { recursive: true });

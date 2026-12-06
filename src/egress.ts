@@ -107,6 +107,8 @@ export type EgressOptions = {
 	port?: number;
 	/** The cap through the proxy. Default MAX_BYTES. */
 	maxBytes?: number;
+	/** Bytes the rest of this egress's run carried (its other commands, ended or still running), counted against the same cap. Default none. */
+	others?: () => number;
 	/** The times above, for tests. */
 	lookupMs?: number;
 	dialMs?: number;
@@ -398,7 +400,7 @@ export function createEgress(opts: EgressOptions = {}): Egress {
 	let capped = false;
 	// A runaway download is cut at the cap: checked on a short timer, so it needs no hook in srt's pipes.
 	const meter = setInterval(() => {
-		if (total() > cap) {
+		if (total() + (opts.others?.() ?? 0) > cap) {
 			ended = true;
 			capped = true;
 			for (const s of sockets) s.destroy();

@@ -62,6 +62,35 @@ test("recovery does not adopt a run whose failed record giveUp already wrote: it
 	assert.ok(!logs3.some((l) => l.includes("recovered")), "the mark landed: a third start finds nothing to recover");
 });
 
+test("recovery adopts a run whose failed, faulted record the finalizer wrote itself: only a give-up's mark keeps it from being finalized", async () => {
+	const house = makeHouse({ ops: persona("Ops.") });
+	message(house, "ops", "status please");
+	let release!: () => void;
+	const held = new Promise<void>((r) => (release = r));
+	const { rt } = await openRuntime(house, [
+		async () => fauxAssistantMessage([fauxToolCall("bots_send", { to: "alex", text: "one" })], { stopReason: "toolUse" }),
+		async (_ctx, options) => {
+			await Promise.race([held, new Promise((r) => options?.signal?.addEventListener("abort", r))]);
+			return fauxAssistantMessage([fauxText("never")]);
+		},
+	]);
+	rt.start();
+	await until(() => delivered(house, "alex").length === 1, 10_000, "the send");
+	await sleep(100);
+	await rt.close();
+	release();
+	const [running] = recs(house.root);
+	// What a finalizer leaves for a run that ended faulted by itself when it is killed before `reported`: settle()'s record.
+	writeRecord(house.runsDir(), { ...running, status: "failed", error: "the run failed: faulted", outcome: "faulted", ended: localIso(Date.now()) } as RunRecord);
+
+	const { rt: rt2, logs } = await openRuntime(house, [async () => fauxAssistantMessage([fauxText("done")])]);
+	rt2.start();
+	await until(() => logs.some((l) => l.includes(`recovered ${running.id}`)), 10_000, "the recovery");
+	assert.ok(!logs.some((l) => l.includes("given up before")), logs.join("\n"));
+	await until(() => rt2.active.size === 0, 10_000, "the adopted run to be finalized");
+	await rt2.close();
+});
+
 // 2 and 3. An upkeep with no save turn: a deadline, then a hold that the dispatcher waits out
 
 const SMALL_KEEP = { compaction: { enabled: true, reserveTokens: 500, keepRecentTokens: 300, backgroundTokens: 0 } } as never;

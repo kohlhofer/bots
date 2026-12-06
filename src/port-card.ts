@@ -85,9 +85,13 @@ export function askPort(env: PortCardEnv & { added?(c: PortCard): void }, fixed:
 
 export const newPortCardId = (now: number) => ({ id: `port_${ulid(now)}`, asked_at: localIso(now) });
 
-/** Answers a card: approve shares the port (the workspace is started if it is not running), reject tells the persona. */
+/**
+ * Answers a card: approve shares the port (the workspace is started if it is not running), reject tells the persona. A card whose
+ * workspace is gone (the persona no longer works in one, `stale`, or its files were deleted, a share refused as stale) is ended as
+ * stale on approve: nothing is shared or made, the persona is told, and the owner gets a 409 saying why.
+ */
 export async function answerPort(
-	env: PortCardEnv & { emit(type: string, persona: string, run: string, data: unknown): void; tell(persona: string, text: string, id: string): void; share(persona: string, port: number): Promise<number> },
+	env: PortCardEnv & { emit(type: string, persona: string, run: string, data: unknown): void; tell(persona: string, text: string, id: string): void; share(persona: string, port: number): Promise<number>; stale?(persona: string): string | undefined },
 	id: string,
 	decision: "once" | "reject",
 	body: Record<string, unknown>,
@@ -99,20 +103,29 @@ export async function answerPort(
 	if (decision === "once") {
 		if (portCardHash(c) !== c.hash) return { status: 409, body: { error: "the card was altered after it was made; reject it and ask again" } };
 		if (body.hash !== c.hash) return { status: 409, body: { error: "this card is not the one you saw; reload the page and look again" } };
-		try {
-			c.url = `http://127.0.0.1:${await env.share(c.persona, c.port)}/`;
-		} catch (err) {
-			return { status: 409, body: { error: `the port could not be shared: ${(err as Error).message}` } };
+		let why = env.stale?.(c.persona);
+		if (!why) {
+			try {
+				c.url = `http://127.0.0.1:${await env.share(c.persona, c.port)}/`;
+			} catch (err) {
+				if (!(err as { stale?: boolean }).stale) return { status: 409, body: { error: `the port could not be shared: ${(err as Error).message}` } };
+				why = (err as Error).message;
+			}
+		}
+		if (why) {
+			why = why.replace(/\.+$/, "");
+			c.decision = "stale";
+			c.decided_at = localIso(env.now());
+			c.note = why;
+			finish(env, c);
+			env.tell(c.persona, `Card ${c.id} to share port ${c.port} went stale and nothing was shared: ${why}.`, `port-card-stale-${c.id}`);
+			return { status: 409, body: { error: `the card went stale and nothing was shared: ${why}`, stale: true } };
 		}
 	}
 	c.decision = decision === "once" ? "approved" : "rejected";
 	c.decided_at = localIso(env.now());
 	if (note) c.note = note;
-	const { pending, done } = dirs(env.house);
-	writeAtomic(path.join(done, `${c.id}.json`), JSON.stringify(c, null, 2));
-	fs.rmSync(path.join(pending, `${c.id}.json`), { force: true });
-	env.emit("approval.removed", c.persona, c.run, { id: c.id });
-	env.log(`EVENT port-card-done ${c.id} ${c.decision}`);
+	finish(env, c);
 	const who = cap(env.house.owner.name);
 	env.tell(
 		c.persona,
@@ -122,6 +135,15 @@ export async function answerPort(
 		`port-card-${c.decision}-${c.id}`,
 	);
 	return { status: 200, body: { ok: true, ...(c.url ? { url: c.url } : {}) } };
+}
+
+/** The card to done/, out of pending/, and off the page. */
+function finish(env: PortCardEnv & { emit(type: string, persona: string, run: string, data: unknown): void }, c: PortCard): void {
+	const { pending, done } = dirs(env.house);
+	writeAtomic(path.join(done, `${c.id}.json`), JSON.stringify(c, null, 2));
+	fs.rmSync(path.join(pending, `${c.id}.json`), { force: true });
+	env.emit("approval.removed", c.persona, c.run, { id: c.id });
+	env.log(`EVENT port-card-done ${c.id} ${c.decision}`);
 }
 
 export function portCardJson(c: PortCard, name: (id: string) => string) {

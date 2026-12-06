@@ -802,6 +802,25 @@ test("a run that tells the owner it asked, and hands off, does not lose the real
 	assert.deepEqual(r.desk.notes(), []);
 });
 
+test("a linked run that writes the answer and then fails is not voiced as a failure after it; one that fails with no words still is", () => {
+	for (const words of [true, false]) {
+		const r = rig();
+		const a = r.desk.ask(SESSION, "weather in Cary");
+		assert.ok(a.ok);
+		r.emit("run.started", "chief", "R1", { triggers: ["message"], consumed: [a.id] });
+		const sent = handOff(r);
+		toOwner(r, a.thread, "I've asked Ops, back soon.", 1);
+		r.emit("run.finished", "chief", "R1", OK);
+		r.emit("run.started", "chief", "R2", { triggers: ["message"], consumed: [answerBack(r, sent)] });
+		if (words) toOwner(r, ulid(), "Sixty-one degrees.");
+		r.emit("run.finished", "chief", "R2", { ...OK, status: "failed" });
+		const said = r.desk.waiting().map((s) => s.text);
+		if (words) assert.deepEqual(said, ["I've asked Ops, back soon.", "Sixty-one degrees."], "the answer, and nothing after it");
+		else assert.deepEqual(said, ["I've asked Ops, back soon.", "Chief could not finish that. It's in the chat."], "the real answer never came");
+		assert.equal(r.desk.openCount(), 0);
+	}
+});
+
 test("a run that makes a card and hands off still awaits the recipient: its plain reply links the next run and its answer is spoken", () => {
 	const r = rig();
 	const a = r.desk.ask(SESSION, "weather in Cary");

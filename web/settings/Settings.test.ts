@@ -89,6 +89,18 @@ test("a tool reads as a compact group, and the hint to turn on an unused tool sh
 	assert.match(pageText(rows[0]).replace(/\s+/g, " "), /Works on this computer · Not used yet/);
 });
 
+test("a loaded plugin whose service or house hooks did not start reads as partly loaded, with each problem; one with none does not", async (t) => {
+	const data = settings();
+	(data.plugins.items[0] as Record<string, unknown>).problems = ["its service did not start: port in use"];
+	const s = await shell(t, data);
+	await s.open("plugins");
+	const text = s.text();
+	assert.equal(text.split("Partly loaded").length - 1, 2, "the chip and the state row, for moon only");
+	assert.ok(text.includes("Its service did not start: port in use."), text);
+	assert.ok(text.includes("The rest of it works."));
+	assert.ok(!text.includes("Did not load"));
+});
+
 test("with no plugins key or an empty one the page says so, and with no model it says what to do", async (t) => {
 	const a = await shell(t, settings({ plugins: { key: "absent", items: [], missing: [] }, model: { configured: false, state: "unreachable", why: "no model configured" } }));
 	await a.open("plugins");

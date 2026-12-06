@@ -11,7 +11,7 @@ import { usePageEnter } from "../ui/motion.ts";
 import { useFrame, type Frame, type Pane } from "./store.ts";
 import { pageParts } from "../pages.tsx";
 import { useHouse, useModel, usePersonas, useStatus, type House } from "../data/queries.ts";
-import { ui, useUi } from "../state/ui.ts";
+import { ui, useConnection, useUi } from "../state/ui.ts";
 import { pageInfo, pluginView, sdkModuleOf } from "../plugins/host.ts";
 import { SdkPage } from "../plugins/sdk.tsx";
 import { pluginViewParts } from "../plugins/View.tsx";
@@ -126,9 +126,11 @@ function modelTitle(m: { id: string; base_url: string }) {
 function Foot() {
 	const st = useStatus();
 	const model = useModel();
+	const conn = useConnection();
 	const busy = st ? st.running.length : 0;
-	const cls = "foot-state" + (!st || st.model === "checking" ? "" : st.model === "ok" ? " ok" : " down");
-	const words = !st ? "Connecting…" : st.model === "ok" ? "Model ready" + (busy ? " · " + busy + " working" : "") : st.model === "checking" ? "Checking the model…" : modelWords(st).title;
+	// Lost: the last status stays in the cache for the pages, and the foot says the page is reconnecting.
+	const cls = "foot-state" + (conn === "down" ? " down" : !st || st.model === "checking" ? "" : st.model === "ok" ? " ok" : " down");
+	const words = conn === "down" ? "Reconnecting…" : !st ? "Connecting…" : st.model === "ok" ? "Model ready" + (busy ? " · " + busy + " working" : "") : st.model === "checking" ? "Checking the model…" : modelWords(st).title;
 	return (
 		<div className="foot">
 			<div className={cls}>{words}</div>

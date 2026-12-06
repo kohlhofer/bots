@@ -6,6 +6,7 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ContextEdit, ContextView, DocumentReader, JsonObject } from "@earendil-works/pi-durable";
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { Budget } from "../budget.ts";
+import type { Build } from "../build.ts";
 import type { Config } from "../config.ts";
 import { ConvDoc, RunDoc, type ConvInfo, type RunState } from "../docs.ts";
 import type { House, Meta } from "../house.ts";
@@ -50,6 +51,8 @@ export type ToolEnv = {
 	host?: Host;
 	/** Why this computer cannot run a core tool the persona holds (shell and build off a Mac), or undefined: the call says so and does not run. */
 	notHere?(tool: "shell" | "build"): string | undefined;
+	/** A queued or running build that does not stand before a new one (src/build.ts, openBuild): given up on until a restart, or its persona paused. */
+	buildPassedOver?(b: Build): boolean;
 	/** The tools the installed plugins give (src/plugin.ts); absent in tests that build tools by hand. */
 	plugins?: Installed;
 	/** Which calls need the owner's approval, built from the MCP read lists and the connections' definitions. */

@@ -171,7 +171,7 @@ export function authorsOf(kind: string, ref: TaskRef): string[] {
 
 export class TaskBoard {
 	private readonly host: BoardHost;
-	/** Files of tasks in a terminal state: they never change again, so a sweep need not read them. */
+	/** Files of tasks in a terminal state, which a sweep need not read; `save` drops a task that leaves one (a reopen). */
 	private closed = new Set<string>();
 	private warned = new Set<string>();
 
@@ -352,6 +352,8 @@ export class TaskBoard {
 	private save(t: Task): void {
 		t.updated = this.iso();
 		writeAtomic(path.join(this.dir(), `${t.id}.json`), `${JSON.stringify(t, null, 2)}\n`);
+		// A task reopened from done or cancelled is open again: the sweep must read it.
+		if (!TERMINAL.includes(t.state)) this.closed.delete(`${t.id}.json`);
 		this.changed(t.id);
 	}
 

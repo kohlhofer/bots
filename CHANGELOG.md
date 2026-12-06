@@ -2,6 +2,24 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.13
+
+A fix release from a survey of the places where bots keeps state without naming it: runs, cards, workspaces, voice, the page and the app.
+
+- Pause stops a run that was just starting when you pressed it. A one-time schedule entry that came due during a pause or mute stays skipped after you resume.
+- Stop tries again when stopping a run failed, instead of letting it go on unwatched two minutes later.
+- A task reopened on the Board is taken up again at once. Before, it waited until bots restarted.
+- A build that bots gave up on, or a paused bot's build, no longer holds back every other build.
+- Deleting a bot also removes its standing grants, its held notes and changes, its waiting MCP cards and its open questions, so a bot made again under the same name starts clean.
+- Undo on a grant's use only takes back a call that went through. Keep on a held memory note waits until the bot's run ends, so the run cannot write over it. Cancel on a delete that is already under way is refused instead of saying the bot was kept.
+- A workspace started for a shared port now stops when idle, a stale port card no longer makes a workspace you deleted, and two commands of one run share its network allowance.
+- Update in Settings checks again for work that started during the download before it restarts. Sign in with ChatGPT refreshes its token once at a time, and signing out stays signed out.
+- A plugin whose hooks or service did not start shows as partly loaded. Another model's outage sends one notice, not a new pair every half hour.
+- Switching the persona on the Voice page or a companion no longer ends the new voice session. A second companion no longer sees "Voice is busy" on every answer, and a failed re-setup keeps the device.
+- The page says when it is reconnecting, keeps Stop while it does, and reads everything again once it is back. A card's buttons wait for each other, an app shows connected as soon as its sign-in finishes, and the reload after an update waits while you are editing a form.
+- Bots.app offers Start or Stop by whether its login agent is loaded, says why the window cannot sign in, and keeps the page a notification asked for.
+- Agents' MCP requests are written with their own message kind, `relay`.
+
 ## 0.7.12
 
 - Drag a card on the Board onto Cancelled to cancel it, or a done, cancelled or blocked card onto Ready to take it up again.

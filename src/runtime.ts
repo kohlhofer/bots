@@ -78,9 +78,10 @@ import { entriesBound, httpConnector, Mcp, readMcpConfig, serverNames, serversOf
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { describeAttachment, MAX_INPUT_IMAGES, sweepUploads, VIEWABLE, workFile } from "./attachments.ts";
 import { workImage } from "./images.ts";
-import { alexDue, alexFireId, CATCH_UP_MS, due, fireId, forgetNoticed, loadOwn, noticeNewSchedules, writeAlexFire, writeFire, type Own } from "./own-schedule.ts";
+import { alexDue, alexFireId, CATCH_UP_MS, due, fireId, forgetNoticed, loadOwn, noteSkipped, noticeNewSchedules, readSkipped, writeAlexFire, writeFire, type Own } from "./own-schedule.ts";
 import { noteKind } from "./notes.ts";
 import { saveKind } from "./held-saves.ts";
+import { forgetPersona } from "./persona-forget.ts";
 import { grantJson, readGrants, readUses, recentUses, revokeGrant } from "./grants.ts";
 import { inverseOf, readUndone, UNDO_FAILED, UNDO_STARTED, UNDO_WENT } from "./undo.ts";
 import { recordDecision, writeDecision } from "./decisions.ts";
@@ -97,7 +98,7 @@ import { SetupHost } from "./setup-host.ts";
 import { SurfaceHost } from "./surface-host.ts";
 import { ModelHealth, refusalStatus } from "./model-health.ts";
 import { buildId, buildKey, Queue, workerId, workerKey, type Pending, type Priority, type Trigger } from "./queue.ts";
-import { buildRecord, buildTranscript, places, readBuild, readBuilds, realDeps, reportText, runBuild, writeBuild, type Build, type BuildCache, type BuildDeps } from "./build.ts";
+import { buildRecord, buildTranscript, openBuild, places, readBuild, readBuilds, realDeps, reportText, runBuild, writeBuild, type Build, type BuildCache, type BuildDeps } from "./build.ts";
 export { refusalStatus };
 import { type Budget, budgetFor, compactionFor, LEGACY_BUDGET } from "./budget.ts";
 import { buildModel, modelApiKey, modelRef, modelKey, modelView, probeModel, THINKING_LEVEL, type ModelChoice, type ModelSettings, type ProbeResult } from "./model.ts";
@@ -119,10 +120,10 @@ import { RUNS_ON_LABEL } from "./runs-on.ts";
 import { BrowserCards } from "./browser-card.ts";
 import { findRecord, folder as workerFolder, folderFiles, readRequest, readRequests, removeRequest, REPORT_BYTES, reportBody, workerPrompt } from "./worker.ts";
 import { processLog } from "./log.ts";
-import { CONTEXT_FULL, CONTEXT_PARTIAL, REPORTED, pluginRuns, reportedFailure, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, readRecord as readRunRecord, recordDate, recordPath, senderTail, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
+import { CONTEXT_FULL, CONTEXT_PARTIAL, REPORTED, pluginRuns, reportedFailure, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, readRecord as readRunRecord, recordDate, recordPath, givenUpRecord, senderTail, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
 import { compactionMarker, toTranscript, type TxMessage } from "./transcript.ts";
 import { botsExtension, reservedNames } from "./tools/index.ts";
-import { claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginSpecs, readBundledHeaders, startRefusal, unloadedRefusal, type Installed, type PluginLoad } from "./plugin.ts";
+import { claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginProblem, pluginSpecs, readBundledHeaders, startRefusal, unloadedRefusal, type Installed, type PluginLoad } from "./plugin.ts";
 import type { PluginPersonaState, PluginWaiting, ServiceEnv } from "./plugin-api.ts";
 import { clearPluginPaths, setPluginPaths, shellPathProblem, within } from "./shell-box.ts";
 import { Houses } from "./plugin-house.ts";
@@ -665,6 +666,7 @@ export class Runtime {
 			waiting: () => this.waiting(),
 			emit: (type, data) => this.bus.emitBots(type, null, null, data),
 			written: (m) => this.announce(m),
+			problem: (name, text) => pluginProblem(this.plugins.report, name, text),
 		});
 		// A plugin's ranking by meaning, if one gives it (HouseHooks.recall): recall merges it with its word search.
 		this.recall.setRanker(this.houses.ranker());
@@ -735,6 +737,7 @@ export class Runtime {
 			browserCards: this.browserCards,
 			host: this.host,
 			notHere: (tool) => this.notHere(tool),
+			buildPassedOver: (b) => this.buildPassedOver(b),
 			...(opts.cardWaitMs !== undefined ? { cardWaitMs: opts.cardWaitMs } : {}),
 			gate: this.gate,
 			plugins: this.plugins,
@@ -988,14 +991,9 @@ export class Runtime {
 		if (n) this.log(`EVENT archived ${n} conversations from before sessions`);
 	}
 
-	/** The record on disk when it is the failed one giveUp writes (outcome faulted): the run is over and not to be adopted. */
+	/** The record on disk when it is the failed one giveUp or abandon writes: the run is over and not to be adopted (records.ts, givenUpRecord). */
 	private givenUp(run: RunState, conv: ConversationId): RunRecord | undefined {
-		try {
-			const rec = JSON.parse(fs.readFileSync(recordPath(this.house.runsDir(), runningRecord(run, this.house.root, conv)), "utf8")) as RunRecord;
-			return rec.status === "failed" && rec.outcome === "faulted" ? rec : undefined;
-		} catch {
-			return undefined;
-		}
+		return givenUpRecord(recordPath(this.house.runsDir(), runningRecord(run, this.house.root, conv)));
 	}
 
 	/** Runs whose RunDoc is not reported: they hold a slot again, their records and inbox moves are redone. */
@@ -1380,11 +1378,7 @@ export class Runtime {
 		// Builds, one at a time house-wide: the oldest queued one, or one a restart cut off (it resumes or fails).
 		const waiting = [...this.queue.running, ...this.queue.pending.keys()].some((k) => buildId(k) !== undefined);
 		if (!waiting) {
-			// One given up after its takes threw is passed over, so it does not stand before every build after it.
-			const next = readBuilds(this.house, this.buildCache)
-				// A paused persona's build waits with it and does not stand before the others'.
-				.filter((b) => (b.state === "queued" || b.state === "running") && !this.buildsGivenUp.has(b.id) && !this.holds.personaPaused(b.persona))
-				.sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+			const next = openBuild(readBuilds(this.house, this.buildCache), (b) => this.buildPassedOver(b));
 			// One whose persona has lost the tool since it asked fails here, and the next is looked at on the following pass.
 			if (next && next.state === "queued" && this.refuseBuild(next)) {
 				this.kick();
@@ -1421,10 +1415,15 @@ export class Runtime {
 						if (m.meta.schedule) waiting.add(m.meta.schedule);
 						if (m.meta.id.startsWith(`cron-${id}-`)) alexWaiting = true;
 					}
+				const skipped = fires.some((f) => f.once) ? new Set(readSkipped(this.house.runsDir())[id] ?? []) : new Set<string>();
 				for (const f of fires) {
-					if (this.house.exists(id, fireId(f)) || (!f.once && waiting.has(f.id))) continue;
-					// Paused by the owner: the fire is skipped, not saved up for the resume.
+					if (this.house.exists(id, fireId(f)) || (!f.once && waiting.has(f.id)) || (f.once && skipped.has(fireId(f)))) continue;
+					// Paused by the owner: the fire is skipped, not saved up for the resume. A one-time entry stays due, so its skip is kept.
 					if (held) {
+						if (f.once) {
+							noteSkipped(this.house.runsDir(), id, fireId(f), fires.filter((x) => x.once).map(fireId));
+							skipped.add(fireId(f));
+						}
 						this.log(`EVENT schedule-skip ${id} ${fireId(f)}: ${heldWhy}`);
 						continue;
 					}
@@ -1525,9 +1524,18 @@ export class Runtime {
 			const doc = await this.harness.snapshot(RunDoc, a.conv.id, context);
 			if (doc?.current?.runId !== a.run.runId || doc.current.reported) return "ended";
 			// From here the grace runs: an abort that never returns (a tool deaf to its signal) is given up on by the watchdog.
+			// One that throws takes its mark back, so a second Stop tries the abort again and the watchdog does not give up on
+			// a run whose harness was never aborted.
+			const was = { at: a.abortedAt, why: a.abortWhy };
 			a.abortedAt ??= this.now();
 			a.abortWhy = why;
-			await a.conv.abort(context);
+			try {
+				await a.conv.abort(context);
+			} catch (err) {
+				a.abortedAt = was.at;
+				a.abortWhy = was.why;
+				throw err;
+			}
 			// Only an abort that went through counts; one that threw is tried again on the next tick. A run given up on meanwhile is not kept.
 			if (this.active.get(key) === a) this.aborted.add(a.run.runId);
 			return "aborted";
@@ -1888,6 +1896,9 @@ export class Runtime {
 			} catch (err) {
 				this.log(`ERROR after the commit of ${a.run.runId} ${key}, ${name}: ${(err as Error).message}`);
 			}
+		// The owner paused while this start was on its way (past the dispatcher's check, before the commit): pause() did not
+		// see it in `active`, so it is stopped here as pause() stops a run going.
+		if (this.ownerHeld(key)) void this.stopRun(a.run.runId);
 	}
 
 	/**
@@ -2163,8 +2174,9 @@ export class Runtime {
 		// Paused or muted, only what the holds let in goes in, except that Run now takes the normal batch (src/admission.ts).
 		const manual = pending.triggers.includes("manual");
 		const { batch, waiting } = selectBatch(kept, { owner: this.house.owner.id, paused: this.holds.rateHeld(key) && !manual, muted: this.isMuted(key) && !manual, max: this.config.maxMessagesPerRun, ...(goalStart ? { goal: goalStart.message } : {}) });
-		// Muted with nothing of the owner's left: a schedule's entry starts no empty run either.
-		if ((pending.triggers.every((t) => t === "message" || t === "alex") || (this.isMuted(key) && !pending.triggers.includes("manual"))) && !batch.length) {
+		// Nothing left to take: no run. A schedule's entry ("cron") is raised only by its fire in the inbox, so one whose fire left
+		// (a run already handled it) has nothing to do either; muted, only Run now starts with nothing of the owner's.
+		if ((pending.triggers.every((t) => t === "message" || t === "alex" || t === "cron") || (this.isMuted(key) && !pending.triggers.includes("manual"))) && !batch.length) {
 			this.queue.finish(key);
 			return;
 		}
@@ -2790,7 +2802,7 @@ export class Runtime {
 		const was = why === "stopped" ? "it was stopped" : `it timed out after ${Math.round(a.timeoutMs / 1000)} s`;
 		const error = `${was} and did not end ${after} s after that (a tool in it does not answer its abort); bots gave up on it`;
 		const rec = runningRecord(a.run, this.house.root, a.conv.id);
-		Object.assign(rec, { status: "failed", error, outcome: "faulted", ended: localIso(now), duration_ms: now - a.run.started });
+		Object.assign(rec, { status: "failed", error, outcome: "faulted", given_up: true, ended: localIso(now), duration_ms: now - a.run.started });
 		const step = (what: string, fn: () => void) => this.step(a.run.runId, what, fn);
 		step("writing the record", () => {
 			let onDisk: RunRecord | undefined;
@@ -2845,7 +2857,7 @@ export class Runtime {
 			this.log(`ERROR folding the steers of ${a.run.runId}: ${(e as Error).message}`);
 		}
 		const rec = runningRecord(run, this.house.root, a.conv.id);
-		Object.assign(rec, { status: "failed", error: why, outcome: "faulted", ended: localIso(now), duration_ms: now - a.run.started });
+		Object.assign(rec, { status: "failed", error: why, outcome: "faulted", given_up: true, ended: localIso(now), duration_ms: now - a.run.started });
 		const step = (what: string, fn: () => void) => this.step(a.run.runId, what, fn);
 		step("writing the record", () => {
 			let onDisk: RunRecord | undefined;
@@ -3017,6 +3029,14 @@ export class Runtime {
 		this.log(`EVENT build ${b.id} refused: ${b.error}`);
 		this.notice(reportText(b, true, this.house.owner), `build-${b.id}`, b.persona);
 		return true;
+	}
+
+	/**
+	 * A build that does not stand before the others, for the sweep and the build tool alike: one given up on after its takes threw
+	 * (until a restart), and a paused persona's, which waits with it.
+	 */
+	private buildPassedOver(b: Build): boolean {
+		return this.buildsGivenUp.has(b.id) || this.holds.personaPaused(b.persona);
 	}
 
 	/** Runs build `id` in its slot until it ends (or the runtime closes); then the slot is free. */
@@ -3532,6 +3552,12 @@ export class Runtime {
 	 * script cards first, oldest first, so a card arriving later never moves a script card, and its enabled Install, under the pointer
 	 * of someone about to click. (A waiting card that appears or ends does move the list.)
 	 */
+	/** Why a port card of this persona can no longer be opened: it no longer works in a workspace (src/port-card.ts). */
+	private portStale(persona: string): string | undefined {
+		const p = this.personas.personas.get(persona);
+		return p && p.tools.includes("shell") && effectiveRunsOn(p) === "workspace" ? undefined : `${this.displayName(persona)} no longer works in a workspace of its own`;
+	}
+
 	private cardKinds(): CardKind[] {
 		if (this.kinds) return this.kinds;
 		const name = this.displayName;
@@ -3543,10 +3569,10 @@ export class Runtime {
 		};
 		const app = appCardKind({ ...this.appCardEnv(), name, emit, tell, app: mcpApp });
 		const git = gitCardKind({ ...this.gitCardEnv(), name, emit, tell, connection: (n) => this.broker.get(n), tokenSet: (n) => this.broker.store.has(n, "secret") });
-		const port = portCardKind({ house: this.house, now: this.now, log: this.log, name, emit, tell: (persona, t, nid) => this.tell(persona, t, nid), share: (persona, p) => this.workspaces.share(this.house, persona, p) });
+		const port = portCardKind({ house: this.house, now: this.now, log: this.log, name, emit, tell: (persona, t, nid) => this.tell(persona, t, nid), share: (persona, p) => this.workspaces.share(this.house, persona, p), stale: (persona) => this.portStale(persona) });
 		const settings = settingsCardKind({ ...this.settingsAnswerEnv(), name });
 		const limit = limitKind({ house: this.house, name, view: (c) => this.limitView(c), answer: (id, decision) => this.answerLimit(id, decision) });
-		const note = noteKind({ house: this.house, now: this.now, log: this.log, name, changed: (c) => emit("approval.removed", c.persona, c.run || null, { id: c.id }), archive: (p) => this.archiveMemory(p, "keep") });
+		const note = noteKind({ house: this.house, now: this.now, log: this.log, name, running: (p) => this.queue.isRunning(p), changed: (c) => emit("approval.removed", c.persona, c.run || null, { id: c.id }), archive: (p) => this.archiveMemory(p, "keep") });
 		const save = saveKind({ house: this.house, now: this.now, log: this.log, name, changed: (c) => emit("approval.removed", c.persona, c.run || null, { id: c.id }), skillChanged: (c) => this.skillChanged(c) });
 		this.kinds = [this.scriptCards.kind(), this.proposals.kind(), this.mcpCards.kind(), this.browserCards.kind(), aboutCardKind(this.aboutEnv()), app, settings, git, port, limit, note, save];
 		return this.kinds;
@@ -3584,6 +3610,9 @@ export class Runtime {
 		if (readUndone(this.house, now).has(id) || this.undoing.has(id)) return { status: 409, body: { error: "this call was undone already" } };
 		const inv = inverseOf(u);
 		if (!inv) return { status: 409, body: { error: `${u.server}/${u.tool} has no undo, or its arguments were too long to keep` } };
+		// Only a call known to have gone through is taken back: the inverse of one that failed or never ran would change what it never did.
+		if (u.ran === "failed") return { status: 409, body: { error: `${u.server}/${u.tool} did not go through, so there is nothing to take back` } };
+		if (u.ran !== "went") return { status: 409, body: { error: `whether ${u.server}/${u.tool} went through was not recorded (bots stopped during the call, or it ran before bots kept that), so it is not undone; check it by hand` } };
 		if (this.restartHold) return { status: 409, body: { error: RESTART_HOLD_SAID } };
 		this.undoing.add(id);
 		try {
@@ -3718,8 +3747,14 @@ export class Runtime {
 		fs.renameSync(this.house.personaDir(t), dest);
 		this.queue.forget(t);
 		forgetNoticed(this.house.runsDir(), t);
+		this.forgetPersona(t);
 		await this.archiveIndex(t);
 		return path.relative(this.house.root, dest);
+	}
+
+	/** A deleted persona's state in runs/ that one made again under its id must not inherit (src/persona-forget.ts). */
+	private forgetPersona(t: string): void {
+		forgetPersona({ house: this.house, now: this.now, log: this.log, emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data), mcpCards: this.mcpCards }, t);
 	}
 
 	/** Why the owner cannot delete this persona from its setup page, or undefined when he can. The same checks as a delete proposal. */

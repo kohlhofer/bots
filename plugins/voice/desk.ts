@@ -99,6 +99,8 @@ type Ask = {
 	ended: Set<string>;
 	cards: number;
 	replies: number;
+	/** The runs whose words were spoken as its answer: one of them that then fails has already answered, and is not voiced as a failure. */
+	answeredBy?: Set<string>;
 	state: AskState;
 };
 
@@ -343,6 +345,7 @@ export class VoiceDesk {
 		this.credited.add(run);
 		ask.replies++;
 		ask.state = "answered";
+		(ask.answeredBy ??= new Set()).add(run);
 		this.dropHandoff(ask);
 		const name = this.deps.name(from);
 		this.push({ id, ask: ask.id, persona: from, kind: "reply", text: spokenText(m.body) || `${name} wrote back. It's in the chat.`, run, tainted: !this.runFlags.has(run) || this.runFlags.get(run)!.tainted || ask.linked.has(run), browsed: this.runFlags.get(run)?.browsed === true });
@@ -364,7 +367,10 @@ export class VoiceDesk {
 			if (ask.state === "expired" || ask.ended.has(run) || (ask.state !== "open" && !ask.pending)) continue;
 			ask.ended.add(run);
 			const to = ask.handed.get(run);
-			if (status !== "succeeded") {
+			if (status !== "succeeded" && ask.answeredBy?.has(run)) {
+				// The run wrote its answer, then failed: the answer was spoken, and a hand-off it made is still awaited.
+				if (!to) this.settle(ask);
+			} else if (status !== "succeeded") {
 				ask.state = "failed";
 				this.settle(ask);
 				this.push({ id: `${ask.id}-end`, ask: ask.id, persona, kind: "failed", text: `${name} could not finish that. It's in the chat.` });

@@ -1,9 +1,9 @@
 // A model sign-in (Sign in with ChatGPT, plugins/chatgpt) and the credentials of the hosted providers (src/catalog.ts), as pi-ai's
 // CredentialStore. A key provider's key is its key file, read on every call as an OpenAI-compatible server's is; a sign-in is
-// ~/.config/bots/signin-<kind>.json, written 0600 by the login and by each token refresh, which pi-ai runs inside `modify` so two requests
-// never refresh at once. The sign-in is made from the Settings page (src/settings-write.ts) and lives in this process while it waits: the
-// owner opens OpenAI's page, and the answer comes back to pi-ai's callback on 127.0.0.1:1455, or as the address the owner pastes when the
-// browser is on another computer.
+// ~/.config/bots/signin-<kind>.json, written 0600 by the login and by each token refresh, which pi-ai runs inside `modify`: serialized per
+// file across every store in this process, so two requests never refresh at once, and a sign-out wins over a refresh under way. The sign-in
+// is made from the Settings page (src/settings-write.ts) and lives in this process while it waits: the owner opens OpenAI's page, and the
+// answer comes back to pi-ai's callback on 127.0.0.1:1455, or as the address the owner pastes when the browser is on another computer.
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -35,9 +35,23 @@ function writeSignIn(kind: string, c: Credential | undefined, env: NodeJS.Proces
 
 export type CredentialSource = { catalog: CatalogId; signIn?: string; key?: () => string | undefined };
 
-/** pi-ai's store for one model: the sign-in of `signIn` (a provider kind), or the key `key` reads. Writes are serialized in this process. */
+// Process-wide, by file: every store of one sign-in (each houseModels call makes its own, and the probe and the login make theirs) shares one
+// lane, so two refreshes never spend the same refresh token: the second reads what the first wrote and finds nothing to refresh. A sign-out
+// does not wait in the lane (a refresh can hang on the network for its timeout); it raises the file's generation and removes the file, and a
+// write whose lane turn began under an older generation is dropped.
+const lanes = new Map<string, Promise<unknown>>();
+const generations = new Map<string, number>();
+
+/** Removes a sign-in, winning over any refresh or login of it already under way in this process. */
+export function signOut(kind: string, env: NodeJS.ProcessEnv = process.env): void {
+	const file = signInFile(kind, env);
+	generations.set(file, (generations.get(file) ?? 0) + 1);
+	writeSignIn(kind, undefined, env);
+}
+
+/** pi-ai's store for one model: the sign-in of `signIn` (a provider kind), or the key `key` reads. Writes are serialized per file in this process. */
 export function credentialStore(src: CredentialSource, env: NodeJS.ProcessEnv = process.env): CredentialStore {
-	let chain: Promise<unknown> = Promise.resolve();
+	const lane = src.signIn ? signInFile(src.signIn, env) : `key:${src.catalog}`;
 	const read = async (providerId: string): Promise<Credential | undefined> => {
 		if (providerId !== src.catalog) return undefined;
 		if (src.signIn) return readSignIn(src.signIn, env);
@@ -51,18 +65,30 @@ export function credentialStore(src: CredentialSource, env: NodeJS.ProcessEnv = 
 			return c ? [{ providerId: src.catalog, type: c.type }] : [];
 		},
 		modify(providerId, fn) {
-			const next = chain.then(async () => {
+			const next = (lanes.get(lane) ?? Promise.resolve()).then(async () => {
+				const gen = generations.get(lane) ?? 0;
+				// Read after the lane is ours: a refresh that went before may have written a new token.
 				const now = await read(providerId);
 				const out = await fn(now);
-				// Only a sign-in is written: a key belongs to its key file, which the owner (or the Model form) writes.
-				if (src.signIn && providerId === src.catalog && (out === undefined || out.type === "oauth")) writeSignIn(src.signIn, out, env);
+				// pi-ai's contract: undefined leaves the entry as it is (a refresh another request made already, or a sign-out meanwhile).
+				if (out === undefined) return now;
+				if (src.signIn && providerId === src.catalog && out.type === "oauth") {
+					// Signed out while this ran: the sign-out wins, and nothing is written back.
+					if ((generations.get(lane) ?? 0) !== gen) return undefined;
+					// Only a sign-in is written: a key belongs to its key file, which the owner (or the Model form) writes.
+					writeSignIn(src.signIn, out, env);
+				}
 				return out;
 			});
-			chain = next.catch(() => {});
+			const tail = next.catch(() => {});
+			lanes.set(lane, tail);
+			void tail.then(() => {
+				if (lanes.get(lane) === tail) lanes.delete(lane);
+			});
 			return next;
 		},
 		async delete(providerId) {
-			if (src.signIn && providerId === src.catalog) writeSignIn(src.signIn, undefined, env);
+			if (src.signIn && providerId === src.catalog) signOut(src.signIn, env);
 		},
 	};
 }

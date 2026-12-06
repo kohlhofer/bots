@@ -42,7 +42,10 @@ export class PluginWeb {
 	private hostAllowed: (host: string | undefined) => boolean;
 	private holdsToken: (text: string) => boolean;
 
-	constructor(o: { port: number; hostAllowed: (host: string | undefined) => boolean; holdsToken: (text: string) => boolean; now: () => number; log: (line: string) => void; opts?: PluginWebOpts }) {
+	private problem: (name: string, text: string) => void;
+
+	constructor(o: { port: number; hostAllowed: (host: string | undefined) => boolean; holdsToken: (text: string) => boolean; now: () => number; log: (line: string) => void; /** A service that did not start: its plugin's report says so. */ problem?: (name: string, text: string) => void; opts?: PluginWebOpts }) {
+		this.problem = o.problem ?? (() => {});
 		this.port = o.port;
 		this.hostAllowed = o.hostAllowed;
 		this.holdsToken = o.holdsToken;
@@ -62,6 +65,7 @@ export class PluginWeb {
 				run.service = a.plugin.start(envOf(a.config, a)) ?? undefined;
 			} catch (err) {
 				this.log(`ERROR plugin ${a.name}: start failed: ${String((err as Error)?.message ?? err).split("\n")[0]}`);
+				this.problem(a.name, `its service did not start: ${String((err as Error)?.message ?? err).split("\n")[0].slice(0, 200)}`);
 				continue;
 			}
 			const sock = run.service?.socket;

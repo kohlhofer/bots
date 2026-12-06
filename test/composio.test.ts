@@ -15,7 +15,7 @@ import type { PluginLoad } from "../src/plugin.ts";
 import { listen, type Web } from "../src/web.ts";
 import { appName, backTo, composioPlugin, definition, parseConfig } from "../plugins/composio/index.ts";
 import { mcpAddress } from "../plugins/composio/client.ts";
-import { fakeSecurity, makeHouse, openRuntime, persona } from "./helpers.ts";
+import { fakeSecurity, makeHouse, openRuntime, persona, sleep } from "./helpers.ts";
 
 const TOKEN = "t".repeat(64);
 const KEY = "ak_composioTEST0123456789";
@@ -32,7 +32,7 @@ async function freePort(): Promise<number> {
 /** Composio's API as far as the plugin uses it. Every request must carry the right key; `seen` records method and path. */
 async function fakeComposio() {
 	const seen: string[] = [];
-	const state = { status: "INITIATED", authConfigs: [] as { id: string; slug: string }[], callback: "", accounts: 0, servers: 0 };
+	const state = { status: "INITIATED", authConfigs: [] as { id: string; slug: string }[], callback: "", accounts: 0, servers: 0, statusOf: {} as Record<string, string>, delayOf: {} as Record<string, number> };
 	const server = http.createServer((req, res) => {
 		let raw = "";
 		req.on("data", (c) => (raw += c));
@@ -64,7 +64,7 @@ async function fakeComposio() {
 				return send(201, { redirect_url: "https://connect.composio.dev/link/abc", connected_account_id: `ca_${state.accounts}` });
 			}
 			const acct = /^\/connected_accounts\/(ca_\d+)$/.exec(p);
-			if (req.method === "GET" && acct) return send(200, { id: acct[1], status: state.status, toolkit: { slug: "gmail" }, auth_config: { id: "ac_1" } });
+			if (req.method === "GET" && acct) return void setTimeout(() => send(200, { id: acct[1], status: state.statusOf[acct[1]] ?? state.status, toolkit: { slug: "gmail" }, auth_config: { id: "ac_1" } }), state.delayOf[acct[1]] ?? 0);
 			if (req.method === "DELETE" && acct) return send(200, { success: true });
 			if (req.method === "GET" && p === "/tools") {
 				assert.equal(url.searchParams.get("toolkit_slug"), "gmail");
@@ -244,6 +244,28 @@ test("key, catalogue, Connect, sign-in, app; given to a bot from Apps with the c
 		// Both changes are in Activity's ledger.
 		const ledger = fs.readFileSync(path.join(s.house.runsDir(), "tool-changes.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 		assert.deepEqual(ledger.map((l) => [l.via, l.tool, l.action]), [["apps", "app:composio-gmail", "on"], ["apps", "app:composio-gmail", "off"], ["apps", "app:composio-gmail", "on"], ["apps", "app:composio-gmail", "off"]], "the release on remove is a ledger line like any switch");
+	} finally {
+		await s.close();
+	}
+});
+
+test("two tabs polling at once: a sign-in that failed, answered late, does not write back over another that finished meanwhile", async () => {
+	const s = await start();
+	try {
+		assert.equal((await s.plug("key", { method: "POST", body: { value: KEY } })).status, 200);
+		const one = await s.plug("connect", { method: "POST", body: { toolkit: "gmail" } });
+		const two = await s.plug("connect", { method: "POST", body: { toolkit: "gmail", label: "work" } });
+		assert.deepEqual([one.body.account, two.body.account], ["ca_1", "ca_2"]);
+		s.fake.state.statusOf = { ca_1: "ACTIVE", ca_2: "FAILED" };
+		s.fake.state.delayOf = { ca_2: 400 };
+		const late = s.plug("poll?account=ca_2");
+		await sleep(50);
+		assert.equal((await s.plug("poll?account=ca_1")).body.state, "ready");
+		assert.equal((await late).body.state, "failed");
+		const saved = JSON.parse(fs.readFileSync(s.stateFile, "utf8"));
+		assert.deepEqual(Object.keys(saved.apps), ["composio-gmail"], "the app the first sign-in added is still known");
+		assert.deepEqual(saved.pending, {}, "both sign-ins are done");
+		assert.deepEqual((await s.plug("status")).body.apps.map((a: any) => [a.app, a.here]), [["composio-gmail", true]]);
 	} finally {
 		await s.close();
 	}

@@ -17,6 +17,7 @@ import {
 	forbidden,
 	githubRepo,
 	logPath,
+	openBuild,
 	parseRaw,
 	places,
 	prBody,
@@ -543,10 +544,10 @@ test("the pull request body without checks or summary", () => {
 });
 
 /** The tools called directly, with a fake durable api: the memo holds across a rerun, as it does after a crash. */
-function direct(house: House, who = "builder", run: Record<string, unknown> = { runId: "RUN1", hop: 0, priority: "alex" }) {
+function direct(house: House, who = "builder", run: Record<string, unknown> = { runId: "RUN1", hop: 0, priority: "alex" }, buildPassedOver?: (b: Build) => boolean) {
 	const config = loadConfig(house.root, {});
 	const personas = () => ({ personas: new Map([["builder", { tools: ["build"] }], ["other", { tools: [] }]]) as never, errors: new Map() });
-	const tools = buildTools({ house, config, personas, log: () => {}, now: Date.now, model: "faux-1", recall: undefined as never, openWork: () => false, gate: gate(), budget: LEGACY_BUDGET, contextOf: undefined as never });
+	const tools = buildTools({ house, config, personas, log: () => {}, now: Date.now, model: "faux-1", recall: undefined as never, openWork: () => false, gate: gate(), budget: LEGACY_BUDGET, contextOf: undefined as never, ...(buildPassedOver ? { buildPassedOver } : {}) });
 	const store = new Map<string, unknown>();
 	const api = {
 		conversationId: 1,
@@ -601,6 +602,24 @@ test("build: the checks, one at a time house-wide, the daily cap and an exactly-
 	assert.match(st, /failed, unknown error/);
 	assert.match(await call("status", { id }), /Not live until Alex merges it/);
 	assert.match(await direct(house, "other").call("status", { id }), /No build .* of yours/);
+});
+
+test("build: an open build the sweep passes over (given up on, or its persona paused) does not refuse a new one; the oldest other open one does", async () => {
+	const house = makeHouse({ builder: BUILDER, other: persona("Other.") });
+	const now = new Date().toISOString();
+	const stuck: Build = { id: "01KSTUCK000000000000000001", persona: "builder", run: "R0", title: "stuck", brief: "b", state: "running", created: now, started: now };
+	writeBuild(house, stuck);
+	const passed = new Set([stuck.id]);
+	const { call } = direct(house, "builder", undefined, (b) => passed.has(b.id));
+	const brief = "Add a comment.";
+	const first = await call("build", { title: "Add a comment", brief });
+	const id = /Requested build ([0-9A-Z]{26})/.exec(first)![1];
+	assert.match(await call("build", { title: "another", brief }), new RegExp(`build ${id} for builder is still queued`), "the new one blocks");
+	passed.delete(stuck.id);
+	assert.match(await call("build", { title: "another", brief }), new RegExp(`build ${stuck.id} for builder is still running`), "the oldest open one first");
+	// The sweep's pick is the same function.
+	assert.equal(openBuild(readBuilds(house), (b) => b.id === stuck.id)?.id, id);
+	assert.equal(openBuild(readBuilds(house), () => true), undefined);
 });
 
 test("the runtime: the tool queues it, the build takes a slot, the report wakes the persona; build is opt-in", async () => {

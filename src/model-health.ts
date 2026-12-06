@@ -33,8 +33,11 @@ const PROBE_DOWN_MS = 30_000;
 const PROBE_UP_MS = 5 * 60_000;
 
 type Refused = { status: number; key: string | undefined; at: number };
-/** A model other than the default that some persona runs on: whether it answers (undefined: not probed yet), its open outage's id, and a refusal a run met. */
-type OtherModel = { state: true | string | undefined; outage?: string; refused?: Refused };
+/**
+ * A model other than the default that some persona runs on: whether it answers (undefined: not probed yet), its open outage's id, a refusal a
+ * run met, and the status of the refusal its outage began with (that outage stays open, as the default's does, until a run on it succeeds).
+ */
+type OtherModel = { state: true | string | undefined; outage?: string; refused?: Refused; outageStatus?: number };
 
 export type ModelHealthEnv = {
 	house: House;
@@ -174,10 +177,20 @@ export class ModelHealth {
 		const who = [...this.env.personas()].filter((p) => p.model === name).map((p) => this.env.name(p.id));
 		const them = who.length ? who.join(", ") : "Its bots";
 		const wait = who.length === 1 ? "waits" : "wait";
+		const refusing = o.refused !== undefined && o.state === refusedWhy(o.refused.status);
 		if (typeof o.state === "string" && typeof was !== "string") {
-			o.outage = ulid(this.env.now());
-			this.env.notice(`The model ${name} ${notReady(o.state) ? "is not ready" : "is unreachable"}: ${escapeControls(o.state)}. ${them} ${wait} until it answers; the other bots run.`, `model-down-${name}-${o.outage}`);
-		} else if (o.state === true && o.outage) {
+			// As for the default: an outage a refusal opened stays open while the same refusal comes back (a 402 re-checked every half hour), so the
+			// owner hears of it once; any other cause is a new outage.
+			if (o.outage && !(refusing && o.outageStatus === o.refused!.status)) {
+				o.outage = undefined;
+				o.outageStatus = undefined;
+			}
+			if (!o.outage) {
+				o.outage = ulid(this.env.now());
+				if (refusing) o.outageStatus = o.refused!.status;
+				this.env.notice(`The model ${name} ${notReady(o.state) ? "is not ready" : "is unreachable"}: ${escapeControls(o.state)}. ${them} ${wait} until it answers; the other bots run.`, `model-down-${name}-${o.outage}`);
+			}
+		} else if (o.state === true && o.outage && o.outageStatus === undefined) {
 			this.env.notice(`The model ${name} answers again; ${them} ${who.length === 1 ? "runs" : "run"} again.`, `model-up-${name}-${o.outage}`);
 			o.outage = undefined;
 		}
@@ -287,6 +300,7 @@ export class ModelHealth {
 			this.setOther(other, o, refusedWhy(refusal));
 		} else if (refusal) this.refused = { status: refusal, key, at };
 		else if (succeeded && this.outageRefusal && !other) this.endRefusalOutage();
+		else if (succeeded && other) this.endOtherRefusalOutage(other);
 		if (outcome === "model_error" || outcome === "no_model") void this.probeNow();
 	}
 
@@ -297,6 +311,16 @@ export class ModelHealth {
 		this.outageRefusal = false;
 		this.outageStatus = undefined;
 		this.saveOutage(undefined);
+	}
+
+	/** A run on another model succeeded after an outage that was a refusal of it: now the owner hears it answers. */
+	private endOtherRefusalOutage(name: string): void {
+		const o = this.others.get(name);
+		if (!o?.outage || o.outageStatus === undefined) return;
+		const who = [...this.env.personas()].filter((p) => p.model === name).map((p) => this.env.name(p.id));
+		this.env.notice(`The model ${name} answers again; ${who.length ? who.join(", ") : "Its bots"} ${who.length === 1 ? "runs" : "run"} again.`, `model-up-${name}-${o.outage}`);
+		o.outage = undefined;
+		o.outageStatus = undefined;
 	}
 
 	/** The reason runs wait while a refusal of the default is held that a probe would still hold, else undefined. */

@@ -148,6 +148,15 @@ export const buildsDir = (house: House) => path.join(house.runsDir(), "builds");
 export const logPath = (house: House, id: string) => path.join(buildsDir(house), `${id}.log`);
 
 /** Builds read as done or failed, by file name and the file's stat: while the file is unchanged it is not read again (the sweep's, every 2 s). */
+/**
+ * The build a new one waits behind, the oldest open one: queued or running, and not passed over. `passedOver` is the runtime's
+ * (given up on until a restart after its takes threw, or its persona paused by the owner). The build tool refuses while there is
+ * one and the sweep starts it, so the two never disagree about what blocks.
+ */
+export function openBuild(builds: Build[], passedOver: (b: Build) => boolean): Build | undefined {
+	return builds.filter((b) => (b.state === "queued" || b.state === "running") && !passedOver(b)).sort((a, b) => (a.id < b.id ? -1 : 1))[0];
+}
+
 export type BuildCache = Map<string, { stamp: string; build: Build }>;
 
 export function readBuilds(house: House, cache?: BuildCache): Build[] {

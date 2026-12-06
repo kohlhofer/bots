@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
-import { alexDue, checkSet, due, fireId, loadOwn, noticeKey, noticeNewSchedules, utcStamp, type Own } from "../src/own-schedule.ts";
+import { alexDue, checkSet, due, fireId, loadOwn, noticeKey, noticeNewSchedules, utcStamp, writeFire, type Own } from "../src/own-schedule.ts";
 import { writeLimit } from "../src/limits.ts";
 import { localDate, localIso, readDay } from "../src/records.ts";
 import { delivered, makeHouse, openRuntime, persona, until } from "./helpers.ts";
@@ -171,4 +171,20 @@ test("a persona that only fails to load keeps what Alex was told about its sched
 	await rt.tick();
 	await rt.close();
 	assert.equal(told().ops, undefined, "a removed directory is forgotten");
+});
+
+test("a schedule fire a run already handled, left in the inbox by a move that failed, starts no empty run; it goes to done/", async () => {
+	const house = makeHouse({ ops: persona("Ops.") });
+	const fire = { id: "check", note: "Check", what: "one-time", due: Date.now() - 60_000, once: true, late: false };
+	writeFire(house, "ops", fire);
+	const { rt, logs } = await openRuntime(house, [ok, ok, ok], { sweepMs: 50 });
+	rt.start();
+	await until(() => recs(house.root).some((r) => r.status === "succeeded"), 10_000, "the schedule run");
+	await rt.settled();
+	// The same fire back in the inbox: what a move to done/ that failed after the commit and again at the finalizer leaves.
+	writeFire(house, "ops", fire);
+	await until(() => house.scan("ops").messages.length === 0, 5000, "the handled fire to go to done/");
+	await new Promise((r) => setTimeout(r, 400));
+	await rt.close();
+	assert.equal(recs(house.root).length, 1, logs.filter((l) => l.includes("submitted")).join("\n"));
 });

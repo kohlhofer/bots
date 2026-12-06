@@ -6,7 +6,7 @@ import type { Client, ClientLink } from "../voice/bridge.ts";
 
 /** The parts of the voice service a companion uses. */
 export type VoiceLike = {
-	bridge: { attach(c: Client, id: string, persona?: string): ClientLink | undefined };
+	bridge: { attach(c: Client, id: string, persona?: string): ClientLink | undefined; busy(): boolean };
 	desk: { waiting(): readonly unknown[]; onWaiting(fn: () => void): () => void };
 };
 
@@ -68,10 +68,11 @@ export class DeviceVoice {
 		this.answersChanged();
 	}
 
+	/** An answer waits: the device takes the bridge only when no client holds it, so another device or the page is never pushed aside, nor this one told it is busy. */
 	private answersChanged(): void {
 		if (this.ended || this.link) return;
 		const v = this.d.voice();
-		if (v && v.desk.waiting().length > 0) this.attach();
+		if (v && !v.bridge.busy() && v.desk.waiting().length > 0) this.attach();
 	}
 
 	/** A JSON frame from the device. Only the Voice page's frame types are passed on. */

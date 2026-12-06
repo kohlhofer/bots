@@ -21,7 +21,8 @@ async function streamPage(t: Parameters<typeof startPage>[0]) {
 	net.setToken("t");
 	S.status = { model: "ok" };
 	const opened = () => started.page.calls.filter((c) => c.path === "/api/events").length;
-	return { ...started, S, net, events, streams, opened, answerNext: (f: () => unknown) => { next = f; } };
+	const { connection } = await mod("state");
+	return { ...started, S, connection, net, events, streams, opened, answerNext: (f: () => unknown) => { next = f; } };
 }
 const live = (id: string) => ({ source: "bots", type: "run.started", persona: id, run: "r-" + id });
 
@@ -69,17 +70,19 @@ test("4: a 401 on the reconnect is a refused token, not an endless retry", async
 	assert.equal(p.timers.pending(), 0, "and no wait before one");
 });
 
-test("5: a dropped stream shows Connecting… (status null) and reconnects (what the reconnect reads again: web/app/controller.test.tsx, \"refreshes\")", async (t) => {
+test("5: a dropped stream is down and keeps the last status, and reconnects (what the reconnect reads again: web/app/controller.test.tsx, \"refreshes\")", async (t) => {
 	const p = await streamPage(t);
 	p.page.on("GET", /^\/api\/(?!events)/, () => everything);
 	p.page.on("POST", /^\/api\//, () => ({ ok: true }));
 	p.answerNext(() => { throw new Error("down"); });
 	const running = p.events.stream();
 	await settle(5);
-	assert.equal(p.S.status, null, "the sidebar reads Connecting…");
+	assert.equal(p.connection(), "down", "the sidebar reads Reconnecting…");
+	assert.deepEqual(p.S.status, { model: "ok" }, "the last status stays");
 	await p.timers.run();   // the wait before the reconnect
 	await settle(5);
 	assert.equal(p.streams.length, 1, "it reconnected");
+	assert.equal(p.connection(), "up");
 	p.events.forget();
 	await running;
 });

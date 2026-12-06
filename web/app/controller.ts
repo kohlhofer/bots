@@ -3,8 +3,8 @@
 // the pages load and draw their own data (web/data/queries.ts), and redraw() draws what reads the page's own state (web/state/ui.ts).
 // Importing this module starts the page: it is the one with effects of its own.
 import { escapePage, pluginHost, takeFocusNext, wire } from "../lib/late.ts";
-import { changed, draft, picked, ui } from "../state/ui.ts";
-import { QK, queryClient, S, soon } from "../data/server.ts";
+import { changed, draft, editing, picked, ui } from "../state/ui.ts";
+import { QK, queryClient, S, signInsDone, soon } from "../data/server.ts";
 import { FETCH } from "../data/queries.ts";
 import { clearSecretFields } from "../lib/conn.ts";
 import { closeDialog, dialogOpen } from "../lib/dialog.ts";
@@ -57,16 +57,24 @@ function setMenu(open: boolean) {
 
 // ---- after an update ----
 // bots restarted on new page code while this page kept the old code (ui.stale, noteBuild in web/data/queries.ts). A page no one is looking at, with nothing
-// typed, nothing attached and no dialog up, reloads by itself; one on screen says so and offers Reload (the shell's banner).
+// typed, nothing attached, no dialog up and no form being edited (`editing()`: a form joins while open), reloads by itself; one on screen says
+// so and offers Reload (the shell's banner).
 const typed = (v: unknown): boolean => (typeof v === "string" ? v.trim() !== "" : Array.isArray(v) ? v.some(typed) : v && typeof v === "object" ? Object.values(v).some(typed) : false);
-const idle = () => !typed(draft) && !Object.values(picked).some((f) => f.length) && !dialogOpen();
+const idle = () => !typed(draft) && !Object.values(picked).some((f) => f.length) && !dialogOpen() && !editing();
 function reloadIfAway() {
 	if (ui.stale && document.hidden && idle()) location.reload();
 }
+// The apps as last seen: a read that finds one ready that was not (a sign-in finished in another tab, told by connection.changed or the
+// return to this tab) drops its sign-in link.
+let appsSeen = S.connections;
 // A status read that names new page code (noteBuild) may find the page away.
 queryClient.getQueryCache().subscribe((e) => {
 	if (e.type !== "updated") return;
 	if (e.query.queryKey[0] === QK.status[0]) reloadIfAway();
+	if (e.query.queryKey[0] === QK.connections[0] && S.connections !== appsSeen) {
+		if (signInsDone(appsSeen, S.connections)) queueMicrotask(() => redraw());
+		appsSeen = S.connections;
+	}
 	// A plugin turned on or off changes what an address names.
 	if (e.query.queryKey[0] === QK.personas[0] && painted) queueMicrotask(() => paintFrame());
 });
@@ -141,7 +149,7 @@ async function arrive() {
 	// Leaving the MCP & APIs tab empties every secret field it had open (its forms close with the page, web/apps).
 	if (now.view !== "apps" || now.plugin) clearSecretFields();
 	pluginHost().leave(now);
-	if (now.view !== "approvals") { ui.flash = ""; ui.note = ""; }
+	if (now.view !== "approvals") { ui.flash = ""; ui.note = ""; ui.cardError = {}; }
 	if (!tokenNow()) { redraw(); return; }
 	const r = now;
 	if (r.view !== "home") passedHere.clear();

@@ -12,7 +12,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import type { ConversationId, Harness } from "@earendil-works/pi-durable";
-import { ConvDoc, IndexDoc, RunDoc } from "./docs.ts";
+import { IndexDoc, RunDoc } from "./docs.ts";
 import { isOpen, readGoals } from "./goals.ts";
 import type { House } from "./house.ts";
 import { readPendingLimits } from "./limits.ts";
@@ -67,7 +67,8 @@ export async function planPrune(harness: Harness, house: House, now: number, kee
 	const out: PruneTarget[] = [];
 	const settled = async (conv: ConversationId) => {
 		if (named.has(conv)) return false;
-		if ((await harness.snapshot(ConvDoc, conv, context))?.upkeep) return false;
+		// An upkeep left on an archived session (one asked for before a start or a restart archived it) never runs: only the
+		// current session's is started or recovered, so it does not keep the session.
 		const run = (await harness.snapshot(RunDoc, conv, context))?.current;
 		return !run || run.reported === true;
 	};

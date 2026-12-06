@@ -25,7 +25,6 @@ import path from "node:path";
 import { FIRST_BYTE_MS, IMAGE_DIGEST, LEG_SLACK, MAX_GUEST_CONNECTIONS, MAX_PROXIED, START_MS } from "./browser.ts";
 import { CLI_ENV, ContainerCli, flat, realOr, sweepDirs, waitUntil } from "./container-cli.ts";
 import { serveGuest } from "./browser-mux.ts";
-import { createEgress, MAX_BYTES } from "./egress.ts";
 import { ulid, type House } from "./house.ts";
 import { killTree } from "./sandbox.ts";
 import { Control, gitConfig, gitIdentity, guestSecrets, maskSecrets, mountArgs, notRun, SENTENCES, SHELL_IMAGE, type Leg, type RunOptions, type ShellBoxes } from "./shell-container.ts";
@@ -99,6 +98,8 @@ type Cmd = Leg & {
 	freed?: NodeJS.Timeout;
 	/** The guest said the slot is free before the host was done with the command. */
 	guestFree?: boolean;
+	/** Adds what its egress carried to its run's count (once). */
+	settle: () => void;
 };
 
 type Ws = {
@@ -114,6 +115,9 @@ type Ws = {
 	cdp?: Socket;
 	child?: ChildProcess;
 	slots: (Cmd | undefined)[];
+	/** Slots a command has taken and not yet filled (it is still reading its connections): taken as much as a filled one. */
+	claimed: Set<number>;
+	/** Set by `idleCheck` alone: armed while the VM is up and no slot is taken or claimed. */
 	idle?: NodeJS.Timeout;
 	closed: boolean;
 	failed?: Error;
@@ -137,6 +141,8 @@ export function narrowedHosts(hosts: string[] | undefined, registries: boolean, 
 }
 
 const refused = (why: string) => Object.assign(new Error(why), { name: "Refused" });
+/** A refusal that makes a port card stale (src/port-card.ts): the workspace it was asked for is gone. */
+export const staleRefusal = (why: string) => Object.assign(refused(why), { stale: true });
 
 export class Workspaces {
 	private boxes: ShellBoxes;
@@ -212,6 +218,9 @@ export class Workspaces {
 	async run(house: House, persona: string, spec: ShellSpec | undefined, command: string, ms: number, signal?: AbortSignal, link?: ConnectionLink, opts: WsRunOptions = {}): Promise<ShellResult> {
 		let cmd: Cmd | undefined;
 		let ws: Ws | undefined;
+		/** The slot claimed and not yet filled: released in `finally` on any way out before `ws.slots[slot]` is written. */
+		let claim: number | undefined;
+		let settle: (() => void) | undefined;
 		let cap: Capability | undefined;
 		let timer: NodeJS.Timeout | undefined;
 		let onAbort: (() => void) | undefined;
@@ -236,9 +245,12 @@ export class Workspaces {
 			const state = await Promise.race([this.boxes.probe(), gone]);
 			if (state.state !== "ready") return notRun(`the workspace's container is not ready on this Mac; do not retry. Tell ${house.owner.id} with bots_ask; what ${house.owner.name} has to do: ${state.state === "not_ready" ? state.why : "the container tool is still being checked"}`);
 			ws = await Promise.race([this.ensure(house, persona), gone]);
-			const slot = ws.slots.findIndex((s) => !s);
+			// Claimed in the same tick it is found: another command (a scheduled job, a background job's tail) cannot pick it while this one awaits.
+			const slot = ws.slots.findIndex((s, i) => !s && !ws!.claimed.has(i));
 			if (slot < 0) return notRun(`${SLOTS} commands are already running in this workspace; wait for one to end.`);
-			if (ws.idle) (clearTimeout(ws.idle), (ws.idle = undefined));
+			claim = slot;
+			ws.claimed.add(slot);
+			this.idleCheck(ws);
 			// The connections it was given: each one's credential is read now, so a missing one is said and the rest are masked.
 			const unusable: string[] = [];
 			for (const name of spec?.connections ?? []) {
@@ -251,8 +263,10 @@ export class Workspaces {
 				}
 			}
 			const upstream = usable.length && link ? await link.proxy.start() : undefined;
-			const before = opts.run ? this.boxes.usedBy(opts.run) : 0;
-			const left = (this.boxes.options.egress?.maxBytes ?? MAX_BYTES) - before;
+			if (ws.closed) throw refused("the workspace stopped before the command started.");
+			const budget = this.boxes.runEgress(opts.run);
+			settle = budget.settle;
+			const left = budget.left;
 			// As in the container shell: a command given connections, or of a tainted or browsed run, reaches only the persona's listed hosts;
 			// and, unless the owner turned them off, the package registries, which carry nothing out that their sender reads back.
 			// And when the owner turned the open web off for this workspace, every command is held so, tainted or not.
@@ -260,7 +274,8 @@ export class Workspaces {
 			const hosts = narrowedHosts(opts.hosts ?? (upstream || secrets.values.length || !lim.web ? [...(spec?.hosts ?? [])] : undefined), lim.registries, this.opts.registryHosts ?? []);
 			const c: Cmd = {
 				slot,
-				egress: createEgress({ ...this.boxes.options.egress, maxBytes: Math.min(this.boxes.options.egress?.maxBytes ?? MAX_BYTES, Math.max(1, left)) }),
+				egress: budget.egress,
+				settle: budget.settle,
 				own: new Map(),
 				conns: new Set(),
 				proxied: 0,
@@ -271,6 +286,8 @@ export class Workspaces {
 			};
 			cmd = c;
 			ws.slots[slot] = c;
+			ws.claimed.delete(slot);
+			claim = undefined;
 			const env = this.env(spec, slot);
 			for (const [name, value] of secrets.values) env[name] = value;
 			const folder = `${this.tmp}/.bots/${slot}`;
@@ -306,7 +323,7 @@ export class Workspaces {
 			});
 			const outcome = await Promise.race([control.done, stop]);
 			const lines = this.boxes.footer(c, this.boxes.refusals(c));
-			if (opts.run) this.boxes.charge(opts.run, before + c.egress.bytes());
+			c.settle();
 			const notes = [...unusable, ...secrets.missing].map((m) => `[sandbox] The ${m}`);
 			if (!outcome) {
 				const part = control.partial();
@@ -338,7 +355,9 @@ export class Workspaces {
 			clearTimeout(timer);
 			if (onAbort) signal?.removeEventListener("abort", onAbort);
 			offGone?.();
+			settle?.();
 			if (cmd && ws) this.endCommand(ws, cmd);
+			if (claim !== undefined && ws) (ws.claimed.delete(claim), this.idleCheck(ws));
 		}
 	}
 
@@ -363,14 +382,28 @@ export class Workspaces {
 		if (!cur.closed) return void (cur.guestFree = true);
 		clearTimeout(cur.freed);
 		ws.slots[slot] = undefined;
-		if (!ws.closed && ws.slots.every((s) => !s)) {
-			const idleMs = this.limits(ws.persona).idleMs;
-			ws.idle = setTimeout(() => {
-				this.log(`EVENT workspace ${ws.persona} idle for ${Math.round(idleMs / 60_000)} min; stopped (its volume stays)`);
-				void this.teardown(ws);
-			}, idleMs);
-			ws.idle.unref();
+		this.idleCheck(ws);
+	}
+
+	/**
+	 * The idle timer, derived from the slots and nothing else: armed while the VM is up with no slot taken or claimed, cleared while
+	 * one is. Called at every change of a slot and when a start is done, so a VM started for a shared port alone idles out too.
+	 */
+	private idleCheck(ws: Ws): void {
+		const busy = ws.claimed.size > 0 || ws.slots.some(Boolean);
+		if (ws.closed || busy) {
+			if (ws.idle) (clearTimeout(ws.idle), (ws.idle = undefined));
+			return;
 		}
+		if (ws.idle) return;
+		const idleMs = this.limits(ws.persona).idleMs;
+		ws.idle = setTimeout(() => {
+			ws.idle = undefined;
+			if (ws.closed || ws.claimed.size > 0 || ws.slots.some(Boolean)) return;
+			this.log(`EVENT workspace ${ws.persona} idle for ${Math.round(idleMs / 60_000)} min; stopped (its volume stays)`);
+			void this.teardown(ws);
+		}, idleMs);
+		ws.idle.unref();
 	}
 
 	/** The environment of a command in slot `slot`: the container shell's, with its home, caches and temp folder on the volume and the slot's own proxy. */
@@ -391,23 +424,24 @@ export class Workspaces {
 	// ---- the VM ----
 
 	/** The running workspace of a persona, started when there is none. Concurrent first commands share one start. */
-	private ensure(house: House, persona: string): Promise<Ws> {
+	private ensure(house: House, persona: string, make = true): Promise<Ws> {
 		const ws = this.live.get(persona);
 		if (ws && !ws.closed && ws.cdp) return Promise.resolve(ws);
 		let p = this.starting.get(persona);
 		if (!p) {
 			// A VM still being removed is waited for, so two never hold the one volume.
 			const removing = ws?.closed ? ws.tearing : undefined;
-			p = (async () => (await removing, this.start(house, persona)))().finally(() => this.starting.delete(persona));
+			p = (async () => (await removing, this.start(house, persona, make)))().finally(() => this.starting.delete(persona));
 			this.starting.set(persona, p);
 		}
 		return p;
 	}
 
-	/** The volume exists, or is made (its size the cap) and given to the owner's uid. Throws a Refused. */
-	private async volume(persona: string): Promise<string> {
+	/** The volume exists, or is made (its size the cap) and given to the owner's uid; with `make` false a missing one is a stale refusal. Throws a Refused. */
+	private async volume(persona: string, make = true): Promise<string> {
 		const name = this.volumeName(persona);
 		if ((await this.cli.run(["volume", "inspect", name])).ok) return name;
+		if (!make) throw staleRefusal("its workspace's files are gone (deleted on Setup, or never made)");
 		const size = `${this.limits(persona).diskGb}G`;
 		const made = await this.cli.run(["volume", "create", "-s", size, "--label", `${WS_LABEL}=1`, "--label", `bots.house=${this.boxes.house}`, "--label", `bots.persona=${persona}`, name], 30_000);
 		if (!made.ok) throw refused("the workspace's volume could not be made.");
@@ -424,10 +458,10 @@ export class Workspaces {
 		return name;
 	}
 
-	private async start(house: House, persona: string): Promise<Ws> {
+	private async start(house: House, persona: string, make = true): Promise<Ws> {
 		const bin = this.cli.cliPath();
 		if (!bin) throw refused(SENTENCES.missing);
-		const volume = await this.volume(persona);
+		const volume = await this.volume(persona, make);
 		const tools = await this.opts.tools?.().catch(() => undefined);
 		const work = realOr(path.join(house.root, "work"));
 		fs.mkdirSync(work, { recursive: true });
@@ -439,7 +473,7 @@ export class Workspaces {
 			fs.rmSync(dir, { recursive: true, force: true });
 			throw refused("the socket path is too long.");
 		}
-		const ws: Ws = { persona, name: `${WS_PREFIX}${ulid().toLowerCase()}`, volume, dir, server: net.createServer(), inner: net.createServer(), innerPath: path.join(dir, "i.sock"), conns: new Set(), slots: new Array(SLOTS).fill(undefined), closed: false, shares: new Map(), dials: new Array(DIALS).fill(undefined), dialQueue: [] };
+		const ws: Ws = { persona, name: `${WS_PREFIX}${ulid().toLowerCase()}`, volume, dir, server: net.createServer(), inner: net.createServer(), innerPath: path.join(dir, "i.sock"), conns: new Set(), slots: new Array(SLOTS).fill(undefined), claimed: new Set(), closed: false, shares: new Map(), dials: new Array(DIALS).fill(undefined), dialQueue: [] };
 		this.live.set(persona, ws);
 		try {
 			ws.server.maxConnections = MAX_GUEST_CONNECTIONS;
@@ -475,6 +509,8 @@ export class Workspaces {
 			});
 			await this.connected(ws, this.boxes.options.startMs ?? START_MS);
 			this.log(`EVENT workspace ${persona} started (${ws.name})`);
+			// Idle from its start: the first command claims a slot in the same turn it gets this VM, and a VM started for a port alone stops too.
+			this.idleCheck(ws);
 			return ws;
 		} catch (err) {
 			await this.teardown(ws);
@@ -603,11 +639,12 @@ export class Workspaces {
 	/**
 	 * Serves a port of the persona's workspace on a loopback port of this Mac, until the VM stops or `unshare`: each connection to it is
 	 * carried into the guest as `/d/<n>` to 127.0.0.1:port there. Only the owner's approval (src/port-card.ts) calls this. Starts the
-	 * workspace if it is not running. Returns the Mac's port, the same one when the port is already shared.
+	 * workspace if it is not running, but never makes its volume: one the owner deleted is a stale refusal. Returns the Mac's port, the
+	 * same one when the port is already shared.
 	 */
 	async share(house: House, persona: string, port: number): Promise<number> {
 		if (!Number.isInteger(port) || port < 1 || port > 65535) throw refused("a port is a whole number from 1 to 65535.");
-		const ws = await this.ensure(house, persona);
+		const ws = await this.ensure(house, persona, false);
 		const had = ws.shares.get(port);
 		if (had) return had.hostPort;
 		const macs = new Set<Socket>();
@@ -699,7 +736,7 @@ export class Workspaces {
 
 	private async tearDown(ws: Ws): Promise<void> {
 		ws.closed = true;
-		if (ws.idle) clearTimeout(ws.idle);
+		this.idleCheck(ws);
 		try {
 			for (const c of ws.slots) if (c) (c.control?.close(), c.egress.close());
 			for (const s of ws.shares.values()) (s.server.close(), s.macs.forEach((m) => m.destroy()));

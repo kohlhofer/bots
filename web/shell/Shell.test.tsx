@@ -237,4 +237,35 @@ describe("after an update", () => {
 			delete (document as unknown as { hidden?: boolean }).hidden;
 		}
 	});
+	test("a page in the background waits while a form holds edits in its own state: an add-app form open, a surface's typed values; it reloads once they are closed or sent", async () => {
+		const s = await shellPage();
+		const { noteBuild } = await s.mod("data");
+		const { markEditing } = await s.mod("state");
+		s.on("GET", "/api/connections", () => ({ connections: [], store: "", invalid: {}, local: true, here: true, writable: true, version: "v1", reserved: [] }));
+		const button = (label: string) => [...s.root.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === label) ?? null;
+		s.at("#/settings/apps");
+		await s.draw();
+		await settle();
+		let reloads = 0;
+		const real = window.location;
+		Object.defineProperty(window, "location", { configurable: true, value: { ...real, hash: real.hash, reload: () => { reloads++; } } });
+		try {
+			noteBuild("aaaa");
+			noteBuild("bbbb");
+			await click(button("Add MCP server"));
+			Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+			document.dispatchEvent(new Event("visibilitychange"));
+			expect(reloads, "the open form holds it").toBe(0);
+			await click(button("Cancel"));
+			markEditing("surface:sf1", true);
+			document.dispatchEvent(new Event("visibilitychange"));
+			expect(reloads, "a surface's typed values hold it").toBe(0);
+			markEditing("surface:sf1", false);
+			document.dispatchEvent(new Event("visibilitychange"));
+			expect(reloads, "nothing held: it reloads").toBe(1);
+		} finally {
+			Object.defineProperty(window, "location", { configurable: true, value: real });
+			delete (document as unknown as { hidden?: boolean }).hidden;
+		}
+	});
 });

@@ -126,6 +126,12 @@ export async function serviceCommand(args: string[], e: ServiceEnv): Promise<num
 
 	if (sub === "stop") {
 		if (!fs.existsSync(file)) return e.err("No login agent is installed, so there is nothing to stop here. A bots started in a terminal stops with Ctrl-C there."), 1;
+		// An agent that is not loaded has nothing to stop: say so, and do not call a bots that answers from elsewhere stopped.
+		if (!(await loaded())) {
+			if (await e.listening(port)) return e.err(`The login agent is not loaded, so there is nothing to stop here. What answers on port ${port} was started some other way, most likely in a terminal: stop it there (Ctrl-C).`), 1;
+			e.out("bots is not running: the login agent is not loaded. bots service start starts it.");
+			return 0;
+		}
 		if (mac) {
 			await e.run("/bin/launchctl", ["bootout", `${domain}/${label}`], {});
 			for (let i = 0; i < 40 && (await loaded()); i++) await e.sleep(250);

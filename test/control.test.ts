@@ -596,5 +596,37 @@ test("stop: a run that ignores its abort says it is being stopped, and a second 
 	const rec = recs(house.root).find((r) => r.id === run)!;
 	assert.equal(rec.status, "failed");
 	assert.match(rec.error ?? "", /^it was stopped and did not end/);
+	assert.equal(rec.given_up, true, "marked, so recovery does not adopt it");
 	assert.equal(delivered(house, "alex").filter((m) => m.meta.id === `run-failed-${run}`).length, 1);
+});
+
+test("stop: an abort that throws leaves the run to a second Stop, which aborts it, and the watchdog does not give up on it", async () => {
+	const house = makeHouse({ slow: persona("Slow.") });
+	message(house, "slow", "take your time");
+	const h = hanging();
+	let skew = 0;
+	const { rt } = await openRuntime(house, [h.step], { watchdogMs: 50, stopWaitMs: 50, abortGraceMs: 1000, now: () => Date.now() + skew });
+	rt.start();
+	await until(h.started, 5000, "the model to be asked");
+	const a = rt.active.get("slow")!;
+	const run = a.run.runId;
+	const abort = a.conv.abort.bind(a.conv);
+	a.conv.abort = async () => {
+		throw new Error("abort failed");
+	};
+	const out = await rt.stopRun(run);
+	assert.equal(out.status, 500, JSON.stringify(out.body));
+	assert.equal(a.abortedAt, undefined, "a thrown abort takes its mark back");
+	// Past the second Stop's wait and the watchdog's grace: neither gives up on a run that was never aborted.
+	skew = 11_000;
+	await sleep(200);
+	assert.equal(rt.active.get("slow"), a, "not abandoned by the watchdog");
+	a.conv.abort = abort;
+	const again = await rt.stopRun(run);
+	assert.equal(again.status, 202, JSON.stringify(again.body));
+	assert.deepEqual(again.body, { ok: true, stopping: true }, "aborted, not abandoned");
+	await until(() => rt.active.size === 0, 10_000, "the stop");
+	await rt.close();
+	const rec = recs(house.root).find((r) => r.id === run)!;
+	assert.equal(rec.status, "stopped");
 });

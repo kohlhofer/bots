@@ -17,7 +17,7 @@ import { escapeControls, sha256 } from "./text.ts";
 import { limitValue, changeLabels, changeOps, changedKeys, CORE_PAGE_MODEL_KEYS, deepKeys, keyFileClash, LIMITS, modelOps, pageKey, SWITCH_DROPS, switchOps, type ModelAt, type PluginField } from "./settings-fields.ts";
 import { DEFAULT_KIND, PROVIDER_DIRS, providerFor, providers } from "./providers.ts";
 import { catalogModels } from "./catalog.ts";
-import { readSignIn, realLogin, signInFile, SignIns } from "./signin.ts";
+import { readSignIn, realLogin, signOut, SignIns } from "./signin.ts";
 import type { PluginProvider, ProviderEndpoint } from "./plugin-api.ts";
 import type { ModelSettings } from "./model.ts";
 import { unified } from "./diff.ts";
@@ -224,8 +224,16 @@ export function settingsWrites(h: Helpers) {
 					r.log(`WARN update did not happen: ${(err as Error).message}`);
 					return { status: 409, body: { error: (err as Error).message } };
 				}
-				r.log(`EVENT update from ${done.from} to ${done.to}; ${sup ? `restarting through ${supervisorName(sup)}` : "nothing supervises bots, so it stays up on the old version until it is restarted by hand"}`);
 				checked = undefined;
+				// Work that began in spite of the hold (a script's job, a queued message) would be cut off by the restart. The new version stays installed:
+				// `current` points at it and update-pending is written, so whatever start comes next runs it with the launcher's rollback, and Update again
+				// (the release folder is there, so it is quick) restarts on it once bots is idle.
+				const late = sup ? r.busyWith() : [];
+				if (late.length) {
+					r.log(`WARN update to ${done.to} installed but not restarted: bots started work while it was installing (${late.slice(0, 3).join(", ")})`);
+					return { status: 409, body: { error: `bots ${done.to} is installed, but bots started work while it was installing (${late.slice(0, 3).join(", ")}), so it did not restart. Press Update again when bots is idle to restart on it; it also runs from the next start.`, installed: done.to } };
+				}
+				r.log(`EVENT update from ${done.from} to ${done.to}; ${sup ? `restarting through ${supervisorName(sup)}` : "nothing supervises bots, so it stays up on the old version until it is restarted by hand"}`);
 				if (!sup) return { status: 200, body: { restarting: false, by_hand: true, to: done.to, said: `bots ${done.to} is installed. Nothing keeps bots running on this computer, so it cannot start itself again: stop it and start it again to run ${done.to}.` } };
 				keep = true;
 				setTimeout(() => (hooks.restart ?? (() => {}))(), hooks.flushMs ?? FLUSH_MS).unref();
@@ -844,7 +852,7 @@ export function settingsWrites(h: Helpers) {
 						return { status: 200, body: signIns.view(kind) };
 					case "out":
 						signIns.cancel(kind);
-						fs.rmSync(signInFile(kind, homeEnv), { force: true });
+						signOut(kind, homeEnv);
 						r.log(`INFO model sign-in ${kind} removed from Settings`);
 						return { status: 200, body: signIns.view(kind) };
 					default:

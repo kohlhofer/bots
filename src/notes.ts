@@ -130,14 +130,19 @@ export const noteJson = (c: NoteCard, name: (id: string) => string, ownerId: str
 	asked_at: c.asked_at,
 });
 
-/** Keep appends the line to memory.md (once: a line already there is not added again); Drop ends the card. Nothing is told to the persona. */
-export function answerNote(env: { house: House; now(): number; log(line: string): void; changed?(c: NoteCard): void; archive?(persona: string): void }, id: string, decision: string, body: Record<string, unknown>): { status: number; body: unknown } {
+/**
+ * Keep appends the line to memory.md (once: a line already there is not added again); Drop ends the card. Nothing is told to the persona.
+ * Keep waits while the persona runs, as the owner's memory edit does (src/memory-edit.ts): the run may rewrite memory.md from what it read
+ * before (bots_rewrite_memory), which would take the kept line out again while the card says kept.
+ */
+export function answerNote(env: { house: House; now(): number; log(line: string): void; changed?(c: NoteCard): void; archive?(persona: string): void; running?(persona: string): boolean; name?(id: string): string }, id: string, decision: string, body: Record<string, unknown>): { status: number; body: unknown } {
 	const found = readNote(env.house, id);
 	if (!found || found.done) return { status: 404, body: { error: `no pending approval ${id}` } };
 	const c = found.card;
 	if (decision === "once") {
 		if (body.hash !== c.hash) return { status: 409, body: { error: "this is not the note you saw; reload the page and look again" } };
 		if (!fs.existsSync(env.house.personaDir(c.persona))) return finish(env, c, "stale", { status: 409, body: { error: `${c.persona} is gone` } });
+		if (env.running?.(c.persona)) return { status: 409, body: { error: `${env.name?.(c.persona) ?? c.persona} is running; keep the note when it finishes. It waits here.`, running: true } };
 		const file = path.join(env.house.personaDir(c.persona), "memory.md");
 		let old = "";
 		try {
@@ -156,6 +161,17 @@ export function answerNote(env: { house: House; now(): number; log(line: string)
 	decideNote(env.house, c, "discarded", env.now(), env.house.owner.id);
 	env.log(`EVENT note-dropped ${c.id} ${c.persona}`);
 	return finish(env, c, "dropped", { status: 200, body: { ok: true } });
+}
+
+/** The persona was deleted: its held notes end as stale and its standing keep goes, so one made again under its id inherits neither. */
+export function forgetNotes(env: { house: House; now(): number; changed?(c: NoteCard): void }, persona: string, why: string): number {
+	const mine = readPendingNotes(env.house).filter((c) => c.persona === persona);
+	for (const c of mine) {
+		recordDecision(env.house, { kind: "note", source: "held-note", persona: c.persona, run: c.run, op: "memory", outcome: "stale", reason: why, card: c.id, by: "bots" }, env.now());
+		finish(env, c, "stale", { status: 200, body: {} });
+	}
+	setKeeps(env.house, persona, false, env.now());
+	return mine.length;
 }
 
 function finish(env: { house: House; now(): number; changed?(c: NoteCard): void }, c: NoteCard, decision: string, out: { status: number; body: unknown }) {

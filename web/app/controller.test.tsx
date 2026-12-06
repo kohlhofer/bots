@@ -242,7 +242,50 @@ describe("refreshes", () => {
 		expect(paths(s, (p) => p === "/api/approvals")).toHaveLength(1);
 	});
 
-	test("a dropped stream reads Connecting…; the reconnect reads again what the open page shows: a chat its sessions and messages, a Setup page its skills and the apps", async () => {
+	test("a dropped stream is down, not unloaded: the last status stays, so a running run keeps its Stop, Run now is off and the foot says Reconnecting…; the reconnect reads every query on screen again and drops a live line whose end it missed", async () => {
+		const s = await shellPage();
+		s.S.personas = [persona({ running: true })];
+		s.S.status = { running: [{ persona: "ops", run: "R1" }], pending: [], model: "ok" };
+		await s.go("#/p/ops");
+		const events = await s.mod("events");
+		const state = await s.mod("state");
+		const button = (label: string) => [...s.root.querySelectorAll("button")].find((b) => (b.textContent ?? "").trim() === label) as HTMLButtonElement | undefined;
+		let opened = 0;
+		s.on("GET", "/api/events", () => (++opened === 1 ? { status: 503, json: {} } : new Response(new ReadableStream())));
+		vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+		try {
+			const running = events.stream();
+			await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+			expect(state.connection()).toBe("down");
+			expect(s.S.status?.running, "the last status stays").toHaveLength(1);
+			expect(button("Stop"), "the running run keeps its Stop").toBeTruthy();
+			expect(s.text()).toContain("Reconnecting…");
+			// Not running: Run now is off while the page cannot reach bots, and says why.
+			s.S.personas = [persona()];
+			s.S.status = { running: [], pending: [], model: "ok" };
+			await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+			expect(button("Run now")?.disabled).toBe(true);
+			expect(button("Run now")?.title).toMatch(/reconnecting/);
+			state.live.ops = { run: "R1", text: "half", tools: [] };
+			s.on("GET", "/api/personas", () => ({ personas: [persona()], errors: {}, owner: { id: "alex", name: "Alex" } }));
+			s.calls.length = 0;
+			await act(async () => { await vi.advanceTimersByTimeAsync(3000); });   // the wait before the reconnect
+			expect(opened, "it reconnected").toBe(2);
+			expect(state.connection()).toBe("up");
+			expect(state.live.ops, "a live line whose run.finished may have been lost goes").toBeUndefined();
+			await act(async () => { await vi.advanceTimersByTimeAsync(450); });    // the refresh it schedules
+			for (const path of ["/api/model", "/api/surfaces", "/api/status"]) expect(paths(s, (p) => p === path), `the reconnect reads ${path}`).toHaveLength(1);
+			expect(button("Run now")?.disabled, "Run now is back").toBe(false);
+			events.forget();
+			expect(state.connection()).toBe("out");
+			await act(async () => { await vi.advanceTimersByTimeAsync(10); });
+			await running;
+		} finally {
+			vi.useRealTimers();
+		}
+	});
+
+	test("a dropped stream reads Reconnecting…; the reconnect reads again what the open page shows: a chat its sessions and messages, a Setup page its skills and the apps", async () => {
 		for (const [hash, want] of [["#/p/ops", ["/api/personas/ops/sessions", "/api/messages?limit=500"]], ["#/p/ops/setup", ["/api/personas/ops/skills", "/api/connections"]]] as const) {
 			const s = await shellPage();
 			s.on("GET", "/api/personas/ops/setup", () => ({ status: 503, json: { error: "not now" } })); // the Setup page says so; its skills and apps still load
@@ -254,7 +297,7 @@ describe("refreshes", () => {
 			try {
 				const running = events.stream();
 				await act(async () => { await vi.advanceTimersByTimeAsync(10); });
-				expect(s.S.status, "the foot reads Connecting…").toBeNull();
+				expect(s.text(), "the foot reads Reconnecting…").toContain("Reconnecting…");
 				s.calls.length = 0;
 				await act(async () => { await vi.advanceTimersByTimeAsync(3000); });   // the wait before the reconnect
 				expect(opened, "it reconnected").toBe(2);

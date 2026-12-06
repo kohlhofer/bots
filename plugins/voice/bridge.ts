@@ -151,6 +151,8 @@ export class VoiceBridge {
 	private sessionPersona?: string;
 	private up?: Upstream;
 	private upState: "closed" | "connecting" | "open" = "closed";
+	/** Which upstream is current: bumped by every open and close, so a closed socket's late events (its close comes after `close()` returns) are ignored. */
+	private upGen = 0;
 	private session = "";
 	private sessionTimer?: NodeJS.Timeout;
 	private openTimer?: NodeJS.Timeout;
@@ -328,11 +330,16 @@ export class VoiceBridge {
 			if (this.upState === "connecting") this.upstreamFailed("unreachable", "The voice server did not answer. Is it running?");
 		}, this.t.openMs);
 		this.openTimer.unref();
+		const gen = ++this.upGen;
 		try {
 			this.up = this.d.connect({
 				open: () => {},
-				message: (data) => this.guard("the model's event", () => this.fromUpstream(data)),
-				close: (code, reason) => this.upstreamClosed(code, reason),
+				message: (data) => {
+					if (gen === this.upGen) this.guard("the model's event", () => this.fromUpstream(data));
+				},
+				close: (code, reason) => {
+					if (gen === this.upGen) this.upstreamClosed(code, reason);
+				},
 			});
 		} catch (err) {
 			this.d.log(`WARN voice: could not open the realtime session: ${(err as Error).message}`);
@@ -355,6 +362,7 @@ export class VoiceBridge {
 		clearTimeout(this.graceTimer);
 		const up = this.up;
 		this.up = undefined;
+		this.upGen++;
 		const was = this.upState;
 		this.upState = "closed";
 		this.cap = undefined;

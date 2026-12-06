@@ -714,3 +714,29 @@ test("Apps: from this Mac a loopback sign-in comes back by itself, so no paste f
 	expect(p.text()).toMatch(/This tab refreshes when you come back/);
 	expect(p.root.querySelector('[aria-label="The address the sign-in to photos ended on"]')).toBe(null);
 });
+
+test("Apps: a sign-in finished in the provider's tab drops its link once the apps are read again, on connection.changed or on coming back to the tab; a Reconnect of an app that stays ready keeps it", async () => {
+	for (const how of ["event", "return"] as const) {
+		const p = await appsPage({ connections: [app("photos", { type: "mcp", auth: "oauth2_code", status: "needs_connect", connect: "home" })] });
+		p.on("POST", "/api/connections/photos/connect", () => ({ url: "https://photos.example/authorize?x" }));
+		await fire(findAll(p.row("photos"), (n) => n.tag === "button" && pageText(n).trim() === "Connect")[0], "click");
+		await settle();
+		await p.draw();
+		expect(p.text()).toMatch(/Continue to photos\.example to sign in/);
+		p.on("GET", "/api/connections", () => ({ connections: [app("photos", { type: "mcp", auth: "oauth2_code", status: "ready", connect: "home" })], ...connInfo() }));
+		if (how === "event") (await p.mod("events")).onEvent({ source: "bots", type: "connection.changed", persona: null, data: {} });
+		else document.dispatchEvent(new Event("visibilitychange"));
+		await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+		await settle();
+		expect(p.text(), how + ": the row is connected").toMatch(/Connected/);
+		expect(p.text(), how + ": and its link is gone").not.toMatch(/Continue to photos\.example/);
+	}
+	const p = await appsPage({ connections: [app("photos", { type: "mcp", auth: "oauth2_code", status: "ready", connect: "home" })] });
+	p.on("POST", "/api/connections/photos/connect", () => ({ url: "https://photos.example/authorize?y" }));
+	await fire(findAll(p.row("photos"), (n) => n.tag === "button" && pageText(n).trim() === "Reconnect")[0], "click");
+	await settle();
+	(await p.mod("events")).onEvent({ source: "bots", type: "connection.changed", persona: null, data: {} });
+	await act(async () => { await new Promise((r) => setTimeout(r, 450)); });
+	await settle();
+	expect(p.text(), "a reconnect of a ready app keeps its link").toMatch(/Continue to photos\.example to sign in/);
+});

@@ -89,6 +89,33 @@ test("a device is paired with a token kept only as a hash; pairing it again stop
 	assert.equal(again.check(b.token), undefined);
 });
 
+test("a pairing the device did not confirm is undone: a device paired before keeps its entry and old token, a new one is forgotten", () => {
+	const dir = tmp();
+	let n = 0;
+	const d = new Devices(dir, () => 0, () => `01J${String(++n).padStart(23, "0")}`);
+	const a = d.pair("80b54ed4f624", "Kitchen");
+	assert.ok(a.ok);
+	assert.ok(d.setPersona(a.device.id, "scout"));
+	const b = d.pair("80b54ed4f624", "Hall");
+	assert.ok(b.ok);
+	b.undo();
+	const kept = new Devices(dir, () => 0, () => "x").get(a.device.id)!;
+	assert.equal(kept.name, "Kitchen", "the name it had");
+	assert.equal(kept.persona, "scout", "and its persona");
+	assert.equal(d.check(a.token)?.id, a.device.id, "the token the device holds still works");
+	assert.equal(d.check(b.token), undefined, "the one never confirmed does not");
+	// An undo after a later pairing of the same device changes nothing.
+	const c = d.pair("80b54ed4f624");
+	assert.ok(c.ok);
+	b.undo();
+	assert.equal(d.check(c.token)?.id, a.device.id);
+	// A first setup that fails leaves nothing behind.
+	const e = d.pair("aabbccddeeff");
+	assert.ok(e.ok);
+	e.undo();
+	assert.deepEqual(d.all().map((x) => x.id), [a.device.id]);
+});
+
 // ---- usb ----
 
 test("the USB answers are the @ lines, and the ports are Espressif's serial ones", () => {
@@ -134,6 +161,7 @@ function fakeVoice(o: { busy?: boolean } = {}) {
 				c.json({ type: "session", upstream: "connecting" });
 				return { json: (m) => sent.push(m), binary: (b) => sent.push({ audio: b.length }), closed: () => ((client = undefined), closed++) };
 			},
+			busy: () => !!o.busy || client !== undefined,
 		},
 		desk: {
 			waiting: () => waiting,
@@ -195,6 +223,29 @@ test("an answer that waits brings the device onto the bridge, so it is spoken th
 	await until(() => !dv.attached(), 2000);
 	assert.equal(f.closed, 1);
 	dv.end();
+});
+
+test("an answer that waits leaves the bridge to the client that holds it: a second device is not told voice is busy", () => {
+	const f = fakeVoice();
+	const told: Record<string, unknown>[] = [];
+	const one = new DeviceVoice({ voice: () => f.v, device: "D5", toDevice: () => {}, audioToDevice: () => {}, now: () => 0, log: () => {} });
+	const two = new DeviceVoice({ voice: () => f.v, device: "D6", toDevice: (m) => told.push(m), audioToDevice: () => {}, now: () => 0, log: () => {} });
+	f.answer();
+	assert.equal(one.attached(), true, "the first device takes the free bridge");
+	assert.equal(two.attached(), false);
+	assert.deepEqual(told, [], "the other is told nothing");
+	f.answer();
+	assert.deepEqual(told, [], "nor on the next answer");
+	// The page (or another device) holds it: no device reaches for it.
+	const held = fakeVoice({ busy: true });
+	const quiet: Record<string, unknown>[] = [];
+	const three = new DeviceVoice({ voice: () => held.v, device: "D7", toDevice: (m) => quiet.push(m), audioToDevice: () => {}, now: () => 0, log: () => {} });
+	held.answer();
+	assert.equal(three.attached(), false);
+	assert.deepEqual(quiet, []);
+	one.end();
+	two.end();
+	three.end();
 });
 
 test("a device is told when voice is off or busy elsewhere, and nothing waits", () => {
@@ -260,6 +311,33 @@ function device(port: number) {
 	const json = () => got.filter((f) => f.type === JSON_FRAME).map((f) => JSON.parse(f.payload.toString()) as Record<string, unknown>);
 	return { s, got, json, closed, send: (m: unknown) => s.write(encodeJson(m)) };
 }
+
+test("a setup over USB the device refuses keeps a device paired before as it was, and pairs nothing new", async () => {
+	const dir = tmp();
+	const { env } = fakeEnv(dir);
+	let answer: Record<string, unknown> | undefined = { cmd: "setup", ok: true };
+	const usb: Usb = {
+		ports: () => ["/dev/cu.usbmodem1101"],
+		command: async (_port, cmd) => (cmd.cmd === "info" ? { cmd: "info", ok: true, mac: "80:b5:4e:d4:f6:24" } : cmd.cmd === "setup" ? answer : undefined),
+	};
+	const svc = new CompanionService(env, { dataDir: dir }, { port: 0 }, { usb, voice: () => undefined, bind: "127.0.0.1", hosts: async () => ["studio.local"] });
+	try {
+		const req = (p: string, body: unknown = {}) => svc.route({ method: "POST", path: p, query: {}, body, local: true, host: "127.0.0.1:7766" });
+		const list = async () => ((await svc.route({ method: "GET", path: "status", query: {}, local: true, host: "x" })).body as { devices: { id: string; name: string }[] }).devices;
+		answer = { cmd: "setup", ok: false, error: "no" };
+		assert.equal((await req("usb/setup", { ssid: "Home", name: "Kitchen" })).status, 400);
+		assert.deepEqual(await list(), [], "a first setup that failed pairs nothing");
+		answer = { cmd: "setup", ok: true };
+		const first = (await req("usb/setup", { ssid: "Home", name: "Kitchen" })).body as { device: { id: string } };
+		answer = { cmd: "setup", ok: false, error: "no" };
+		assert.equal((await req("usb/setup", { ssid: "Home", name: "Hall" })).status, 400);
+		answer = undefined;
+		assert.equal((await req("usb/setup", { ssid: "Home", name: "Hall" })).status, 504, "silent");
+		assert.deepEqual((await list()).map((d) => [d.id, d.name]), [[first.device.id, "Kitchen"]], "the paired device keeps its entry and name");
+	} finally {
+		svc.close();
+	}
+});
 
 test("set up over USB, a device calls in with its token, is told the house, talks to the bridge, and is forgotten", async () => {
 	const dir = tmp();

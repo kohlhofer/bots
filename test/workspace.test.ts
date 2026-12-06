@@ -14,6 +14,7 @@ import { calls, seedContainer } from "./shell-fake.ts";
 import { CONNECT, listed, outside, real, script, spec, values } from "./shell-rig.ts";
 import { wsRig } from "./ws-rig.ts";
 import { LEGACY_OWNER } from "../src/owner.ts";
+import type { ConnectionLink } from "../src/tools/shell.ts";
 
 /** The persona's slots that are taken now (private state, read for the waits below instead of a sleep). */
 const taken = (ws: unknown, persona = "kb") => ((ws as { live: Map<string, { slots: unknown[] }> }).live.get(persona)?.slots ?? []).filter(Boolean).length;
@@ -223,4 +224,56 @@ test("a workspace command gets the persona's secrets in its environment, masked 
 	assert.ok(!JSON.stringify(calls(dir)).includes("tok-1234567890"), "never in the container tool's argv");
 	const plain = await ws.run(house, "kb", spec(), 'echo "${KB_TOKEN:-none}"', 20_000);
 	assert.equal(plain.stdout, "none", "a command of a spec without it does not get it");
+});
+
+/** A link whose connection is read when the test says, and whose proxy start may fail: a command holds its slot across those awaits. */
+function slowLink(failStart = false) {
+	let go!: () => void;
+	const ready = new Promise<void>((r) => (go = r));
+	const link = {
+		broker: { prepare: () => ready, redact: (_n: string, t: string) => t, get: () => undefined },
+		proxy: { start: async () => (failStart ? Promise.reject(new Error("the proxy did not start")) : "127.0.0.1:1"), mint: () => ({ token: "tok", served: () => false, revoke: () => {} }) },
+	} as unknown as ConnectionLink;
+	return { link, go };
+}
+
+test("a command still reading its connections holds its slot: another command gets the next one, and ending meanwhile arms no idle stop", async (t) => {
+	const { house, ws, proxyBase } = await wsRig(t, { idleMs: 400 });
+	await ws.run(house, "kb", spec(), "true", 20_000);
+	await until(() => taken(ws) === 0, 5000, "the slot freed by the guest");
+	const { link, go } = slowLink();
+	const a = ws.run(house, "kb", spec({ connections: ["repo"] }), "echo $HTTPS_PROXY", 20_000, undefined, link);
+	await new Promise((r) => setImmediate(r));
+	const b = await ws.run(house, "kb", spec(), "echo $HTTPS_PROXY", 20_000);
+	assert.equal(b.stdout, `http://127.0.0.1:${proxyBase + 1}`, "not the slot the first one claimed");
+	await until(() => taken(ws) === 0, 5000, "b's slot freed by the guest");
+	// Past the idle time with a slot still claimed: the VM stays.
+	await new Promise((r) => setTimeout(r, 800));
+	assert.ok(ws.running("kb"), "no idle stop while a command holds a claim");
+	go();
+	assert.equal((await a).stdout, `http://127.0.0.1:${proxyBase}`);
+	await until(() => !ws.running("kb"), 5000, "idle once both are done");
+});
+
+test("a command that fails before it fills its slot gives the slot back, and the VM still idles out", async (t) => {
+	const { house, ws, proxyBase } = await wsRig(t, { idleMs: 300 });
+	const { link, go } = slowLink(true);
+	go();
+	const r = await ws.run(house, "kb", spec({ connections: ["repo"] }), "true", 20_000, undefined, link);
+	assert.match(r.stderr, /^Not run: the workspace did not start/);
+	assert.equal((ws as unknown as { live: Map<string, { claimed: Set<number> }> }).live.get("kb")?.claimed.size, 0, "the claim is given back");
+	await until(() => !ws.running("kb"), 5000, "idle with no command");
+	assert.equal((await ws.run(house, "kb", spec(), "echo $HTTPS_PROXY", 20_000)).stdout, `http://127.0.0.1:${proxyBase}`, "slot 0 is free");
+});
+
+test("a VM started for a shared port alone idles out; a share never makes a volume that is gone", async (t) => {
+	const { house, dir, ws } = await wsRig(t, { idleMs: 300 });
+	await assert.rejects(ws.share(house, "kb", 3000), (e: Error & { stale?: boolean }) => e.stale === true && /files are gone/.test(e.message));
+	assert.equal(calls(dir).filter((c) => c[0] === "volume" && c[1] === "create").length, 0, "no volume made");
+	await ws.run(house, "kb", spec(), "true", 20_000);
+	await until(() => !ws.running("kb"), 5000, "idle after the command");
+	await ws.share(house, "kb", 3000);
+	assert.ok(ws.running("kb"), "started for the port");
+	await until(() => !ws.running("kb"), 5000, "idle with only a shared port");
+	assert.deepEqual(ws.shares("kb"), []);
 });

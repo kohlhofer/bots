@@ -19,7 +19,7 @@ const PCM = (bytes: number, level = 3000) => {
 	return u;
 };
 
-/** A fake realtime server: what the bridge sent, and a way to speak back. */
+/** A fake realtime server: what the bridge sent, and a way to speak back. Its socket's close fires the close event later, as a WebSocket's does. */
 function fakeUpstream() {
 	const sent: Record<string, any>[] = [];
 	let events!: UpstreamEvents;
@@ -32,7 +32,13 @@ function fakeUpstream() {
 		connect(e: UpstreamEvents) {
 			if (throwOnConnect) throw new Error("refused");
 			events = e;
-			return { send: (d: string) => sent.push(JSON.parse(d)), close: () => closed++ };
+			return {
+				send: (d: string) => sent.push(JSON.parse(d)),
+				close: () => {
+					closed++;
+					setImmediate(() => e.close(1000, ""));
+				},
+			};
 		},
 		emit: (ev: Record<string, unknown>) => events.message(JSON.stringify(ev)),
 		close: (code: number, reason = "") => events.close(code, reason),
@@ -266,6 +272,11 @@ test("a client that talks to a persona of its own gets a session that names it, 
 	const page = r.open("page-1");
 	assert.equal(r.up.closed(), before + 1, "the Scout session was closed");
 	assert.equal(r.up.of("session.update").at(-1)!.session.instructions, instructions("Chief"));
+	// The Scout socket's close event lands after the Chief session opened: it is the old socket's, and ends nothing.
+	await sleep(5);
+	assert.equal(page.client.of("error").length, 0, "the page is not told the session ended");
+	assert.equal(page.client.last("upstream")?.state, "open");
+	assert.equal(r.up.closed(), before + 1, "the Chief session is still open");
 	r.speak(page);
 	r.respond("r2");
 	r.call("r2", "start_task", { question: "And today?" });

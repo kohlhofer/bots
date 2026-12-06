@@ -855,3 +855,25 @@ test("add and remove a server while running: the new one connects, the removed o
 	assert.ok(mcp.toolNames(["late"]).length > 0);
 	await mcp.close();
 });
+
+test("a client that connects after the 15 s race is lost is closed when it lands", async (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const c: McpConfig = { file: "(test)", servers: new Map([["slow", { url: "https://x", headers: {} }]]), skipped: [] };
+	let land!: () => void;
+	let closed = 0;
+	const connector: Connector = () =>
+		new Promise((resolve) => {
+			land = () => resolve({ close: async () => void closed++ } as unknown as Client);
+		});
+	const m = new Mcp(c, () => {}, () => {}, connector);
+	const up = m.ensure(["slow"]);
+	await new Promise((r) => setImmediate(r));
+	t.mock.timers.tick(15_000);
+	await up;
+	assert.equal(m.toolNames(["slow"]).length, 0, "down after the timeout");
+	assert.equal(closed, 0);
+	land();
+	await new Promise((r) => setImmediate(r));
+	assert.equal(closed, 1, "the late client is closed");
+	await m.close();
+});

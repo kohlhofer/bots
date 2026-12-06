@@ -1,4 +1,4 @@
-// The window onto the page bots serves on this Mac. It signs in once per launch with a one-time code (Client.signInURL), keeps its storage
+// The window onto the page bots serves on this Mac. It signs in once per launch with a one-time code (Client.signIn), keeps its storage
 // as a browser would, and sends every link off 127.0.0.1, or one that asks for a new window, to the default browser: OpenAI's sign-in page,
 // a GitHub link, a page a persona names. A download the page starts (a persona's Export, a file from work/, both blob: URLs) is saved
 // in ~/Downloads under a name nothing there has yet, and shown in Finder.
@@ -12,7 +12,10 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 	private var web: WKWebView?
 	private var signedIn = false
 	private var signingIn = false
+	/** The page asked for (#/approvals), kept until a signed-in page is put on it. */
 	private var wanted: String?
+	/** The explanation the window shows, so a retry that fails the same way does not reload it. */
+	private var shown: SignIn?
 	private var saving: [ObjectIdentifier: URL] = [:]
 
 	init(client: Client) {
@@ -57,23 +60,33 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 		guard let web, !signingIn else { return }
 		signingIn = true
 		defer { signingIn = false }
-		if let url = await client.signInURL() {
+		let got = await client.signIn()
+		if case .url(let url) = got {
 			signedIn = true
+			shown = nil
 			web.load(URLRequest(url: url))
 		} else {
-			web.loadHTMLString(Self.notAnswering(port: client.place.port), baseURL: nil)
+			explain(got)
 		}
 	}
 
+	private func explain(_ why: SignIn) {
+		guard why != shown else { return }
+		shown = why
+		web?.loadHTMLString(Self.explanation(why, port: client.place.port), baseURL: nil)
+	}
+
+	/** Puts a signed-in page on the hash asked for. Not while the window explains a failure: the target waits for the sign-in. */
 	private func go() {
-		guard let web, let hash = wanted else { return }
+		guard signedIn, let web, let hash = wanted else { return }
 		wanted = nil
 		web.evaluateJavaScript("location.hash = \(Self.jsString(hash))")
 	}
 
 	func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-		// The sign-in page puts the window on #/ once it has the token; then the hash asked for, if any.
-		if wanted != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.go() } }
+		// The sign-in page puts the window on #/ as it starts its exchange of the code; then the hash asked for, if any. The 0.6 s is a
+		// guess, not a signal from the page (docs/known-issues.md, Updates).
+		if signedIn, wanted != nil { DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.go() } }
 		// For checking the app without screen recording: BOTS_APP_SNAPSHOT=<file.png> writes what the window shows, three seconds in.
 		if let out = ProcessInfo.processInfo.environment["BOTS_APP_SNAPSHOT"] {
 			DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
@@ -98,7 +111,7 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 	private func failed(_ error: any Error) {
 		guard !Self.interrupted(error) else { return }
 		signedIn = false
-		web?.loadHTMLString(Self.notAnswering(port: client.place.port), baseURL: nil)
+		explain(.notAnswering)
 	}
 
 	/** Bots answers again (Watch): a visible window that is not signed in signs in, so it does not wait for Open bots. */
@@ -201,11 +214,32 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 		return String(array.dropFirst().dropLast())
 	}
 
-	static func notAnswering(port: Int) -> String {
-		"""
+	/** The page the window shows when it could not sign in: what went wrong, by kind. */
+	static func explanation(_ why: SignIn, port: Int) -> String {
+		let (title, body): (String, String)
+		switch why {
+		case .url, .notAnswering:
+			title = "bots is not answering"
+			body = "<p>Nothing answers on this Mac at port \(port) yet. This window signs in by itself once bots answers; if you just installed it or bots is restarting, that takes a few seconds.</p><p>Otherwise, in Terminal, <code>bots service status</code> says whether it runs, and its log is <code>~/Library/Logs/bots.log</code>.</p>"
+		case .starting:
+			title = "bots is starting"
+			body = "<p>bots answers on port \(port) but is not ready yet. This window signs in by itself once it is.</p><p>If it stays like this, its log says why: <code>~/Library/Logs/bots.log</code>.</p>"
+		case .noToken:
+			title = "This window cannot sign in"
+			body = "<p>bots answers on port \(port), but the app cannot read its token, <code>~/.config/bots/token</code>: the file is missing or not readable. bots makes a new one when it starts, so Stop and then Start bots in the menu.</p>"
+		case .refused:
+			title = "This window cannot sign in"
+			body = "<p>bots on port \(port) refused the token in <code>~/.config/bots/token</code>: the file changed after bots started, or this bots runs with another one. Stop and then Start bots in the menu, so it reads the file again.</p>"
+		case .busy:
+			title = "Too many sign-in links are waiting"
+			body = "<p>bots keeps at most five unused sign-in links, each for two minutes. This window tries again by itself; it signs in once one of them is used or runs out.</p>"
+		case .failed(let status):
+			title = "This window cannot sign in"
+			body = "<p>bots on port \(port) answered the sign-in with status \(status). This window tries again by itself; the log says more: <code>~/Library/Logs/bots.log</code>.</p>"
+		}
+		return """
 		<!doctype html><meta charset="utf-8"><style>body{font:15px -apple-system,sans-serif;margin:15vh auto;max-width:34em;padding:0 2em;color:#333}@media(prefers-color-scheme:dark){body{background:#1c1b1a;color:#ddd}}code{background:#8882;padding:1px 4px;border-radius:4px}</style>
-		<h2>bots is not answering</h2><p>Nothing answers on this Mac at port \(port) yet. This window signs in by itself once bots answers; if you just installed it or bots is restarting, that takes a few seconds.</p>
-		<p>Otherwise, in Terminal, <code>bots service status</code> says whether it runs, and its log is <code>~/Library/Logs/bots.log</code>.</p>
+		<h2>\(title)</h2>\(body)
 		"""
 	}
 }

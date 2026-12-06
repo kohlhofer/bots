@@ -49,17 +49,28 @@ export const shownRuns = (): RunFull[] => (ui.runsDate && ui.runsDate !== today(
 const quiet = (p: Promise<unknown>) => p.then(() => {}, () => {});
 export const loadSetup = (id: string) => quiet(refresh(QK.setup(id), () => FETCH.setup(id)));
 export const loadSettings = () => quiet(refresh(QK.settings, FETCH.settings));
+/** The cards, now: what an answer on one changed. */
+export const loadApprovals = () => quiet(refresh(QK.approvals, FETCH.approvals));
 export const loadCast = () => quiet(refresh(QK.cast, FETCH.cast));
 /** About you: a draft in progress keeps the version it started from, so a save over a newer file is refused. */
 export const loadAbout = () => (draft.about === undefined || !S.about ? quiet(refresh(QK.about, FETCH.about)) : Promise.resolve());
-/** The apps (connections) and their state. A sign-in link is done with once its app turns ready. */
+/**
+ * A sign-in link is done with once its app turns ready: each app not ready in `before` and ready in `after` drops its link (a Reconnect of an
+ * app that stays ready keeps it). Says whether it dropped one. The controller runs it on every change of the apps, whatever read them.
+ */
+export function signInsDone(before: Any[], after: Any[]): boolean {
+	let dropped = false;
+	for (const c of after) {
+		const was = before.find((x: Any) => x.name === c.name);
+		if (c.status === "ready" && was && was.status !== "ready" && connState[c.name]?.url) { connState[c.name].url = ""; dropped = true; }
+	}
+	return dropped;
+}
+/** The apps (connections) and their state, now. */
 export async function loadConnections() {
 	const was = S.connections;
 	await quiet(refresh(QK.connections, FETCH.connections));
-	for (const c of S.connections) {
-		const before = was.find((x: Any) => x.name === c.name);
-		if (c.status === "ready" && before && before.status !== "ready" && connState[c.name]) connState[c.name].url = "";
-	}
+	signInsDone(was, S.connections);
 }
 
 // ---- refresh on events, debounced ----
@@ -70,6 +81,9 @@ const STALE: Record<string, QueryKey[]> = {
 	runs: [["runs"]], tx: [["tx"], ["ptx"]], decisions: [["decisions"]], sessions: [["sessions"]], feedback: [["feedback"]], outcomes: [["outcomes"], QK.review], skills: [["skills"], ["setup"]],
 	settings: [QK.settings], connections: [QK.connections],
 };
+
+/** Every word soon() knows: what a reconnect after a drop reads again, since any event may have been missed. */
+export const STALE_WORDS: readonly string[] = Object.keys(STALE);
 
 /** Marks what these words name stale (all of it without any) and reads again, now, those a component on screen shows; the rest wait until shown. */
 export async function load(what?: Set<string>) {

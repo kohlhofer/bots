@@ -677,6 +677,21 @@ export function openSurfaces(house: House, personas: Iterable<string>, now: numb
 	return out.filter((v) => v.state === "open").sort((a, b) => (a.created < b.created ? 1 : -1));
 }
 
+/**
+ * The persona was deleted: each of its open surfaces expires now (its `expires` set to this moment, its `rev` raised), so one made again
+ * under its id finds none of them open and an answer to one is refused. Answered ones stay as they were. Returns how many expired.
+ */
+export function expireSurfaces(house: House, persona: string, now: number): number {
+	let n = 0;
+	const at = new Date(now).toISOString();
+	for (const f of listSurfaces(house, persona)) {
+		if (f.state !== "open" || Date.parse(f.expires) <= now) continue;
+		writeSurface(house, { ...f, rev: f.rev + 1, updated: at, expires: at });
+		n++;
+	}
+	return n;
+}
+
 /** Once at start: removes answered surfaces untouched for 90 days and unanswered ones 90 days past their expiry, and says each. Never stops a start. */
 export function pruneSurfaces(house: House, now: number, log: (line: string) => void): number {
 	let removed = 0;

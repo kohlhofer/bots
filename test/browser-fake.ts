@@ -412,6 +412,8 @@ if (P.type === "mouseReleased" && id) {
 		}
 		else if (m.method === "Runtime.callFunctionOn" && /bots:act/.test(P.functionDeclaration)) {
 			const op = P.arguments[0].value, arg = P.arguments[1] ? P.arguments[1].value : undefined;
+			// A choice the page does not take (live optionFails): the command fails.
+			if (op === "option" && live().optionFails) return send({ id: m.id, error: { message: "fake failure" } });
 			note("input.log", "act " + op + (arg === undefined ? "" : " " + arg));
 			// A choice whose change handler submits the form (submitOn keyed by the select's id).
 			if (op === "option" && (spec.submitOn || {})[oid(P.objectId)]) submit(S, sid, spec.submitOn[oid(P.objectId)]);

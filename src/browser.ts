@@ -1864,10 +1864,15 @@ l.snapHeader = `[browser] ${title ? `“${title}”` : "(no title)"} — ${oneLi
 		this.stopNotes(l);
 		if (!j.run) throw new Refused(j.sentence);
 		let settled = false;
+		// Settling writes (the card, the log, a notice): it runs in the steps' finally blocks, so an error there is logged and never takes the step's own result or error.
 		const settle = (outcome: Outcome, sent: boolean) => {
 			if (settled) return;
 			settled = true;
-			j.settle(outcome, sent);
+			try {
+				j.settle(outcome, sent);
+			} catch (err) {
+				this.log(`WARN browser ${l.name}: settling a checked step (${outcome}) failed: ${flat(String((err as Error)?.message ?? err).slice(0, 200))}`);
+			}
 		};
 		let stale = false;
 		try {
@@ -2129,6 +2134,8 @@ if (DATE_TYPES.has(f.type)) {
 			await this.node(this.send(l, tab, "Runtime.callFunctionOn", { objectId: t.objectId, functionDeclaration: ACT_FN, arguments: [{ value: "option" }, { value: i }], returnByValue: true }), this.S.removed(t.ref));
 			return await this.gated(l, checked, () => this.finish(l, tab, before, `Chose “${oneLine(f.options[i], 80)}” in “${oneLine(t.info.name, 80)}” (${t.ref}).`));
 		} catch (err) {
+			// A grant goes with its step: a dispatch that failed before the page was read leaves none behind.
+			if (checked?.grant) l.grant = undefined;
 			checked?.settle(dispatched ? "failed" : "refused", false);
 			throw err;
 		}
@@ -2191,6 +2198,8 @@ if (DATE_TYPES.has(f.type)) {
 			await this.keyEvents(l, tab, key);
 			return await this.gated(l, checked, () => this.finish(l, tab, before, `Pressed ${key}.`));
 		} catch (err) {
+			// A grant goes with its step: a dispatch that failed before the page was read leaves none behind.
+			if (checked?.grant) l.grant = undefined;
 			checked?.settle(dispatched ? "failed" : "refused", false);
 			throw err;
 		}

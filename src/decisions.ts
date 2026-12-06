@@ -32,6 +32,8 @@ export type DecisionKind =
 	| "note"
 	/** One of the browser checker's verdicts on a step. */
 	| "checked"
+	/** How a call a grant or the owner's words let through ended (`use`, `outcome` went or failed), written once its result is in: Undo needs `went`. */
+	| "ran"
 	/** The owner's Undo on a call a grant let through, or on a receipt of a persona's change to its own skill or schedule: before, and its outcome after. */
 	| "undo";
 
@@ -48,7 +50,7 @@ export type Decision = {
 	op: string;
 	/** A short reason in plain words, never an argument's value. */
 	reason: string;
-	/** For `answered`, `checked`, `note` and `undo`: how it went (approved, rejected, stale; the checker's verdict; held, kept...). */
+	/** For `answered`, `checked`, `note`, `ran` and `undo`: how it went (approved, rejected, stale; the checker's verdict; held, kept...). */
 	outcome?: string;
 	/** Who answered a card: the owner's id, or `bots` for a card that went stale. */
 	by?: string;
@@ -258,6 +260,8 @@ export function decisionText(d: Decision, name: (id: string) => string, ownerId:
 			return `A memory note was ${d.outcome ?? "held"}${tail}.`;
 		case "checked":
 			return `The browser checker said ${d.outcome ?? "?"} to ${d.op}${tail}.`;
+		case "ran":
+			return d.outcome === "went" ? `${d.op} went through.` : `${d.op} did not go through${tail}.`;
 		case "undo":
 			return `${by} pressed Undo on ${d.use ?? d.receipt ?? "a use"} (${d.op})${d.outcome ? `: ${d.outcome}` : ""}.`;
 	}

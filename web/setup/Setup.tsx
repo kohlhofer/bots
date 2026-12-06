@@ -12,7 +12,7 @@ import { KeepNotesRow, SetBlock, ToolsTab } from "./Tools.tsx";
 import { ExportCard } from "./Share.tsx";
 import { canEditSetup, forgetSetup, setupError, setupOf, skillsOf, spanOf as spanIn, type Edit, type Problem, type Schedule, type SetupData, type SetupPersona, type Skill } from "./types.ts";
 import { useConnections, useHouse, useSetup, useSkills } from "../data/queries.ts";
-import { useUi } from "../state/ui.ts";
+import { useEditing, useUi } from "../state/ui.ts";
 
 const spanOf = (s: number) => spanIn(s, plural);
 const personaOf = (id: string) => S.personas.find((x) => x.id === id) as SetupPersona | undefined;
@@ -87,6 +87,8 @@ type Edits = { st: EditState; open(which: Which): void; close(): void; put(p: Pa
 
 function useEdits(id: string): Edits {
 	const [st, setSt] = useState<EditState>(blank);
+	// An open form holds the page from reloading itself after an update (web/app/controller.ts).
+	useEditing(!!st.open);
 	const c = setupOf(id);
 	const open = (which: Which) => {
 		if (!c || !c.edit) return;
@@ -403,6 +405,7 @@ const noMemoryEdit: MemoryEdit = { open: false, text: "", hash: "", fresh: null,
 /** Memory, read-only until Edit memory: then the whole file in a text box, saved with the hash the page loaded (POST .../memory). */
 function MemoryBlock({ id, c }: { id: string; c: SetupData }) {
 	const [st, setSt] = useState<MemoryEdit>(noMemoryEdit);
+	useEditing(st.open);
 	const m = c.memory_edit;
 	const can = !!(m && m.hash !== null && !m.blocked);
 	// A run may write memory.md and its rewrite would replace the edit: Save waits until it ends (the server refuses it too).
@@ -593,6 +596,7 @@ export function SetupMain({ id, tab }: { id: string; tab: string }) {
 	const [newSession, setNewSession] = useState(false);
 	const [confirmSkill, setConfirmSkill] = useState<string | null>(null);
 	const [del, setDel] = useState<DelDraft | null>(() => deleting.get(id) ?? null);
+	useEditing(!!del);
 	// Escape closes one thing at a time: a session or skill confirm first, then a tool's (Tools.tsx, rank 2), then the delete dialog unless it is deleting.
 	useEscape(newSession || !!confirmSkill, 3, () => { setNewSession(false); setConfirmSkill(null); render(); });
 	useEscape(!!del && !del.busy, 1, () => { setDel(null); render(); });

@@ -12,12 +12,10 @@ export const MAX_ASKED = 1000;
 export const MAX_AGENT_ASKED = 16000;
 
 /**
- * The kind a request an agent passed on over MCP is written as (plugins/mcp-server, ServiceEnv.relay with `agent`). It has its own kind,
- * `relay`, and this release reads both, but keeps writing `voice` (with `voice.agent`, which is how a relay of that kind is told from a spoken
- * request) so the release before it, which reads `relay` as a plain message from bots on the owner's behalf, still reads every relay after a
- * downgrade. The next release sets this to "relay" (docs/known-issues.md); test/voice-trust.test.ts guards the flip.
+ * The kind a request an agent passed on over MCP is written as (plugins/mcp-server, ServiceEnv.relay with `agent`): its own, `relay`.
+ * 0.7.12 was the first release to read it; relays written before as kind `voice` with `voice.agent` are still read as relays (`isRelay`).
  */
-export const RELAY_KIND: "voice" | "relay" = "voice";
+export const RELAY_KIND = "relay";
 
 /**
  * A spoken or relayed request from bots: only the runtime writes these kinds, so a persona's own message of one, or one without `voice`, is
@@ -25,7 +23,7 @@ export const RELAY_KIND: "voice" | "relay" = "voice";
  */
 export const isVoice = (m: Message): boolean => m.meta.from === "bots" && !!m.meta.voice && (m.meta.kind === "voice" || (m.meta.kind === "relay" && !!m.meta.voice.agent));
 
-/** A request an agent passed on over MCP: kind `relay`, or kind `voice` with `voice.agent` as written until RELAY_KIND flips. */
+/** A request an agent passed on over MCP: kind `relay`, or kind `voice` with `voice.agent` as written before 0.7.13. */
 export const isRelay = (m: Message): boolean => isVoice(m) && !!m.meta.voice!.agent;
 
 /** The request as stored: one line, hidden characters (bidi and control marks, which speech has none of) made spaces, at most MAX_ASKED characters. */

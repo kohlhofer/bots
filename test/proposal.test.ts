@@ -8,7 +8,7 @@ import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { connectionsOf } from "../src/connections.ts";
 import { unified } from "../src/diff.ts";
 import { IndexDoc } from "../src/docs.ts";
-import { archiveDest, browserGrantLine, check, checkDelete, readPending, readProposal, sendersWarning, shellGrantLine, shellGrantLines, toolGrantLines, toolRiskLines, writePending } from "../src/proposal.ts";
+import { archiveDest, browserGrantLine, check, checkDelete, Proposals, readPending, readProposal, sendersWarning, shellGrantLine, shellGrantLines, toolGrantLines, toolRiskLines, writePending } from "../src/proposal.ts";
 import type { Owner } from "../src/owner.ts";
 import { parsePersona } from "../src/persona.ts";
 import { shellPathProblem } from "../src/shell-box.ts";
@@ -234,6 +234,46 @@ test("a delete needs Alex in the run; approved, the directory goes to the archiv
 	await rt.close();
 	fs.mkdirSync(path.join(h.root, "archive", "personas", "zz-20261107-120000"), { recursive: true });
 	assert.match(archiveDest(h, "zz", new Date(2026, 10, 7, 12, 0, 0).getTime()), /zz-20261107-120000-2$/);
+});
+
+test("a Cancel pressed while an approved delete is being carried out is refused, and the card ends once, approved", async () => {
+	const h = house();
+	await callTools(h, "admin", [["bots_persona_delete", { persona: "example", reason: "unused" }]]);
+	const [p] = readPending(h);
+	// The archive moves the folder at once, then waits (the conversation's archive is an await) until the test lets it go.
+	let release!: () => void;
+	const held = new Promise<void>((r) => (release = r));
+	const told: string[] = [];
+	const proposals = new Proposals({
+		house: h,
+		now: Date.now,
+		log: () => {},
+		name: (id) => id,
+		notice: () => {},
+		tell: (_who, text) => void told.push(text),
+		emit: () => {},
+		kick: () => {},
+		running: () => false,
+		archive: async (id) => {
+			const dest = archiveDest(h, id, Date.now());
+			fs.mkdirSync(path.dirname(dest), { recursive: true });
+			fs.renameSync(h.personaDir(id), dest);
+			await held;
+			return path.relative(h.root, dest);
+		},
+	});
+	const approving = proposals.answer(p.id, "once", { hash: p.hash });
+	await new Promise((r) => setTimeout(r, 10));
+	const cancel = await proposals.answer(p.id, "reject", {});
+	assert.equal(cancel.status, 409);
+	assert.match((cancel.body as { error: string }).error, /example is being deleted now/);
+	await proposals.reconcile(); // the tick meanwhile: the delete in flight is left to its own answer
+	release();
+	assert.equal((await approving).status, 200);
+	assert.equal(readProposal(h, p.id)?.p.decision, "approved");
+	assert.equal(told.length, 1, "the admin is told once");
+	assert.match(told[0], /example is deleted/);
+	assert.equal((await proposals.answer(p.id, "reject", {})).status, 404, "after the delete, the card is answered");
 });
 
 test("a delete approved while its persona runs waits for that run to end", async () => {

@@ -107,6 +107,39 @@ test("update: refused in the first two minutes and while work runs, before anyth
 	}
 });
 
+test("update: work that began while it installed stops the restart; the new version stays installed and Update again restarts once idle", async () => {
+	let calls = 0;
+	const r = await rig({
+		hooks: {
+			copy: INSTALLED,
+			update: async () => {
+				calls++;
+				if (calls === 1) r.rt.jobs.running.set("ops/nightly", { stop() {}, done: Promise.resolve() });
+				return { from: "v1.2.0", to: "v1.3.0" };
+			},
+		},
+	});
+	try {
+		r.age();
+		const a = await r.call("POST", "/api/settings/update", { to: null });
+		assert.equal(a.status, 409, JSON.stringify(a.body));
+		assert.equal(a.body.installed, "v1.3.0");
+		assert.match(a.body.error, /^bots v1\.3\.0 is installed, but bots started work while it was installing \(the script ops\/nightly is running\), so it did not restart\. Press Update again when bots is idle/);
+		await new Promise((res) => setTimeout(res, 100));
+		assert.equal(r.restarts.length, 0);
+		assert.equal((r.rt as unknown as { restartHold: boolean }).restartHold, false, "the hold is released");
+		// Still busy: refused before anything is asked of the update.
+		assert.equal((await r.call("POST", "/api/settings/update", { to: null })).status, 409);
+		assert.equal(calls, 1);
+		r.rt.jobs.running.delete("ops/nightly");
+		const again = await r.call("POST", "/api/settings/update", { to: null });
+		assert.equal(again.status, 202, JSON.stringify(again.body));
+		await until(() => r.restarts.length === 1, 2000, "the restart");
+	} finally {
+		await r.close();
+	}
+});
+
 test("update with nothing to restart bots: the new version is ready and the owner is told to restart by hand", async () => {
 	const r = await rig({ hooks: { copy: INSTALLED, supervisor: () => ({ state: "none" }), update: async () => ({ from: "v1.2.0", to: "v1.3.0" }) } });
 	try {

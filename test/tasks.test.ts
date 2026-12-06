@@ -906,6 +906,31 @@ test("the owner reopens a done or cancelled task with a note, and the next dispa
 	assert.equal(b.read("DDD")!.state, "todo");
 });
 
+test("a task reopened after a sweep saw it done is dispatched by the next sweep, by the owner or by its reviewer", () => {
+	const house = cast();
+	const b = boardOn(house);
+	make(b, "AAA");
+	b.pass();
+	assert.ok(b.complete("AAA", "ops", "first draft", "o1", [msgOf(b, "AAA")]).ok);
+	b.pass();
+	b.pass(); // the sweep has now passed over the done task and stopped reading it
+	assert.ok(b.reopenTask("AAA", "again").ok);
+	b.pass();
+	assert.equal(b.read("AAA")!.state, "running", "the owner's reopen is seen");
+	assert.equal(dispatches(house, "ops", "AAA").at(-1)!.meta.id, "task-AAA-2");
+	// A reviewer's reopen after the sweep closed the task, and a cancelled task left alone stays unread and closed.
+	assert.ok(b.complete("AAA", "ops", "second", "o2", [msgOf(b, "AAA")]).ok);
+	approvedBy(b, "BBB");
+	make(b, "CCC");
+	assert.ok(b.cancel("CCC").ok);
+	b.pass();
+	b.pass();
+	assert.ok(b.reviewerReopen("BBB", "audit", "add the sources", "op-r").ok);
+	b.pass();
+	assert.equal(b.read("BBB")!.state, "running", "the reviewer's reopen is seen");
+	assert.equal(b.read("CCC")!.state, "cancelled");
+});
+
 /** A task with a persona reviewer, taken through one dispatch and approved by it. */
 function approvedBy(b: TaskBoard, id: string, reviewer = "audit") {
 	make(b, id, { reviewer });
@@ -983,8 +1008,10 @@ test("task_reopen: the reviewer's tool reopens what it approved; anyone else get
 	assert.match(stranger.text, /^Not reopened: no task AAA of yours/);
 	const [r] = await callTools(house, "audit", [["task_reopen", { id: "AAA", note: "cite the sources" }]]);
 	assert.equal(r.text, "Task AAA goes back to ops with your note. Nothing more to do on it.");
-	assert.equal(b.read("AAA")!.state, "ready");
-	assert.equal(b.read("AAA")!.comments.at(-1)!.text, "cite the sources");
+	// The runtime's own sweep had seen AAA done; reopened, it is dispatched again (the faux model has no run for ops, so it does not stay ready).
+	assert.notEqual(b.read("AAA")!.state, "done");
+	assert.ok(dispatches(house, "ops", "AAA").some((m) => m.meta.id === "task-AAA-2"), "the sweep dispatched the reopened task");
+	assert.equal(b.read("AAA")!.comments.find((c) => c.text === "cite the sources")?.by, "audit");
 });
 
 test("the owner deletes a finished task, never an open one or one an open task waits on", () => {

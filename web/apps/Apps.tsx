@@ -17,7 +17,7 @@ import {
 } from "./model.ts";
 import { dropSecret, SecretField } from "./secret.tsx";
 import { useConnections, usePersonas } from "../data/queries.ts";
-import { useUi } from "../state/ui.ts";
+import { useEditing, useUi } from "../state/ui.ts";
 
 const Help = ({ children }: { children: ReactNode }) => <span className="sub">{children}</span>;
 const LinkBtn = ({ onClick, children, ...rest }: { onClick(): void; children: ReactNode; "aria-expanded"?: "true" | "false"; "aria-controls"?: string }) => <button className="link" onClick={onClick} {...rest}>{children}</button>;
@@ -223,6 +223,8 @@ const dropNewFields = () => { for (const k of [...secretFields.keys()]) if (k.st
 
 function AppFormView({ close }: { close(): void }) {
 	const [f, setF] = useState<AppForm>(blankForm);
+	// The open form holds the page from reloading itself after an update (web/app/controller.ts).
+	useEditing(true);
 	const [busy, setBusy] = useState(false);
 	const [msg, setMsg] = useState("");
 	const put = (patch: Partial<AppForm>) => setF((x) => ({ ...x, ...patch }));
@@ -360,6 +362,7 @@ const toolCount = (n: number) => (n === 1 ? "1 tool" : n + " tools");
 
 function McpFormView({ close }: { close(): void }) {
 	const [f, setF] = useState<McpForm>(blankMcp);
+	useEditing(true);
 	const [busy, setBusy] = useState(false);
 	const [msg, setMsg] = useState("");
 	const [paste, setPaste] = useState<Pasted | null>(null);

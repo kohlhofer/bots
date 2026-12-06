@@ -111,6 +111,7 @@ export function settingsView(env: SettingsEnv) {
 			service: r.service === true,
 			state: r.state,
 			error: clean(r.error),
+			problems: (r.problems ?? []).map((p) => escapeControls(p)),
 			spec: tilde(r.spec, env.home),
 			path: r.path === undefined ? null : tilde(r.path, env.home),
 			in_repo: inRepo,

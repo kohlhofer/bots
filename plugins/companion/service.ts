@@ -380,7 +380,8 @@ export class CompanionService implements PluginService {
 			if (!hosts.length) return { status: 409, body: { error: "This computer has no address on a local network for the companion to reach." } };
 			const a = await this.usb.command(port, { cmd: "setup", ssid, pass, hosts: hosts.join(","), port: this.port(), token: paired.token }, 6000);
 			if (!a || a.ok !== true) {
-				this.devices.forget(paired.device.id);
+				// Not confirmed: a device paired before keeps its entry and its old token; a first setup leaves nothing behind.
+				paired.undo();
 				return a ? { status: 400, body: { error: typeof a.error === "string" ? a.error.slice(0, 200) : "The companion refused the setup." } } : silent;
 			}
 			this.env.log(`EVENT companion: ${paired.device.name} set up over USB`);

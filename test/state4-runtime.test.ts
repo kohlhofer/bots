@@ -222,6 +222,7 @@ test("a build whose take throws 3 times is skipped for this process with one ERR
 	rt.sweep();
 	assert.equal(rt.queue.isPending(buildKey(A)), false, "given up");
 	assert.equal(rt.queue.isPending(buildKey(B)), true, "the next build is taken");
+	assert.equal(rtx.buildPassedOver({ id: A, persona: "builder" }), true, "the build tool passes it over too (src/build.ts, openBuild)");
 	await take();
 	assert.equal(logs.filter((l) => l.startsWith(`ERROR build ${A} given up`)).length, 1, logs.join("\n"));
 	const notes = delivered(house, "alex").filter((m) => m.meta.id === `build-stuck-${A}`);

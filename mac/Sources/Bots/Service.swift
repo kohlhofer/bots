@@ -34,6 +34,68 @@ enum Service {
 		}
 	}
 
+	/** Whether the login agent is loaded: a read-only `launchctl print gui/<uid>/<label>`, as `bots service status` asks. Nil when launchctl
+	 *  did not answer within 5 seconds or could not run, and the menu falls back to whether bots answers. */
+	static func loaded(_ place: Place) async -> Bool? {
+		let target = "gui/\(getuid())/\(place.label)"
+		return await withCheckedContinuation { done in
+			DispatchQueue.global().async {
+				let p = Process()
+				p.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+				p.arguments = ["print", target]
+				p.standardOutput = FileHandle.nullDevice
+				p.standardError = FileHandle.nullDevice
+				let finished = DispatchSemaphore(value: 0)
+				p.terminationHandler = { _ in finished.signal() }
+				do { try p.run() } catch {
+					done.resume(returning: nil)
+					return
+				}
+				if finished.wait(timeout: .now() + 5) == .timedOut && p.isRunning {
+					p.terminate()
+					done.resume(returning: nil)
+					return
+				}
+				p.waitUntilExit()
+				done.resume(returning: p.terminationStatus == 0)
+			}
+		}
+	}
+
+	/** What the menu offers for the login agent. */
+	enum Control: Equatable {
+		/** No agent to start or stop. */
+		case none
+		case start
+		case stop
+		/** bots answers, but the agent is not loaded: it was started some other way (a terminal), and Stop could not stop it. */
+		case outside
+	}
+
+	/** The control follows the agent, not whether bots answers: a loaded agent that does not answer (starting, or failing and started again
+	 *  by launchd) can still be stopped, and a bots from a terminal cannot be stopped from here. Without an answer from launchctl, whether
+	 *  bots answers decides, as before. Pure, so a test covers it. */
+	static func control(agentInstalled: Bool, loaded: Bool?, answering: Bool) -> Control {
+		guard agentInstalled else { return .none }
+		switch loaded {
+		case true?: return .stop
+		case false?: return answering ? .outside : .start
+		case nil: return answering ? .stop : .start
+		}
+	}
+
+	/** The menu's first line. Pure, so a test covers it. */
+	static func stateLine(installed: Bool, agentInstalled: Bool, loaded: Bool?, status: Status?) -> String {
+		if !installed { return "bots is not installed yet" }
+		guard let s = status else {
+			if agentInstalled && loaded == true { return "bots is starting, or not answering" }
+			if agentInstalled && loaded == false { return "bots is stopped" }
+			return "bots is not answering"
+		}
+		if agentInstalled && loaded == false { return "bots runs, but not from its login agent" }
+		return s.model == "ok" ? "bots is running" : "bots runs, but its model is not ready"
+	}
+
 	/** What Stop asks first when work is going, or nil when nothing is. */
 	static func stopWarning(running: Int, pending: Int) -> String? {
 		if running == 0 && pending == 0 { return nil }

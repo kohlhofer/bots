@@ -17,7 +17,7 @@ import { Disclose } from "../ui/Disclose.tsx";
 import { Pill } from "../ui/Pill.tsx";
 import { render } from "../ui/rerender.ts";
 import { useHouse, useSettings } from "../data/queries.ts";
-import { useUi as usePageUi } from "../state/ui.ts";
+import { useEditing, useUi as usePageUi } from "../state/ui.ts";
 import { ABOUT_LINE, AboutSection } from "./About.tsx";
 import { REVIEW_LINE, ReviewCards } from "./Review.tsx";
 
@@ -128,6 +128,8 @@ function useSettingsUi() {
 	const [apply, setApply, applyRef] = useStore<Apply>(() => ({ confirm: false, busy: false, msg: "", phase: "", said: "", from: "", since: 0 }));
 	const [upd, setUpd, updRef] = useStore<Upd>(() => ({ view: null, busy: false, msg: "", confirm: "", phase: "", said: "", from: "", since: 0 }));
 	const [check, setCheck, checkRef] = useStore<Check>(() => ({ busy: false, result: null, error: "" }));
+	// An open form, or a plugin being added, holds the page from reloading itself after an update (web/app/controller.ts).
+	useEditing(!!ed.open || plug.step !== "" || plug.typed.trim() !== "");
 	const setForm = (patch: Form) => setEd((s) => ({ form: { ...s.form, ...patch } }));
 	const signInLater = useTimer();
 	const applyWait = useRestartWait();
@@ -1114,6 +1116,8 @@ function PluginCard({ x, e }: { x: Json; e: Json }) {
 	const pages: Json[] = x.pages || [];
 	const will = stagedOn({ ...x, on }, e);
 	const failed = on && x.state !== "loaded";
+	// Loaded, with a part that did not start (its house hooks or its service): older servers send no `problems`.
+	const problems: string[] = on && !failed ? x.problems || [] : [];
 	const always = x.how === "always";
 	const own = x.tools.filter((t: Json) => !t.gives);
 	const chips = [
@@ -1129,10 +1133,12 @@ function PluginCard({ x, e }: { x: Json; e: Json }) {
 		...pages.map((pg) => "Page: " + pg.label),
 		x.claims ? "Settings: " + x.claims + ": in bots.yaml" : null,
 		x.service ? "Runs while bots runs" : null,
+		problems.length ? "Partly loaded" : null,
 	].filter((c): c is string => !!c);
 	const swId = "plug-sw-" + name.replace(/[^a-z0-9-]/gi, "-");
 	const details: ReactNode[] = [];
 	if (failed) details.push(<Row key="state" k="State"><span className="tone-accent">Did not load</span>{x.error ? <Sub>{x.error}</Sub> : null}</Row>);
+	if (problems.length) details.push(<Row key="state" k="State"><span className="tone-accent">Partly loaded</span>{problems.map((p, i) => <Sub key={i}>{cap(p) + "."}</Sub>)}<Sub>The rest of it works. bots' log has the details.</Sub></Row>);
 	if (x.path) details.push(<Row key="folder" k="Folder"><Mono>{x.path}</Mono></Row>);
 	for (const t of x.tools) details.push(<ToolRow key={"t:" + t.name} t={t} />);
 	if (x.tools.some((t: Json) => !t.used_by.length)) details.push(<p key="unused" className="set-hint">A tool that is not used yet is turned on from a persona's Setup page.</p>);

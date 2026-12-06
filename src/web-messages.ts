@@ -111,18 +111,21 @@ const grantItem = (u: GrantUse, undo: (u: GrantUse) => string | null): Record<st
 	keys: (u.keys ?? []).map((k) => escapeControls(k)),
 	source: u.source ? escapeControls(u.source) : null,
 	use: u.id ?? null,
+	// How the call ended: went, failed, or null when that was not recorded (src/grants.ts Ran).
+	ran: u.ran ?? null,
 	undo: undo(u),
 	because: u.grant === "words" && u.because ? escapeControls(u.because) : null,
 });
 
-/** Each use's undo: `can` (an inverse exists), `done`, `unknown` (pressed, and the outcome was not written), or null for none. */
+/** Each use's undo: `can` (an inverse exists and the call went through), `done`, `unknown` (pressed, and the outcome was not written), or null for none. */
 function grantItems(house: House, now: number): Record<string, unknown>[] {
 	const undone = readUndone(house, now);
 	return recentUses(house, now).map((u) =>
 		grantItem(u, (x) => {
 			const d = x.id ? undone.get(x.id) : undefined;
 			if (d) return d.ok ? "done" : "unknown";
-			return x.id && inverseOf(x) ? "can" : null;
+			// Only a call known to have gone through has Undo (src/grants.ts Ran).
+			return x.id && x.ran === "went" && inverseOf(x) ? "can" : null;
 		}),
 	);
 }

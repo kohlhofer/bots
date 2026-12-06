@@ -244,6 +244,22 @@ export class McpCards {
 		}
 	}
 
+	/**
+	 * The persona was deleted: its cards still waiting on the owner end as stale, so one made again under its id is not handed a call the
+	 * owner was asked about for another. An approved card already running is left to finish; its result is told to nobody.
+	 */
+	forget(persona: string, why: string): number {
+		let n = 0;
+		for (const c of readPendingCards(this.env.house)) {
+			if (c.persona !== persona || c.approved_at || this.inFlight.has(c.id) || this.outcomes.has(c.id)) continue;
+			recordDecision(this.env.house, { ...this.line(c), kind: "answered", outcome: "stale", by: "bots", reason: why }, this.env.now());
+			finishCard(this.env.house, c, "stale", why, this.env.now());
+			this.env.emit("approval.removed", c.persona, c.run, { id: c.id });
+			n++;
+		}
+		return n;
+	}
+
 	/** Cards with an answer that this process is not working on: an approved one left unstarted runs, one left mid-call is reported. */
 	reconcile(): void {
 		if (!this.env.closing()) for (const id of [...this.outcomes.keys()]) this.settle(id);

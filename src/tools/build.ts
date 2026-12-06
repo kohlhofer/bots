@@ -3,7 +3,7 @@
 // it. Exactly once: the build id is memoized before the file is written, and a rerun finds the file.
 import { defineTool } from "@earendil-works/pi-durable";
 import { obj, opt, str } from "@earendil-works/pi-schema";
-import { MAX_BRIEF, MAX_TITLE, readBuild, readBuilds, writeBuild, type Build } from "../build.ts";
+import { MAX_BRIEF, MAX_TITLE, openBuild, readBuild, readBuilds, writeBuild, type Build } from "../build.ts";
 import { ulid } from "../house.ts";
 import type { Owner } from "../owner.ts";
 import { ADMIN } from "../persona.ts";
@@ -65,7 +65,7 @@ export function buildTools(env: ToolEnv) {
 			if (Buffer.byteLength(b) > MAX_BRIEF) return no(`the brief is over ${MAX_BRIEF} bytes`);
 			if (hasHidden(b)) return no("the brief has control, bidi or zero-width characters");
 			const all = readBuilds(env.house);
-			const open = all.find((x) => x.state === "queued" || x.state === "running");
+			const open = openBuild(all, (x) => env.buildPassedOver?.(x) ?? false);
 			if (open) return no(`build ${open.id} for ${open.persona} is still ${open.state}; one build at a time house-wide. Ask again after its report`);
 			const today = localDate(env.now());
 			const used = all.filter((x) => localDate(Date.parse(x.created)) === today).length;

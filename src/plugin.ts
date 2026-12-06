@@ -59,6 +59,8 @@ export type PluginReport = {
 	service?: boolean;
 	state: "loaded" | "failed" | "refused";
 	error?: string;
+	/** What of a loaded plugin did not start (a message kind another plugin has, its house() or its service's start() threw): it is on, and that part of it is off. */
+	problems?: string[];
 	tools: { name: string; label: string; effect: Effect; /** The plugin said it; false: the core defaulted it to write. */ effectDeclared: boolean; taints: boolean; workers: boolean; minTimeoutMs?: number; warning?: string; available: string | undefined; /** A tool an opt-in gives: that opt-in. */ in?: string; /** An opt-in: the tools it gives. */ gives?: readonly string[] }[];
 	/** Tools of a loaded plugin that were not installed, each with why (a name a core tool, another plugin or an MCP server has). */
 	skipped: { name: string; why: string }[];
@@ -743,6 +745,12 @@ export function startRefusal(config: Pick<Config, "plugins" | "pluginsEmpty">, p
 	});
 	if (!lines.length) return undefined;
 	return `${config.pluginsEmpty ? "bots.yaml's plugins: key is empty" : "bots.yaml has no plugins: key"}, and ${lines.join(" and ")}, which nothing gives: check the spelling, or add plugins: with the folders that give them (docs/plugins.md)`;
+}
+
+/** Notes a problem of a loaded plugin, met once it runs, on its report: the Settings page shows it as partly loaded. */
+export function pluginProblem(report: readonly PluginReport[], name: string, text: string): void {
+	const r = report.find((x) => x.name === name && x.state === "loaded");
+	if (r) (r.problems ??= []).push(text);
 }
 
 /** Why a start is refused because a plugin did not load, or undefined: a plugin that does not load stops the start, so personas never lose a tool in silence. */

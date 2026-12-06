@@ -33,6 +33,9 @@ struct Place: Sendable {
 
 	var agentInstalled: Bool { FileManager.default.fileExists(atPath: agent.path) }
 
+	/** The login agent's label, from its file's name: local.bots, or BOTS_SERVICE_LABEL. */
+	var label: String { agent.deletingPathExtension().lastPathComponent }
+
 	var house: URL { agentEnv["BOTS_HOUSE"].map { URL(fileURLWithPath: $0) } ?? home.appendingPathComponent("Bots") }
 
 	/** The port bots listens on: the agent's BOTS_PORT, else bots.yaml's `port:`, else 7766. */

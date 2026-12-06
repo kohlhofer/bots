@@ -121,7 +121,7 @@ export class SurfaceHost {
 	}
 
 	/**
-	 * A request the owner spoke, passed on by the voice model: one message from bots to the persona, kind voice (an agent's: RELAY_KIND, src/voice-ask.ts). Like an answer on a surface it is
+	 * A request the owner spoke, passed on by the voice model: one message from bots to the persona, kind voice (an agent's: relay). Like an answer on a surface it is
 	 * never his words and grants nothing, and the sweep wakes the persona at his priority. `thread` continues an earlier request's thread; none starts a new one.
 	 * `session` names the voice session, and `tainted` and `browsed` say that a reply the session spoke earlier came from a run that read outside text or browsed.
 	 * A saved secret in the request is replaced before anything is written.

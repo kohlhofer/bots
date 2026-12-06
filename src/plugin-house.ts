@@ -24,6 +24,8 @@ export type HouseSide = {
 	emit(type: string, data: unknown): void;
 	/** A message was written: the page hears it as any other. */
 	written(meta: Meta): void;
+	/** A part of a loaded plugin did not start: its report says so (pluginProblem). */
+	problem?(name: string, text: string): void;
 };
 
 /** A plugin's message as its hooks read it. */
@@ -54,6 +56,7 @@ export class Houses {
 			const clash = [...kinds].find((k) => taken.has(k));
 			if (clash) {
 				side.log(`ERROR plugin ${a.name}: the message kind ${clash} is ${taken.get(clash)}'s; its house hooks are off`);
+				side.problem?.(a.name, `its message kind ${clash} is ${taken.get(clash)}'s, so its house hooks are off`);
 				continue;
 			}
 			for (const k of kinds) taken.set(k, a.name);
@@ -63,6 +66,7 @@ export class Houses {
 				if (hooks) this.hooked.push({ name: a.name, kinds, hooks });
 			} catch (err) {
 				side.log(`ERROR plugin ${a.name}: house() failed, its hooks are off: ${(err as Error).message}`);
+				side.problem?.(a.name, `its house hooks did not start, so they are off: ${String((err as Error)?.message ?? err).split("\n")[0].slice(0, 200)}`);
 			}
 		}
 	}

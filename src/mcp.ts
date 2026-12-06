@@ -267,10 +267,17 @@ export class Mcp {
 			try {
 				if (server.refused) throw new Error(server.refused);
 				let timer: NodeJS.Timeout | undefined;
+				const connecting = this.connector(name, server);
+				let late = false;
+				// A client that connects after the race is lost (its header commands and connect can outlast CONNECT_MS) is closed when it lands.
+				connecting.then(
+					(c) => void (late && c.close().catch(() => {})),
+					() => {},
+				);
 				client = await Promise.race([
-					this.connector(name, server),
+					connecting,
 					new Promise<never>((_, reject) => {
-						timer = setTimeout(() => reject(new Error(`no answer in ${CONNECT_MS / 1000} s`)), CONNECT_MS);
+						timer = setTimeout(() => ((late = true), reject(new Error(`no answer in ${CONNECT_MS / 1000} s`))), CONNECT_MS);
 					}),
 				]).finally(() => clearTimeout(timer));
 				const listed: { name: string; description?: string; inputSchema: object }[] = [];

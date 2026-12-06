@@ -59,19 +59,30 @@ export class Devices {
 		return d ? viewOf(d) : undefined;
 	}
 
-	/** Pairs the device with this MAC: a new token, shown to nobody but written into the device. A device paired before gets a new token, and its old one stops working. */
-	pair(mac: string, name?: string): { ok: true; device: DeviceView; token: string } | { ok: false; error: string } {
+	/**
+	 * Pairs the device with this MAC: a new token, shown to nobody but written into the device. A device paired before gets a new token, and its old one stops working.
+	 * `undo`, for a setup the device did not confirm: a device paired before gets its old token, date and name back (its persona and history were never touched);
+	 * a new one is forgotten.
+	 */
+	pair(mac: string, name?: string): { ok: true; device: DeviceView; token: string; undo(): void } | { ok: false; error: string } {
 		const m = mac.toLowerCase().replace(/[^0-9a-f]/g, "");
 		if (!MAC.test(m) || /^0+$/.test(m)) return { ok: false, error: "The companion did not say which device it is. Is its firmware up to date?" };
 		const token = `${PREFIX}${randomBytes(24).toString("base64url")}`;
 		const at = new Date(this.now()).toISOString();
 		const old = this.list.find((d) => d.mac === m);
 		if (old) {
+			const before = { hash: old.hash, paired: old.paired, name: old.name };
 			old.hash = hashOf(token);
 			old.paired = at;
 			if (name && DEVICE_NAME.test(name)) old.name = name;
 			this.write();
-			return { ok: true, device: viewOf(old), token };
+			const undo = () => {
+				const d = this.list.find((x) => x.id === old.id);
+				if (!d || d.hash !== hashOf(token)) return;
+				Object.assign(d, before);
+				this.write();
+			};
+			return { ok: true, device: viewOf(old), token, undo };
 		}
 		if (this.list.length >= MAX_DEVICES) return { ok: false, error: `${MAX_DEVICES} companions is the most; forget one first.` };
 		const taken = new Set(this.list.map((d) => d.name));
@@ -80,7 +91,7 @@ export class Devices {
 		const d: Device = { id: this.ulid(), name: n, mac: m, hash: hashOf(token), paired: at };
 		this.list.push(d);
 		this.write();
-		return { ok: true, device: viewOf(d), token };
+		return { ok: true, device: viewOf(d), token, undo: () => void this.forget(d.id) };
 	}
 
 	/** A new name; false when another device has it. */

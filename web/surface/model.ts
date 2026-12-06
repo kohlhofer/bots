@@ -2,6 +2,7 @@
 // has not sent; and the press, held 4 seconds with an Undo, then sent. The drawing is Surface.tsx.
 import { api, soon } from "../lib/index.ts";
 import { render } from "../ui/rerender.ts";
+import { markEditing } from "../state/ui.ts";
 
 /** A surface as GET /api/messages carries it on a message (`surface_view`). */
 export type SurfaceView = {
@@ -144,6 +145,7 @@ export function draftOf(view: SurfaceView): Draft {
 		drafts.set(view.id, d);
 	}
 	// A server state that says it is closed, expired or answered (it moved on while the press was held) is what to show: the press is dropped, not left "Sending" until the 409.
+	if (view.state !== "open") markEditing("surface:" + view.id, false);
 	if (d.hold && view.state !== "open") {
 		clearTimeout(d.hold.timer);
 		d.hold = null;
@@ -223,6 +225,7 @@ async function send(view: SurfaceView, component: string, d: Draft, label: strin
 		});
 		// It stays disabled until the messages come back with the answer in the file; the status line is what holds focus until then.
 		d.note = "Sent.";
+		markEditing("surface:" + view.id, false);
 		say("You answered: " + label);
 		soon("messages", "surfaces");
 	} catch (err) {
@@ -231,6 +234,7 @@ async function send(view: SurfaceView, component: string, d: Draft, label: strin
 		if (e.status === 409 || e.status === 410) {
 			// What was held no longer applies: drop it, and let the status come from the server's state once the messages come back.
 			drafts.delete(view.id);
+			markEditing("surface:" + view.id, false);
 			d.note = "";
 			say(e.status === 410 ? "This one is closed." : "This changed or was already answered; here is the latest.", true);
 			soon("messages", "surfaces");
@@ -250,5 +254,7 @@ async function send(view: SurfaceView, component: string, d: Draft, label: strin
 export function setValue(view: SurfaceView, id: string, value: string | string[]) {
 	const d = draftOf(view);
 	d.values[id] = value;
+	// What is typed and not sent holds the page from reloading itself after an update (web/app/controller.ts).
+	markEditing("surface:" + view.id, true);
 	if (d.errors[id]) delete d.errors[id];
 }

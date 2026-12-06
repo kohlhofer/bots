@@ -19,12 +19,36 @@ func dockMood(_ s: Status?) -> String? {
 	return "quiet"
 }
 
+/** The order of polls. Polls overlap (the timer, the menu opening, Start or Stop each start one), and each awaits its request: only a
+ *  result newer than the one applied last is applied, so a slow or timed-out poll that lands after a newer one is dropped instead of
+ *  rolling the count back (a lost or a repeated notification). Pure, so a test covers it. */
+struct PollOrder {
+	private var started = 0
+	private var applied = 0
+
+	/** A new poll's number. */
+	mutating func begin() -> Int {
+		started += 1
+		return started
+	}
+
+	/** Whether poll `id`'s result is to be applied: true when no newer poll's result was applied before it. */
+	mutating func finish(_ id: Int) -> Bool {
+		guard id > applied else { return false }
+		applied = id
+		return true
+	}
+}
+
 @MainActor
 final class Watch {
 	private let client: Client
 	private var timer: Timer?
 	private(set) var last: Status?
 	private(set) var answered = false
+	/** Whether the login agent is loaded, as launchctl says; nil when it did not say (Service.loaded). */
+	private(set) var loaded: Bool?
+	private var order = PollOrder()
 	private var mood: String?
 	var changed: (() -> Void)?
 
@@ -33,6 +57,7 @@ final class Watch {
 	}
 
 	func start() {
+		guard timer == nil else { return }
 		UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
 		Task { await tick() }
 		timer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
@@ -41,7 +66,13 @@ final class Watch {
 	}
 
 	func tick() async {
-		let now = await client.status()
+		let id = order.begin()
+		let place = client.place
+		async let status = client.status()
+		async let agent: Bool? = place.agentInstalled ? Service.loaded(place) : false
+		let (now, on) = await (status, agent)
+		guard order.finish(id) else { return }
+		loaded = on
 		let arrived = newApprovals(before: last, now: now)
 		answered = now != nil
 		// A bots that stopped answering forgets the count, so its return is not taken for new approvals.

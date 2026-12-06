@@ -330,7 +330,7 @@ describe("cards Admin brings", () => {
 		p.s.on("POST", "/api/approvals/git_01J00000000000000000000000", () => ({ ok: true }));
 		await press(button(row, "Add it"));
 		expect(posts(p.s), "nothing is sent without a token").toEqual([]);
-		expect(p.s.S.flash).toMatch(/Type the token first/);
+		expect(words(p.cards()[0].closest("article")), "said on the card").toMatch(/Type the token first/);
 		await p.s.draw();
 		const field = p.cards()[0].querySelector('input[type="password"]') as HTMLInputElement;
 		expect(field.getAttribute("autocomplete")).toBe("off");
@@ -425,6 +425,7 @@ describe("held notes", () => {
 		expect(p.ap.approvalLine(note as Any)).toBe("Keep a note for frontdesk");
 		expect(buttonsOf(row)).toEqual(["Keep", "Drop"]);
 		p.s.on("POST", "/api/approvals/note_01J00000000000000000000000", () => ({ ok: true }));
+		p.s.on("GET", "/api/approvals", () => ({ approvals: [note] })); // still listed after the answer, to press the other
 		await press(button(row, "Keep"));
 		await press(button(p.cards()[0], "Drop"));
 		expect(posts(p.s).map((c: Any) => c.body)).toEqual([{ decision: "once", hash: "h9" }, { decision: "reject" }]);
@@ -460,6 +461,7 @@ describe("held skill and schedule changes", () => {
 		expect(p.ap.approvalLine(card as Any)).toBe("Change a skill for frontdesk");
 		expect(buttonsOf(row)).toEqual(["Keep", "Drop"]);
 		p.s.on("POST", "/api/approvals/save_01J00000000000000000000000", () => ({ ok: true }));
+		p.s.on("GET", "/api/approvals", () => ({ approvals: [card] })); // still listed after the answer, to press the other
 		await press(button(row, "Keep"));
 		await press(button(p.cards()[0], "Drop"));
 		expect(posts(p.s).map((c: Any) => c.body)).toEqual([{ decision: "once", hash: "hs1" }, { decision: "reject" }]);
@@ -558,6 +560,7 @@ describe("persona proposals", () => {
 		expect(words(row)).toMatch(/admin wants to change ops’s persona/);
 		expect(row.querySelector(".reason strong")?.textContent, "the reason is Markdown, as it was").toBe("why");
 		p.s.on("POST", /^\/api\/approvals\//, () => ({ ok: true }));
+		p.s.on("GET", "/api/approvals", () => ({ approvals: [proposal()] })); // still listed after the answer, to press the other
 		let answer: string | null = null;
 		vi.stubGlobal("prompt", () => answer);
 		await press(button(row, "Reject"));
@@ -641,13 +644,71 @@ describe("the folds and the limit cards", () => {
 		expect(button(row, "Continue")).toBeTruthy();
 	});
 
-	test("the page says what was refused over the list, and an outcome under it", async () => {
+	test("a refused answer is said on its card in the server's words, and gives the buttons back", async () => {
 		const p = await page();
 		const note = { kind: "note", id: "note_x", persona: "ops", run: "r1", line: "l", why: "tainted", asked: "x", origin: { from: "bots", hop: 0, quote: "q", via: "schedule" }, hash: "h", asked_at: "2026-11-26T09:00:00+01:00" };
-		p.s.on("POST", /^\/api\/approvals\//, () => ({ status: 409, json: { error: "stale card" } }));
+		p.s.on("POST", /^\/api\/approvals\//, () => ({ status: 409, json: { error: "ops is running now; Keep it once that run ends" } }));
 		await press(button(await rowOf(p, note), "Keep"));
 		await p.s.draw();
-		expect(words(p.s.root.querySelector("main .error-line"))).toMatch(/^Could not answer ops’s note: /);
+		expect(words(p.cards()[0].closest("article")!.querySelector(":scope > .error-line"))).toBe("Could not answer ops’s note: ops is running now; Keep it once that run ends");
 		expect(button(p.cards()[0], "Keep").disabled, "a refused answer gives the button back").toBe(false);
+		expect(button(p.cards()[0], "Drop").disabled).toBe(false);
+	});
+
+	test("one card's refusal stays on that card: another card's answer does not clear it, and the next press of the card does", async () => {
+		const p = await page();
+		const note = (id: string) => ({ kind: "note", id, persona: "ops", run: "r1", line: "l " + id, why: "tainted", asked: "x", origin: { from: "bots", hop: 0, quote: "q", via: "schedule" }, hash: "h", asked_at: "2026-11-26T09:00:00+01:00" });
+		p.s.on("POST", "/api/approvals/note_a", () => ({ status: 409, json: { error: "no" } }));
+		p.s.on("POST", "/api/approvals/note_b", () => ({ ok: true }));
+		p.s.on("GET", "/api/approvals", () => ({ approvals: [note("note_a"), note("note_b")] }));
+		await p.show([note("note_a"), note("note_b")]);
+		await press(button(p.cards()[0], "Keep"));
+		await press(button(p.cards()[1], "Keep"));
+		await p.s.draw();
+		const err = (i: number) => words(p.cards()[i].closest("article")!.querySelector(":scope > .error-line"));
+		expect(err(0)).toMatch(/: no$/);
+		expect(err(1), "the other card says nothing").toBe("");
+		p.s.on("POST", "/api/approvals/note_a", () => new Promise(() => {}));
+		await press(button(p.cards()[0], "Drop"));
+		expect(err(0), "a new press clears its card's line").toBe("");
+	});
+});
+
+describe("an answer in flight", () => {
+	const app: Any = { kind: "app", id: "app_01J00000000000000000000009", from: "admin", from_name: "Admin", name: "notes", url: "https://mcp.notes.example/mcp", description: "", give: [], why: "w", hash: "h1", asked_at: "2026-11-24T10:00:00+01:00" };
+
+	test("Add it on an app card turns every button of the card off, here and in the chat, until it is done: Refuse cannot go through meanwhile", async () => {
+		const p = await page();
+		let release: (v: unknown) => void = () => {};
+		p.s.on("GET", "/api/connections", () => ({ connections: [], version: "v1", local: true, writable: true, invalid: {} }));
+		p.s.on("POST", "/api/connections/mcp", () => new Promise((r) => { release = r; }));
+		vi.stubGlobal("prompt", () => "");
+		await p.show([app]);
+		const chat = render(<p.ap.CardView a={app} inChat />);
+		await press(button(p.cards()[0], "Add it"));
+		for (const root of [p.cards()[0], chat.container]) {
+			expect(button(root, "Add it").disabled).toBe(true);
+			expect(button(root, "Refuse").disabled, "the card's other button is off too").toBe(true);
+		}
+		await press(button(chat.container, "Refuse"));
+		await press(button(p.cards()[0], "Refuse"));
+		expect(posts(p.s).map((c: Any) => c.path), "no refusal went out").toEqual(["/api/connections/mcp"]);
+		release({ connection: "notes", version: "v2", kind: "none" });
+		for (let i = 0; i < 20 && !p.s.calls.some((c: Any) => c.path.startsWith("/api/approvals/")); i++) await settle();
+		expect(posts(p.s).filter((c: Any) => c.path.startsWith("/api/approvals/")).map((c: Any) => c.body)).toEqual([{ decision: "once", hash: "h1" }]);
+		chat.unmount();
+	});
+
+	test("a press that went through comes back when the cards cannot be read again, so the card is never stuck off", async () => {
+		const p = await page();
+		const note = { kind: "note", id: "note_y", persona: "ops", run: "r1", line: "l", why: "tainted", asked: "x", origin: { from: "bots", hop: 0, quote: "q", via: "schedule" }, hash: "h", asked_at: "2026-11-26T09:00:00+01:00" };
+		p.s.on("POST", "/api/approvals/note_y", () => ({ ok: true }));
+		p.s.on("GET", "/api/approvals", () => ({ status: 503, json: { error: "not now" } }));
+		await rowOf(p, note);
+		await press(button(p.cards()[0], "Keep"));
+		await settle();
+		expect(posts(p.s).map((c: Any) => c.path)).toEqual(["/api/approvals/note_y"]);
+		expect(button(p.cards()[0], "Keep").disabled, "back once the read failed").toBe(false);
+		expect(button(p.cards()[0], "Drop").disabled).toBe(false);
 	});
 });

@@ -62,11 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 	private func refresh() {
 		menu.removeAllItems()
 		let s = watch.last
-		let state: String
-		if !place.installed { state = "bots is not installed yet" }
-		else if s == nil { state = "bots is not answering" }
-		else if s!.model == "ok" { state = "bots is running" }
-		else { state = "bots runs, but its model is not ready" }
+		let agentInstalled = place.agentInstalled
+		let state = Service.stateLine(installed: place.installed, agentInstalled: agentInstalled, loaded: watch.loaded, status: s)
 		menu.addItem(NSMenuItem(title: state, action: nil, keyEquivalent: ""))
 		if let n = s?.approvals, n > 0 {
 			let a = NSMenuItem(title: n == 1 ? "1 approval waiting…" : "\(n) approvals waiting…", action: #selector(openApprovals), keyEquivalent: "")
@@ -76,16 +73,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 		menu.addItem(.separator())
 		add(place.installed ? "Open bots" : "Set up bots…", #selector(openPage), "o")
 		if place.installed { add("Settings", #selector(openSettings), ",") }
-		if place.installed && place.agentInstalled {
+		if place.installed && agentInstalled {
 			menu.addItem(.separator())
 			if busy { menu.addItem(NSMenuItem(title: busyTitle, action: nil, keyEquivalent: "")) }
-			else if s == nil { add("Start bots", #selector(startBots), "") }
-			else { add("Stop bots…", #selector(stopBots), "") }
+			else {
+				switch Service.control(agentInstalled: agentInstalled, loaded: watch.loaded, answering: s != nil) {
+				case .start: add("Start bots", #selector(startBots), "")
+				case .stop: add("Stop bots…", #selector(stopBots), "")
+				case .outside:
+					// Stop could not stop it, and Start would find the port taken: say where it is stopped instead.
+					let i = NSMenuItem(title: "Started outside the app: stop it where it runs", action: nil, keyEquivalent: "")
+					i.toolTip = "The login agent is not loaded, so this bots was started some other way, most likely in Terminal (Ctrl-C there stops it). Start works once it is stopped."
+					menu.addItem(i)
+				case .none: break
+				}
+			}
 		}
 		menu.addItem(.separator())
 		let keep = add("Keep this Mac awake", #selector(toggleAwake), "")
-		keep.state = awake.on ? .on : .off
-		keep.toolTip = "While the app runs, the Mac does not sleep when idle, so schedules run on time. The display still sleeps."
+		keep.state = awake.on ? .on : awake.refused ? .mixed : .off
+		keep.toolTip = awake.refused
+			? "Asked for, but macOS refused to keep this Mac awake, so it may sleep when idle. Choose this to turn it off; choosing it again tries once more."
+			: "While the app runs, the Mac does not sleep when idle, so schedules run on time. The display still sleeps."
 		let login = add("Open at login", #selector(toggleLogin), "")
 		login.state = SMAppService.mainApp.status == .enabled ? .on : .off
 		menu.addItem(.separator())
@@ -144,7 +153,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 	}
 
 	@objc private func toggleAwake() {
-		awake.set(!awake.on)
+		// Asked for but refused shows as mixed: choosing it turns the wish off, as it would a held one.
+		awake.set(!awake.wanted)
 		refresh()
 	}
 

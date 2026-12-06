@@ -284,8 +284,25 @@ test("a page's files are served open from its ui folder, its entry is listed whi
 		assert.equal((await broken.call("/ui/plugins/br/main.js", { token: null })).status, 200);
 		assert.equal((await broken.call("/api/plugins/br/x")).status, 404);
 		assert.ok(broken.logs.some((l) => /plugin br: start failed: no/.test(l)));
+		const report = broken.rt.plugins.report.find((x) => x.name === "br")!;
+		assert.deepEqual([report.state, report.problems], ["loaded", ["its service did not start: no"]], "it stays loaded, and its report says what did not start");
 	} finally {
 		await broken.close();
+	}
+});
+
+test("a plugin whose house() throws, or whose message kind an earlier plugin has, stays loaded with the problem on its report; one that started has none", async () => {
+	const ok: Plugin = { name: "first", kinds: ["job-x"], house: () => ({}) };
+	const clash: Plugin = { name: "second", kinds: ["job-x"], house: () => ({}) };
+	const throws: Plugin = { name: "third", house: () => { throw new Error("no data folder"); } };
+	const t = await openRuntime(makeHouse({ chief: persona("Chief.") }), [], { plugins: [loaded(ok), loaded(clash), loaded(throws)] });
+	try {
+		const of = (n: string) => t.rt.plugins.report.find((x) => x.name === n)!;
+		assert.equal(of("first").problems, undefined);
+		assert.deepEqual([of("second").state, of("second").problems], ["loaded", ["its message kind job-x is first's, so its house hooks are off"]]);
+		assert.deepEqual([of("third").state, of("third").problems], ["loaded", ["its house hooks did not start, so they are off: no data folder"]]);
+	} finally {
+		await t.rt.close();
 	}
 });
 

@@ -164,8 +164,9 @@ test("the gate writes why each write ran or asked (a read gets no line): the own
 	assert.match(grant.grant ?? "", /^grant_/);
 	// The next untrusted call within the grant runs, on it.
 	await callTools(h, "dev", [write("r", "again")], "chief", opts);
-	const used = linesOf(h.runsDir()).at(-1)!;
+	const [used, ran] = linesOf(h.runsDir()).slice(-2);
 	assert.deepEqual([used.kind, used.source, used.grant], ["allowed", "grant", grant.grant]);
+	assert.deepEqual([ran.kind, ran.use, ran.outcome], ["ran", used.use, "went"], "how the call ended, once its result is in");
 	assert.equal(server.seen.filter((x) => x.startsWith("POST")).length, 3, "the trusted write, the approved card and the grant's use");
 	// The run's page reads its lines in words.
 	const words = runDecisions(h, card.run, localDate(Date.now())).map((d) => decisionText(d, (id) => (id === "alex" ? "you" : id), "alex"));
