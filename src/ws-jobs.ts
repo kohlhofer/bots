@@ -14,6 +14,7 @@ import { ulid, type House } from "./house.ts";
 import type { ShellSpec } from "./shell-box.ts";
 import type { RunOptions } from "./shell-container.ts";
 import { escapeControls } from "./text.ts";
+import { writeAtomic } from "./fsx.ts";
 import type { ConnectionLink, ShellResult } from "./tools/shell.ts";
 import type { Workspaces } from "./workspace.ts";
 import { MAX_BACKGROUND } from "./workspace-limits.ts";
@@ -58,10 +59,7 @@ export class BackgroundJobs {
 	}
 
 	private save(rec: JobRecord): void {
-		fs.mkdirSync(this.dir, { recursive: true });
-		const file = path.join(this.dir, `${rec.id}.json`);
-		fs.writeFileSync(`${file}.tmp`, `${JSON.stringify(rec, null, 2)}\n`);
-		fs.renameSync(`${file}.tmp`, file);
+		writeAtomic(path.join(this.dir, `${rec.id}.json`), `${JSON.stringify(rec, null, 2)}\n`);
 	}
 
 	/** The persona's jobs that are running now. */

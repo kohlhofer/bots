@@ -11,7 +11,6 @@
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { cannotRead, formatOf } from "./data-format.ts";
@@ -343,11 +342,6 @@ export async function checkView(copy: Copy, fetcher: Fetch = fetch as unknown as
 	} catch (err) {
 		return { ...v, error: (err as Error).message, checked_at: now().toISOString() };
 	}
-}
-
-/** The app root an installed copy lives in, from BOTS_APP_ROOT or the default. Used by the installer's tests and `bots service`. */
-export function defaultRoot(env: NodeJS.ProcessEnv = process.env): string {
-	return env.BOTS_APP_ROOT || path.join(env.HOME ?? os.homedir(), ".local", "share", "bots");
 }
 
 /**

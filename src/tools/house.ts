@@ -2,7 +2,8 @@
 // crash: what it will write (a message id, a memory line) is memoized, committed, before the write, and the write is
 // skipped when it is already there.
 import type { Block } from "../block.ts";
-import { heldReason, holdNote, KEEPABLE, keepsNotes, recordAutoKept } from "../notes.ts";
+import { heldReason, holdNote, KEEPABLE, keepsNotes, recordAutoKept, type HeldWhy } from "../notes.ts";
+import type { RunState } from "../docs.ts";
 import { recordDecision } from "../decisions.ts";
 import { saveBlock } from "./save-rule.ts";
 import { createHash } from "node:crypto";
@@ -13,7 +14,8 @@ import type { Context } from "@earendil-works/chord/context";
 import { arr, bool, int, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import { formatHits, OPEN_UNKNOWN, pageOpen } from "../recall.ts";
 import { checkAttachments } from "../attachments.ts";
-import { PERSONA, TOKEN, ulid, writeAtomic, type Meta } from "../house.ts";
+import { PERSONA, TOKEN, ulid, type Meta } from "../house.ts";
+import { writeAtomic } from "../fsx.ts";
 import { checkCron, checkSet, fireId, localSeconds, markNoticed, MAX_ENTRIES, MAX_PER_DAY_TOTAL, readScheduleFile, writeScheduleFile, type Entry } from "../own-schedule.ts";
 import { entryText, noticeReceipt, readReceipt, redoSchedule, saveReceipt, type Receipt } from "../receipts.ts";
 import { localIso } from "../records.ts";
@@ -133,6 +135,25 @@ async function archiveNow(env: ToolEnv, api: ToolExecutionApi, context: Context,
 	return step.moved;
 }
 
+/**
+ * Whether a run may write the persona's memory: `held` is why not (save-rule.ts), and `kept` that the owner's standing keep lets a line
+ * in all the same (never for a run that opened a web page). A persona that is not loaded has no rule to read: nothing is held.
+ */
+function memoryRule(env: ToolEnv, run: RunState | undefined, me: string): { held?: HeldWhy; kept: boolean } {
+	const persona = env.personas().personas.get(me);
+	const held = persona ? saveBlock(env, run, persona) : undefined;
+	return held ? { held, kept: KEEPABLE.includes(held) && keepsNotes(env.house, me) } : { kept: false };
+}
+
+/** Appends a line to memory.md; one the standing keep let in (`held`) gets its decision line first and its auto-kept card after, for Undo. */
+async function keepLine(env: ToolEnv, api: ToolExecutionApi, context: Context, me: string, run: RunState | undefined, name: string, line: string, held: HeldWhy | undefined): Promise<Moved[]> {
+	// The decision log's line goes before the append: a line the standing keep let in is a decision the owner made once, ahead of it.
+	if (held) recordDecision(env.house, { kind: "note", source: "held-note", persona: me, run: run?.runId ?? "", op: "memory", outcome: "kept by your standing keep", reason: heldReason(held, env.house.owner.name) }, env.now());
+	const moved = await appendMemory(env, api, context, me, name, line);
+	if (held) await recordAutoKept(env, api, context, { persona: me, run, line, why: held });
+	return moved;
+}
+
 export function houseTools(env: ToolEnv) {
 	const send = defineTool({
 		name: "bots_send",
@@ -161,16 +182,11 @@ export function houseTools(env: ToolEnv) {
 			const line = String(note ?? "").replace(/\s*\n\s*/g, " ").trim();
 			if (!line) return text("Not saved: the note is empty.");
 			if (Buffer.byteLength(line) > 4096) return text("Not saved: keep a note under 4 KB.");
-			// A run that may not write memory itself holds the note for the owner's Keep, unless the owner keeps this persona's notes without
-			// asking (a run that opened a web page is held all the same); a problem a held note names is not recorded.
-			const persona = env.personas().personas.get(me);
-			const held = persona ? saveBlock(env, c.run, persona) : undefined;
-			const kept = held !== undefined && KEEPABLE.includes(held) && keepsNotes(env.house, me);
-			if (held && !kept) return text(await holdNote(env, api, context, { persona: me, run: c.run, line, why: held }));
-			// The decision log's line goes before the append: a note the standing keep let in is a decision the owner made once, ahead of it.
-			if (held) recordDecision(env.house, { kind: "note", source: "held-note", persona: me, run: c.run?.runId ?? "", op: "memory", outcome: "kept by your standing keep", reason: heldReason(held, env.house.owner.name) }, env.now());
-			const moved = await appendMemory(env, api, context, me, "line", line);
-			if (held) await recordAutoKept(env, api, context, { persona: me, run: c.run, line, why: held });
+			// A run that may not write memory itself holds the note for the owner's Keep, unless his standing keep lets it in; a problem a
+			// held note names is not recorded.
+			const rule = memoryRule(env, c.run, me);
+			if (rule.held && !rule.kept) return text(await holdNote(env, api, context, { persona: me, run: c.run, line, why: rule.held }));
+			const moved = await keepLine(env, api, context, me, c.run, "line", line, rule.held);
 			const sentence = await recordAttempt(env, api, context, me, c, { problem, why, expect }, { tool: "bots_remember", line: cleanField(line) }, false);
 			const archived = moved.length ? ` ${movedSentence(moved, env.config.memoryChars)}` : "";
 			return text(`Saved to memory.${archived}${sentence ? ` ${sentence}` : ""}`);
@@ -247,12 +263,6 @@ async function once(api: ToolExecutionApi, context: Context, fn: () => Promise<s
 	return api.memo<string>("result", out, context);
 }
 
-/** Whether a persona holds a tool that asks the owner first: what an untrusted run may then not save. */
-const holdsGatedBy = (env: ToolEnv, id: string): boolean => {
-	const p = env.personas().personas.get(id);
-	return p ? env.gate.holdsGated(p) : false;
-};
-
 export function moreHouseTools(env: ToolEnv) {
 	const ask = defineTool({
 		name: "bots_ask",
@@ -265,12 +275,13 @@ export function moreHouseTools(env: ToolEnv) {
 			if (!out.startsWith("Sent")) return text(out);
 			const c = await caller(api, context);
 			const me = personaOf(c)!;
-			// The answer comes to a fresh run, which remembers only memory.md. An untrusted run of a persona holding a gated tool
-			// keeps nothing there (the SAVED rule in tools/index.ts): its text would reach a run the owner starts later.
-			// Held at the run's start (stamped on the run) or now: either keeps the note out, as in the SAVED rule.
-			if (c.run?.trusted === true || !(c.run?.heldGated === true || holdsGatedBy(env, me)))
-				await appendMemory(env, api, context, me, "asked", `asked ${env.house.owner.name}: ${String(question).replace(/\s*\n\s*/g, " ").trim()}`);
-			return text(`${out} End your turn now; the answer will come as a new message.`);
+			// The answer comes to a fresh run, which remembers only memory.md. A run that may not save (save-rule.ts, as for bots_remember)
+			// keeps no line there, its text would reach every later run, unless the owner's standing keep lets it in, as it would a note. No
+			// note is held, since the question itself is in front of the owner.
+			const rule = memoryRule(env, c.run, me);
+			const kept = env.personas().personas.has(me) && (!rule.held || rule.kept);
+			if (kept) await keepLine(env, api, context, me, c.run, "asked", `asked ${env.house.owner.name}: ${String(question).replace(/\s*\n\s*/g, " ").trim()}`, rule.held);
+			return text(`${out}${kept ? "" : " This run may not save, so the question is not kept in your memory."} End your turn now; the answer will come as a new message.`);
 		},
 	});
 

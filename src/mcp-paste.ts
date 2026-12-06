@@ -3,9 +3,10 @@
 // {url | serverUrl | httpUrl, type, headers}}}, VS Code's "servers", Zed's "context_servers", one entry alone, or one server with no name).
 // A stdio server, an SSE-only one, several servers at once, more than one header, an address bots does not talk to or one with a placeholder
 // in it is refused with one sentence. A header value that is a placeholder (`$VAR`, `${VAR}`, `YOUR_API_KEY`, `<token>`, `xxxx`, `sk-...`) is
-// read, and marked, so the page asks for the real key. Pure: nothing here reads a file or the network (src/web.ts POST /api/connections/paste
+// read, and marked, so the page asks for the real key. Pure: nothing here reads a file or the network (src/web-connections.ts POST /api/connections/paste
 // does the rest, docs/connections.md).
 import { CONN_NAME, parseBase } from "./connections.ts";
+import { isObj } from "./text.ts";
 
 export type PastedServer = {
 	/** A connection name, made from the pasted one (or the address) to fit CONN_NAME. */
@@ -128,7 +129,6 @@ function looseJson(text: string): unknown {
 	return JSON.parse(out.replace(/,(\s*[}\]])/g, "$1"));
 }
 
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const fail = (error: string): Pasted => ({ ok: false, error });
 
 /** One pasted "Name: value" header (as --header and curl take it). */

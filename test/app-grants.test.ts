@@ -8,7 +8,8 @@ import { grantEntries, grantRows, setGrant } from "../src/app-grants.ts";
 import { connectionsOf } from "../src/connections.ts";
 import { DEFAULT_LIMITS } from "../src/config.ts";
 import { type House } from "../src/house.ts";
-import { readToolChanges, type ToggleEnv } from "../src/tool-toggles.ts";
+import { readToolChanges } from "../src/setup-log.ts";
+import type { ToggleEnv } from "../src/tool-toggles.ts";
 import { makeHouse, persona } from "./helpers.ts";
 
 const connections = connectionsOf({ notes: { type: "mcp", url: "https://notes.example/mcp", auth: { kind: "none" }, reads: ["list"] } });

@@ -10,7 +10,7 @@ flowchart LR
   others([Another persona, a schedule, a card answered, a task, a job])
 
   subgraph proc [One Node process: bots up]
-    web[Web API and page<br/>src/web.ts]
+    web[Web API and page<br/>src/web.ts, src/web-*.ts]
     plugins[Plugin loader<br/>src/plugin.ts]
     queue[Queue<br/>src/queue.ts]
     runtime[Runtime on Pi Durable<br/>src/runtime.ts]
@@ -46,6 +46,8 @@ Everything that wakes a run arrives as a file in the house, and the queue is reb
 The model is the house's `model:` block: an OpenAI-compatible server, an Anthropic key or a ChatGPT sign-in, each a provider plugin every house has ([Model](model.md)). Plugins add tools, routes, pages and house hooks ([Plugins](plugins.md)).
 
 House tools (messages, memory, recall, skills, schedules, these docs) and the file tools on work/ act inside the house. Anything that acts outside it, or changes what a persona is, passes the trust gate or waits on a card ([Threat model](threat-model.md), [What an approval card is](getting-started.md#what-an-approval-card-is)). A new persona.md, a script and a line for the owner's profile always take a card.
+
+Each kind of card (an Admin proposal, an MCP or connection call, a script, a browser step, a line for About you, a held note, an app, a setting, a git connection, a shared port, a limit) is a `CardKind` from `src/cards.ts`, exported by the kind's own module: how the Approvals page draws its cards, the persona and run each is listed under, the owner's notice when one is added, and what the owner's answer does. The runtime keeps one list of kinds and lists, counts, announces and answers every card, and writes the decision log's lines for them, by going through it; the MCP card's answer and call are `src/mcp-cards.ts`. A plugin cannot add a kind yet ([Known issues](known-issues.md#plugins)).
 
 The house is data: persona folders, work/, run records, cards and the SQLite state. [The House](house.md#the-house) lists every file and what writes it. bots.yaml is written only from the Settings page ([Settings Page](settings-page.md)).
 

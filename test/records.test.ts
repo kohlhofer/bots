@@ -152,6 +152,9 @@ test("readRecord reads one record straight from its day, and is undefined for a 
 	assert.equal(readRecord(runs, "2026-11-05", "a")?.persona, "ops");
 	assert.equal(readRecord(runs, "2026-11-04", "a"), undefined, "the wrong day");
 	assert.equal(readRecord(runs, "2026-11-05", "../2026-11-05/a"), undefined, "no path in an id");
+	assert.equal(readRecord(runs, "../2026-11-05", "a"), undefined, "no path in a date");
+	fs.writeFileSync(path.join(runs, "2026-11-05", "b.json"), JSON.stringify({ id: "other", persona: "ops", started: "2026-11-05T09:00:00" }));
+	assert.equal(readRecord(runs, "2026-11-05", "b"), undefined, "a file that holds another id is not this record");
 });
 
 test("clearedIn counts the stubs of this run's own bots.clear entries that are still out of the model's context", () => {
@@ -165,4 +168,18 @@ test("clearedIn counts the stubs of this run's own bots.clear entries that are s
 	// A compaction that keeps from entry 4 on, placed before or after the clear in the entries, drops the target 3 either way.
 	const compaction = { id: 5, kind: "pi.compaction", head: 4 } as unknown as EntryRecord;
 	for (const entries of [[clear(10, [stub(3, 4000), stub(4, 1000)]), compaction], [compaction, clear(10, [stub(3, 4000), stub(4, 1000)])]]) assert.deepEqual(clearedIn(entries, "r1"), { results: 1, bytes: 1000 });
+});
+
+test("a record's folder is the date `started` was written with, whatever this computer's zone is now; patchRecord says when it misses", () => {
+	const runs = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-recpath-"));
+	const rec = { ...JSON.parse(live), id: "run_zone", persona: "ops", started: "2026-12-05T00:30:00.000+14:00" } as RunRecord;
+	assert.equal(recordPath(runs, rec), path.join(runs, "2026-12-05", "run_zone.json"), "the written local date, not this zone's (2026-12-04 here)");
+	writeRecord(runs, rec);
+	assert.equal(patchRecord(runs, "run_zone", rec.started, { summary: "patched" }), true);
+	assert.equal(readRecord(runs, "2026-12-05", "run_zone")?.summary, "patched");
+	assert.deepEqual(fs.readdirSync(runs), ["2026-12-05"], "no copy in another day's folder");
+	assert.equal(patchRecord(runs, "run_none", rec.started, { summary: "x" }), false, "a miss is told, and writes nothing");
+	assert.deepEqual(fs.readdirSync(path.join(runs, "2026-12-05")), ["run_zone.json"]);
+	const utc = "2026-12-05T12:00:00.000Z";
+	assert.equal(recordPath(runs, { id: "r", started: utc }), path.join(runs, localDate(Date.parse(utc)), "r.json"), "a UTC time falls back to this zone's date");
 });

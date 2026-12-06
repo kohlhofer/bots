@@ -7,19 +7,20 @@
 // The script is attacker-writable text until the owner reads it, so what he approves is bound by a hash over everything the
 // card shows, and it must be plain visible ASCII of a size a person can read: a character that could hide what the text
 // says, or a screenful of blank lines before the part that matters, is refused rather than shown.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
-import { askedLine, canonical, isObj, isOrigin, isStr, isStrs, readCardFile } from "./approval.ts";
+import { askedLine, canonical, isOrigin, isStr, isStrs, readCardFile } from "./approval.ts";
 import { DEFAULT_LIMITS, formatDuration, type LimitDefaults } from "./config.ts";
 import { unified } from "./diff.ts";
-import type { Origin } from "./gate.ts";
-import { PERSONA, split, ulid, type House } from "./house.ts";
+import { syncDir, writeAtomic } from "./fsx.ts";
+import { viaOutcome, type Origin } from "./gate.ts";
+import type { CardKind } from "./cards.ts";
+import { frontmatterDoc, PERSONA, split, TOKEN, ulid, type House, type Meta } from "./house.ts";
 import { DEFAULT_JOB_TIMEOUT_MS, parseCron, parsePersona, type Persona } from "./persona.ts";
 import { localIso } from "./records.ts";
-import { escapeControls } from "./text.ts";
-import { type Owner } from "./owner.ts";
+import { escapeControls, isObj, sha256, truncateBytes } from "./text.ts";
+import { cap, type Owner } from "./owner.ts";
 import { dropAnswered } from "./pending-cards.ts";
 import { markPersonaWrite } from "./persona-edits.ts";
 
@@ -93,7 +94,6 @@ export type ScriptCard = {
 	note?: string;
 };
 
-export const sha256 = (bytes: string | Buffer): string => createHash("sha256").update(bytes).digest("hex");
 
 const dirs = (house: House) => ({ pending: path.join(house.runsDir(), "proposals", "script", "pending"), done: path.join(house.runsDir(), "proposals", "script", "done") });
 export const scriptsDir = (root: string): string => path.join(root, "scripts");
@@ -168,36 +168,7 @@ export function readScriptCard(house: House, id: string): { card: ScriptCard; do
 }
 
 /** writeAtomic, with the file and its folder synced: an answer recorded here must survive a power cut ahead of what it changes. `beforeRename` runs after the temp file is written and before it replaces `dest`. */
-export function writeDurable(dest: string, text: string, beforeRename?: () => void): void {
-	const dir = path.dirname(dest);
-	fs.mkdirSync(dir, { recursive: true });
-	const tmp = path.join(dir, `.${path.basename(dest)}.${ulid()}.tmp`);
-	try {
-		const fd = fs.openSync(tmp, "wx", 0o644);
-		try {
-			fs.writeFileSync(fd, text);
-			fs.fsyncSync(fd);
-		} finally {
-			fs.closeSync(fd);
-		}
-		// A last look at what the rename is about to replace: a throw here leaves dest as it was.
-		beforeRename?.();
-		fs.renameSync(tmp, dest);
-	} catch (err) {
-		fs.rmSync(tmp, { force: true });
-		throw err;
-	}
-	syncDir(dir);
-}
-
-function syncDir(dir: string): void {
-	const fd = fs.openSync(dir, "r");
-	try {
-		fs.fsyncSync(fd);
-	} finally {
-		fs.closeSync(fd);
-	}
-}
+export const writeDurable = (dest: string, text: string, beforeRename?: () => void): void => writeAtomic(dest, text, { mode: 0o644, fsync: true, beforeRename });
 
 export const writeScriptCard = (house: House, c: ScriptCard) => writeDurable(path.join(dirs(house).pending, `${c.id}.json`), JSON.stringify(c, null, 2));
 
@@ -388,9 +359,8 @@ const sameExceptJobs = (a: Persona, b: Persona): boolean => JSON.stringify({ ...
  * here, and the loader is what enforces the rules of bots.jobs.
  */
 export function withJob(raw: string, persona: string, entry: JobEntry | Record<string, unknown>, owner: Owner, limits: LimitDefaults = DEFAULT_LIMITS): { text: string; parsed: Persona } {
-	const { yaml, body } = split(raw);
+	const { yaml, body, doc } = frontmatterDoc(raw);
 	const before = parsePersona(persona, raw, {}, limits);
-	const doc = YAML.parseDocument(yaml);
 	if (doc.errors.length) throw new Error("persona.md's frontmatter could not be read");
 	const bots = doc.get("bots", true);
 	if (bots === undefined || (YAML.isScalar(bots) && bots.value === null)) doc.set("bots", doc.createNode({ jobs: [entry] }));
@@ -613,4 +583,164 @@ export function scriptCardJson(house: House, c: ScriptCard, name: (id: string) =
 		asked_at: c.asked_at,
 		approved: !!c.approved_at,
 	};
+}
+
+export type ScriptCardsEnv = {
+	house: House;
+	now(): number;
+	log(line: string): void;
+	limits: LimitDefaults;
+	name(id: string): string;
+	notice(text: string, id?: string, about?: string): void;
+	emit(type: string, persona: string | null, run: string | null, data: unknown): void;
+	kick(): void;
+	/** Writes a message from bots into an inbox, tells the pages and kicks (Runtime.deliver). */
+	deliver(meta: Meta, body: string): void;
+	/** Why an installed script could not run as a job now (src/jobs.ts scriptProblem), or undefined. */
+	problem(script: string): string | undefined;
+};
+
+/** The owner's answer to a script card and what follows it: the install, the persona told, the sweep after a crash. */
+export class ScriptCards {
+	private env: ScriptCardsEnv;
+
+	constructor(env: ScriptCardsEnv) {
+		this.env = env;
+	}
+
+	/** The kind as the Approvals list and the runtime's answer see it. */
+	kind(): CardKind<ScriptCard> {
+		const env = this.env;
+		return {
+			kind: "script",
+			id: /^script_[0-9A-Z]{26}$/,
+			pending: () => readPendingScriptCards(env.house),
+			json: (c) => scriptCardJson(env.house, c, env.name, env.now(), env.limits),
+			who: (c) => ({ persona: c.persona, run: c.run }),
+			notice: (c) => ({ text: scriptCardNotice(c, env.name, env.house.owner.id), id: `script-card-${c.id}` }),
+			answer: (id, decision, body) => this.answer(id, decision, body),
+		};
+	}
+
+	/** When an approved script card added each job (persona/job), from the answered cards: read once, then kept up to date. */
+	private jobsAdded?: Map<string, number>;
+	jobAddedAt(): Map<string, number> {
+		if (!this.jobsAdded) {
+			this.jobsAdded = new Map();
+			// A pending card with an answer counts too: a crash after the job went in, before the card was finished. A partial ending (script installed, job not added) is stored as approved but added no job, as the live path in complete says.
+			for (const c of [...readDoneScriptCards(this.env.house), ...readPendingScriptCards(this.env.house)]) if (c.job && c.approved_at && (c.decision === undefined || c.decision === "approved") && (c.ending === undefined || c.ending.outcome === "installed")) this.jobsAdded.set(`${c.persona}/${c.job.id}`, Date.parse(c.approved_at));
+		}
+		return this.jobsAdded;
+	}
+
+	/** Test hook for the crash tests, off unless set: killed right after this step of an approval. */
+	private exit(step: string): void {
+		if (process.env.BOTS_TEST_SCRIPT_EXIT === step) process.kill(process.pid, "SIGKILL");
+	}
+
+	/** Tells the persona how its card ended, as a `mcp-result` from bots in the thread of whoever asked. */
+	private tell(c: ScriptCard, e: Ending): void {
+		const id = `script-result-${c.id}`;
+		if (!fs.existsSync(this.env.house.personaDir(c.persona)) || this.env.house.exists(c.persona, id)) return;
+		const thread = c.origin.thread && TOKEN.test(c.origin.thread) ? c.origin.thread : id;
+		const origin = { from: c.origin.from, thread: c.origin.thread, quote: c.origin.quote, card: c.id, tool: `script/${c.name}`, outcome: e.outcome , ...viaOutcome(c.origin) };
+		this.env.deliver({ id, from: "bots", to: c.persona, thread, hop: c.origin.hop, created: new Date(this.env.now()).toISOString(), kind: "mcp-result", origin }, truncateBytes(e.message, 16 * 1024));
+	}
+
+	/** The ending goes on the pending card first, so a kill between the steps below finishes this ending and no other. */
+	private end(c: ScriptCard, e: Ending): void {
+		c.ending = e;
+		writeScriptCard(this.env.house, c);
+		this.finishEnding(c);
+	}
+
+	private finishEnding(c: ScriptCard): void {
+		const e = c.ending!;
+		this.tell(c, e);
+		if (e.alex) this.env.notice(e.alex, `script-end-${c.id}`, c.persona);
+		this.exit("told");
+		finishScriptCard(this.env.house, c, e.decision, e.note, this.env.now());
+		this.env.emit("approval.removed", c.persona, c.run, { id: c.id });
+		this.env.log(`EVENT script-card-end ${c.id} ${c.name} ${e.outcome}`);
+		this.env.kick();
+	}
+
+	/** The card went stale before anything was installed: the persona hears why, the owner hears, nothing runs. */
+	private stale(c: ScriptCard, why: string): { status: number; body: unknown } {
+		this.end(c, { decision: "stale", outcome: "stale", note: why, message: `Script ${c.name} was not installed: ${escapeControls(why)}.`, alex: `${this.env.name(c.persona)}'s script ${c.name} was not installed: ${truncateBytes(escapeControls(why), 500)}` });
+		return { status: 409, body: { error: `this card is out of date: ${why}` } };
+	}
+
+	/**
+	 * The owner's answer to a script card. Synchronous from his answer to the card being finished, so nothing else in the process can
+	 * see it half done; a crash leaves approved_at or the ending for the sweep. Approving executes nothing.
+	 */
+	answer(id: string, decision: string, body: Record<string, unknown>): { status: number; body: unknown } {
+		const found = readScriptCard(this.env.house, id);
+		if (!found) return { status: 404, body: { error: `no pending approval ${id}` } };
+		const c = found.card;
+		// Answering again the way it was answered is idempotent.
+		if (found.done) return (decision === "once" && c.decision === "approved" && body.hash === c.hash) || (decision === "reject" && (c.decision === "rejected" || c.decision === "stale")) ? { status: 200, body: { ok: true, already: true } } : { status: 404, body: { error: `no pending approval ${id}` } };
+		if (c.ending) return { status: 409, body: { error: "this script card is already answered" } };
+		if (decision === "reject") {
+			if (c.approved_at) return { status: 409, body: { error: "this script is already approved" } };
+			// Dismissing a card that went stale is not a refusal: the persona hears it went stale, and may propose again.
+			const why = staleReason(this.env.house, c, this.env.limits);
+			if (why) {
+				this.stale(c, why);
+				return { status: 200, body: { ok: true, stale: true } };
+			}
+			const note = typeof body.message === "string" && body.message.trim() ? escapeControls(body.message.trim()) : undefined;
+			this.end(c, { decision: "rejected", outcome: "refused", note, message: note ? `${cap(this.env.house.owner.name)} refused script ${c.name} and gave this reason: ${note}` : `${cap(this.env.house.owner.name)} refused script ${c.name} and gave no reason.` });
+			return { status: 200, body: { ok: true } };
+		}
+		if (typeof body.hash !== "string") return { status: 400, body: { error: "approving a script needs its hash" } };
+		if (body.hash !== c.hash) return { status: 409, body: { error: "this is not the card you saw; reload the page and look again" } };
+		if (!c.approved_at) {
+			const why = staleReason(this.env.house, c, this.env.limits);
+			if (why) return this.stale(c, why);
+			try {
+				c.persona_after = personaAfter(this.env.house, c, this.env.limits);
+			} catch (err) {
+				return this.stale(c, `the job can no longer be added: ${(err as Error).message}`);
+			}
+			c.approved_at = localIso(this.env.now());
+			writeScriptCard(this.env.house, c);
+			this.exit("approved");
+		}
+		return this.complete(c);
+	}
+
+	/** Installs an approved card and finishes it. Safe to run again after a crash: each step looks at what is on disk first. */
+	private complete(c: ScriptCard): { status: number; body: unknown } {
+		const r = applyScriptCard(this.env.house, c, this.env.limits, (s) => this.env.problem(s), (step) => this.exit(step));
+		if (r.outcome === "stale") return this.stale(c, r.note ?? "it changed");
+		if (r.outcome === "failed") {
+			const why = r.note ?? "the install failed";
+			this.end(c, { decision: "failed", outcome: "failed", note: why, message: `Script ${c.name} was approved but ${escapeControls(why)}.`, alex: `${this.env.name(c.persona)}'s script ${c.name} was approved but ${truncateBytes(escapeControls(why), 500)}` });
+			return { status: 500, body: { error: why } };
+		}
+		const job = c.job ? (r.note ? ` ${r.note}.` : ` Job ${c.job.id} is added to your persona.md on cron ${c.job.cron}; it starts at its next fire.`) : "";
+		if (c.job && r.outcome === "installed" && c.approved_at) this.jobAddedAt().set(`${c.persona}/${c.job.id}`, Date.parse(c.approved_at));
+		this.end(c, {
+			decision: "approved",
+			outcome: r.outcome,
+			note: r.note,
+			message: `Script ${c.name} is installed at scripts/${c.name} (sha256 ${c.sha256}).${job} It runs only at a job's cron fire.`,
+			...(r.note ? { alex: `${this.env.name(c.persona)}'s script ${c.name} is installed, but ${truncateBytes(escapeControls(r.note), 500)}` } : {}),
+		});
+		return { status: 200, body: { ok: true, installed: true, ...(r.note ? { note: r.note } : {}) } };
+	}
+
+	/** Finishes what the last process left. A card nobody answered is left alone: only the owner answers it. */
+	reconcile(): void {
+		for (const c of readPendingScriptCards(this.env.house)) {
+			try {
+				if (c.ending) this.finishEnding(c);
+				else if (c.approved_at) this.complete(c);
+			} catch (err) {
+				this.env.log(`ERROR script card ${c.id}: ${(err as Error).message}`);
+			}
+		}
+	}
 }

@@ -5,10 +5,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { piArgs, writeAgentDir } from "../src/build.ts";
-import { budgetFor, compactionFor } from "../src/budget.ts";
+import { budgetFor, compactionFor, LEGACY_BUDGET } from "../src/budget.ts";
 import { loadConfig } from "../src/config.ts";
 import { buildModel, houseModels, modelKey, modelObject, modelRef, NO_MODEL, probeFor, probeModel, probeSaid, readModelKey, resolveModel, THINKING_LEVEL, keyOverPlainHttp } from "../src/model.ts";
-import { COMPACTION } from "../src/runtime.ts";
 
 const dir = () => fs.mkdtempSync(path.join(os.tmpdir(), "pibots-model-"));
 
@@ -44,7 +43,7 @@ test("the migration block gives the model object, ref, thinking level and budget
 	};
 	assert.deepEqual(modelObject(s), expected);
 	assert.deepEqual(houseModels(s, {}).getModel("omlx", "Thinklite-27B-oQ6-mtp"), expected, "the model Pi Durable looks up is the same object");
-	assert.deepEqual(compactionFor(budgetFor(s.contextWindow, s.maxTokens)), COMPACTION, "compaction and the stop lines are today's");
+	assert.deepEqual(compactionFor(budgetFor(s.contextWindow, s.maxTokens)), compactionFor(LEGACY_BUDGET), "compaction and the stop lines are today's");
 	assert.equal(migrated().sessionCompactTokens, 100_000);
 	assert.equal(s.keyFile, "omlx_key", "the key stays where it is");
 });
@@ -211,4 +210,28 @@ test("keyOverPlainHttp: a key over plain http to a host that is not this compute
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-kh-"));
 	fs.writeFileSync(path.join(dir, "bots.yaml"), "model:\n  base_url: http://models.example/v1\n  id: q\n  key_file: k\n");
 	assert.match(resolveModel(loadConfig(dir, {})).warn ?? "", /plain http/);
+});
+
+test("probeModel asks through the fetcher it is given, and words a refusal, a redirect and no answer", async () => {
+	const home = dir();
+	fs.mkdirSync(path.join(home, ".config", "bots"), { recursive: true });
+	fs.writeFileSync(path.join(home, ".config", "bots", "my_key"), "k\n", { mode: 0o600 });
+	const settings = resolveModel(withBlock("base_url: http://127.0.0.1:1/v1\nid: m\nkey_file: my_key")).settings!;
+	const env = { HOME: home };
+	const asked: string[] = [];
+	const answer = (status: number, body: unknown) => (async (url: string | URL | Request, init?: RequestInit) => {
+		asked.push(`${url} ${new Headers(init?.headers).get("authorization")}`);
+		return new Response(JSON.stringify(body), { status });
+	}) as typeof fetch;
+	assert.deepEqual(await probeModel(settings, env, answer(200, { data: [{ id: "m" }] })), { ok: true, url: "http://127.0.0.1:1/v1/models", status: 200, listed: ["m"] });
+	assert.deepEqual(asked, ["http://127.0.0.1:1/v1/models Bearer k"], "the fetcher, not the global fetch, with the key");
+	const refused = await probeModel(settings, env, answer(401, {}));
+	assert.equal(refused.ok === false && refused.kind, "refused");
+	const throws = (err: unknown) => (async () => Promise.reject(err)) as typeof fetch;
+	const redirect = await probeModel(settings, env, throws(new TypeError("fetch failed", { cause: new Error("unexpected redirect") })));
+	assert.equal(redirect.ok === false && redirect.kind, "redirect");
+	const down = await probeModel(settings, env, throws(new TypeError("fetch failed", { cause: Object.assign(new Error("x"), { code: "ECONNREFUSED" }) })));
+	assert.deepEqual(down.ok === false && [down.kind, down.code, down.why], ["down", "ECONNREFUSED", "the model's server is unreachable: ECONNREFUSED"]);
+	const slow = await probeModel(settings, env, throws(Object.assign(new Error("t"), { name: "TimeoutError" })));
+	assert.equal(slow.ok === false && slow.code, "no answer in 10 seconds");
 });

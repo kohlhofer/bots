@@ -1,4 +1,4 @@
-// The commit records across a restart (src/browser-trust.ts): a stopped form may be taken again in its own run, as in one
+// The commit records across a restart (src/browser-commits.ts): a stopped form may be taken again in its own run, as in one
 // process; a judged step reads the records once before the call and once after a words verdict; and a judge does not parse
 // records of other runs that the repeat rule can no longer see. Scratch houses and a stub in the place of the checker.
 import assert from "node:assert/strict";
@@ -6,7 +6,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { mock, test } from "node:test";
 import type { FormEntry } from "../src/browser-page.ts";
-import { appendCommit, isRepeat, makeJudge, markNotSent, readCommits, REPEAT_MS, sentKey, type CheckStep, type Commit, type JudgeEnv, type Judged, type Outcome, type StepMeta } from "../src/browser-trust.ts";
+import { appendCommit, isRepeat, markNotSent, readCommits, REPEAT_MS, type Commit, type Outcome } from "../src/browser-commits.ts";
+import { makeJudge, type JudgeEnv, type Judged, type StepMeta } from "../src/browser-judge.ts";
+import { sentKey, type CheckStep } from "../src/browser-check.ts";
 import type { House } from "../src/house.ts";
 import { makeHouse, persona } from "./helpers.ts";
 

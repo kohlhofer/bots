@@ -811,3 +811,20 @@ test("the status route, which needs no token, says whether a model is configured
 		await rt.close();
 	}
 });
+
+test("a route that throws answers 500 with a fixed sentence; the detail, which may name a path, goes to the log", async () => {
+	const logs: string[] = [];
+	const { rt, web, call } = await setup(undefined, { log: (l) => logs.push(l) });
+	try {
+		Object.defineProperty(rt, "modelView", { get: () => { throw new Error("ENOENT: no such file, open '/Users/someone/secret/place'"); } });
+		const r = await call("/api/model");
+		assert.equal(r.status, 500);
+		const text = await r.text();
+		assert.ok(!text.includes("/Users/someone"), text);
+		assert.match(text, /the log says what/);
+		assert.ok(logs.some((l) => l.includes("/api/model failed") && l.includes("/Users/someone/secret/place")));
+	} finally {
+		await web.close();
+		await rt.close();
+	}
+});

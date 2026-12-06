@@ -10,7 +10,7 @@ import { parseConfig } from "../src/config.ts";
 import { parsePersona } from "../src/persona.ts";
 import { localDate, readDay } from "../src/records.ts";
 import { changeOps } from "../src/settings-fields.ts";
-import { chargeTo, KEEP_DAYS, levelOf, meterModels, reachedNotice, Spend, spendFile, useOf, useOfPiEvent, type Use } from "../src/spend.ts";
+import { chargeTo, KEEP_DAYS, levelOf, meterModels, reachedNotice, SessionOwners, Spend, spendFile, useOf, useOfPiEvent, type Use } from "../src/spend.ts";
 import { makeHouse, message, openRuntime, persona, sleep, until } from "./helpers.ts";
 
 const answers: FauxResponseFactory = async () => fauxAssistantMessage([fauxText("Done.")]);
@@ -157,4 +157,61 @@ test("a persona's own cap holds only its work; a request an agent passed on over
 	assert.ok(!recs(house.root).some((r) => r.persona === "ops"), "ops waits");
 	assert.ok(house.exists(house.owner.id, `spend-ops-day-${today()}`));
 	await rt.close();
+});
+
+test("a count that does not parse is moved aside, and its day's and month's caps count as reached until they turn, across a restart", () => {
+	const file = scratch();
+	fs.writeFileSync(file, '{"v":1,"days":{"2026-12-0');
+	let now = new Date(2026, 11, 4, 12).getTime();
+	const s = new Spend(file, () => now);
+	assert.ok(s.quarantined && fs.existsSync(s.quarantined), "the bad file is kept beside");
+	assert.match(path.basename(s.quarantined!), /^spend\.json\.corrupt-/);
+	assert.equal(s.reached({}), undefined, "no caps, nothing held");
+	assert.deepEqual(s.reached({ daily: 1000 }), { scope: "house", period: "day", used: 0, cap: 1000, unknown: true });
+	assert.equal(s.view({ daily: 1000 }, []).today.level, "reached");
+	assert.match(reachedNotice(s.reached({ daily: 1000 })!, () => ""), /did not parse/);
+	s.add("ops", { tokens: 5, cost: 0 });
+	const again = new Spend(file, () => now);
+	assert.equal(again.quarantined, undefined, "read back whole");
+	assert.equal(again.reached({ persona: () => 1000 }, "ops")?.unknown, true, "still held after a restart");
+	now = new Date(2026, 11, 5, 9).getTime();
+	assert.equal(again.reached({ daily: 1000 }), undefined, "the next day is counted from its start");
+	assert.equal(again.reached({ monthly: 1000 })?.period, "month", "the month is still unknown");
+	now = new Date(2027, 0, 1, 9).getTime();
+	assert.equal(again.reached({ daily: 1000, monthly: 1000 }), undefined, "a new month is whole");
+});
+
+test("a spend.json that does not parse holds unattended work at a cap, with one notice; the owner's message still runs", async () => {
+	const house = makeHouse({ ops: persona("Ops."), chief: persona("Chief.") }, "monthly_tokens: 100000\n");
+	fs.writeFileSync(path.join(house.root, "runs", "spend.json"), "{");
+	message(house, "ops", "from chief", "chief");
+	const { rt, logs } = await openRuntime(house, many(answers));
+	rt.start();
+	await until(() => logs.some((l) => l.includes("EVENT spend-held ops")), 5000, "the hold");
+	const notices = fs.readdirSync(house.inbox(house.owner.id)).filter((n) => n.startsWith("corrupt-"));
+	assert.equal(notices.length, 1, "one notice");
+	assert.match(fs.readFileSync(path.join(house.inbox(house.owner.id), notices[0]), "utf8"), /did not parse.*counts as reached/s);
+	assert.equal(recs(house.root).length, 0, "nothing started");
+	message(house, "ops", "do it anyway");
+	await until(() => recs(house.root).some((r) => r.status === "succeeded" && r.persona === "ops"), 10_000, "the owner's run");
+	await rt.close();
+});
+
+test("SessionOwners: a session is learned from the live conversations once, and forgotten when its conversation leaves the index", async () => {
+	const owners = new SessionOwners();
+	const sessions: Record<string, { session?: string; persona?: string }> = { c1: { session: "s1", persona: "ops" }, c2: { session: "s2", persona: "chief" }, c3: {} };
+	let live = ["c1", "c2", "c3"];
+	const reads: string[] = [];
+	const ask = (sid: string) => owners.ownerOf(sid, async () => live, async (c) => (reads.push(c), sessions[c]));
+	assert.equal(await ask("s1"), "ops");
+	assert.equal(await ask("s2"), "chief");
+	assert.deepEqual(reads, ["c1", "c2", "c3"], "each conversation is read once");
+	assert.deepEqual(owners.size, { sessions: 2, conversations: 3 });
+	// c1 ends and c4 starts: the next unknown session drops c1's and learns c4's.
+	live = ["c2", "c3", "c4"];
+	sessions.c4 = { session: "s4", persona: "ops" };
+	assert.equal(await ask("s4"), "ops");
+	assert.deepEqual(owners.size, { sessions: 2, conversations: 3 });
+	assert.equal(await ask("s1"), undefined, "a session whose conversation is gone has no owner");
+	assert.deepEqual(reads, ["c1", "c2", "c3", "c4"]);
 });

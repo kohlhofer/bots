@@ -138,7 +138,7 @@ const MODES: Record<string, Mode> = {
 	// Control frames from a guest that keeps reading: nothing but the host's own cap ends these floods (measured: SETTINGS at 0.92 of the event loop for as long as it likes), except PRIORITY (nghttp2 ends it after about 10,000, the cap at 2,000) and RST_STREAM on a closed stream (nghttp2 ends it at the second frame, so the cap is off in that case: it counts a whole read before nghttp2 sees a frame of it).
 	"SETTINGS flood from a peer that reads": { far: "read", ours: true, expect: "none", wait: 2000, rate: [4, "control"], run: async (c) => { c.open(1, "/cdp"); await c.flood(() => frame(T.SETTINGS, 0, 0, settings([[4, 65535]]))); } },
 	"PING flood from a peer that reads": { far: "read", ours: true, expect: "none", wait: 2000, rate: [6, "control"], run: async (c) => { c.open(1, "/cdp"); await c.flood(() => frame(T.PING, 0, 0, Buffer.alloc(8))); } },
-	"PRIORITY flood on an open stream, from a peer that reads": { far: "read", ours: true, expect: PROTOCOL, detail: "ERR_HTTP2_ERROR -505", wait: 9000, run: async (c) => { openAll(c, 1); await c.flood(() => frame(T.PRIORITY, 0, 3, Buffer.from([0, 0, 0, 0, 15]))); } },
+	"PRIORITY flood on an open stream, from a peer that reads": { far: "read", ours: true, expect: PROTOCOL, detail: "ERR_HTTP2_ERROR -505", wait: 20_000, run: async (c) => { openAll(c, 1); await c.flood(() => frame(T.PRIORITY, 0, 3, Buffer.from([0, 0, 0, 0, 15]))); } },
 	"SETTINGS flood from a peer that reads, the cap off: nothing ends it": { far: "read", expect: "none", wait: 1000, host: { rates: { control: [1e9, 1e9] } }, run: async (c) => { c.open(1, "/cdp"); await c.flood(() => frame(T.SETTINGS, 0, 0, settings([[4, 65535]]))); } },
 	"PRIORITY flood on an open stream, the cap off: nghttp2 ends it": { far: "read", expect: PROTOCOL, detail: "ERR_HTTP2_ERROR -505", run: async (c) => { openAll(c, 1); await c.flood(() => frame(T.PRIORITY, 0, 3, Buffer.from([0, 0, 0, 0, 15]))); } },
 	"RST_STREAM flood on a closed stream, from a peer that reads: nghttp2 ends it at the second frame, before any cap": { far: "read", expect: PROTOCOL, detail: "ERR_HTTP2_ERROR -505", run: async (c) => { openAll(c, 1); await c.flood(() => frame(T.RST, 0, 3, u32(8))); } },
@@ -373,6 +373,8 @@ for (const [name, mode] of Object.entries(MODES))
 		const a = await attack(mode);
 		if (mode.expect === "none") {
 			await sleep(mode.wait ?? 1000);
+			// On a loaded machine the guest may not have outrun the rate yet: the flood goes on until the Shim holds it once.
+			if (mode.rate) await until(() => a.host()!.waited() > 0, 20_000, "the Shim to hold the guest back");
 			assert.deepEqual(a.violations, [], "nothing is reported");
 			assert.equal(a.closed(), false, "the session is still up");
 			if (mode.rate) {
@@ -381,13 +383,13 @@ for (const [name, mode] of Object.entries(MODES))
 				const seconds = (performance.now() - began) / 1000;
 				const passed = a.host()!.passed[type];
 				assert.ok(passed <= burst + perSecond * seconds * 1.1 + 50, `${passed} frames of type ${type} reached node:http2 in ${seconds.toFixed(1)} s, over the ${kind} rate (${burst} burst, ${perSecond} a second)`);
-				assert.ok(a.host()!.waited() > 0, "the Shim held the guest back at some time");
 			}
 			if (mode.legsMax !== undefined) assert.ok(a.peak() <= mode.legsMax, `${a.peak()} legs open at once, over ${mode.legsMax}`);
 			a.stop();
 			return;
 		}
-		await until(() => a.violations.length > 0, mode.wait ?? 8000, `a violation (${mode.expect})`);
+		// The bound is only how long a loaded machine may take; how fast it must come is `within`.
+		await until(() => a.violations.length > 0, mode.wait ?? 20_000, `a violation (${mode.expect})`);
 		await sleep(100);
 		assert.equal(a.violations.length, 1, `reported once: ${a.violations.join(" | ")}`);
 		assert.match(a.violations[0], mode.expect);

@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import os from "node:os";
 import { test } from "node:test";
 import { aboutNote, aboutSection } from "../src/about.ts";
-import { CHECKER_PROMPT } from "../src/browser-trust.ts";
+import { CHECKER_PROMPT } from "../src/browser-check.ts";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
 import type { House, Message, UiMeta } from "../src/house.ts";
 import { cap, type Owner } from "../src/owner.ts";
@@ -121,11 +121,11 @@ function renders(ALEX: Owner): Record<string, string> {
 }
 
 const PINS: Record<string, string> = {
-	"guide": "f421166629c9175e25a67658d19a732b0d2f7a3e30934e2123ffbcd30e387043",
-	"houseFresh": "ce36aa87b38d0ca06ae74edbc1a77493094beb174b2fe95ab70ff3e81b864a14",
-	"houseContinuous": "55763efb2902ad89ddbf7a7c454683ab9953cd19bd7265b127e203ac745a2df2",
-	"houseMac": "159d8413637255ba74ac43900d0f4fe3f062a71583635e5f2b60835a8decaab6",
-	"houseContainer": "4a02130704c95b45cf9f1236029e01cd1fd7977103897b1f0ea82e0de487d0bd",
+	"guide": "3aea1307a32b706fe41b786901a02ca70d3231232ff2d9111e8d593030344dc9",
+	"houseFresh": "fb2c7bb69fe9adbf22e44afe438103bea3d0179bdb8b8c41b34b24c41ebce515",
+	"houseContinuous": "ea906bd61f4c28023544c6857aedbea55b81c85364a7f2f0244a75e4bbf14bdd",
+	"houseMac": "8a75fbbd93df02578f0b535b70af3781f59ff40c08a670c18ccb3c2a05dbcea4",
+	"houseContainer": "0eaaf007fdbc24aa247314d150f167c87f1634778fc8c5a92991d92a8c653435",
 	"houseNoShell": "22320aada4db07e72a63133fa43bb41170953429a89425f86ddb606ae605dbc6",
 	"worker": "68631b658b0da46a763c0464930260086c4d14a76b5ec58664f0c96fefbd2f95",
 	"JOB_FRAME": "1bdcc5b52855b37da661733dc5b7620fbe09b1348a2c1f297a4ca18cf8e5220d",
@@ -170,11 +170,11 @@ const PINS: Record<string, string> = {
 
 /** A house with no name set: the owner is "the owner", the id `owner`. */
 const PINS_NEW: Record<string, string> = {
-	"guide": "411d605068bac6f1bda53d8406bb23e3792dd0b70abfe2fbfc370ba24e855302",
-	"houseFresh": "48fb2cf187b4663fdefbe5098ba8d1344f71e0a666c58d53798db5a2f4aceddb",
-	"houseContinuous": "3a56c942fe287c4071f3ec8aa81e435acdcbf5caa251c145558035aee1aed7c2",
-	"houseMac": "353f8116bbcada544000a219bf3ec129347bf4600a7ed8b6a306489be6e31bb9",
-	"houseContainer": "7dbff0422a9b9eb7955c06b44b6f95c61d4006f000a8d26ffcd9956117290210",
+	"guide": "4f42dc9730322b38f20aba73eccbab76e5862f8c4a4451d9e0724b602e682f0c",
+	"houseFresh": "be6c6085873fdf26ec99be9a865219c75f8d8ce646df79caeb2f1513661ad900",
+	"houseContinuous": "bba2ce4bc3b496ee57f5a386bd4cab754a94ebbd5e667e2877e7a43834de2075",
+	"houseMac": "bb5962a8bffe8539922b56b55d6a7796ae8832cf873475053a93f60bfa39c6a8",
+	"houseContainer": "79b2ac505bc2701cc9d88a1b70f1ba3e800c8ee7c503a473c2d55de575ea8fcb",
 	"houseNoShell": "cbcde93ede31b9b8149ea4aec81b820e0f59b12439c3e11093ede5fc77dd6c52",
 	"worker": "89f9770880ea4ea55faeb8bf2cfba820af4079691c1b373b77397296e0bf6117",
 	"JOB_FRAME": "0c6c3f3d6ead04a16c94406f405ff03929cbaead6dd70190e36cb0e608d999fc",
@@ -354,9 +354,9 @@ for (const [label, owner, yaml, legacy] of [["Alex", ALEX, "", true], ["the owne
 /** What a persona that holds shell and build is told on a Linux computer: pinned beside the Mac's, which does not move. */
 const linuxHouse = (owner: Owner) => houseSection(owner, [...all], 16000, undefined, "fresh", shell, ["Connection github."], "mac", localGuides(owner), { shell: NOT_HERE.linux.shell, build: NOT_HERE.linux.build });
 const LINUX_PINS: Record<string, string> = {
-	"Alex": "b49ff6fb811c4fce216c61773d10898ce6e4944c4bd2f345e3a1e4497c336a9f",
-	"the owner": "b9506df1539bf23e5b02cedaa69315e799460c65205ed338f630b73003600a68",
-	"Sam": "44e9ffc4ac45f780f074e9bc1ba6f8cbb15a1d39cb0ea35d043a1cd115317cd5",
+	"Alex": "1a5832f3d9e2611e9302ea7747b6aa4edccad134497ba741b158e0e692bc6cf2",
+	"the owner": "c7fd102c657d21ec6b4731bd47c3200216c82ff1eecc0c688a1adf68e404f5ed",
+	"Sam": "073cfa02553ef06368eef54c926ee8cc21cea1d3934935700fe4e9c30308157d",
 };
 for (const [label, owner] of [["Alex", ALEX], ["the owner", THE_OWNER], ["Sam", SAM]] as const) {
 	test(`the house section of a persona whose shell and build cannot run here is pinned for ${label}, and a container shell is told the same`, () => {

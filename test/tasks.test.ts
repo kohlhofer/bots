@@ -593,9 +593,9 @@ test("a rerun of task_complete after a crash finds its own write: one completion
 
 test("isApprovalResult raises an Alex task only: a persona's task is ordinary", () => {
 	const m = (creator: string) => ({ meta: { id: "x", from: "bots", to: "p", thread: "t", hop: 0, created: "", kind: "task", plugin: "tasks", data: { id: "A", attempt: 1, creator }, ...(creator === "alex" ? { owned: true as const } : {}) }, body: "", path: "" });
-	assert.equal(isApprovalResult(m("alex"), "alex"), true);
-	assert.equal(isApprovalResult(m("chief"), "alex"), false);
-	assert.equal(isApprovalResult({ ...m("alex"), meta: { ...m("alex").meta, from: "chief" } }, "alex"), false, "only bots writes the kind");
+	assert.equal(isApprovalResult(m("alex")), true);
+	assert.equal(isApprovalResult(m("chief")), false);
+	assert.equal(isApprovalResult({ ...m("alex"), meta: { ...m("alex").meta, from: "chief" } }), false, "only bots writes the kind");
 });
 
 test("the task API: bearer auth, create, answer, review, assign, cancel, and validation errors", async () => {

@@ -8,7 +8,8 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { writeAtomic, type House } from "./house.ts";
+import type { House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { ADMIN, effectiveRunsOn, type Persona } from "./persona.ts";
 import { WORKSPACE_DEFAULTS } from "./workspace-limits.ts";
 import { CONDA_HOSTS } from "./ws-tools.ts";

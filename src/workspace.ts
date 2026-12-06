@@ -22,12 +22,13 @@ import fs from "node:fs";
 import net, { type Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { FIRST_BYTE_MS, MAX_GUEST_CONNECTIONS, MAX_PROXIED, START_MS } from "./browser.ts";
+import { FIRST_BYTE_MS, IMAGE_DIGEST, LEG_SLACK, MAX_GUEST_CONNECTIONS, MAX_PROXIED, START_MS } from "./browser.ts";
+import { CLI_ENV, ContainerCli, flat, realOr, sweepDirs, waitUntil } from "./container-cli.ts";
 import { serveGuest } from "./browser-mux.ts";
 import { createEgress, MAX_BYTES } from "./egress.ts";
 import { ulid, type House } from "./house.ts";
 import { killTree } from "./sandbox.ts";
-import { Control, flat, gitConfig, gitIdentity, guestSecrets, maskSecrets, mountArgs, notRun, SENTENCES, SHELL_IMAGE, type Leg, type RunOptions, type ShellBoxes } from "./shell-container.ts";
+import { Control, gitConfig, gitIdentity, guestSecrets, maskSecrets, mountArgs, notRun, SENTENCES, SHELL_IMAGE, type Leg, type RunOptions, type ShellBoxes } from "./shell-container.ts";
 import type { ShellSpec } from "./shell-box.ts";
 import { SLOTS, WORKSPACE_DEFAULTS } from "./workspace-limits.ts";
 import { TOOLS_GUEST } from "./ws-tools.ts";
@@ -54,7 +55,6 @@ export const TMPFS_MB = 1024;
 /** The first proxy port of the guest's slots (slot n listens on base + n), and the first of the connection proxy's legs. */
 const PROXY_BASE = 3128;
 const CONN_BASE = 3200;
-const LEG_SLACK = 8;
 const CHOWN_MS = 60_000;
 /** How long a slot waits for the guest to say it is free before it is given again anyway. */
 const FREE_MS = 10_000;
@@ -140,6 +140,8 @@ const refused = (why: string) => Object.assign(new Error(why), { name: "Refused"
 
 export class Workspaces {
 	private boxes: ShellBoxes;
+	/** The container CLI: volumes, removal and the reap. Its probe is the container shell's (`boxes.probe`). */
+	private cli: ContainerCli;
 	private opts: WorkspaceOptions;
 	private live = new Map<string, Ws>();
 	private starting = new Map<string, Promise<Ws>>();
@@ -149,6 +151,8 @@ export class Workspaces {
 		this.boxes = boxes;
 		this.opts = opts;
 		this.log = boxes.options.log ?? (() => {});
+		const o = boxes.options;
+		this.cli = new ContainerCli({ what: "workspace", sentences: SENTENCES, image: IMAGE_DIGEST, cli: o.cli, platform: o.platform, stepMs: o.stepMs, log: this.log });
 	}
 
 	private get root() {
@@ -196,7 +200,7 @@ export class Workspaces {
 		return this.root;
 	}
 
-	/** Whether a persona's workspace VM is running now. */
+	/** Whether a persona's workspace VM is running now: true until a stopped one is removed. */
 	running(persona: string): boolean {
 		return this.live.has(persona);
 	}
@@ -392,7 +396,9 @@ export class Workspaces {
 		if (ws && !ws.closed && ws.cdp) return Promise.resolve(ws);
 		let p = this.starting.get(persona);
 		if (!p) {
-			p = this.start(house, persona).finally(() => this.starting.delete(persona));
+			// A VM still being removed is waited for, so two never hold the one volume.
+			const removing = ws?.closed ? ws.tearing : undefined;
+			p = (async () => (await removing, this.start(house, persona)))().finally(() => this.starting.delete(persona));
 			this.starting.set(persona, p);
 		}
 		return p;
@@ -401,17 +407,17 @@ export class Workspaces {
 	/** The volume exists, or is made (its size the cap) and given to the owner's uid. Throws a Refused. */
 	private async volume(persona: string): Promise<string> {
 		const name = this.volumeName(persona);
-		if ((await this.boxes.cli(["volume", "inspect", name])).ok) return name;
+		if ((await this.cli.run(["volume", "inspect", name])).ok) return name;
 		const size = `${this.limits(persona).diskGb}G`;
-		const made = await this.boxes.cli(["volume", "create", "-s", size, "--label", `${WS_LABEL}=1`, "--label", `bots.house=${this.boxes.house}`, "--label", `bots.persona=${persona}`, name], 30_000);
+		const made = await this.cli.run(["volume", "create", "-s", size, "--label", `${WS_LABEL}=1`, "--label", `bots.house=${this.boxes.house}`, "--label", `bots.persona=${persona}`, name], 30_000);
 		if (!made.ok) throw refused("the workspace's volume could not be made.");
 		const { uid, gid } = ids();
-		const chown = await this.boxes.cli(
+		const chown = await this.cli.run(
 			["run", "--rm", "--name", `${WS_PREFIX}init-${ulid().toLowerCase()}`, "--label", `${WS_LABEL}=1`, "--label", `bots.house=${this.boxes.house}`, "--label", `bots.boot=${this.boxes.boot}`, "--network", "none", "--no-dns", "--read-only", "--cap-drop", "ALL", "--cap-add", "CHOWN", "--progress", "none", "-v", `${name}:${GUEST_ROOT}`, SHELL_IMAGE, "chown", `${uid}:${gid}`, GUEST_ROOT],
 			CHOWN_MS,
 		);
 		if (!chown.ok) {
-			await this.boxes.cli(["volume", "rm", name]);
+			await this.cli.run(["volume", "rm", name]);
 			throw refused("the workspace's volume could not be given to the owner.");
 		}
 		this.log(`EVENT workspace ${persona}: volume ${name} made (${size})`);
@@ -419,7 +425,7 @@ export class Workspaces {
 	}
 
 	private async start(house: House, persona: string): Promise<Ws> {
-		const bin = this.boxes.cliPath();
+		const bin = this.cli.cliPath();
 		if (!bin) throw refused(SENTENCES.missing);
 		const volume = await this.volume(persona);
 		const tools = await this.opts.tools?.().catch(() => undefined);
@@ -456,7 +462,7 @@ export class Workspaces {
 				"-v", `${sock}:/run/s.sock`,
 				SHELL_IMAGE, "node", "-e", wsGuest(),
 			];
-			const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], env: { HOME: process.env.HOME ?? "/", PATH: "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" } });
+			const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], env: CLI_ENV() });
 			ws.child = child;
 			let err = "";
 			child.stderr?.on("data", (d: Buffer) => (err = (err + d).slice(-2000)));
@@ -477,13 +483,7 @@ export class Workspaces {
 	}
 
 	private connected(ws: Ws, ms: number): Promise<void> {
-		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => (clearInterval(poll), reject(refused("the workspace did not start in time."))), Math.max(0, ms));
-			const poll = setInterval(() => {
-				if (ws.cdp) (clearTimeout(timer), clearInterval(poll), resolve());
-				else if (ws.failed || ws.closed) (clearTimeout(timer), clearInterval(poll), reject(ws.failed ?? refused("the workspace did not start.")));
-			}, 20);
-		});
+		return waitUntil(() => !!ws.cdp, () => (ws.failed || ws.closed ? (ws.failed ?? refused("the workspace did not start.")) : undefined), ms, () => refused("the workspace did not start in time."));
 	}
 
 	/** The guest's one connection: first byte "M", one mux, for the VM's whole life. */
@@ -643,7 +643,7 @@ export class Workspaces {
 	/** The persona's shared ports now: its own port, where it is on this Mac, and since when. */
 	shares(persona: string): { port: number; url: string; since: string }[] {
 		const ws = this.live.get(persona);
-		return ws ? [...ws.shares].map(([port, s]) => ({ port, url: `http://127.0.0.1:${s.hostPort}/`, since: s.since })) : [];
+		return ws && !ws.closed ? [...ws.shares].map(([port, s]) => ({ port, url: `http://127.0.0.1:${s.hostPort}/`, since: s.since })) : [];
 	}
 
 	/** One connection from the Mac to a shared port: it waits its turn for a free n (a browser opens many at once). */
@@ -687,8 +687,8 @@ export class Workspaces {
 	async removeVolume(persona: string): Promise<boolean> {
 		await this.stop(persona);
 		const name = this.volumeName(persona);
-		if (!(await this.boxes.cli(["volume", "inspect", name])).ok) return true;
-		const r = await this.boxes.cli(["volume", "rm", name], 30_000);
+		if (!(await this.cli.run(["volume", "inspect", name])).ok) return true;
+		const r = await this.cli.run(["volume", "rm", name], 30_000);
 		if (r.ok) this.log(`EVENT workspace ${persona}: volume ${name} removed`);
 		return r.ok;
 	}
@@ -699,7 +699,6 @@ export class Workspaces {
 
 	private async tearDown(ws: Ws): Promise<void> {
 		ws.closed = true;
-		if (this.live.get(ws.persona) === ws) this.live.delete(ws.persona);
 		if (ws.idle) clearTimeout(ws.idle);
 		try {
 			for (const c of ws.slots) if (c) (c.control?.close(), c.egress.close());
@@ -712,10 +711,15 @@ export class Workspaces {
 			ws.server.close();
 			ws.inner.close();
 		} catch {}
-		await this.boxes.remove(ws.name);
-		const pid = ws.child?.pid;
-		if (pid && ws.child!.exitCode === null) killTree(pid, 0);
-		fs.rmSync(ws.dir, { recursive: true, force: true });
+		try {
+			await this.cli.remove(ws.name);
+			const pid = ws.child?.pid;
+			if (pid && ws.child!.exitCode === null) killTree(pid, 0);
+			fs.rmSync(ws.dir, { recursive: true, force: true });
+		} finally {
+			// Only now: until the VM is removed it is still running, and the next start waits for it.
+			if (this.live.get(ws.persona) === ws) this.live.delete(ws.persona);
+		}
 		this.log(`EVENT workspace ${ws.persona} stopped (${ws.name})`);
 	}
 
@@ -729,41 +733,10 @@ export class Workspaces {
 	 * house's socket folders with them. Only a container labelled bots.workspace=1 with this house's hash and another boot's id, named
 	 * bots-ws-, is touched. Volumes are never removed here.
 	 */
-	async reap(): Promise<number> {
-		const tmp = this.boxes.options.tmp ?? "/tmp";
-		const prefix = `${WS_SOCKET_PREFIX}${this.boxes.house.slice(0, 8)}-`;
-		try {
-			for (const name of fs.readdirSync(tmp)) {
-				if (!name.startsWith(prefix)) continue;
-				const p = path.join(tmp, name);
-				try {
-					if (fs.lstatSync(p).isDirectory()) fs.rmSync(p, { recursive: true, force: true });
-				} catch {}
-			}
-		} catch {}
-		if ((this.boxes.options.platform ?? `${process.platform}-${process.arch}`) !== "darwin-arm64" || !this.boxes.cliPath()) return 0;
-		let n = 0;
-		const work = (async () => {
-			for (const c of (await this.boxes.listed(10_000)) ?? []) {
-				if (c.labels[WS_LABEL] !== "1" || c.labels["bots.house"] !== this.boxes.house || !c.labels["bots.boot"] || c.labels["bots.boot"] === this.boxes.boot || !c.id.startsWith(WS_PREFIX)) continue;
-				await this.boxes.remove(c.id);
-				n++;
-			}
-		})();
-		let timer: NodeJS.Timeout | undefined;
-		await Promise.race([work.catch(() => {}), new Promise<void>((r) => (timer = setTimeout(r, 10_000)))]);
-		clearTimeout(timer);
-		if (n) this.log(`EVENT removed ${n} workspace containers left by the last process`);
-		return n;
+	reap(): Promise<number> {
+		sweepDirs(this.boxes.options.tmp ?? "/tmp", `${WS_SOCKET_PREFIX}${this.boxes.house.slice(0, 8)}-`);
+		return this.cli.reap({ label: WS_LABEL, house: this.boxes.house, boot: this.boxes.boot, prefix: WS_PREFIX });
 	}
 }
 
 const ids = () => ({ uid: typeof process.getuid === "function" ? process.getuid() : 501, gid: typeof process.getgid === "function" ? process.getgid() : 20 });
-
-const realOr = (p: string) => {
-	try {
-		return fs.realpathSync.native(p);
-	} catch {
-		return path.resolve(p);
-	}
-};

@@ -11,6 +11,7 @@
 // launcher reads it with sed.
 import fs from "node:fs";
 import path from "node:path";
+import { writeAtomic } from "./fsx.ts";
 
 export const DATA_FORMAT = 2;
 
@@ -65,11 +66,7 @@ export function claimFormat(house: string, by: string, now: Date, format = DATA_
 		throw new DataFormatError(`This house was last opened by ${mark.by}, which keeps its data in a newer form (data format ${mark.format}) than this bots reads (${format}). bots did not start, and nothing in the house was changed. Update bots to ${mark.by} or newer: bots update, or the installer again.`);
 	}
 	if (!mark || mark.format < format) {
-		const file = formatPath(house);
-		fs.mkdirSync(path.dirname(file), { recursive: true });
-		const tmp = `${file}.${process.pid}`;
-		fs.writeFileSync(tmp, `${JSON.stringify({ format, by, at: now.toISOString() })}\n`);
-		fs.renameSync(tmp, file);
+		writeAtomic(formatPath(house), `${JSON.stringify({ format, by, at: now.toISOString() })}\n`, { fsync: true });
 	}
 	return mark?.format;
 }

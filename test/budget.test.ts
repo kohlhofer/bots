@@ -5,10 +5,10 @@ import path from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
-import { budgetFor, compactionFor, LEGACY_BUDGET, maxTokensCeiling, PROMPT_FLOOR, RUN_HARD_TOKENS, RUN_STOP_TOKENS, roomAt, sessionDefault, STOPPED, stopFor } from "../src/budget.ts";
+import { budgetFor, compactionFor, LEGACY_BUDGET, maxTokensCeiling, PROMPT_FLOOR, roomAt, sessionDefault, STOPPED, stopFor } from "../src/budget.ts";
 import { loadConfig } from "../src/config.ts";
 import { parseModelBlock, resolveModel } from "../src/model.ts";
-import { COMPACTION, type RuntimeOptions } from "../src/runtime.ts";
+import type { RuntimeOptions } from "../src/runtime.ts";
 import { readClass } from "../src/clear.ts";
 import { keptWork as kept, localDate, readDay } from "../src/records.ts";
 import { delivered, makeHouse, message, openRuntime, persona, until } from "./helpers.ts";
@@ -16,18 +16,18 @@ import { delivered, makeHouse, message, openRuntime, persona, until } from "./he
 const entry = (kind: string, model: unknown[]) => ({ kind, model }) as unknown as EntryRecord;
 
 test("the stop and hard lines are the legacy window's", () => {
-	assert.equal(RUN_STOP_TOKENS, 131_072);
-	assert.equal(RUN_HARD_TOKENS, 131_072 + 16_384);
+	assert.equal(LEGACY_BUDGET.stop, 131_072);
+	assert.equal(LEGACY_BUDGET.hard, 131_072 + 16_384);
 });
 
 test("past stop only the tools that save work; past hard nothing", () => {
-	assert.equal(stopFor("read_file", RUN_STOP_TOKENS - 1), undefined);
-	assert.match(stopFor("read_file", RUN_STOP_TOKENS)!, /context is full\. Save what you have learned/);
-	for (const t of ["bots_remember", "bots_send", "write_file", "recall"]) assert.equal(stopFor(t, RUN_STOP_TOKENS), undefined, t);
-	assert.match(stopFor("bots_send", RUN_HARD_TOKENS)!, /nothing more fits/);
-	assert.equal(roomAt(RUN_STOP_TOKENS - 10), 10);
-	assert.equal(roomAt(RUN_STOP_TOKENS + 10), 16_384 - 10);
-	assert.equal(roomAt(RUN_HARD_TOKENS + 1), 0);
+	assert.equal(stopFor("read_file", LEGACY_BUDGET.stop - 1), undefined);
+	assert.match(stopFor("read_file", LEGACY_BUDGET.stop)!, /context is full\. Save what you have learned/);
+	for (const t of ["bots_remember", "bots_send", "write_file", "recall"]) assert.equal(stopFor(t, LEGACY_BUDGET.stop), undefined, t);
+	assert.match(stopFor("bots_send", LEGACY_BUDGET.hard)!, /nothing more fits/);
+	assert.equal(roomAt(LEGACY_BUDGET.stop - 10), 10);
+	assert.equal(roomAt(LEGACY_BUDGET.stop + 10), 16_384 - 10);
+	assert.equal(roomAt(LEGACY_BUDGET.hard + 1), 0);
 });
 
 // The faux provider measures its usage from the prompt: a long message is how a run gets a big context.
@@ -58,7 +58,7 @@ const run = async (house: ReturnType<typeof makeHouse>, promptChars: number, cal
 
 test("a run past stop has gather tools blocked, save tools allowed, and the record says so", async () => {
 	const house = makeHouse({ p: persona("P.") });
-	const { results, rec, logs } = await run(house, (RUN_STOP_TOKENS + 1000) * 4, [
+	const { results, rec, logs } = await run(house, (LEGACY_BUDGET.stop + 1000) * 4, [
 		["read_file", { path: "x.txt" }],
 		["bots_remember", { note: "kept" }],
 	]);
@@ -72,7 +72,7 @@ test("a result that would cross the stop line is cut to what is left, with detai
 	const house = makeHouse({ p: persona("P.") });
 	fs.writeFileSync(path.join(house.root, "work", "big.txt"), "y".repeat(64 * 1024));
 	// Far enough under the line that the file (a 64K-character read, about 16k tokens) does not fit either.
-	const { results, rec, logs } = await run(house, (RUN_STOP_TOKENS - 5100) * 4, [["read_file", { path: "big.txt" }]]);
+	const { results, rec, logs } = await run(house, (LEGACY_BUDGET.stop - 5100) * 4, [["read_file", { path: "big.txt" }]]);
 	assert.ok(!logs.some((l) => /stop line/.test(l)), "no warning for a run that starts under the line");
 	assert.ok(results[0].text.length < 64_000, `kept ${results[0].text.length}`);
 	const [cut] = rec.cut_results!;
@@ -86,7 +86,7 @@ test("a result that would cross the stop line is cut to what is left, with detai
 test("any other result cut at the context's edge is kept whole in work/results/, and the cut line names the file", async () => {
 	const house = makeHouse({ p: persona("P.") });
 	for (let i = 0; i < 400; i++) fs.writeFileSync(path.join(house.root, "work", `${String(i).padStart(4, "0")}-${"n".repeat(150)}.txt`), "");
-	const { results, rec } = await run(house, (RUN_STOP_TOKENS - 5100) * 4, [["list_files", {}]]);
+	const { results, rec } = await run(house, (LEGACY_BUDGET.stop - 5100) * 4, [["list_files", {}]]);
 	const m = results[0].text.match(/The whole result \(\d+ KB\) is in work\/(results\/p\/\S+\.txt): to read on, call read_file with that path and from: (\d+)\]$/);
 	assert.ok(m, results[0].text.slice(-300));
 	assert.equal(Number(m[2]), rec.cut_results![0].kept, "from is where the part shown stops");
@@ -99,7 +99,6 @@ test("the budget of the legacy window is the numbers this house has always run w
 	assert.deepEqual(budgetFor(262_144, 32_768), { reserve: 32_768, background: 65_536, keepRecent: 24_000, clear: 114_688, clearTo: 65_536, stop: 131_072, hard: 147_456 });
 	assert.deepEqual(LEGACY_BUDGET, budgetFor(262_144, 32_768));
 	assert.deepEqual(compactionFor(LEGACY_BUDGET), { enabled: true, reserveTokens: 32_768, keepRecentTokens: 24_000, backgroundTokens: 65_536 });
-	assert.deepEqual(COMPACTION, compactionFor(LEGACY_BUDGET));
 	assert.equal(sessionDefault(LEGACY_BUDGET), 100_000, "the session threshold of a house with no model block does not move");
 });
 
@@ -181,7 +180,7 @@ test("kept work is every successful, unblocked call that is no read: a tool that
 
 test("a run whose context filled and that only read ends failed with a notice that says what helps; one that saved stays succeeded and tells the next run", async () => {
 	const house = makeHouse({ p: persona("P.") });
-	const failed = await run(house, (RUN_STOP_TOKENS + 1000) * 4, [["read_file", { path: "x.txt" }], ["list_files", {}]]);
+	const failed = await run(house, (LEGACY_BUDGET.stop + 1000) * 4, [["read_file", { path: "x.txt" }], ["list_files", {}]]);
 	assert.equal(failed.rec.status, "failed");
 	assert.equal(failed.rec.outcome, "context_full");
 	assert.equal(failed.rec.error, "the run's context filled before it saved or sent anything");
@@ -191,7 +190,7 @@ test("a run whose context filled and that only read ends failed with a notice th
 	assert.match(notices[0].body, /^p's run filled its context and stopped before it saved or sent anything\. Retrying will likely stop the same way\. Tell p in chat to write its findings to a file as it goes, or split the work into smaller scheduled runs\. \(run \w+\)\s*$/);
 	// The same context with a save: succeeded, and a continuous session's next run is told.
 	const kept = makeHouse({ p: persona("P.") }, "session_compact_tokens: 900000\n");
-	message(kept, "p", "x".repeat((RUN_STOP_TOKENS + 1000) * 4));
+	message(kept, "p", "x".repeat((LEGACY_BUDGET.stop + 1000) * 4));
 	const prompts: string[] = [];
 	const { rt } = await openRuntime(
 		kept,

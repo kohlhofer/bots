@@ -11,7 +11,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { Clients } from "../plugins/mcp-server/clients.ts";
 import { AgentDesk, MAX_OPEN, MAX_PER_HOUR } from "../plugins/mcp-server/desk.ts";
-import { plugin } from "../plugins/mcp-server/index.ts";
+import { authenticate, MAX_FAILURES, plugin } from "../plugins/mcp-server/index.ts";
 import { callTool, type ToolEnv } from "../plugins/mcp-server/mcp.ts";
 import { parseVoice } from "../src/house.ts";
 import type { PluginEvent, PluginMessage, RelayOpts } from "../src/plugin-api.ts";
@@ -39,7 +39,7 @@ test("an agent is let in with a token shown once and kept as a hash; a bad or ta
 	assert.ok(!file.includes(made.token), "only a hash is written");
 	assert.equal((fs.statSync(path.join(dir, "clients.json")).mode & 0o777).toString(8), "600");
 	assert.equal(c.check(made.token)?.id, "C1");
-	assert.equal(c.check(`${made.token.slice(0, -1)}x`), undefined);
+	assert.equal(c.check(`${made.token.slice(0, -1)}${made.token.endsWith("x") ? "y" : "x"}`), undefined, "one character changed");
 	assert.equal(c.check("k".repeat(64)), undefined, "the page's token is not an agent's");
 	assert.deepEqual(c.add("claude code"), { ok: false, error: "An agent is already called claude code." });
 	assert.equal(c.add("-x").ok, false);
@@ -291,6 +291,23 @@ test("over HTTP: the owner lets an agent in, the agent's MCP client asks a bot a
 		assert.equal((await post({})).status, 401);
 		assert.equal((await post({ authorization: `Bearer ${TOKEN}` })).status, 401, "the page's token is not an agent's");
 		assert.equal((await post({ authorization: `Bearer ${made.token}`, origin: "https://evil.example" })).status, 403);
+		assert.equal((await post({ authorization: `Bearer ${made.token}`, "sec-fetch-site": "cross-site" })).status, 403, "a no-cors request from a page sends no Origin");
+		assert.equal((await post({ authorization: `Bearer ${made.token}`, "sec-fetch-site": "same-site" })).status, 403);
+		assert.equal((await post({ "sec-fetch-site": "none" })).status, 401, "typed into the bar, or a program: on to the token");
+		const big = await fetch(url, { method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${made.token}` }, body: JSON.stringify({ s: "x".repeat(300 * 1024) }) });
+		assert.equal(big.status, 413);
+		// Bodies that never arrive hold a slot each until their time is out; past eight the next is turned away at once.
+		const slow = await Promise.all(Array.from({ length: 8 }, () => new Promise<net.Socket>((res) => {
+			const s = net.connect(port, "127.0.0.1", () => {
+				s.write(`POST ${made.endpoint} HTTP/1.1\r\nhost: 127.0.0.1:${port}\r\ncontent-type: application/json\r\ncontent-length: 100\r\n\r\n{`);
+				res(s);
+			});
+		})));
+		await new Promise((r) => setTimeout(r, 100));
+		const busy = await post({ authorization: `Bearer ${made.token}` });
+		assert.deepEqual([busy.status, busy.headers.get("retry-after")], [503, "5"]);
+		for (const s of slow) s.destroy();
+		await until(async () => (await post({})).status === 401, 5000, "the slots let go");
 		assert.equal((await fetch(`${base}/plugins/mcp-server/other`, { method: "POST", headers: { authorization: `Bearer ${made.token}` } })).status, 404);
 
 		const client = new Client({ name: "test", version: "1" });
@@ -319,4 +336,19 @@ test("over HTTP: the owner lets an agent in, the agent's MCP client asks a bot a
 		await web.close();
 		await t.rt.close();
 	}
+});
+
+test("a known token is let in whatever other peers guessed; refusals are counted per peer, the tailnet user behind Serve as one", () => {
+	const statuses: number[] = [];
+	const res = { writeHead: (s: number) => statuses.push(s), end: () => {} } as never;
+	const r = { clients: { check: (t: string) => (t === "good" ? { id: "a1", name: "Agent" } : undefined) } as never, env: { now: () => 1000 }, failures: new Map<string, number[]>() };
+	const req = (ip: string, token: string, login?: string) => ({ headers: { authorization: `Bearer ${token}`, ...(login ? { "tailscale-user-login": login } : {}) }, socket: { remoteAddress: ip } }) as never;
+	for (let i = 0; i < MAX_FAILURES; i++) assert.equal(authenticate(req("10.0.0.9", "bad"), res, r), undefined);
+	assert.equal(authenticate(req("10.0.0.9", "bad"), res, r), undefined);
+	assert.equal(statuses.at(-1), 429, "the guessing peer waits");
+	assert.deepEqual(authenticate(req("10.0.0.9", "good"), res, r), { id: "a1", name: "Agent" }, "a known token is checked first");
+	assert.deepEqual(authenticate(req("127.0.0.1", "good", "me@example.com"), res, r), { id: "a1", name: "Agent" });
+	assert.equal(authenticate(req("127.0.0.1", "bad", "other@example.com"), res, r), undefined);
+	assert.equal(statuses.at(-1), 401, "another peer is only refused");
+	assert.deepEqual([...r.failures.keys()].sort(), ["10.0.0.9", "tailnet:other@example.com"]);
 });

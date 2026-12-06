@@ -510,8 +510,8 @@ test("a set that times out forgets only the changed slot, so another slot's held
 });
 
 test("the Keychain sentences the Apps page shows name no machine and no command line", () => {
-	const src = fs.readFileSync(new URL("../src/web.ts", import.meta.url), "utf8");
-	const block = src.slice(src.indexOf("const KEYCHAIN_SAYS"), src.indexOf("/** Binds the port first"));
+	const src = fs.readFileSync(new URL("../src/web-connections.ts", import.meta.url), "utf8");
+	const block = src.slice(src.indexOf("const KEYCHAIN_SAYS"), src.indexOf("export function connectionRoutes"));
 	assert.ok(block.includes("failed:") && block.includes("consentFailureText"));
 	assert.doesNotMatch(block, /Studio|node src|Setup page|~\/Development/);
 });

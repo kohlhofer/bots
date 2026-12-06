@@ -154,7 +154,7 @@ for (const [what, args, re] of [
 for (const [what, args, re] of [
 	["a name that starts with a digit", ["--name", "1abc"], /owner\.name must be/],
 	["a URL that ends at the chat endpoint", ["--model-url", "http://127.0.0.1:1/v1/chat/completions", "--model-id", "x"], /model\.base_url must be the server's root/],
-	["a key file named token", ["--model-url", "http://127.0.0.1:1/v1", "--model-id", "x", "--key-file", "token"], /key_file must not be token/],
+	["a key file named token", ["--model-url", "http://127.0.0.1:1/v1", "--model-id", "x", "--key-file", "token"], /key_file must be a plain file name.*not token/],
 ] as [string, string[], RegExp][]) {
 	test(`a value a validator refuses, exit 64 and nothing made: ${what}`, async () => {
 		const root = scratch();

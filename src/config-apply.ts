@@ -5,9 +5,10 @@
 // start that fails on the file's config or its plugins, or the third start in a row that failed (it exited without reaching up and without being stopped on purpose), puts the previous file back,
 // keeps the failed one as `bots.yaml.rejected` and starts on the previous one. Nothing here is a route: web.ts and cli.ts call it.
 // Everything lives in the house root or its runs/ folder, where no persona's tool or shell writes (docs/threat-model.md).
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { writeAtomic } from "./fsx.ts";
+import { sha256 } from "./text.ts";
 
 export const ABSENT = "absent";
 /** The start has to stay up this long before the marker is cleared and the written file counts as a good one. */
@@ -24,29 +25,6 @@ const candidateMeta = (house: string) => path.join(runs(house), "settings-candid
 const markerPath = (house: string) => path.join(runs(house), "settings-marker.json");
 const revertedPath = (house: string) => path.join(runs(house), "settings-reverted.json");
 
-export const sha = (data: string | Buffer): string => createHash("sha256").update(data).digest("hex");
-
-/** One file written whole or not at all: a temporary file in the same folder, synced, renamed over the target, and the folder synced. */
-export function atomicWrite(file: string, data: string | Buffer, mode = 0o644): void {
-	const dir = path.dirname(file);
-	fs.mkdirSync(dir, { recursive: true });
-	const tmp = path.join(dir, `.${path.basename(file)}.${process.pid}.tmp`);
-	const fd = fs.openSync(tmp, "w", mode);
-	try {
-		fs.writeSync(fd, typeof data === "string" ? Buffer.from(data) : data);
-		fs.fsyncSync(fd);
-	} finally {
-		fs.closeSync(fd);
-	}
-	fs.chmodSync(tmp, mode);
-	fs.renameSync(tmp, file);
-	const dfd = fs.openSync(dir, "r");
-	try {
-		fs.fsyncSync(dfd);
-	} finally {
-		fs.closeSync(dfd);
-	}
-}
 
 /** bots.yaml as bytes with its mode, "absent" when there is none; a link, or anything that is not a file, is refused. */
 export function readYaml(house: string): { sha: string; text: string; mode: number } | { sha: typeof ABSENT; text: ""; mode: number } {
@@ -65,7 +43,7 @@ export function readYaml(house: string): { sha: string; text: string; mode: numb
 	} catch {
 		throw new Error("bots.yaml is not UTF-8 text, and the Settings page does not rewrite it: change it by hand");
 	}
-	return { sha: sha(buf), text, mode: st.mode & 0o777 };
+	return { sha: sha256(buf), text, mode: st.mode & 0o777 };
 }
 
 /** The sha256 of bots.yaml as it is now, or "absent"; unreadable (a link, not UTF-8) reads as "unreadable", which no candidate was made from. */
@@ -100,14 +78,14 @@ export function readCandidate(house: string): Candidate | undefined {
 	} catch {
 		return undefined;
 	}
-	if (!meta || typeof meta.base_sha !== "string" || meta.candidate_sha !== sha(buf)) return undefined;
+	if (!meta || typeof meta.base_sha !== "string" || meta.candidate_sha !== sha256(buf)) return undefined;
 	return { ...meta, changes: Array.isArray(meta.changes) ? meta.changes.map(String) : [], text: buf.toString("utf8") };
 }
 
 /** Stages `text` as made from the bots.yaml whose sha256 is `baseSha`. bots.yaml is not touched. */
 export function writeCandidate(house: string, text: string, baseSha: string, changes: string[], at: string): void {
-	atomicWrite(candidateYaml(house), text, 0o600);
-	atomicWrite(candidateMeta(house), JSON.stringify({ base_sha: baseSha, candidate_sha: sha(text), at, changes }), 0o600);
+	writeAtomic(candidateYaml(house), text, { mode: 0o600, fsync: true });
+	writeAtomic(candidateMeta(house), JSON.stringify({ base_sha: baseSha, candidate_sha: sha256(text), at, changes }), { mode: 0o600, fsync: true });
 }
 
 export function dropCandidate(house: string): void {
@@ -123,7 +101,7 @@ export function readMarker(house: string): Marker | undefined {
 	const m = readJson<Marker>(markerPath(house));
 	return m && typeof m.written_sha === "string" && typeof m.previous_sha === "string" && Number.isInteger(m.starts) ? m : undefined;
 }
-const writeMarker = (house: string, m: Marker) => atomicWrite(markerPath(house), JSON.stringify(m), 0o600);
+const writeMarker = (house: string, m: Marker) => writeAtomic(markerPath(house), JSON.stringify(m), { mode: 0o600, fsync: true });
 const clearMarker = (house: string) => fs.rmSync(markerPath(house), { force: true });
 
 export type Reverted = { at: string; why: string; written_sha: string; rejected: string | null };
@@ -166,14 +144,14 @@ export async function applyCandidate(house: string, hooks: ApplyHooks, expected?
 	if (outside) return { ok: false, status: 422, error: `${outside} Nothing was written.` };
 	const why = hooks.validate(cand.text);
 	if (why) return { ok: false, status: 422, error: `bots.yaml would not start: ${why}. Nothing was written.` };
-	if (sha(cand.text) !== cand.candidate_sha) return { ok: false, status: 409, error: "The staged edits changed under this page. Nothing was written." };
-	const wrote = sha(cand.text);
+	if (sha256(cand.text) !== cand.candidate_sha) return { ok: false, status: 409, error: "The staged edits changed under this page. Nothing was written." };
+	const wrote = sha256(cand.text);
 	// A file written before and not yet started and settled is not the file bots last started with: its previous file stays the previous one.
 	const earlier = readMarker(house);
 	let keep: string | undefined;
 	if (earlier && earlier.written_sha === cur.sha) {
 		try {
-			if (earlier.previous_sha === ABSENT ? !fs.existsSync(previousPath(house)) : sha(fs.readFileSync(previousPath(house))) === earlier.previous_sha) keep = earlier.previous_sha;
+			if (earlier.previous_sha === ABSENT ? !fs.existsSync(previousPath(house)) : sha256(fs.readFileSync(previousPath(house))) === earlier.previous_sha) keep = earlier.previous_sha;
 		} catch {}
 	}
 	const undo = () => {
@@ -184,10 +162,10 @@ export async function applyCandidate(house: string, hooks: ApplyHooks, expected?
 	try {
 		if (keep === undefined) {
 			if (cur.sha === ABSENT) fs.rmSync(previousPath(house), { force: true });
-			else atomicWrite(previousPath(house), cur.text, cur.mode);
+			else writeAtomic(previousPath(house), cur.text, { mode: cur.mode, fsync: true });
 		}
 		writeMarker(house, { written_sha: wrote, previous_sha: keep ?? cur.sha, at: hooks.now().toISOString(), starts: 0 });
-		atomicWrite(yamlPath(house), cand.text, cur.mode);
+		writeAtomic(yamlPath(house), cand.text, { mode: cur.mode, fsync: true });
 	} catch (err) {
 		undo();
 		return { ok: false, status: 500, error: `bots.yaml could not be written: ${(err as Error).message}` };
@@ -215,7 +193,7 @@ export async function applyCandidate(house: string, hooks: ApplyHooks, expected?
 /** bots.yaml back to the bytes it had, or removed when it had none. */
 function putBack(house: string, was: { sha: string; text: string; mode: number }): void {
 	if (was.sha === ABSENT) fs.rmSync(yamlPath(house), { force: true });
-	else atomicWrite(yamlPath(house), was.text, was.mode);
+	else writeAtomic(yamlPath(house), was.text, { mode: was.mode, fsync: true });
 }
 
 // ---- the start ----
@@ -276,13 +254,13 @@ export function revertToPrevious(house: string, why: string, now: Date): boolean
 		} catch {
 			return false;
 		}
-		if (sha(prev) !== m.previous_sha) return false;
+		if (sha256(prev) !== m.previous_sha) return false;
 	}
-	atomicWrite(rejectedPath(house), cur.text, 0o600);
-	if (prev) atomicWrite(yamlPath(house), prev, cur.mode);
+	writeAtomic(rejectedPath(house), cur.text, { mode: 0o600, fsync: true });
+	if (prev) writeAtomic(yamlPath(house), prev, { mode: cur.mode, fsync: true });
 	else fs.rmSync(yamlPath(house), { force: true });
 	const first = why.split("\n")[0].replace(/^parsing \S*bots\.yaml: /, "").slice(0, 300);
-	atomicWrite(revertedPath(house), JSON.stringify({ at: now.toISOString(), why: first, written_sha: m.written_sha, rejected: "bots.yaml.rejected" } satisfies Reverted), 0o600);
+	writeAtomic(revertedPath(house), JSON.stringify({ at: now.toISOString(), why: first, written_sha: m.written_sha, rejected: "bots.yaml.rejected" } satisfies Reverted), { mode: 0o600, fsync: true });
 	clearMarker(house);
 	return true;
 }

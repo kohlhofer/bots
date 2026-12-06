@@ -83,6 +83,41 @@ type Check = { busy: boolean; result: Json | null; error: string };
 const freshEd = (): Ed => ({ open: "", form: {}, busy: false, msg: "", ask: null, listed: null, listMsg: "", listing: false, hidden: 0, found: null, signin: null, signinBusy: false });
 const freshPlug = (): Plug => ({ choice: "", step: "", look: null, typed: "", busy: false, msg: "", remove: null, off: null, at: "" });
 
+/** A timer of the component's own: after(ms, f) runs f once, later, in place of one not yet run; none runs once the component is gone. */
+function useTimer() {
+	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const gone = useRef(false);
+	useEffect(() => {
+		gone.current = false;
+		return () => { gone.current = true; if (timer.current) clearTimeout(timer.current); timer.current = null; };
+	}, []);
+	return useRef((ms: number, f: () => unknown) => {
+		if (gone.current) return;
+		if (timer.current) clearTimeout(timer.current);
+		timer.current = setTimeout(() => { timer.current = null; void f(); }, ms);
+	}).current;
+}
+
+/**
+ * Waiting for bots to come back from a restart: asks every two seconds, through errors and 503s, while going() holds, until the server answers
+ * with a start time other than `from`, the new process; back(d) gets its settings. missed() runs after each answer that is not it.
+ */
+function useRestartWait() {
+	const after = useTimer();
+	return (from: string, going: () => boolean, back: (d: Json) => void, missed: () => void) => {
+		const ask = async () => {
+			if (!going()) return;
+			try {
+				const d = await api("/api/settings") as Json;
+				if (d.computer.started_at !== from) { setSettings(d); back(d); render(); return; }
+			} catch { /* still restarting */ }
+			missed();
+			if (going()) after(2000, ask);
+		};
+		after(2000, ask);
+	};
+}
+
 type Ui = ReturnType<typeof useSettingsUi>;
 const UiContext = createContext<Ui | null>(null);
 const useUi = () => useContext(UiContext)!;
@@ -94,6 +129,9 @@ function useSettingsUi() {
 	const [upd, setUpd, updRef] = useStore<Upd>(() => ({ view: null, busy: false, msg: "", confirm: "", phase: "", said: "", from: "", since: 0 }));
 	const [check, setCheck, checkRef] = useStore<Check>(() => ({ busy: false, result: null, error: "" }));
 	const setForm = (patch: Form) => setEd((s) => ({ form: { ...s.form, ...patch } }));
+	const signInLater = useTimer();
+	const applyWait = useRestartWait();
+	const updWait = useRestartWait();
 
 	// Asks the model's server through the one route that does; the answer is kept and drawn.
 	async function checkNow() {
@@ -183,7 +221,7 @@ function useSettingsUi() {
 			const r = await post("/api/settings/model/signin", { kind, action, ...extra });
 			setEd({ signin: r });
 			// The owner opens OpenAI's page from the link the row shows (a page never opens a window itself); this page asks how it went until it is over.
-			if (r.state === "waiting" && edRef.current.open === "model") setTimeout(() => { if (edRef.current.open === "model" && edRef.current.signin && edRef.current.signin.state === "waiting") void signIn("status"); }, 2000);
+			if (r.state === "waiting" && edRef.current.open === "model") signInLater(2000, () => { if (edRef.current.open === "model" && edRef.current.signin && edRef.current.signin.state === "waiting") void signIn("status"); });
 		} catch (e) { setEd({ signin: { state: "failed", said: (e as Error).message, signed_in: false } }); }
 		setEd({ signinBusy: false });
 	}
@@ -305,7 +343,12 @@ function useSettingsUi() {
 			setApply({ confirm: false });
 			if (r.restarting) {
 				setApply({ phase: "restarting", said: "Restarting… bots is usually back in a few seconds.", from: settingsOf().computer.started_at, since: Date.now() });
-				setTimeout(poll, 2000);
+				applyWait(
+					applyRef.current.from,
+					() => ["restarting", "slow"].includes(applyRef.current.phase),
+					(d) => setApply({ phase: "back", said: d.edit && d.edit.reverted ? "That change did not start: " + d.edit.reverted.why + ". bots put back the file it last started with, and is running on that." : "bots is back, running the new settings." }),
+					() => { if (Date.now() - applyRef.current.since > 90000 && applyRef.current.phase === "restarting") setApply({ phase: "slow", said: "bots has not come back yet. Its log is ~/Library/Logs/bots.log on a Mac, or journalctl --user -u bots on Linux. This page keeps asking." }); },
+				);
 			} else { setApply({ phase: "written", said: r.said }); await loadSettings(); }
 		} catch (err) {
 			// A refusal ends the question: the reason shows under the change, with Discard beside Apply.
@@ -315,22 +358,6 @@ function useSettingsUi() {
 		}
 		setApply({ busy: false });
 		render();
-	}
-	// Asks again every two seconds, through errors and 503s, until the server answers with another start time: that is the new process.
-	async function poll() {
-		const a = applyRef.current;
-		if (a.phase !== "restarting" && a.phase !== "slow") return;
-		try {
-			const d = await api("/api/settings") as Json;
-			if (d.computer.started_at !== a.from) {
-				setSettings(d);
-				setApply({ phase: "back", said: d.edit && d.edit.reverted ? "That change did not start: " + d.edit.reverted.why + ". bots put back the file it last started with, and is running on that." : "bots is back, running the new settings." });
-				render();
-				return;
-			}
-		} catch { /* still restarting */ }
-		if (Date.now() - applyRef.current.since > 90000 && applyRef.current.phase === "restarting") setApply({ phase: "slow", said: "bots has not come back yet. Its log is ~/Library/Logs/bots.log on a Mac, or journalctl --user -u bots on Linux. This page keeps asking." });
-		setTimeout(poll, 2000);
 	}
 
 	// ---- updates ----
@@ -346,25 +373,18 @@ function useSettingsUi() {
 		try {
 			const r = await post("/api/settings/update", { to: to || null });
 			setUpd({ said: r.said || "" });
-			if (r.restarting) { setUpd({ phase: "restarting", from: settingsOf().computer.started_at, since: Date.now() }); setTimeout(updatePoll, 2000); }
+			if (r.restarting) {
+				setUpd({ phase: "restarting", from: settingsOf().computer.started_at, since: Date.now() });
+				updWait(
+					updRef.current.from,
+					() => updRef.current.phase === "restarting",
+					(d) => setUpd({ view: d.update || null, phase: "back", said: "bots is back, running " + (d.computer.version ? "bots " + d.computer.version : "the new version") + "." }),
+					() => { if (Date.now() - updRef.current.since > 180000) setUpd({ phase: "back", said: "bots has not come back yet. If the new version does not start, bots goes back to the one before by itself. Its log is ~/Library/Logs/bots.log." }); },
+				);
+			}
 			else setUpd({ phase: "written" });
 		} catch (e) { setUpd({ phase: "", said: "", msg: (e as Error).message }); }
 		setUpd({ busy: false });
-	}
-	async function updatePoll() {
-		const u = updRef.current;
-		if (u.phase !== "restarting") return;
-		try {
-			const d = await api("/api/settings") as Json;
-			if (d.computer.started_at !== u.from) {
-				setSettings(d);
-				setUpd({ view: d.update || null, phase: "back", said: "bots is back, running " + (d.computer.version ? "bots " + d.computer.version : "the new version") + "." });
-				render();
-				return;
-			}
-		} catch { /* still restarting */ }
-		if (Date.now() - updRef.current.since > 180000) { setUpd({ phase: "back", said: "bots has not come back yet. If the new version does not start, bots goes back to the one before by itself. Its log is ~/Library/Logs/bots.log." }); return; }
-		setTimeout(updatePoll, 2000);
 	}
 
 	return {

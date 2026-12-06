@@ -6,8 +6,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { cappedDiff } from "./diff.ts";
-import { writeAtomic, type House } from "./house.ts";
-import { appendLine } from "./memory-log.ts";
+import type { House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
+import { appendLine } from "./fsx.ts";
 import { escapeControls, HIDDEN, quote } from "./text.ts";
 import { type Owner } from "./owner.ts";
 
@@ -175,7 +176,7 @@ export function logChange(house: House, change: SkillChange): boolean {
 	try {
 		if (fs.readFileSync(file, "utf8").includes(`"id":${JSON.stringify(change.id)}`)) return false;
 	} catch {}
-	appendLine(file, `${JSON.stringify(change)}\n`);
+	appendLine(file, JSON.stringify(change));
 	return true;
 }
 
@@ -196,9 +197,9 @@ export const useFile = (house: House) => path.join(house.runsDir(), "skill-use.j
  */
 export function logSkillUse(house: House, use: SkillUse): boolean {
 	const file = useFile(house);
-	const line = `${JSON.stringify(use)}\n`;
+	const line = JSON.stringify(use);
 	try {
-		if (fs.readFileSync(file, "utf8").includes(line)) return false;
+		if (fs.readFileSync(file, "utf8").includes(`${line}\n`)) return false;
 	} catch {}
 	appendLine(file, line);
 	return true;

@@ -7,13 +7,15 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import fs from "node:fs";
 import path from "node:path";
 import type { AssistantMessage, AssistantMessageEventStream, Models } from "@earendil-works/pi-ai";
-import { writeAtomic, type House } from "./house.ts";
+import type { House } from "./house.ts";
+import { quarantine, writeAtomic } from "./fsx.ts";
 import { localDate } from "./records.ts";
 
 /** Tokens the model was sent fresh or wrote (input, output and cache writes; cache reads are left out) and the call's whole price in USD, 0 when the model has none. */
 export type Use = { tokens: number; cost: number };
 type Day = { house: Use; personas: Record<string, Use> };
-type SpendFile = { v: 1; days: Record<string, Day> };
+/** `lost`: the local date a count that did not parse was moved aside; that day's and that month's caps count as reached. */
+type SpendFile = { v: 1; days: Record<string, Day>; lost?: string };
 
 /** Days kept in runs/spend.json: two months, so this month and the last are always whole. */
 export const KEEP_DAYS = 62;
@@ -55,7 +57,7 @@ export type Caps = {
 };
 
 /** A cap that is reached: whose, over which period, what was used and the cap. */
-export type Reached = { scope: "house" | "persona"; persona?: string; period: "day" | "month"; used: number; cap: number };
+export type Reached = { scope: "house" | "persona"; persona?: string; period: "day" | "month"; used: number; cap: number; unknown?: true };
 
 export type Level = "ok" | "near" | "reached";
 export const levelOf = (used: number, cap: number | undefined): Level => (cap === undefined ? "ok" : used >= cap ? "reached" : used >= cap * WARN_AT ? "near" : "ok");
@@ -66,16 +68,47 @@ export class Spend {
 	private file: string;
 	private now: () => number;
 	private log: (line: string) => void;
+	/** Where a count that did not parse was moved this start, for the owner's notice. */
+	readonly quarantined?: string;
 	constructor(file: string, now: () => number, log: (line: string) => void = () => {}) {
 		this.file = file;
 		this.now = now;
 		this.log = log;
+		let text: string | undefined;
 		try {
-			const v = JSON.parse(fs.readFileSync(file, "utf8"));
-			if (v && typeof v === "object" && v.days && typeof v.days === "object") this.data = { v: 1, days: v.days };
+			text = fs.readFileSync(file, "utf8");
 		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code !== "ENOENT") this.log(`WARN ${file} could not be read, counting from zero: ${(err as Error).message}`);
 		}
+		if (text === undefined) return;
+		let v: Partial<SpendFile> | undefined;
+		try {
+			v = JSON.parse(text);
+		} catch (err) {
+			// Counting from zero would lift every cap mid-month. The file is kept aside, and what is unknown counts as reached until it turns.
+			this.quarantined = quarantine(file, (err as Error).message, this.now(), false);
+			this.data.lost = localDate(this.now());
+			this.log(`WARN ${file} does not parse (${(err as Error).message}): moved aside to ${this.quarantined ? path.basename(this.quarantined) : "nowhere"}; the caps count as reached for the rest of the day and the month`);
+			this.save();
+			return;
+		}
+		if (v && typeof v === "object" && v.days && typeof v.days === "object") this.data = { v: 1, days: v.days, ...(typeof v.lost === "string" ? { lost: v.lost } : {}) };
+	}
+
+	private save(): void {
+		try {
+			writeAtomic(this.file, JSON.stringify(this.data), { fsync: true });
+		} catch (err) {
+			this.log(`WARN ${this.file} not written: ${(err as Error).message}`);
+		}
+	}
+
+	/** Whether the count of today (or this month) was lost: its caps count as reached. */
+	lostDay(): boolean {
+		return this.data.lost === localDate(this.now());
+	}
+	lostMonth(): boolean {
+		return this.data.lost?.slice(0, 7) === localDate(this.now()).slice(0, 7);
 	}
 
 	/** Adds one call's use to today, for the house and, when known, its persona. */
@@ -86,11 +119,8 @@ export class Spend {
 		if (persona) day.personas[persona] = plus(day.personas[persona] ?? zero(), use);
 		const dates = Object.keys(this.data.days).sort();
 		for (const d of dates.slice(0, Math.max(0, dates.length - KEEP_DAYS))) delete this.data.days[d];
-		try {
-			writeAtomic(this.file, JSON.stringify(this.data));
-		} catch (err) {
-			this.log(`WARN ${this.file} not written: ${(err as Error).message}`);
-		}
+		if (this.data.lost && !this.lostMonth()) delete this.data.lost;
+		this.save();
 	}
 
 	today(): Use {
@@ -112,16 +142,18 @@ export class Spend {
 
 	/** The first cap reached for work of this persona (the house's day, its month, then the persona's own day); undefined when none is. */
 	reached(caps: Caps, persona?: string): Reached | undefined {
+		const lostDay = this.lostDay();
+		const unknown = (used: number, cap: number) => (used < cap ? { unknown: true as const } : {});
 		const day = this.today().tokens;
-		if (caps.daily !== undefined && day >= caps.daily) return { scope: "house", period: "day", used: day, cap: caps.daily };
+		if (caps.daily !== undefined && (day >= caps.daily || lostDay)) return { scope: "house", period: "day", used: day, cap: caps.daily, ...unknown(day, caps.daily) };
 		if (caps.monthly !== undefined) {
 			const month = this.month().tokens;
-			if (month >= caps.monthly) return { scope: "house", period: "month", used: month, cap: caps.monthly };
+			if (month >= caps.monthly || this.lostMonth()) return { scope: "house", period: "month", used: month, cap: caps.monthly, ...unknown(month, caps.monthly) };
 		}
 		const own = persona ? caps.persona?.(persona) : undefined;
 		if (persona && own !== undefined) {
 			const used = this.personaToday(persona).tokens;
-			if (used >= own) return { scope: "persona", persona, period: "day", used, cap: own };
+			if (used >= own || lostDay) return { scope: "persona", persona, period: "day", used, cap: own, ...unknown(used, own) };
 		}
 		return undefined;
 	}
@@ -131,14 +163,16 @@ export class Spend {
 		const today = this.today();
 		const month = this.month();
 		const each = this.personasToday();
+		// A lost count is not known to be under its cap.
+		const level = (used: number, cap: number | undefined, lost: boolean): Level => (lost && cap !== undefined ? "reached" : levelOf(used, cap));
 		return {
-			today: { ...today, cap: caps.daily ?? null, level: levelOf(today.tokens, caps.daily) },
-			month: { ...month, cap: caps.monthly ?? null, level: levelOf(month.tokens, caps.monthly) },
+			today: { ...today, cap: caps.daily ?? null, level: level(today.tokens, caps.daily, this.lostDay()) },
+			month: { ...month, cap: caps.monthly ?? null, level: level(month.tokens, caps.monthly, this.lostMonth()) },
 			personas: Object.fromEntries(
 				personas.map((id) => {
 					const u = each[id] ?? zero();
 					const cap = caps.persona?.(id);
-					return [id, { ...u, cap: cap ?? null, level: levelOf(u.tokens, cap) }];
+					return [id, { ...u, cap: cap ?? null, level: level(u.tokens, cap, this.lostDay()) }];
 				}),
 			),
 		};
@@ -153,11 +187,17 @@ export const tokenWords = (n: number): string => Math.round(n).toLocaleString("e
 
 /** The owner's one notice when a cap is reached. */
 export function reachedNotice(r: Reached, name: (id: string) => string): string {
+	if (r.unknown) return spendLostNotice(r.period === "month" ? "month" : "day");
 	const until = r.period === "month" ? "the first of next month" : "midnight";
 	const key = r.scope === "persona" ? "its daily tokens on its Setup page" : r.period === "month" ? "Monthly tokens in Settings, General" : "Daily tokens in Settings, General";
 	const who = r.scope === "persona" ? name(r.persona!) : "The house";
 	const its = r.scope === "persona" ? "its" : "the house's";
 	return `${who} has used ${tokenWords(r.used)} tokens ${r.period === "month" ? "this month" : "today"}, ${its} cap of ${tokenWords(r.cap)}. Until ${until}, schedules, jobs, messages between personas, goals and requests from agents wait in the inbox; your own messages still run. Raise or remove ${key} to let them go on.`;
+}
+
+/** The owner's notice when runs/spend.json did not parse: what was used is unknown, and the caps hold until it turns. */
+export function spendLostNotice(period: "day" | "month" = "month"): string {
+	return `runs/spend.json, the count of tokens used, did not parse, so bots moved it aside (runs/spend.json.corrupt-...) and does not know what was used ${period === "month" ? "this month" : "today"}. Rather than start again from zero, every token cap that is set counts as reached until ${period === "month" ? "the first of next month (a daily cap until midnight)" : "midnight"}: schedules, jobs, messages between personas, goals and requests from agents wait; your own messages still run. Remove a cap in Settings, General or on a Setup page to let work go on.`;
 }
 
 // ---- the meter ----
@@ -168,6 +208,42 @@ const charging = new AsyncLocalStorage<string>();
 export const chargeTo = <T>(persona: string, fn: () => T): T => charging.run(persona, fn);
 
 /** Who a call was made for: the persona chargeTo named, or the provider session id the Harness passes (a conversation's), for the caller to resolve. */
+/**
+ * Provider session id → the persona it is charged to, learned from the conversations the Harness index lists (a Harness call names only its
+ * session). Each conversation is read once; one gone from the index is forgotten with its session, so the map holds the live ones.
+ */
+export class SessionOwners<C = string> {
+	private owners = new Map<string, string>();
+	/** Conversations read, and the session each had (none: nothing to learn). */
+	private learned = new Map<C, string | undefined>();
+
+	/** The persona of `session`, after learning the conversations of `live` not read yet; `read` gives a conversation's session and persona. */
+	async ownerOf(session: string, live: () => Promise<C[]>, read: (conv: C) => Promise<{ session?: string; persona?: string }>): Promise<string | undefined> {
+		const known = this.owners.get(session);
+		if (known !== undefined) return known;
+		const now = await live();
+		const keep = new Set(now);
+		for (const [conv, sid] of this.learned) {
+			if (keep.has(conv)) continue;
+			this.learned.delete(conv);
+			if (sid !== undefined) this.owners.delete(sid);
+		}
+		for (const conv of now) {
+			if (this.learned.has(conv)) continue;
+			const r = await read(conv);
+			const sid = r.session && r.persona ? r.session : undefined;
+			if (sid) this.owners.set(sid, r.persona!);
+			this.learned.set(conv, sid);
+		}
+		return this.owners.get(session);
+	}
+
+	/** How many sessions and conversations it holds (tests). */
+	get size(): { sessions: number; conversations: number } {
+		return { sessions: this.owners.size, conversations: this.learned.size };
+	}
+}
+
 export type Charge = (use: Use, who: { persona?: string; session?: string }) => void;
 
 /**

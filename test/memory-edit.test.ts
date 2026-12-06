@@ -8,9 +8,9 @@ import { test } from "node:test";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { ARCHIVE_NAME } from "../src/memory-archive.ts";
 import { readMemoryChanges } from "../src/memory-log.ts";
-import { sha256 } from "../src/proposal.ts";
 import { listen } from "../src/web.ts";
 import { makeHouse, message, openRuntime, persona, until } from "./helpers.ts";
+import { sha256 } from "../src/text.ts";
 
 const TOKEN = "m".repeat(64);
 const freePort = () =>

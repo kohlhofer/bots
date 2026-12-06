@@ -22,7 +22,7 @@ import { memoryStore } from "../src/keychain.ts";
 import type { Connector, McpConfig } from "../src/mcp.ts";
 import { readPendingLimits } from "../src/limits.ts";
 import { localDate, readDay } from "../src/records.ts";
-import { stopFor, RUN_STOP_TOKENS } from "../src/budget.ts";
+import { LEGACY_BUDGET, stopFor } from "../src/budget.ts";
 import { ALEX, NEW_OWNER, callTools, delivered, makeHouse, message, openRuntime, persona, sleep, until } from "./helpers.ts";
 
 const { isGated, holdsGated } = gate();
@@ -646,9 +646,9 @@ test("mcp_call cannot reach past the entries: no card, no call, nor by its direc
 });
 
 test("the budget line stops mcp_call like any MCP tool", () => {
-	assert.ok(stopFor("mcp_call", RUN_STOP_TOKENS + 1), "past the stop line");
+	assert.ok(stopFor("mcp_call", LEGACY_BUDGET.stop + 1), "past the stop line");
 	assert.equal(stopFor("mcp_call", 1000), undefined);
-	assert.ok(stopFor("mcp_search", RUN_STOP_TOKENS + 1));
+	assert.ok(stopFor("mcp_search", LEGACY_BUDGET.stop + 1));
 });
 
 test("the workflow's card shows what it is; a change since makes it stale; unreadable details need an explicit unknown", async () => {

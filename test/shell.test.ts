@@ -13,7 +13,7 @@ import { ConnectionProxy } from "../src/connection-proxy.ts";
 import { connectionsOf } from "../src/connections.ts";
 import { memoryStore } from "../src/keychain.ts";
 import { loadAll, parsePersona, type McpCheck } from "../src/persona.ts";
-import { CHECKOUT, parseShell, shellPathProblem, type ShellSpec } from "../src/shell-box.ts";
+import { CHECKOUT, parseShell, shellBox, shellPathProblem, type ShellSpec } from "../src/shell-box.ts";
 import { runShell, timeoutMs } from "../src/tools/shell.ts";
 import { check } from "../src/proposal.ts";
 import { callTools, makeHouse, openRuntime, persona, scanForSecrets, shellScratches, until } from "./helpers.ts";
@@ -679,6 +679,18 @@ test("the Keychain is closed to a sandboxed client that is not `security`, also 
 		await store.delete(name, "secret");
 		fs.rmSync(scratch, { recursive: true, force: true });
 	}
+});
+
+test("a shell reads git's settings files and never ~/.config/git itself, which holds git's credential store", () => {
+	const house = makeHouse({});
+	const home = os.homedir();
+	const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-git-"));
+	const box = shellBox(house.root, "kb", undefined, scratch);
+	fs.rmSync(scratch, { recursive: true, force: true });
+	for (const f of [".gitconfig", ".gitconfig.local", ".config/git/config", ".config/git/ignore", ".config/git/attributes"]) assert.ok(box.policy.allowRead.includes(path.join(home, f)), f);
+	assert.ok(!box.policy.allowRead.includes(path.join(home, ".config", "git")));
+	assert.ok(!box.policy.allowRead.some((p) => p === path.join(home, ".config") || p.endsWith("credentials")), box.policy.allowRead.join("\n"));
+	assert.ok(box.policy.denyRead.includes(home), "the rest of the home folder stays closed");
 });
 
 test("bots.shell stays in persona.md when shell is off: kept with a warning, and no effect", async () => {

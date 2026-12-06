@@ -5,10 +5,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import YAML from "yaml";
-import { readCandidate, sha } from "../src/config-apply.ts";
+import { readCandidate } from "../src/config-apply.ts";
 import { parseConfig } from "../src/config.ts";
 import { houseSection } from "../src/prompt.ts";
 import { rig, type Rig } from "./settings-rig.ts";
+import { sha256 } from "../src/text.ts";
 
 const BASE = "# the house\nconcurrency: 1  # runs at once\nhop_limit: 4\ntimeout: 15m\n";
 const change = (r: Rig, set: Record<string, unknown>, extra: Record<string, unknown> = {}, o?: Parameters<Rig["call"]>[3]) => r.call("POST", "/api/settings/change", { set, ...extra }, o);
@@ -62,9 +63,9 @@ test("a name and a limit are staged together: bots.yaml is untouched, the candid
 		assert.equal(r.yaml(), BASE, "bots.yaml is not touched");
 		assert.equal(r.exists("bots.yaml.previous"), false);
 		const cand = readCandidate(r.root)!;
-		assert.equal(cand.base_sha, sha(BASE));
+		assert.equal(cand.base_sha, sha256(BASE));
 		assert.equal(cand.text, '# the house\nconcurrency: 2  # runs at once\nhop_limit: 4\ntimeout: "20m"\nowner:\n  name: "Sam Rivera"\n');
-		assert.equal(a.body.candidate, sha(cand.text));
+		assert.equal(a.body.candidate, sha256(cand.text));
 		const e = (await r.get()).body.edit;
 		assert.equal(e.staged.stale, false);
 		assert.match(e.staged.diff.text, /-concurrency: 1  # runs at once\n\+concurrency: 2  # runs at once/);
@@ -343,7 +344,7 @@ test("staged text that was broken after it was staged turns the forms off with i
 		fs.writeFileSync(file, broken);
 		const metaFile = path.join(r.root, "runs", "settings-candidate.json");
 		const meta = JSON.parse(fs.readFileSync(metaFile, "utf8"));
-		fs.writeFileSync(metaFile, JSON.stringify({ ...meta, candidate_sha: sha(broken) }));
+		fs.writeFileSync(metaFile, JSON.stringify({ ...meta, candidate_sha: sha256(broken) }));
 		const e = (await r.get()).body.edit;
 		assert.equal(e.writable, false);
 		assert.match(e.why_not, /^The staged changes would not start: concurrency must be at least 1\. Discard them to go on\.$/);

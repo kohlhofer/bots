@@ -18,6 +18,7 @@ export function bundledOffers(): Promise<Offer[]> {
 	reading ??= (async () => {
 		const out: Offer[] = [];
 		for (const b of BUNDLED) {
+			if (b.key === undefined) continue;
 			try {
 				const p = (await import(pathToFileURL(path.join(b.dir, "index.ts")).href)).default as Plugin | undefined;
 				if (p?.config?.settings?.length && p.config.key === b.key) out.push({ name: p.name, dir: b.dir, plugin: p as Offer["plugin"] });

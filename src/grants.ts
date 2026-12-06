@@ -7,12 +7,13 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { canonical, isObj, isStr, type McpCard } from "./approval.ts";
+import { canonical, isStr, type McpCard } from "./approval.ts";
 import { scanBack, writeDecision, type Decision } from "./decisions.ts";
-import { ulid, writeAtomic, type House } from "./house.ts";
+import { ulid, type House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { inverseOfCall, type Inverse } from "./undo.ts";
 import { localDate, localIso } from "./records.ts";
-import { escapeControls } from "./text.ts";
+import { escapeControls, isObj } from "./text.ts";
 
 /** How often one grant runs in an hour before the next call asks on a card: a loop or a steered persona stops there. */
 export const GRANT_PER_HOUR = 30;

@@ -13,7 +13,8 @@ import path from "node:path";
 import { after, test } from "node:test";
 import { Browsers, CLI_PATHS, IMAGE, IMAGE_DIGEST, Refused, type Action } from "../src/browser.ts";
 import { AX_ELEMENT_LIMIT, AX_EXTRA_BUDGET, COUNT_FN } from "../src/browser-page.ts";
-import type { CheckStep, Judge, StepMeta } from "../src/browser-trust.ts";
+import type { CheckStep } from "../src/browser-check.ts";
+import type { Judge, StepMeta } from "../src/browser-judge.ts";
 import { startSite, type Hit, type Site } from "./fixtures/browser-site/server.ts";
 import { makeHouse, sleep, until } from "./helpers.ts";
 
@@ -1624,7 +1625,7 @@ test("a checked POST answered with a 307 to its own site's page goes on to it, a
 // ---- the cards, in the real container: a real judge that refuses, a card he sends while the step waits ----
 
 import { BrowserCards } from "../src/browser-card.ts";
-import { makeJudge } from "../src/browser-trust.ts";
+import { makeJudge } from "../src/browser-judge.ts";
 import { persona } from "./helpers.ts";
 
 /** A real judge over a scratch house whose check (no model here: a stub) says no, with a card store and a wait of `waitMs`; a message of his, written now, so he is there. */

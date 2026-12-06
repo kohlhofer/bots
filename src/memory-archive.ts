@@ -6,7 +6,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { cappedDiff } from "./diff.ts";
-import { ulid, writeAtomic, type House } from "./house.ts";
+import { ulid, type House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { logMemoryChange, MAX_MEMORY_DIFF, type MemoryChange } from "./memory-log.ts";
 import { localDate } from "./records.ts";
 import { chars } from "./text.ts";

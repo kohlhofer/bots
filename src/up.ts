@@ -6,7 +6,7 @@
 // could not take again. A held lock, a port in use or a crash that is not about the config never reverts anything.
 import fs from "node:fs";
 import path from "node:path";
-import { beginStart, countStart, currentSha, readMarker, readReverted, revertToPrevious, SETTLE_MS, settle, sha, uncountStart } from "./config-apply.ts";
+import { beginStart, countStart, currentSha, readMarker, readReverted, revertToPrevious, SETTLE_MS, settle, uncountStart } from "./config-apply.ts";
 import { ConfigError, ensureToken, loadConfig, tokenPath, type Config } from "./config.ts";
 import { LEGACY_OWNER_ID, aboutName } from "./owner.ts";
 import { houseModels, modelRef, probeFor, probeModel, resolveModel } from "./model.ts";
@@ -15,6 +15,7 @@ import { detectSupervisor, supervisorName, thisProcess, type Detected } from "./
 import { listen, type ListenOpts, type Web } from "./web.ts";
 import { copyOf, packageVersion, settleUpdate, takeRollback, type Copy } from "./release.ts";
 import { claimFormat } from "./data-format.ts";
+import { sha256 } from "./text.ts";
 
 /** The exit status of a restart that Settings asked for: not 0 and not a failed start's 1, so a log tells them apart, and non-zero so a supervisor that restarts only on failure restarts it too. */
 export const RESTART_STATUS = 75;
@@ -185,7 +186,7 @@ async function startOnce(houseDir: string, house: string, opts: UpOpts, env: Nod
 		const said = readReverted(house);
 		if (said) {
 			rt.log(`WARN bots did not start with the bots.yaml the Settings page wrote (${said.why}); the file it last started with is back, and the failed one is kept as bots.yaml.rejected`);
-			rt.notice(`Your last change in Settings did not start: ${said.why}. bots put back the file it last started with and is running on that. The file that failed is kept next to it as bots.yaml.rejected.`, `settings-reverted-${sha(said.at).slice(0, 12)}`);
+			rt.notice(`Your last change in Settings did not start: ${said.why}. bots put back the file it last started with and is running on that. The file that failed is kept next to it as bots.yaml.rejected.`, `settings-reverted-${sha256(said.at).slice(0, 12)}`);
 		}
 		done();
 		return { config, rt, web, stop, settleTimer, ...(reverted ? { reverted } : {}) };

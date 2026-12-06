@@ -14,8 +14,6 @@ const CATALOGS: Record<CatalogId, { models: () => Model<Api>[]; provider: () => 
 	openai: { models: () => Object.values(OPENAI_MODELS) as Model<Api>[], provider: () => openaiProvider() as unknown as Provider<Api> },
 };
 
-export const isCatalog = (id: string): id is CatalogId => Object.hasOwn(CATALOGS, id);
-
 /** The catalog's chat models that a persona can work with: they call tools and have room for its prompt. Sorted by id. */
 export function catalogModels(id: CatalogId, minWindow = 98_304): Model<Api>[] {
 	return CATALOGS[id]

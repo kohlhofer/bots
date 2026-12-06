@@ -11,8 +11,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { arr, bool, num, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { PluginEnv } from "../../src/plugin-api.ts";
-import { host } from "../../src/platform.ts";
-import { escapeControls, HIDDEN } from "../../src/text.ts";
+import { escapeControls, HIDDEN, host } from "../../src/plugin-util.ts";
 import { exec, HOME, runOf } from "./exec.ts";
 
 export const bins = {

@@ -1,6 +1,6 @@
 // Admin asks to add an MCP server: a card the owner answers on the Approvals page. The card holds only the request (a name, the server's
 // address, a description, which bots get it and why); it makes nothing and holds no credential. Approving it is the owner's own Add on the
-// Apps page, from the card (src/web.ts POST /api/connections/mcp, then the bots' switches, then the sign-in), and the card is marked approved
+// Apps page, from the card (src/web-connections.ts POST /api/connections/mcp, then the bots' switches, then the sign-in), and the card is marked approved
 // only once an app of that name at that address exists. Files are the truth: runs/proposals/apps/pending/<id>.json, answered ones in done/.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -10,12 +10,14 @@ import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { readCardFile } from "./approval.ts";
 import { CONN_NAME, parseBase } from "./connections.ts";
 import { privateHost } from "./egress.ts";
-import { ulid, writeAtomic, type House } from "./house.ts";
+import { ulid, type House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { cap } from "./owner.ts";
 import { ADMIN } from "./persona.ts";
 import { localIso } from "./records.ts";
 import { escapeControls, hasHidden } from "./text.ts";
 import { dropAnswered } from "./pending-cards.ts";
+import type { CardKind } from "./cards.ts";
 
 export const MAX_PENDING_APPS = 5;
 const MAX_TEXT = 500;
@@ -190,3 +192,14 @@ export function appCardJson(c: AppCard, name: (id: string) => string) {
 
 /** The owner's notice that a card waits. */
 export const appCardNotice = (c: AppCard, name: (id: string) => string) => `${cap(name(c.persona))} asks to add the MCP server ${c.name} (${new URL(c.url).host})${c.give.length ? ` for ${c.give.map(name).join(", ")}` : ""}: ${c.why}`;
+
+/** The app card as one kind of card (src/cards.ts). */
+export const appCardKind = (env: Parameters<typeof answerApp>[0] & { name(id: string): string }): CardKind<AppCard> => ({
+	kind: "app",
+	id: /^app_[0-9A-Z]{26}$/,
+	pending: () => readPendingApps(env.house),
+	json: (c) => appCardJson(c, env.name),
+	who: (c) => ({ persona: c.persona, run: c.run }),
+	notice: (c) => ({ text: appCardNotice(c, env.name), id: `app-card-${c.id}` }),
+	answer: (id, decision, body) => answerApp(env, id, decision, body),
+});

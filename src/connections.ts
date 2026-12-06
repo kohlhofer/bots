@@ -8,6 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
+import { isObj } from "./text.ts";
 
 export const CONNECTIONS_FILE = path.join(os.homedir(), ".config", "bots", "connections.json");
 export const CONN_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
@@ -45,7 +46,6 @@ export type Connection = ApiConnection | McpConnection;
 
 export type ConnectionsConfig = { file: string; connections: Map<string, Connection>; invalid: Map<string, string>; error?: string };
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const str = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 2000 && !/[\0-\x1f\x7f]/.test(v);
 
 function only(o: Record<string, unknown>, keys: string[], what: string): void {

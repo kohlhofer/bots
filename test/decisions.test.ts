@@ -8,7 +8,8 @@ import { after, test } from "node:test";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { readCard, readPendingCards } from "../src/approval.ts";
 import { connectionsOf } from "../src/connections.ts";
-import { argsSummary, decisionText, recordDecision, runDecisions, scanBack, setDecisionLog, type Decision } from "../src/decisions.ts";
+import { argsSummary, decisionText, recordDecision, runDecisions, scanBack, type Decision } from "../src/decisions.ts";
+import { setHouseLog } from "../src/house-log.ts";
 import { memoryStore } from "../src/keychain.ts";
 import { localDate } from "../src/records.ts";
 import { callTools, makeHouse, openRuntime, persona, until } from "./helpers.ts";
@@ -62,7 +63,7 @@ test("a line that cannot be written is one WARN, and the caller goes on", () => 
 	fs.mkdirSync(h.runsDir(), { recursive: true });
 	fs.writeFileSync(path.join(h.runsDir(), "decisions"), "a file where the folder goes");
 	const warned: string[] = [];
-	setDecisionLog((l) => warned.push(l));
+	const unset = setHouseLog(h.root, (l) => warned.push(l));
 	try {
 		for (let i = 0; i < 3; i++) recordDecision(h, { kind: "allowed", source: "gate", persona: "dev", run: "R", op: "x/y", reason: "read" }, Date.now());
 		assert.equal(warned.length, 1, warned.join("\n"));
@@ -74,7 +75,36 @@ test("a line that cannot be written is one WARN, and the caller goes on", () => 
 		recordDecision(h, { kind: "allowed", source: "gate", persona: "dev", run: "R", op: "x/y", reason: "read" }, Date.now());
 		assert.equal(warned.length, 2, "told again once it failed again after working");
 	} finally {
-		setDecisionLog((l) => console.error(l));
+		unset();
+	}
+});
+
+test("two houses in one process each hear their own WARNs: the decision log's and a skipped card's", () => {
+	const a = makeHouse({ dev: persona("Dev.") });
+	const b = makeHouse({ dev: persona("Dev.") });
+	const heard = { a: [] as string[], b: [] as string[] };
+	const unsetA = setHouseLog(a.root, (l) => heard.a.push(l));
+	const unsetB = setHouseLog(b.root, (l) => heard.b.push(l));
+	try {
+		// House a's decision log cannot be written, and house a's failing does not keep house b's from being told.
+		for (const h of [a, b]) {
+			fs.mkdirSync(h.runsDir(), { recursive: true });
+			fs.writeFileSync(path.join(h.runsDir(), "decisions"), "a file where the folder goes");
+		}
+		recordDecision(a, { kind: "allowed", source: "gate", persona: "dev", run: "R", op: "x/y", reason: "read" }, Date.now());
+		recordDecision(b, { kind: "allowed", source: "gate", persona: "dev", run: "R", op: "x/y", reason: "read" }, Date.now());
+		assert.equal(heard.a.length, 1, heard.a.join("\n"));
+		assert.equal(heard.b.length, 1, "the other house is told too, in its own log");
+		// A card file in house a that is not a card is told in house a's log only, though b's runtime set its log last.
+		const pending = path.join(a.runsDir(), "proposals", "mcp", "pending");
+		fs.mkdirSync(pending, { recursive: true });
+		fs.writeFileSync(path.join(pending, "01KCUT.json"), "{}");
+		readPendingCards(a);
+		assert.ok(heard.a.some((l) => l.startsWith("WARN skipped") && l.includes("01KCUT.json")), heard.a.join("\n"));
+		assert.ok(!heard.b.some((l) => l.startsWith("WARN skipped")));
+	} finally {
+		unsetA();
+		unsetB();
 	}
 });
 
@@ -165,7 +195,7 @@ test("held notes and the browser checker write their lines, without the note's t
 		["note", "discarded", "alex", b.id],
 	]);
 	assert.equal(all.filter((d) => d.kind === "answered").length, 0, "a note's answer is its own line, not a second one");
-	const { logDecision } = await import("../src/browser-trust.ts");
+	const { logDecision } = await import("../src/browser-commits.ts");
 	logDecision(h, { verdict: "no", why: "typed 4411 into the field", ms: 1, at: new Date().toISOString(), persona: "desk", run: "R", trusted: false, started_by: "x", action: "press", site: "example.com", page: "https://example.com/", control: { role: "button", label: "Go" }, effect: "form", bind: "b", model: "m", level: "l", checks: 1, outcome: "refused" });
 	const checked = linesOf(h.runsDir()).at(-1)!;
 	assert.deepEqual([checked.kind, checked.source, checked.op, checked.outcome, checked.reason], ["checked", "checker", "browser press on example.com", "no", "the step ended refused"]);

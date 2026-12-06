@@ -58,7 +58,7 @@ test("runs refused with 401 while /models answers 200: the model is down with th
 		assert.equal(refusedNotices().length, 1, "one notice for the outage, not one per probe");
 		// A second failed run with the model "up" is what used to restart the session after two in a row.
 		const before = chats.length;
-		(rt as unknown as { refused: unknown }).refused = undefined;
+		(rt as unknown as { health: { refused: unknown } }).health.refused = undefined;
 		rt.model = true;
 		message(house, "p", "two");
 		rt.kick();
@@ -139,14 +139,14 @@ test("a 402 holds the model down for 30 minutes, then the next probe lifts it; a
 		t.rt.start();
 		await until(() => typeof t.rt.model === "string", 20_000, "the model down");
 		assert.equal(t.rt.model, "the model's server refused the account (402): add credit; the next run checks again in 30 minutes");
-		const ref = (t.rt as unknown as { refused: { at: number; status: number } }).refused;
+		const ref = (t.rt as unknown as { health: { refused: { at: number; status: number } } }).health.refused;
 		await t.rt.probeNow();
 		assert.equal(typeof t.rt.model, "string", "just after: still held");
 		ref.at -= 31 * 60_000;
 		await t.rt.probeNow();
 		assert.equal(t.rt.model, true, "31 minutes on: the next run is the re-check");
 		const again = { status: 401, key: "none", at: Date.now() - 99 * 60_000 };
-		(t.rt as unknown as { refused: unknown }).refused = again;
+		(t.rt as unknown as { health: { refused: unknown } }).health.refused = again;
 		await t.rt.probeNow();
 		assert.equal(typeof t.rt.model, "string", "a 401 is not released by time");
 	} finally {
@@ -161,11 +161,11 @@ test("an outage that was a refusal says the model answers again only after a run
 		message(t.house, "p", "one");
 		t.rt.start();
 		await until(() => typeof t.rt.model === "string", 20_000, "the model down");
-		(t.rt as unknown as { refused: unknown }).refused = undefined;
+		(t.rt as unknown as { health: { refused: unknown } }).health.refused = undefined;
 		await t.rt.probeNow();
 		assert.equal(t.rt.model, true);
 		assert.equal(answers().length, 0, "the model list answering is not the key working");
-		(t.rt as unknown as { endRefusalOutage(): void }).endRefusalOutage();
+		(t.rt as unknown as { health: { endRefusalOutage(): void } }).health.endRefusalOutage();
 		assert.equal(answers().length, 1);
 	} finally {
 		await t.close();
@@ -181,7 +181,7 @@ test("a real run that succeeds after a refusal sends exactly one \"answers again
 		t.rt.start();
 		await until(() => typeof t.rt.model === "string", 20_000, "the model down");
 		// The key is fixed: the refusal is lifted and the server answers runs now.
-		(t.rt as unknown as { refused: unknown }).refused = undefined;
+		(t.rt as unknown as { health: { refused: unknown } }).health.refused = undefined;
 		chat.status = 200;
 		await t.rt.probeNow();
 		assert.equal(answers().length, 0, "not on the probe");
@@ -258,17 +258,17 @@ test("a 402 after a lifted 401 is a new outage with its own notice; the same ref
 		message(t.house, "p", "one");
 		t.rt.start();
 		await until(() => down().length === 1, 20_000, "the 401 notice");
-		(t.rt as unknown as { refused: unknown }).refused = undefined;
+		(t.rt as unknown as { health: { refused: unknown } }).health.refused = undefined;
 		await t.rt.probeNow();
 		assert.equal(t.rt.model, true);
-		(t.rt as unknown as { refused: unknown }).refused = { status: 402, key: undefined, at: Date.now() };
+		(t.rt as unknown as { health: { refused: unknown } }).health.refused = { status: 402, key: undefined, at: Date.now() };
 		await t.rt.probeNow();
 		assert.equal(down().length, 2, "the 402 is told");
 		assert.match(down()[1].body, /refused the account \(402\)/);
 		// The window ends and the same 402 returns: one outage, one notice.
-		(t.rt as unknown as { refused: unknown }).refused = undefined;
+		(t.rt as unknown as { health: { refused: unknown } }).health.refused = undefined;
 		await t.rt.probeNow();
-		(t.rt as unknown as { refused: unknown }).refused = { status: 402, key: undefined, at: Date.now() };
+		(t.rt as unknown as { health: { refused: unknown } }).health.refused = { status: 402, key: undefined, at: Date.now() };
 		await t.rt.probeNow();
 		assert.equal(down().length, 2, "no second notice for the same refusal");
 	} finally {

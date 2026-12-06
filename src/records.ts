@@ -7,9 +7,9 @@ import type { Context } from "@earendil-works/chord/context";
 import type { Conversation, EntryId, EntryRecord, SubmissionRecord } from "@earendil-works/pi-durable";
 import type { RunState } from "./docs.ts";
 import type { GoalMark } from "./goals.ts";
-import { writeAtomic } from "./house.ts";
+import { readJson, readJsonDir, writeAtomic } from "./fsx.ts";
 import { READ_ONLY_TOOLS, STOPPED } from "./budget.ts";
-import { clip, escapeControls, truncateBytes } from "./text.ts";
+import { clip, escapeControls, pad, truncateBytes } from "./text.ts";
 import type { PluginRunRecord } from "./plugin-api.ts";
 
 export type Status = "running" | "succeeded" | "failed" | "timeout" | "interrupted" | "stopped";
@@ -78,8 +78,6 @@ export type CutResult = { tool: string; total: number; kept: number; why: string
 
 export const SUMMARY_BYTES = 2048;
 
-const pad = (n: number, w = 2) => String(n).padStart(w, "0");
-
 /** Local time with its offset, as chrono writes it: 2026-11-07T14:00:00.045-05:00. */
 export function localIso(ms: number): string {
 	const d = new Date(ms);
@@ -102,44 +100,41 @@ export function addLocalDays(ms: number, n: number): number {
 	return d.getTime();
 }
 
-/** runs/<local date of started>/<id>.json. */
+/** A local time with its offset, as localIso (and the Rust daemon's chrono) writes `started`: its date is the folder's. */
+const LOCAL_ISO = /^(\d{4}-\d{2}-\d{2})T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?[+-]\d{2}:\d{2}$/;
+
+/**
+ * runs/<local date of started>/<id>.json: the date as `started` was written, in the time zone the run started in, so a record is
+ * found again after the computer's zone changed. A `started` in another form (UTC) falls back to this zone's date of it.
+ */
 export function recordPath(runsDir: string, rec: Pick<RunRecord, "id" | "started">): string {
-	return path.join(runsDir, localDate(Date.parse(rec.started)), `${rec.id}.json`);
+	return path.join(runsDir, recordDate(rec.started), `${rec.id}.json`);
 }
+
+/** The runs/ folder a record that started at `started` is in (recordPath). */
+export const recordDate = (started: string): string => LOCAL_ISO.exec(started)?.[1] ?? localDate(Date.parse(started));
 
 export function writeRecord(runsDir: string, rec: RunRecord): void {
 	writeAtomic(recordPath(runsDir, rec), JSON.stringify(rec, null, 2));
 }
 
 /** Every record of one local date, oldest first. Unreadable files are skipped. */
+/** A record as read: one of another shape is none; an older record's missing `prompt_sent` is true. */
+const asRecord = (v: unknown): RunRecord | undefined => {
+	const r = v as RunRecord | undefined;
+	return typeof r?.id === "string" && typeof r.persona === "string" ? { ...r, prompt_sent: r.prompt_sent ?? true } : undefined;
+};
+
+/** Every record of one local date, oldest first. A file of another shape is skipped, one that does not parse moved aside (src/fsx.ts quarantine). */
 export function readDay(runsDir: string, date: string): RunRecord[] {
-	const dir = path.join(runsDir, date);
-	let names: string[] = [];
-	try {
-		names = fs.readdirSync(dir);
-	} catch {
-		return [];
-	}
-	const out: RunRecord[] = [];
-	for (const n of names) {
-		if (n.startsWith(".") || !n.endsWith(".json")) continue;
-		try {
-			const r = JSON.parse(fs.readFileSync(path.join(dir, n), "utf8")) as RunRecord;
-			if (typeof r?.id === "string" && typeof r.persona === "string") out.push({ ...r, prompt_sent: r.prompt_sent ?? true });
-		} catch {}
-	}
-	return out.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+	return readJsonDir(path.join(runsDir, date), asRecord).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
 }
 
-/** One record by id, read straight from runs/<date>/<id>.json; undefined when the file is missing or unreadable. */
+/** One record by id, read straight from runs/<date>/<id>.json; undefined when the file is missing, unreadable or of another id. */
 export function readRecord(runsDir: string, date: string, id: string): RunRecord | undefined {
-	if (!/^[\w.-]+$/.test(id)) return undefined;
-	try {
-		const r = JSON.parse(fs.readFileSync(path.join(runsDir, date, `${id}.json`), "utf8")) as RunRecord;
-		return typeof r?.id === "string" && typeof r.persona === "string" ? { ...r, prompt_sent: r.prompt_sent ?? true } : undefined;
-	} catch {
-		return undefined;
-	}
+	if (!/^[\w.-]+$/.test(id) || !/^\d{4}-\d{2}-\d{2}$/.test(date)) return undefined;
+	const r = asRecord(readJson(path.join(runsDir, date, `${id}.json`)));
+	return r?.id === id ? r : undefined;
 }
 
 /** The records of the local dates around `at` (epoch ms): the day before, the day and the day after, which a run spanning midnight needs. */
@@ -336,16 +331,12 @@ export function toolCalls(entries: readonly EntryRecord[]): number {
 	return entries.reduce((n, e) => n + (e.model ?? []).filter((m) => m.role === "toolResult").length, 0);
 }
 
-/** Changes fields of a record on disk, when it is there. */
-export function patchRecord(runsDir: string, id: string, started: string, patch: Partial<RunRecord>): void {
-	const file = recordPath(runsDir, { id, started });
-	let rec: RunRecord;
-	try {
-		rec = JSON.parse(fs.readFileSync(file, "utf8"));
-	} catch {
-		return;
-	}
+/** Changes fields of a record on disk. Returns false when it is not there (or does not parse), for the caller to log: nothing is written then. */
+export function patchRecord(runsDir: string, id: string, started: string, patch: Partial<RunRecord>): boolean {
+	const rec = asRecord(readJson(recordPath(runsDir, { id, started })));
+	if (!rec) return false;
 	writeRecord(runsDir, { ...rec, ...patch });
+	return true;
 }
 
 /** The last assistant text of the run, up to `max` bytes: a worker's report. */
@@ -381,10 +372,6 @@ export function contextStopped(entries: readonly EntryRecord[]): boolean {
 	return entries.some((e) => (e.model ?? []).some((m) => m.role === "toolResult" && m.isError === true && m.content.some((c) => c.type === "text" && c.text.replace(/^<harness>\n\[error\] Tool call blocked: /, "").startsWith(`Not run: ${STOPPED}`))));
 }
 
-/**
- * How many calls of the run did something that stays: a result that is no error, no refusal ("Not saved: ...", "Not sent: ...") and no read.
- * What a read is comes from `isRead` (readClass in src/clear.ts, with the gate): MCP and connection reads are reads, and so are the core read tools.
- */
 /** The reason of the run's last successful bots_report_failure call, or undefined when the persona did not report a failure. */
 export function reportedFailure(entries: readonly EntryRecord[]): string | undefined {
 	const calls = new Map<string, unknown>();
@@ -403,6 +390,10 @@ export function reportedFailure(entries: readonly EntryRecord[]): string | undef
 /** The outcome of a run whose persona reported, with bots_report_failure, that it could not do the work. */
 export const REPORTED = "reported";
 
+/**
+ * How many calls of the run did something that stays: a result that is no error, no refusal ("Not saved: ...", "Not sent: ...") and no read.
+ * What a read is comes from `isRead` (readClass in src/clear.ts, with the gate): MCP and connection reads are reads, and so are the core read tools.
+ */
 export function keptWork(entries: readonly EntryRecord[], isRead: (tool: string, args: unknown) => boolean): number {
 	const calls = new Map<string, unknown>();
 	for (const e of entries) for (const m of e.model ?? []) if (m.role === "assistant") for (const p of m.content) if (p.type === "toolCall") calls.set(p.id, p.arguments);

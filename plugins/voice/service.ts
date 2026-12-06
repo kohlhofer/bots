@@ -1,7 +1,7 @@
 // Voice's service (docs/voice.md): GET /api/plugins/voice/status says whether voice can work and, if not, why, and the plugin's socket carries the page's
 // microphone up and the replies down. The core checks the socket (Host, Origin, a single-use ticket: src/plugin-web.ts) before it is handed here; the
 // page then says hello with its client id. The bridge and the desk (bridge.ts, desk.ts) live and die with this object.
-import { keyOverPlainHttp, probeModel } from "../../src/model.ts";
+import { keyOverPlainHttp, probeModel } from "../../src/plugin-util.ts";
 import type { PluginReply, PluginService, PluginSocket, ServiceEnv } from "../../src/plugin-api.ts";
 import { MAX_FRAME_BYTES, VoiceBridge, type BridgeDeps, type Client } from "./bridge.ts";
 import { VoiceDesk } from "./desk.ts";

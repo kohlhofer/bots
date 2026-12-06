@@ -38,7 +38,7 @@ One tool call returns at most 50 KB or 2,000 lines to the model (Pi Durable's bo
 | `personas/<id>/schedule.json` | `bots_schedule_set` and `bots_schedule_remove`; the owner's Undo on a receipt |
 | `personas/<id>/skills/<name>.md` | `bots_skill_save` and `bots_skill_delete`; the owner deletes from the web page, imports with `skill import`, approves a persona import that brings skills, and presses Undo on a receipt |
 | `runs/receipts/<id>.json` | the skill and schedule tools: one per change a persona made to itself, with what was there before and after, and the owner's Undo on it; swept after 14 days (see [Receipts](learning.md#receipts)) |
-| `runs/YYYY-MM-DD/<run>.json` | the runtime, in the record shape of the daemon bots replaced plus `runtime`, `conversation_id`, `submission_id` |
+| `runs/YYYY-MM-DD/<run>.json` | the runtime, in the record shape of the daemon bots replaced plus `runtime`, `conversation_id`, `submission_id`; the folder is the date `started` was written with (a local time with its offset), so a record is found again after the time zone changed |
 | `runs/skill-changes.jsonl`, `runs/skill-use.jsonl`, `runs/feedback.jsonl` | the skill tools, the owner's deletes and restores, and archiving; `bots_skill_read`; the owner's Good and Not right |
 | `personas/<id>/problems.jsonl` | the runtime, for the skill and memory saves given a problem, `bots_problem_outcome`, and a problem that came back or has evidence; append-only, never pruned (see [Problems](learning.md#problems)) |
 | `personas/<id>/memory.archive.md` | bots: the oldest dated lines of memory.md when it is over `memory_chars`, and lines past their `until` date, appended as they were; recall indexes it, no prompt shows it (see [Memory archive](learning.md#memory-archive)) |

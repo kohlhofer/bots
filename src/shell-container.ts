@@ -7,8 +7,8 @@
 // Each stream becomes a connection of this process to a second socket the guest cannot reach, where the first byte says what
 // it is: the control stream ("C", exactly one) or one proxied connection ("P"), which goes to the egress (src/egress.ts). Stdio
 // carries no bulk data: bulk stdio hangs Apple's CLI (docs/known-issues.md), which is why the transport is a socket and the close
-// ladder ends in a SIGKILL of the runtime's helper. The browser (src/browser.ts) does the same for its own container; a few of
-// its helpers are copied here, not shared.
+// ladder ends in a SIGKILL of the runtime's helper. The browser (src/browser.ts) does the same for its own container; the CLI calls,
+// the probe, the removal and the reap are both of theirs (src/container-cli.ts).
 //
 // Containers are named bots-shell-<ulid> and labelled bots.shell=1, bots.house=<hash of this house>, bots.boot=<this process>
 // and bots.persona=<id>: the labels, as `container ls -a --format json` shows them, are the one record of what is ours. A
@@ -16,20 +16,21 @@
 //
 // Everything the guest sends is untrusted: its frames are bounded (64 KB), its output is kept up to MAX_CAPTURE for each
 // stream, and what it says of itself is not shown but as a sentence of ours.
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net, { type Socket } from "node:net";
 import os from "node:os";
 import path from "node:path";
-import { CLI_PATHS, FIRST_BYTE_MS, IMAGE, IMAGE_DIGEST, MAX_GUEST_CONNECTIONS, MAX_PROXIED, START_MS, type Availability } from "./browser.ts";
+import { FIRST_BYTE_MS, IMAGE, IMAGE_DIGEST, LEG_SLACK, MAX_GUEST_CONNECTIONS, MAX_PROXIED, START_MS } from "./browser.ts";
+import { CLI_ENV, ContainerCli, flat, REASONS, realOr, sweepDirs, waitUntil, type Availability } from "./container-cli.ts";
 import { serveGuest } from "./browser-mux.ts";
 import { createEgress, MAX_BYTES, type Egress, type EgressOptions } from "./egress.ts";
 import { ulid, type House } from "./house.ts";
 import { killTree } from "./sandbox.ts";
 import { checkPath, type ShellSpec } from "./shell-box.ts";
 import { chain, compare, lines as guardLines, noticeText, snapshot, type Guard } from "./shell-guard.ts";
-import { escapeControls } from "./text.ts";
+import { escapeControls, isObj } from "./text.ts";
 import type { Capability } from "./connection-proxy.ts";
 import { MAX_CAPTURE, MAX_TIMEOUT_MS, readSecret, secretsDir, type ConnectionLink, type ShellResult } from "./tools/shell.ts";
 
@@ -56,28 +57,21 @@ export const maskSecrets = (values: [string, string][], t: string): string => va
 export const SHELL_IMAGE = IMAGE;
 /** A build's step: the suite has timing-sensitive tests that fail under 4 CPUs (measured: two of 2,786 in a build's check). */
 const BUILD_SIZE = { cpus: "8", memory: "8192M" };
-/** How long `container system start` may take before bots gives up on it. */
-const START_SYSTEM_MS = 45_000;
 export const SHELL_LABEL = "bots.shell";
 export const NAME_PREFIX = "bots-shell-";
 /** The prefix of the folder that holds one container's two sockets, in the temp folder. */
 export const SOCKET_DIR_PREFIX = "bs-";
 /** A socket folder older than this is a killed runtime's: twice the longest command (src/tools/shell.ts), so a live container's is never reached. */
 export const STALE_SOCKET_DIR_MS = 2 * MAX_TIMEOUT_MS;
-/** The most socket folders one sweep removes: the sweep is synchronous and runs before the harness resumes. */
-const SWEEP_LIMIT = 200;
 /** What one container may use. */
 export const MEMORY = "4096M";
 export const CPUS = "4";
 export const TMPFS_MB = 1024;
 /** The largest frame the guest may send; a larger one ends the container. */
 export const MAX_FRAME = 64 * 1024;
-const PROBE_MS = 60_000;
 /** The head of a proxied request, when a host list is in force: how much and how long the filter reads before it gives up. */
 const MAX_HEAD = 8192;
 const HEAD_MS = 5000;
-/** Streams in the mux at once: the control stream and the proxied connections. */
-const LEG_SLACK = 8;
 /** How many runs' network use is remembered at once; the runtime ends a run's entry, and this bounds the rest. */
 const MAX_RUNS = 500;
 /** Notices about changed watched files for one run and folder: each distinct set of names once, and no more than this many. */
@@ -91,24 +85,12 @@ export const SENTENCES = {
 	shape: "The container tool's output is not what bots expects; it may have been updated.",
 } as const;
 
-/** Why a connection was refused, in the footer's words. */
-const REASONS: Record<string, string> = { address: "not a public address", port: "a port other than 443", http: "plain http", busy: "too many connections opening at once", host: "not one of the hosts listed for this persona", head: "no complete request head in time" };
-
-export const flat = (t: string): string => escapeControls(t).replace(/[\r\n]+/g, " ");
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 // ---- mounts ----
 
 /** One folder of the host, shown to the guest at the same path. */
 export type Mount = { path: string; rw: boolean };
 
-const realOr = (p: string) => {
-	try {
-		return fs.realpathSync.native(p);
-	} catch {
-		return path.resolve(p);
-	}
-};
 /** A real folder: not a link to one. */
 const plainDir = (p: string) => {
 	try {
@@ -483,8 +465,8 @@ export class ShellBoxes {
 	readonly boot: string;
 	private live = new Set<Live>();
 	private opts: ShellBoxesOptions;
-	private cached?: { at: number; value: Availability };
-	private probing?: Promise<Availability>;
+	/** The container CLI: its probe, removal and reap. */
+	private containers: ContainerCli;
 	private log: (line: string) => void;
 	/** Bytes through the egress by run, over its commands. */
 	private used = new Map<string, number>();
@@ -495,6 +477,7 @@ export class ShellBoxes {
 		this.house = createHash("sha256").update(fs.realpathSync(opts.root)).digest("hex").slice(0, 16);
 		this.boot = opts.boot ?? ulid().toLowerCase();
 		this.log = opts.log ?? (() => {});
+		this.containers = new ContainerCli({ what: "shell", sentences: SENTENCES, image: IMAGE_DIGEST, cli: opts.cli, platform: opts.platform, stepMs: opts.stepMs, log: this.log });
 	}
 
 	/** The options it was made with: src/workspace.ts uses the same CLI, egress, ports and identity. */
@@ -502,178 +485,43 @@ export class ShellBoxes {
 		return this.opts;
 	}
 
-	private get step() {
-		return this.opts.stepMs ?? 5000;
-	}
-
 	/** The container's tmpfs: the folder of HOME and of the files a command is given. */
 	private get tmp() {
 		return this.opts.guestTmp ?? "/tmp";
 	}
 
-	/** The CLI's absolute path, or undefined. Looked up by path: /usr/local/bin is not on the runtime's PATH under launchd. */
+	/** The CLI's absolute path, or undefined. */
 	cliPath(): string | undefined {
-		return (this.opts.cli ?? CLI_PATHS).find((p) => {
-			try {
-				fs.accessSync(p, fs.constants.X_OK);
-				return true;
-			} catch {
-				return false;
-			}
-		});
-	}
-
-	/** One CLI call under its own time limit, from a minimal environment. Resolves, never rejects. */
-	/** @internal also for src/workspace.ts */
-	cli(args: string[], ms = this.step): Promise<{ ok: boolean; out: string }> {
-		const bin = this.cliPath();
-		if (!bin) return Promise.resolve({ ok: false, out: "" });
-		return new Promise((resolve) => {
-			execFile(bin, args, { timeout: ms, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, env: { HOME: process.env.HOME ?? "/", PATH: "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" } }, (err, stdout) => resolve({ ok: !err, out: String(stdout) }));
-		});
+		return this.containers.cliPath();
 	}
 
 	// ---- availability ----
 
 	/** What the last probe found: "checking" before the first, and a stale answer starts a new probe in the background. Never waits. */
 	availability(): Availability {
-		if (!this.cached || Date.now() - this.cached.at > PROBE_MS) void this.probe();
-		return this.cached?.value ?? { state: "checking" };
+		return this.containers.availability();
 	}
 
 	/** Probes (at most once a minute, the answer cached) and returns the state. A command asked while the first probe runs waits for it. */
 	probe(force = false): Promise<Availability> {
-		if (!force && this.cached && Date.now() - this.cached.at <= PROBE_MS) return Promise.resolve(this.cached.value);
-		this.probing ??= this.check().then((value) => {
-			this.cached = { at: Date.now(), value };
-			this.probing = undefined;
-			return value;
-		});
-		return this.probing;
+		return this.containers.probe(force);
 	}
 
-	private async check(): Promise<Availability> {
-		const no = (why: string): Availability => ({ state: "not_ready", why });
-		if ((this.opts.platform ?? `${process.platform}-${process.arch}`) !== "darwin-arm64") return no(SENTENCES.mac);
-		if (!this.cliPath()) return no(SENTENCES.missing);
-		const status = await this.cli(["system", "status"]);
-		if (!status.ok || !/^status\s+running\b/m.test(status.out)) return { state: "not_ready", why: SENTENCES.stopped, startable: true };
-		const image = await this.imageState();
-		if (image === "shape") return no(SENTENCES.shape);
-		if (image === "absent") return no(SENTENCES.image);
-		if ((await this.listed()) === null) return no(SENTENCES.shape);
-		return { state: "ready" };
-	}
-
-	/**
-	 * Starts the container system when its tool is there and it is stopped (after a reboot it may not come back by itself), then probes
-	 * again. Never installs a kernel (`--disable-kernel-install`): a system never set up stays not ready, with its sentence. Never throws.
-	 */
-	async startSystem(): Promise<Availability> {
-		const now = await this.probe(true);
-		if (now.state !== "not_ready" || !now.startable) return now;
-		const r = await this.cli(["system", "start", "--disable-kernel-install", "--timeout", "30"], START_SYSTEM_MS);
-		this.log(r.ok ? "EVENT container system started by bots" : `WARN container system did not start: ${flat(r.out.trim().slice(-200)) || "no answer"}`);
-		return this.probe(true);
-	}
-
-	/** Whether the pinned image is in the store; "shape" when the CLI's list is not what this code reads. */
-	private async imageState(): Promise<"present" | "absent" | "shape"> {
-		const r = await this.cli(["image", "ls", "--format", "json"]);
-		if (!r.ok) return "absent";
-		try {
-			const list: unknown = JSON.parse(r.out);
-			if (!Array.isArray(list) || !list.every((i) => isObj(i) && isObj(i.configuration) && isObj(i.configuration.descriptor) && typeof i.configuration.descriptor.digest === "string")) return this.shapeChanged("image ls") === null ? "shape" : "absent";
-			return (list as { configuration: { descriptor: { digest: string } } }[]).some((i) => i.configuration.descriptor.digest === IMAGE_DIGEST) ? "present" : "absent";
-		} catch {
-			return this.shapeChanged("image ls") === null ? "shape" : "absent";
-		}
+	/** Starts the container system when it is only stopped, then probes again (`ContainerCli.startSystem`). Never throws. */
+	startSystem(): Promise<Availability> {
+		return this.containers.startSystem();
 	}
 
 	// ---- containers ----
-
-	/** The containers on this Mac as the CLI lists them: id, labels, state. Undefined when the CLI cannot say, null (with a WARN) when its answer is not the shape this code reads. */
-	/** @internal also for src/workspace.ts */
-	async listed(ms = this.step): Promise<{ id: string; labels: Record<string, string>; state: string }[] | undefined | null> {
-		const r = await this.cli(["ls", "-a", "--format", "json"], ms);
-		if (!r.ok) return undefined;
-		try {
-			const list: unknown = JSON.parse(r.out);
-			if (!Array.isArray(list) || !list.every((c) => isObj(c) && isObj(c.configuration) && typeof c.configuration.id === "string")) return this.shapeChanged("ls");
-			return (list as { configuration: { id: string; labels?: Record<string, string> }; status?: { state?: string } }[]).map((c) => ({ id: c.configuration.id, labels: isObj(c.configuration.labels) ? (c.configuration.labels as Record<string, string>) : {}, state: String(c.status?.state ?? "") }));
-		} catch {
-			return this.shapeChanged("ls");
-		}
-	}
-
-	private shapeChanged(what: string): null {
-		this.log(`WARN shell: \`container ${what}\` answered in a shape this code does not read; the container tool may have been updated`);
-		return null;
-	}
-
-	/** The pids of a container's runtime helper: the one process that can end a container the CLI cannot. */
-	private async helpers(name: string): Promise<number[]> {
-		return new Promise((resolve) => {
-			execFile("/usr/bin/pgrep", ["-f", "--", `--uuid ${name}( |$)`], { timeout: this.step, killSignal: "SIGKILL" }, (_err, stdout) =>
-				resolve(
-					String(stdout)
-						.split("\n")
-						.map(Number)
-						.filter((n) => Number.isInteger(n) && n > 1 && n !== process.pid),
-				),
-			);
-		});
-	}
-
-	/**
-	 * Removes one container of ours: `delete --force` (0.13 s measured; `stop` takes 5.4 s when the guest ignores SIGTERM), and
-	 * when it is still listed (or cannot be listed) `kill` and delete again, then SIGKILL its runtime helper. Never throws.
-	 */
-	/** @internal also for src/workspace.ts */
-	async remove(name: string): Promise<void> {
-		try {
-			await this.cli(["delete", "--force", name]);
-			let now = await this.listed();
-			if (!now || now.some((c) => c.id === name)) {
-				await this.cli(["kill", name]);
-				await this.cli(["delete", "--force", name]);
-				now = await this.listed();
-			}
-			if (!now || now.some((c) => c.id === name)) {
-				for (const pid of await this.helpers(name))
-					try {
-						process.kill(pid, "SIGKILL");
-					} catch {}
-				this.log(`EVENT shell ${name} removed by killing its runtime helper`);
-			}
-		} catch (err) {
-			this.log(`WARN shell remove ${name}: ${flat((err as Error).message)}`);
-		}
-	}
 
 	/**
 	 * Before the harness resumes: this house's shell containers of another boot are removed, in 10 s at most. Skipped when the CLI
 	 * is absent. Only a container carrying bots.shell=1, this house's hash and another boot's id, whose name starts with
 	 * bots-shell-, is touched: not `hermes`, not a browser's container, not another house's.
 	 */
-	async reap(): Promise<number> {
+	reap(): Promise<number> {
 		this.sweepSockets();
-		// Apple's container runs on an Apple-silicon Mac only: elsewhere no program is looked for, and none is run to list containers.
-		if ((this.opts.platform ?? `${process.platform}-${process.arch}`) !== "darwin-arm64") return 0;
-		if (!this.cliPath()) return 0;
-		let n = 0;
-		const work = (async () => {
-			for (const c of (await this.listed(10_000)) ?? []) {
-				if (c.labels[SHELL_LABEL] !== "1" || c.labels["bots.house"] !== this.house || !c.labels["bots.boot"] || c.labels["bots.boot"] === this.boot || !c.id.startsWith(NAME_PREFIX)) continue;
-				await this.remove(c.id);
-				n++;
-			}
-		})();
-		let timer: NodeJS.Timeout | undefined;
-		await Promise.race([work.catch(() => {}), new Promise<void>((r) => (timer = setTimeout(r, 10_000)))]);
-		clearTimeout(timer);
-		if (n) this.log(`EVENT removed ${n} shell containers left by the last process`);
-		return n;
+		return this.containers.reap({ label: SHELL_LABEL, house: this.house, boot: this.boot, prefix: NAME_PREFIX });
 	}
 
 	/**
@@ -681,21 +529,7 @@ export class ShellBoxes {
 	 * removed. Only a real folder with that exact prefix is touched, never a link; an unreadable entry is skipped. Returns how many.
 	 */
 	sweepSockets(now = Date.now()): number {
-		const tmp = this.opts.tmp ?? "/tmp";
-		let n = 0;
-		try {
-			for (const name of fs.readdirSync(tmp)) {
-				if (n >= SWEEP_LIMIT) break;
-				if (!name.startsWith(SOCKET_DIR_PREFIX)) continue;
-				const p = path.join(tmp, name);
-				try {
-					const st = fs.lstatSync(p);
-					if (!st.isDirectory() || now - st.mtimeMs < STALE_SOCKET_DIR_MS) continue;
-					fs.rmSync(p, { recursive: true, force: true });
-					n++;
-				} catch {}
-			}
-		} catch {}
+		const n = sweepDirs(this.opts.tmp ?? "/tmp", SOCKET_DIR_PREFIX, { olderThanMs: STALE_SOCKET_DIR_MS, now });
 		if (n) this.log(`EVENT removed ${n} socket folders left by the last process`);
 		return n;
 	}
@@ -907,7 +741,7 @@ export class ShellBoxes {
 			return { stdout: mask(outcome.stdout.toString("utf8").trim()), stderr: mask([outcome.stderr.toString("utf8").trim(), ...notes].filter(Boolean).join("\n")), exit_code: code, timed_out: false };
 		} catch (err) {
 			if (err === ABORTED) return { stdout: "", stderr: "", exit_code: null, timed_out: false };
-			this.cached = undefined;
+			this.containers.forget();
 			return notRun(err instanceof Error && err.name === "Refused" ? err.message : "the container did not start.");
 		} finally {
 			// What a connection answered a command is outside text: the capability ends with the command, and what it still has in flight is aborted.
@@ -987,7 +821,7 @@ export class ShellBoxes {
 		];
 		const spawned = Date.now();
 		l.spawned = spawned;
-		const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], env: { HOME: process.env.HOME ?? "/", PATH: "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" } });
+		const child = spawn(bin, args, { stdio: ["ignore", "ignore", "pipe"], env: CLI_ENV() });
 		l.child = child;
 		let err = "";
 		child.stderr?.on("data", (d: Buffer) => (err = (err + d).slice(-2000)));
@@ -1180,13 +1014,8 @@ export class ShellBoxes {
 
 	/** Waits for the control stream, the child's exit or the time limit. */
 	private connected(l: Live, ms: number): Promise<void> {
-		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => (clearInterval(poll), reject(Object.assign(new Error("the container did not start in time."), { name: "Refused" }))), Math.max(0, ms));
-			const poll = setInterval(() => {
-				if (l.control) (clearTimeout(timer), clearInterval(poll), resolve());
-				else if (l.failed || l.closed) (clearTimeout(timer), clearInterval(poll), reject(l.failed ?? Object.assign(new Error("the container did not start."), { name: "Refused" })));
-			}, 20);
-		});
+		const refused = (why: string) => Object.assign(new Error(why), { name: "Refused" });
+		return waitUntil(() => !!l.control, () => (l.failed || l.closed ? (l.failed ?? refused("the container did not start.")) : undefined), ms, () => refused("the container did not start in time."));
 	}
 
 	// ---- closing ----
@@ -1208,7 +1037,7 @@ export class ShellBoxes {
 			l.inner.close();
 			l.egress.close();
 		} catch {}
-		await this.remove(l.name);
+		await this.containers.remove(l.name);
 		const pid = l.child?.pid;
 		if (pid && l.child!.exitCode === null) killTree(pid, 0);
 		fs.rmSync(l.dir, { recursive: true, force: true });

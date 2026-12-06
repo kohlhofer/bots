@@ -5,11 +5,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
 import { LEGACY_OWNER } from "../src/owner.ts";
-import { actionRecord, checkChoice, checkForm, describe, expandChoice, expandForm, HOUSE_CATALOG, HOUSE_POLICY, validate, type ChoiceSpec, type FormSpec, type SurfaceFile } from "../src/surface.ts";
+import { actionRecord, checkChoice, checkForm, CATALOG_ID, describe, expandChoice, expandForm, validate, type ChoiceSpec, type Policy, type FormSpec, type SurfaceFile } from "../src/surface.ts";
 import { checker, type Docs } from "./a2ui-schema.ts";
 
 const fixture = (name: string) => JSON.parse(fs.readFileSync(new URL(`./fixtures/a2ui-v1/${name}`, import.meta.url), "utf8"));
 const house = JSON.parse(fs.readFileSync(new URL("../src/surface-catalog.json", import.meta.url), "utf8"));
+const HOUSE_POLICY: Policy = JSON.parse(fs.readFileSync(new URL("../src/surface-policy.json", import.meta.url), "utf8"));
 const basic = fixture("basic_catalog.json");
 const base = { "agent_to_renderer.json": fixture("agent_to_renderer.json"), "common_types.json": fixture("common_types.json"), "renderer_to_agent.json": fixture("renderer_to_agent.json") };
 const against = (catalog: unknown) => checker({ ...base, "catalog.json": catalog } as Docs);
@@ -89,7 +90,7 @@ test("the catalog file is a v1.0 catalog definition: only the keys the definitio
 	const c = checker({ "catalog_definition.json": fixture("catalog_definition.json"), "common_types.json": base["common_types.json"] } as Docs);
 	assert.deepEqual(c.errors("catalog_definition.json", house), []);
 	assert.equal(house.catalogId, "bots:house@1");
-	assert.equal(HOUSE_CATALOG.catalogId, house.catalogId);
+	assert.equal(CATALOG_ID, house.catalogId);
 	assert.equal(house.protocolVersion, "1.0");
 	assert.deepEqual(Object.keys(house.components).sort(), ["Button", "ChoicePicker", "Column", "DateTimeInput", "Row", "Text", "TextField"]);
 	assert.deepEqual(Object.keys(house.functions).sort(), ["length", "regex", "required"]);

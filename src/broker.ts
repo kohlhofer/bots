@@ -25,7 +25,7 @@ const MIN_REDACT = 8;
 const mayHaveRun = (owner: string) => ` It may have run. Do not call it again; check with a read or tell ${owner} with bots_ask.`;
 const KEPT_HEADERS = ["content-type", "link", "retry-after"];
 
-/** Why a sign-in could not finish, for the page the owner lands on: each has a fixed sentence of ours (src/web.ts). */
+/** Why a sign-in could not finish, for the page the owner lands on: each has a fixed sentence of ours (src/web-connections.ts). */
 export type ConsentFailure = "state" | "client_secret" | "no_refresh" | "provider" | "store" | "changing";
 
 /** `ui` is the owner changing a secret, or adding or removing an app, on the Apps page. */

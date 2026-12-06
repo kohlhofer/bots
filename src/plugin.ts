@@ -16,7 +16,6 @@ import { flatAssets, type Asset } from "./ui-files.ts";
 import type { Host } from "./platform.ts";
 import { confine, readConfined, split, statConfined, ulid, writeConfined, type House, type Message } from "./house.ts";
 import { CHECKOUT, expandHome, realOr, within } from "./shell-box.ts";
-import { keptOn } from "./tasks-plugin.ts";
 import { TOOL_NAME } from "./persona.ts";
 import { hasHidden } from "./text.ts";
 import { PROVIDER_PLUGINS } from "./providers.ts";
@@ -98,23 +97,40 @@ const CONFIG_KEY = /^[a-z][a-z0-9_]{0,31}$/;
 const PAGE_ID = /^[a-z][a-z0-9-]{0,31}$/;
 const UI_FILE = /^[a-z0-9][a-z0-9-]*\.(css|js)$/;
 /**
- * The plugins in this repo that a bots.yaml key loads by itself, listed or not: a house that has the key gets the plugin, so a block that was the
- * core's before it was a plugin keeps working across the deploy that moved it, and voice stays a default part of a house.
+ * The plugins that come with bots and that the core knows something of without loading them. `key`: a bots.yaml key that loads the plugin by
+ * itself, listed or not, so a block that was the core's before it was a plugin keeps working across the deploy that moved it, and voice stays
+ * a default part of a house. `claims`: keys it claims that are let be while it is off or not added (tasks_daily, which was the core's before
+ * tasks were a plugin); the plugin checks the value when it loads. `gives`: names in bots.tools it gives, a warning on a persona that names one
+ * without it rather than a refused start. `keptWhen`: a house that keeps it on with nothing in bots.yaml, from before it was a plugin
+ * (`plugins_off:` still turns it off). test/plugin-bundled.test.ts holds each entry to the plugin's own declarations.
  */
-/**
- * Keys a plugin that comes with bots claims, without loading it by its presence: a house that turned the plugin off, or never added it, keeps the
- * key with no complaint (tasks_daily, which was the core's before tasks were a plugin). The plugin checks the value when it loads.
- */
-export const SHIPPED_KEYS: ReadonlySet<string> = new Set(["tasks_daily"]);
-/** Names in bots.tools that a plugin shipped with bots gives (the tasks plugin's opt-in): one a house names without the plugin is a warning on the persona, not a refused start. */
-export const SHIPPED_TOOLS: ReadonlySet<string> = new Set(["tasks"]);
-export const BUNDLED: readonly { key: string; dir: string }[] = [
+export type Bundled = { dir: string; key?: string; claims?: readonly string[]; gives?: readonly string[]; keptWhen?: (house: string) => boolean };
+export const BUNDLED: readonly Bundled[] = [
 	{ key: "voice", dir: path.join(CHECKOUT, "plugins", "voice") },
 	{ key: "composio", dir: path.join(CHECKOUT, "plugins", "composio") },
 	{ key: "embeddings", dir: path.join(CHECKOUT, "plugins", "embeddings") },
 	{ key: "digest", dir: path.join(CHECKOUT, "plugins", "digest") },
 	{ key: "companion", dir: path.join(CHECKOUT, "plugins", "companion") },
+	// A house with a task in runs/tasks/ already, so a Board in use stays on across the update that made it a plugin.
+	{ dir: path.join(CHECKOUT, "plugins", "tasks"), claims: ["tasks_daily"], gives: ["tasks"], keptWhen: (house) => hasJson(path.join(house, "runs", "tasks")) },
 ];
+/** Keys a bundled plugin claims without being loaded by them. */
+export const SHIPPED_KEYS: ReadonlySet<string> = new Set(BUNDLED.flatMap((b) => b.claims ?? []));
+/** Names in bots.tools a bundled plugin gives. */
+export const SHIPPED_TOOLS: ReadonlySet<string> = new Set(BUNDLED.flatMap((b) => b.gives ?? []));
+
+function hasJson(dir: string): boolean {
+	try {
+		return fs.readdirSync(dir).some((n) => n.endsWith(".json") && !n.startsWith("."));
+	} catch {
+		return false;
+	}
+}
+
+/** The bundled plugins this house keeps on from before they were plugins, whether or not they are off. */
+export function keptOn(config: Pick<Config, "house">): string[] {
+	return BUNDLED.filter((b) => b.keptWhen?.(config.house)).map((b) => b.dir);
+}
 
 /** What installPlugins and claimRefusal read of a config: its bots.yaml path, the keys the core does not know and the model block. */
 export function claimable(config: Pick<Config, "house" | "extra" | "model" | "pluginsOff">): Claimable {
@@ -133,7 +149,7 @@ export function pluginSpecs(config: Pick<Config, "plugins" | "extra" | "pluginsO
 
 /** The bundled plugins bots.yaml's keys ask for (a key with a value), whether or not they are off. */
 export function bundledOn(config: Pick<Config, "extra">): string[] {
-	return BUNDLED.filter((b) => config.extra?.[b.key] !== undefined && config.extra[b.key] !== null).map((b) => b.dir);
+	return BUNDLED.filter((b) => b.key !== undefined && config.extra?.[b.key] !== undefined && config.extra[b.key] !== null).map((b) => b.dir);
 }
 const DAY_MS = 24 * 60 * 60_000;
 

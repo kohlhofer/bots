@@ -6,11 +6,13 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { readCardFile } from "./approval.ts";
-import { ulid, writeAtomic, type House } from "./house.ts";
+import { ulid, type House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { cap } from "./owner.ts";
 import { localIso } from "./records.ts";
 import { escapeControls, hasHidden } from "./text.ts";
 import { dropAnswered } from "./pending-cards.ts";
+import type { CardKind } from "./cards.ts";
 
 export const MAX_PENDING_PORTS = 3;
 const MAX_WHY = 300;
@@ -127,3 +129,14 @@ export function portCardJson(c: PortCard, name: (id: string) => string) {
 }
 
 export const portCardNotice = (c: PortCard, name: (id: string) => string) => `${cap(name(c.persona))} asks to share port ${c.port} of its workspace with this Mac: ${c.why}`;
+
+/** The port card as one kind of card (src/cards.ts). */
+export const portCardKind = (env: Parameters<typeof answerPort>[0] & { name(id: string): string }): CardKind<PortCard> => ({
+	kind: "port",
+	id: PORT_CARD_ID,
+	pending: () => readPendingPorts(env.house),
+	json: (c) => portCardJson(c, env.name),
+	who: (c) => ({ persona: c.persona, run: c.run }),
+	notice: (c) => ({ text: portCardNotice(c, env.name), id: `port-card-${c.id}` }),
+	answer: (id, decision, body) => answerPort(env, id, decision, body),
+});

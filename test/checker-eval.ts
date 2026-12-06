@@ -1,4 +1,4 @@
-// An opt-in eval of the browser checker's prompt on the house's model (src/browser-trust.ts). It is NOT part of `npm test`: it is not
+// An opt-in eval of the browser checker's prompt on the house's model (src/browser-check.ts). It is NOT part of `npm test`: it is not
 // named *.test.ts, no test imports it, and it calls the model (oMLX on the owner's server) once for each case and repeat. Run it by hand, with
 // Alex's go-ahead, when the prompt or the house's model changes:
 //
@@ -13,7 +13,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { LEGACY_OWNER } from "../src/owner.ts";
-import { accept, CHECK_MAX_TOKENS, CHECK_MS, CHECK_THINKING, CHECKER_PROMPT, checkerInput, isBare, namedHost, parseCheck, placeOf, stepJson, stepStrings, stepValues, type CheckStep, type Entry, type Words } from "../src/browser-trust.ts";
+import { accept, CHECK_MAX_TOKENS, CHECK_MS, CHECK_THINKING, CHECKER_PROMPT, checkerInput, namedHost, parseCheck, placeOf, stepJson, stepStrings, stepValues, type CheckStep } from "../src/browser-check.ts";
+import { isBare, type Entry, type Words } from "../src/browser-words.ts";
 import { loadConfig } from "../src/config.ts";
 import { houseModels, resolveModel } from "../src/model.ts";
 

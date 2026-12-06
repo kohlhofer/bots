@@ -25,7 +25,7 @@ test("the key goes into ~/.config/bots/<file> with mode 0600 and is never in the
 test("the key route refuses a path, the token's file and the token itself, a key with a space or a line, and a tailnet request without Serve", async () => {
 	const r = await rig();
 	try {
-		for (const file of ["../x", "a/b", "token", "connections.json", ".hidden", ""]) assert.equal((await r.call("POST", "/api/settings/model/key", { file, key: "k" })).status, 400, file);
+		for (const file of ["../x", "a/b", "token", "Token", "connections.json", "store.key", "device-id", "signin-chatgpt.json", "push-vapid.json", "composio.json", "secrets", ".hidden", ""]) assert.equal((await r.call("POST", "/api/settings/model/key", { file, key: "k" })).status, 400, file);
 		for (const key of ["two words", "line\nbreak", "", "x".repeat(5000)]) assert.equal((await r.call("POST", "/api/settings/model/key", { file: "k", key })).status, 400, JSON.stringify(key).slice(0, 20));
 		const tok = await r.call("POST", "/api/settings/model/key", { file: "k", key: TOKEN });
 		assert.match(tok.body.error, /page's own access token/);
@@ -46,6 +46,22 @@ test("List models refuses an address that is not http(s) or carries a user, and 
 		assert.equal(asked, 0);
 		const ok = await r.call("POST", "/api/settings/model/list", { base_url: "http://127.0.0.1:1234/v1/", key_file: null });
 		assert.deepEqual(ok.body, { models: [{ id: "m", context: null, tools: null }] });
+	} finally {
+		await r.close();
+	}
+});
+
+test("List models sends only a key file bots.yaml names or the page just wrote", async () => {
+	const asked: (string | undefined)[] = [];
+	const r = await rig({ yaml: "model:\n  base_url: https://models.example/v1\n  id: m\n  key_file: house_key\n", hooks: { listModels: async (_base, keyFile) => { asked.push(keyFile); return { ok: true, models: [] }; } } });
+	try {
+		const list = (key_file: string) => r.call("POST", "/api/settings/model/list", { base_url: "https://elsewhere.example/v1", key_file });
+		for (const file of ["composio_key", "signin-chatgpt.json", "device-id"]) assert.match((await list(file)).body.error, /not a key file bots.yaml names/, file);
+		assert.deepEqual(asked, []);
+		assert.equal((await list("house_key")).status, 200);
+		assert.equal((await r.call("POST", "/api/settings/model/key", { file: "fresh_key", key: "sk-1" })).status, 200);
+		assert.equal((await list("fresh_key")).status, 200);
+		assert.deepEqual(asked, ["house_key", "fresh_key"]);
 	} finally {
 		await r.close();
 	}

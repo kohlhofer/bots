@@ -6,7 +6,8 @@ import fs from "node:fs";
 import path from "node:path";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import { readFeedback } from "./feedback.ts";
-import { writeAtomic, type House, type Meta } from "./house.ts";
+import type { House, Meta } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { localShort, utcStamp } from "./own-schedule.ts";
 import { parseCron } from "./persona.ts";
 import { cap, type Owner } from "./owner.ts";
@@ -15,10 +16,16 @@ import { days, localDate, readDay, type RunRecord } from "./records.ts";
 import { ARCHIVE_NAME, readArchive } from "./memory-archive.ts";
 import { ARCHIVE_DAYS, archivedText, parseSkill, skillStatuses, STALE_DAYS } from "./skills.ts";
 import { chars, escapeControls, quote, truncateBytes } from "./text.ts";
+import type { Message } from "./house.ts";
+import type { Persona } from "./persona.ts";
+import { isFeedback } from "./prompt.ts";
+import { archiveDue, type SkillChange } from "./skills.ts";
+import { computeOutcome, fireDueOf, logOutcome, readOutcomes, reviewNoticeDue, reviewNoticeText, sinceSection, stampTime, worseTwice, type Outcome } from "./outcome.ts";
+import { repeatSection } from "./learn.ts";
+import { foldProblems, markEvidence, problemsBrief, problemsSection, readRecord } from "./problems.ts";
 
 /** What a reflection may call: memory, skills, recall, reading work/ and proposing an About you line, which only makes a card. Nothing that sends or reaches outside. */
 export const REFLECT_TOOLS = ["bots_remember", "bots_rewrite_memory", "recall", "bots_skill_save", "bots_skill_read", "bots_skill_delete", "bots_about_propose", "bots_problem_outcome", "read_file", "list_files"];
-export const DEFAULT_REFLECT_AT = "0 19 * * 0";
 export const STAGGER_MS = 10 * 60_000;
 const WEEK_MS = 7 * 86_400_000;
 
@@ -242,3 +249,180 @@ export function reflectOutcome(entries: readonly EntryRecord[]): { skills_saved:
 	return out;
 }
 
+
+/** How often the schedule pass looks at the weekly notice's 24-hour backstop. */
+const REVIEW_BACKSTOP_EVERY_MS = 10 * 60_000;
+const DAY_MS = 86_400_000;
+
+export type ReviewsEnv = {
+	house: House;
+	/** bots.yaml's reflect_at and memory_chars. */
+	reflectAt: string;
+	memoryChars: number;
+	log: (line: string) => void;
+	now: () => number;
+	notice: (text: string, id: string) => void;
+	name: (id: string) => string;
+	emit: (type: string, persona: string | null, run: string | null, data: unknown) => void;
+	personas: () => Iterable<Persona>;
+	/** The memory archive's step (src/memory-archive.ts). */
+	archiveMemory: (persona: string, why: string) => void;
+	skillChanged: (c: SkillChange) => void;
+	/** The model id a persona runs on, stamped on its evidence lines. */
+	modelIdOf: (persona: string) => string;
+};
+
+/** The weekly review's steps that need no model: the archiving, the scorecard line and the digest's sections, and the owner's weekly notice. */
+export class Reviews {
+	private checked = 0;
+	private backstopWeek = "";
+	private env: ReviewsEnv;
+
+	constructor(env: ReviewsEnv) {
+		this.env = env;
+	}
+
+	/**
+	 * Everything a weekly review does before its digest, no model involved, each step on its own: a failure loses that
+	 * step and never the review. Archives the idle skills, decides whether the week gave the review something
+	 * (`needed`), writes the persona's scorecard line (once per fire, so a rerun after a crash keeps the first) and builds the
+	 * digest's "Since your last review" section from it. A quiet week still gets its line.
+	 */
+	prepare(key: string, persona: Persona, now: number, fireId: string, runId: string): { archived: string[]; needed: boolean; since: string; repeat: string; problems: string } {
+		const { house, log } = this.env;
+		const weekly = persona.reflect === "weekly";
+		const archived = weekly ? this.archiveSkills(key, now, fireId) : [];
+		this.env.archiveMemory(key, "review");
+		let needed = true;
+		try {
+			needed = reflectNeeded(house, key, now, this.env.memoryChars).length > 0;
+		} catch (err) {
+			log(`EVENT review-step-failed ${key} needed: ${(err as Error).message}`);
+		}
+		let line: Outcome | undefined;
+		if (weekly)
+			try {
+				const id = `outcome_${fireId}`;
+				line = readOutcomes(house, { records: 400 }).find((o) => o.id === id);
+				if (!line) {
+					line = computeOutcome(house, { id, persona: key, week: this.weekOf(fireId, now), now, held: needed, reviewRun: runId });
+					logOutcome(house, line);
+				}
+			} catch (err) {
+				line = undefined;
+				log(`EVENT review-step-failed ${key} outcome: ${(err as Error).message}`);
+			}
+		let since = "";
+		if (line && needed)
+			try {
+				since = sinceSection(house, key, now, line);
+			} catch (err) {
+				log(`EVENT review-step-failed ${key} since: ${(err as Error).message}`);
+			}
+		let repeat = "";
+		if (line && needed)
+			try {
+				repeat = repeatSection(line.repeats, house.owner);
+			} catch (err) {
+				log(`EVENT review-step-failed ${key} repeat: ${(err as Error).message}`);
+			}
+		// The problems, with the probation rows the scorecard line already computed: not a second count.
+		let problems = "";
+		if (needed)
+			try {
+				problems = problemsSection(foldProblems(readRecord(house, key)), line?.probation ?? [], now, house.owner);
+			} catch (err) {
+				log(`EVENT review-step-failed ${key} problems: ${(err as Error).message}`);
+			}
+		return { archived, needed, since, repeat, problems };
+	}
+
+	/** The week stamp of a review fire: the UTC stamp of the base reflect_at fire, the same for every persona. */
+	private weekOf(fireId: string, now: number): string {
+		const due = fireDueOf(fireId);
+		return utcStamp(baseFireTime(this.env.reflectAt, Number.isNaN(due) ? now : due));
+	}
+
+	/**
+	 * One notice to the owner per week, naming every persona whose week was worse and so was its week before. The reviews are
+	 * staggered, so a notice sent at the first finish would leave out the personas whose line comes later: this returns
+	 * until every persona with `reflect: weekly` has its line for the week, and the finish or quiet skip that completes the
+	 * set sends it. Backstop, so a persona whose fire never comes (added mid-week, fired recently) cannot hold it back
+	 * forever: it is also sent when the persona finishing is the last weekly persona in id order, or when 24 hours have
+	 * passed since the week's base stamp. The notice id is the week, so a later look says nothing again.
+	 */
+	notice(fireId: string | undefined, key: string): void {
+		try {
+			if (!fireId) return;
+			const now = this.env.now();
+			this.sendNotice(this.weekOf(fireId, now), key, now);
+		} catch (err) {
+			this.env.log(`EVENT review-notice-failed: ${(err as Error).message}`);
+		}
+	}
+
+	/**
+	 * The 24-hour backstop of the weekly notice, from the schedule pass: if the last persona's fire never comes, no review
+	 * finishes to look. At most every ten minutes, and the ledger is read only once the week is a day old and unsent.
+	 */
+	backstop(now: number): void {
+		if (now - this.checked < REVIEW_BACKSTOP_EVERY_MS) return;
+		this.checked = now;
+		try {
+			const week = utcStamp(baseFireTime(this.env.reflectAt, now));
+			if (now - stampTime(week) < DAY_MS || this.backstopWeek === week) return;
+			this.sendNotice(week, "", now);
+			// After the look, so one that failed is made again.
+			this.backstopWeek = week;
+		} catch (err) {
+			this.env.log(`EVENT review-notice-failed: ${(err as Error).message}`);
+		}
+	}
+
+	/** Sends the week's notice when it is due and not sent; `key` is the persona finishing, empty for the backstop alone. */
+	private sendNotice(week: string, key: string, now: number): void {
+		const { house } = this.env;
+		const nid = `review-${week}`;
+		if (house.exists(house.owner.id, nid)) return;
+		const lines = readOutcomes(house, { records: 400 });
+		const weekly = [...this.env.personas()].filter((p) => p.reflect === "weekly").map((p) => p.id).sort();
+		const have = new Set(lines.filter((o) => o.week === week).map((o) => o.persona));
+		if (!reviewNoticeDue({ weekly, have, finishing: key, week, now })) return;
+		const rows = worseTwice(lines, week);
+		if (rows.length) this.env.notice(reviewNoticeText(week, rows, (p) => this.env.name(p)), nid);
+	}
+
+	/** The archiving step of a weekly review, no model involved. A failure costs a week's archiving, never the review. */
+	private archiveSkills(persona: string, now: number, fireId: string): string[] {
+		try {
+			const { moved, names } = archiveDue(this.env.house, persona, now, fireId);
+			for (const c of moved) {
+				this.env.log(`EVENT skill-archived ${persona} ${c.name}`);
+				this.env.skillChanged(c);
+			}
+			return names;
+		} catch (err) {
+			this.env.log(`EVENT skill-archive-failed ${persona}: ${(err as Error).message}`);
+			return [];
+		}
+	}
+
+	/**
+	 * What a run on the owner's Not right sees of the persona's problems. First the evidence bots knows by itself: a reply written
+	 * after a skill attempt, by a run that read the skill, gets a `later not right` line on that attempt (also for a persona
+	 * whose feedback run may not save); it changes no state and the brief does not show it. Then the brief, which buildPrompt shows only to a persona that may save. A bad file never fails the run.
+	 */
+	problemsBrief(key: string, runId: string, now: number, batch: Message[]): string {
+		const { house } = this.env;
+		const ids = batch.filter((m) => isFeedback(m, house.owner.id)).map((m) => m.meta.id);
+		if (!ids.length) return "";
+		try {
+			const written = markEvidence(house, key, { feedback: ids, run: runId, at: new Date(now).toISOString(), model: this.env.modelIdOf(key) });
+			for (const problem of new Set(written.map((l) => (l as { problem: string }).problem))) this.env.emit("problem.changed", key, runId, { problem, kinds: ["outcome"] });
+			return problemsBrief(foldProblems(readRecord(house, key)));
+		} catch (err) {
+			this.env.log(`EVENT problems-brief-failed ${key}: ${(err as Error).message}`);
+			return "";
+		}
+	}
+}

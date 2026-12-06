@@ -6,6 +6,11 @@ import path from "node:path";
 import YAML from "yaml";
 import { parseBlock, type Block } from "./block.ts";
 import { loadOwner, RESERVED, type Owner } from "./owner.ts";
+import { writeAtomic } from "./fsx.ts";
+import { isObj } from "./text.ts";
+
+// Plugins import it from here (plugins/tasks); src/fsx.ts is its home.
+export { writeAtomic };
 
 export const PERSONA = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 export const TOKEN = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
@@ -15,27 +20,37 @@ export const MAX_PLUGIN_DATA = 4096;
 export const SURFACE_ID = /^s_[0-9A-HJKMNP-TV-Z]{26}$/;
 const CROCKFORD = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-/** A ULID, as the plugin makes them: 48-bit millisecond time and 80 random bits in Crockford base32. */
+/** The last id's time and random part: a second id in the same millisecond takes the next random part, so ids sort in the order made. */
+let last = { time: -1, rand: "" };
+
+/**
+ * A ULID, as the plugin makes them: 48-bit millisecond time and 80 random bits in Crockford base32. Monotonic within a millisecond:
+ * two parallel sends to one persona are read in the order they were made (house.scan sorts by id).
+ */
 export function ulid(now = Date.now()): string {
 	let time = "";
 	for (let i = 0, t = now; i < 10; i++, t = Math.floor(t / 32)) time = CROCKFORD[t % 32] + time;
-	let rand = "";
-	for (const b of randomBytes(16)) rand += CROCKFORD[b % 32];
+	let rand = now === last.time ? increment(last.rand) : undefined;
+	if (!rand) {
+		rand = "";
+		for (const b of randomBytes(16)) rand += CROCKFORD[b % 32];
+	}
+	last = { time: now, rand };
 	return time + rand;
 }
 
-/** Through a dot temp file and a rename, so a scanner (which skips dotfiles) never sees half a file. */
-export function writeAtomic(dest: string, text: string): void {
-	const dir = path.dirname(dest);
-	fs.mkdirSync(dir, { recursive: true });
-	const tmp = path.join(dir, `.${path.basename(dest)}.${ulid()}.tmp`);
-	try {
-		fs.writeFileSync(tmp, text);
-		fs.renameSync(tmp, dest);
-	} catch (err) {
-		fs.rmSync(tmp, { force: true });
-		throw err;
+/** The base32 string one more, or undefined past its last value. */
+function increment(s: string): string | undefined {
+	const out = s.split("");
+	for (let i = out.length - 1; i >= 0; i--) {
+		const d = CROCKFORD.indexOf(out[i]);
+		if (d < 31) {
+			out[i] = CROCKFORD[d + 1];
+			return out.join("");
+		}
+		out[i] = CROCKFORD[0];
 	}
+	return undefined;
 }
 
 /** One input of a surface as answered, by the id of its component, in form order. `value` is what the owner typed, or for a choice the values of the options he picked; empty is "left empty". */
@@ -146,8 +161,19 @@ export function split(text: string): { yaml: string; body: string } {
 	throw new Error("frontmatter has no closing --- line");
 }
 
+/**
+ * persona.md's frontmatter as an edit reads it: the YAML and body (`split`, which throws), the parsed document (check `doc.errors`), where
+ * the YAML starts in the file (after `---` and its line end), the file's line end, and the top-level `bots:` pair when the document is a map.
+ */
+export function frontmatterDoc(raw: string): { yaml: string; body: string; doc: YAML.Document; prefix: number; eol: "\n" | "\r\n"; botsPair?: YAML.Pair } {
+	const { yaml, body } = split(raw);
+	const crlf = raw.startsWith("---\r\n");
+	const doc = YAML.parseDocument(yaml);
+	const botsPair = YAML.isMap(doc.contents) ? doc.contents.items.find((p) => YAML.isScalar(p.key) && p.key.value === "bots") : undefined;
+	return { yaml, body, doc, prefix: crlf ? 5 : 4, eol: crlf ? "\r\n" : "\n", ...(botsPair ? { botsPair } : {}) };
+}
+
 const isStr = (v: unknown): v is string => typeof v === "string";
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const strList = (v: unknown): v is string[] => Array.isArray(v) && v.every(isStr);
 const strMap = (v: unknown): v is Record<string, string> => isObj(v) && Object.values(v).every(isStr);
 
@@ -229,6 +255,8 @@ export function parse(text: string, stem: string, owner: string): { meta: Meta; 
 export class House {
 	readonly root: string;
 	readonly owner: Owner;
+	/** scan's parsed messages by path, with the file's identity (inode, size, mtime, ctime) they were parsed from: the sweep scans every inbox every tick. */
+	private scanned = new Map<string, Map<string, { sig: string; meta: Meta; body: string }>>();
 	constructor(root: string, owner?: Owner) {
 		// Canonical: every confinement check compares against the realpath, never the spelling we were given.
 		this.root = fs.realpathSync(root);
@@ -263,19 +291,30 @@ export class House {
 		try {
 			names = fs.readdirSync(dir);
 		} catch {
+			this.scanned.delete(dir);
 			return { messages, errors };
 		}
+		const was = this.scanned.get(dir);
+		const cache = new Map<string, { sig: string; meta: Meta; body: string }>();
 		for (const name of names) {
 			const p = path.join(dir, name);
 			if (name.startsWith(".") || !name.endsWith(".md")) continue;
 			try {
 				// A dangling link throws here: reported like any message that cannot be read, never fatal to the tick.
-				if (!fs.statSync(p).isFile()) continue;
-				messages.push({ ...parse(fs.readFileSync(p, "utf8"), name.slice(0, -3), who), path: p });
+				const st = fs.statSync(p);
+				if (!st.isFile()) continue;
+				// Every write here is a rename (a new inode) or at least moves mtime and ctime: an unchanged signature is the same text.
+				const sig = `${st.ino}:${st.size}:${st.mtimeMs}:${st.ctimeMs}`;
+				let m = was?.get(name);
+				if (m?.sig !== sig) m = { sig, ...parse(fs.readFileSync(p, "utf8"), name.slice(0, -3), who) };
+				cache.set(name, m);
+				// A copy of the meta: a caller that changes it does not change the cache.
+				messages.push({ meta: { ...m.meta }, body: m.body, path: p });
 			} catch (err) {
 				errors.push(`${p}: ${(err as Error).message}`);
 			}
 		}
+		this.scanned.set(dir, cache);
 		messages.sort((a, b) => (a.meta.id < b.meta.id ? -1 : a.meta.id > b.meta.id ? 1 : 0));
 		return { messages, errors };
 	}

@@ -1,6 +1,6 @@
 // `node src/cli.ts connection list | set <name> [slot] | delete <name> [slot]`: the owner's side of connections. Secrets are
 // entered here (from a terminal with echo off, or piped with `< file`) or on the Settings page from a browser on the
-// computer bots runs on (src/web.ts); never from a persona. `list` shows whether each slot is set, never a value.
+// computer bots runs on (src/web-connections.ts); never from a persona. `list` shows whether each slot is set, never a value.
 import { CONNECTIONS_FILE, ownItemSentence, readConnections, slotsOf, type Connection, type Slot } from "./connections.ts";
 import type { SecretStore } from "./keychain.ts";
 import { host } from "./platform.ts";

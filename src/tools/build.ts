@@ -71,7 +71,9 @@ export function buildTools(env: ToolEnv) {
 			const used = all.filter((x) => localDate(Date.parse(x.created)) === today).length;
 			if (used >= env.config.buildsDaily) return no(`the house used all ${env.config.buildsDaily} of today's builds`);
 			const priority: Priority = c.run.priority === "alex" ? "message" : maxPriority("cron", c.run.priority);
-			writeBuild(env.house, { id: fixed.id, persona: me, run: c.run.runId, title: t, brief: b, state: "queued", created: fixed.created, priority });
+			const r = c.run;
+			const asked = { from: r.origin?.from ?? "bots", ...(r.origin?.via ? { via: r.origin.via } : {}), trusted: r.trusted === true, tainted: r.tainted === true, browsed: r.browsed === true };
+			writeBuild(env.house, { id: fixed.id, persona: me, run: r.runId, asked, title: t, brief: b, state: "queued", created: fixed.created, priority });
 			env.log(`EVENT build requested ${fixed.id} by ${me}`);
 			return text(reply(fixed.id));
 		},

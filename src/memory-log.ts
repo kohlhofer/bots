@@ -4,9 +4,9 @@
 import fs from "node:fs";
 import path from "node:path";
 import { cappedDiff } from "./diff.ts";
-import { statConfined, writeAtomic, type House } from "./house.ts";
-import { terms } from "./recall.ts";
-import { chars, truncateBytes } from "./text.ts";
+import { statConfined, type House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
+import { chars, terms, truncateBytes } from "./text.ts";
 
 export const MAX_MEMORY_DIFF = 8 * 1024;
 /** A snapshot is kept while it is among the newest KEEP_SNAPSHOTS or younger than KEEP_DAYS. */
@@ -123,9 +123,6 @@ export function capDropped(all: DroppedLine[]): DroppedLine[] {
 	}
 	return out;
 }
-
-/** `droppedAll`, capped. */
-export const droppedLines = (house: House, old: string, next: string, now: number, taskOpen: (id: string) => boolean): DroppedLine[] => capDropped(droppedAll(house, old, next, now, taskOpen));
 
 /** The change for replacing `old` with `next`, with its snapshot path and diff; the caller writes the snapshot. */
 export function memoryChange(house: House, input: { id: string; at: string; persona: string; run?: string; review: boolean; old: string; next: string; now: number; taskOpen: (id: string) => boolean }): MemoryChange {
@@ -275,28 +272,6 @@ export function readMemoryChanges(house: House, opts: { records?: number; bytes?
 	return all.slice(from);
 }
 
-/**
- * Appends `line` (which ends in a newline) to `file`. A torn previous append has no newline, so a fresh line starts first
- * and the half line cannot swallow this record.
- */
-export function appendLine(file: string, line: string): void {
-	fs.mkdirSync(path.dirname(file), { recursive: true });
-	let lead = "";
-	try {
-		const fd = fs.openSync(file, "r");
-		try {
-			const size = fs.fstatSync(fd).size;
-			if (size > 0) {
-				const last = Buffer.alloc(1);
-				fs.readSync(fd, last, 0, 1, size - 1);
-				if (last[0] !== 0x0a) lead = "\n";
-			}
-		} finally {
-			fs.closeSync(fd);
-		}
-	} catch {}
-	fs.appendFileSync(file, lead + line);
-}
 
 /**
  * Appends `record` as a line unless a line with its `id` is in the file's last 256 KB. A torn previous append has no

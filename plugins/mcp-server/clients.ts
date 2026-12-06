@@ -4,7 +4,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { AGENT_NAME } from "../../src/house.ts";
+import { AGENT_NAME, writeAtomic } from "../../src/plugin-util.ts";
 
 export type Client = { id: string; name: string; hash: string; created: string; last_used?: string; requests: number };
 /** What the page is shown of one: never the hash. */
@@ -43,9 +43,7 @@ export class Clients {
 	}
 
 	private write(): void {
-		const tmp = `${this.file}.${process.pid}.tmp`;
-		fs.writeFileSync(tmp, `${JSON.stringify(this.list, null, 2)}\n`, { mode: 0o600 });
-		fs.renameSync(tmp, this.file);
+		writeAtomic(this.file, `${JSON.stringify(this.list, null, 2)}\n`, { mode: 0o600 });
 	}
 
 	all(): ClientView[] {

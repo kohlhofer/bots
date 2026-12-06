@@ -3,19 +3,20 @@
 // leaving words that later steer that tool. So the note is held: a card shows the exact line, who asked and what the run had read, and
 // only the owner's Keep appends it to memory.md. Nothing of a held note reaches any run's prompt before then. Files are the truth:
 // runs/proposals/notes/pending/<id>.json, an answered one in done/.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
-import { askedLine, isObj, isOrigin, isStr, readCardFile } from "./approval.ts";
+import { askedLine, isOrigin, isStr, readCardFile } from "./approval.ts";
 import type { RunState } from "./docs.ts";
 import type { Origin } from "./gate.ts";
-import { ulid, writeAtomic, type House } from "./house.ts";
+import { ulid, type House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { ARCHIVE_NAME } from "./memory-archive.ts";
 import { dropAnswered } from "./pending-cards.ts";
+import type { CardKind } from "./cards.ts";
 import { localIso } from "./records.ts";
-import { escapeControls } from "./text.ts";
+import { escapeControls, isObj, sha256 } from "./text.ts";
 import { recordDecision } from "./decisions.ts";
 
 /** Why a note was held, as the decision log says it. */
@@ -45,7 +46,6 @@ export type NoteCard = {
 };
 
 const dirs = (house: House) => ({ pending: path.join(house.runsDir(), "proposals", "notes", "pending"), done: path.join(house.runsDir(), "proposals", "notes", "done") });
-const sha256 = (t: string) => createHash("sha256").update(t).digest("hex");
 export const noteHash = (c: Pick<NoteCard, "id" | "persona" | "line">) => sha256(JSON.stringify([c.id, c.persona, c.line]));
 
 export function isNoteCard(c: unknown): c is NoteCard {
@@ -272,3 +272,14 @@ export function undoNote(env: { house: House; now(): number; log(line: string): 
 	env.log(`EVENT note-undone ${c.id} ${c.persona}`);
 	return { status: 200, body: { ok: true } };
 }
+
+/** The held note as one kind of card (src/cards.ts). It writes its own decision lines, and adds quietly: the persona's run says it held one. */
+export const noteKind = (env: Parameters<typeof answerNote>[0] & { name(id: string): string }): CardKind<NoteCard> => ({
+	kind: "note",
+	id: /^note_[0-9A-Z]{26}$/,
+	logs: "all",
+	pending: () => readPendingNotes(env.house),
+	json: (c) => noteJson(c, env.name, env.house.owner.id),
+	who: (c) => ({ persona: c.persona, run: c.run }),
+	answer: (id, decision, body) => answerNote(env, id, decision, body),
+});

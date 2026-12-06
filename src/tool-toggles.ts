@@ -1,13 +1,12 @@
 // The Setup page's tool switches: what each `bots.tools` opt-in is called, what the page says before it turns on, whether it can turn at all
 // (from one read of persona.md), the change itself, and the ledger of changes Activity shows. The file is changed by persona-edit.ts and the
 // sentences come from proposal.ts, the same code the Admin card uses.
-import path from "node:path";
 import type { LimitDefaults } from "./config.ts";
-import { appendOnce, readTailLines } from "./memory-log.ts";
 import { PERSONA, type House } from "./house.ts";
 import { formatDuration } from "./config.ts";
 import type { Effect } from "./plugin-api.ts";
 import type { ToolCatalog } from "./plugin.ts";
+import { logToolChange, type Answer } from "./setup-log.ts";
 import { ADMIN, CORE_OPT_INS, effectiveRunsOn, loadPersona, optInNames, type McpCheck, type Persona } from "./persona.ts";
 import { EditRefused, FileChanged, readPersonaForEdit, readRefusal, withRunsOn, withTools, writePersona, type PersonaRead } from "./persona-edit.ts";
 import { runsOnSentences } from "./runs-on.ts";
@@ -230,41 +229,6 @@ export function toolsView(env: ToggleEnv, id: string, held: readonly string[], c
 	for (const group of ["helpers", "connections", "mcp"] as const) if (helpers[group].length) view.by_admin.push({ group, tools: helpers[group] });
 	return view;
 }
-
-export type ToolChange = {
-	id: string;
-	at: string;
-	persona: string;
-	by: string;
-	via: "setup" | "apps";
-	tool: string;
-	action: "on" | "off";
-	before: string[];
-	after: string[];
-	/** The sentences in force when it was written, which are not always the ones the page showed (`confirm` is not bound to them). */
-	warnings: string[];
-};
-
-export const toolChangesFile = (house: House) => path.join(house.runsDir(), "tool-changes.jsonl");
-export const MAX_TOOL_CHANGES = 200;
-export const MAX_TOOL_CHANGE_BYTES = 512 * 1024;
-
-/** Appends the change unless one with its id is in the ledger's tail. */
-export const logToolChange = (house: House, change: ToolChange): boolean => appendOnce(toolChangesFile(house), change.id, change);
-
-/** The newest changes, oldest first, from the ledger's last 512 KB; lines that do not parse are skipped. */
-export function readToolChanges(house: House, opts: { records?: number; bytes?: number } = {}): ToolChange[] {
-	const out: ToolChange[] = [];
-	for (const line of readTailLines(toolChangesFile(house), { records: opts.records ?? MAX_TOOL_CHANGES, bytes: opts.bytes ?? MAX_TOOL_CHANGE_BYTES })) {
-		try {
-			const c = JSON.parse(line) as ToolChange;
-			if (typeof c?.id === "string" && typeof c.persona === "string" && typeof c.tool === "string" && (c.action === "on" || c.action === "off") && Array.isArray(c.before) && Array.isArray(c.after)) out.push(c);
-		} catch {}
-	}
-	return out;
-}
-
-export type Answer = { status: number; body: Record<string, unknown> };
 
 /**
  * The owner's change of one tool. Synchronous from the read of persona.md to the rename, so nothing else in this process runs between them;

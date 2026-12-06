@@ -9,7 +9,7 @@ import { ADMIN, effectiveRunsOn, loadPersona, RUNS_ON, type McpCheck, type Perso
 import { WORKSPACE_DEFAULTS } from "./workspace-limits.ts";
 import { EditRefused, FileChanged, readPersonaForEdit, readRefusal, withRunsOn, writePersona } from "./persona-edit.ts";
 import { shellGrantLine } from "./proposal.ts";
-import { logToolChange, type Answer } from "./tool-toggles.ts";
+import { logToolChange, type Answer } from "./setup-log.ts";
 
 export const RUNS_ON_LABEL = "Where it works";
 

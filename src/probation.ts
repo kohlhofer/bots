@@ -5,6 +5,7 @@
 import { localDate } from "./records.ts";
 import type { SkillChange } from "./skills.ts";
 import { BASELINE_MAX, PROBATION_BAD, PROBATION_BASELINE_MIN, PROBATION_DAYS, PROBATION_MAX_LINES, PROBATION_MIN_DAYS, PROBATION_MIN_RUNS } from "./thresholds.ts";
+import { MONTHS } from "./text.ts";
 
 const DAY = 86_400_000;
 
@@ -73,7 +74,6 @@ export function probation(input: { persona: string; changes: SkillChange[]; read
 	return rows.sort((a, b) => Number(!!b.watch) - Number(!!a.watch) || b.n - a.n || (a.name < b.name ? -1 : 1)).slice(0, 10);
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 export const shortDate = (iso: string) => {
 	const d = new Date(iso);
 	return `${MONTHS[d.getMonth()]} ${d.getDate()}`;

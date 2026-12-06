@@ -6,9 +6,10 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Cron } from "croner";
-import { PERSONA, writeAtomic, type House, type Meta } from "./house.ts";
+import { PERSONA, type House, type Meta } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { parseCron } from "./persona.ts";
-import { chars, escapeControls, HIDDEN } from "./text.ts";
+import { chars, escapeControls, HIDDEN, pad } from "./text.ts";
 import { cap } from "./owner.ts";
 
 export const FILE = "schedule.json";
@@ -26,7 +27,6 @@ export type When = { kind: "cron"; cron: string } | { kind: "once"; at: string }
 export type Entry = { id: string; note: string; created?: string; updated?: string } & When;
 export type Own = { entries: (Entry & { cronJob?: Cron })[]; errors: string[]; raw: string };
 
-const pad = (n: number) => String(n).padStart(2, "0");
 
 /** RFC 3339 in local time with its offset, to the second: 2026-11-07T09:00:00+01:00 (bots.js localIso). */
 export function localSeconds(d: Date): string {

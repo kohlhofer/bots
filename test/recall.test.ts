@@ -6,7 +6,8 @@ import net from "node:net";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
-import { chunks, formatHits, OPEN_UNKNOWN, pageOpen, Recall, terms } from "../src/recall.ts";
+import { chunks, formatHits, OPEN_UNKNOWN, pageOpen, Recall } from "../src/recall.ts";
+import { terms } from "../src/text.ts";
 import { listen } from "../src/web.ts";
 import { callTools, makeHouse, message, openRuntime, persona } from "./helpers.ts";
 
@@ -340,5 +341,65 @@ test("a ranker's hits are merged with the word search; it only ever sees what th
 	const slow = await r.find("Tardis", "ops");
 	assert.equal(slow.length, 1);
 	assert.ok(Date.now() - t < 9500);
+	r.close();
+});
+
+test("the index is kept in step file by file: scores match a fresh index, and a settled folder is read again only when it changes", () => {
+	const h = house();
+	let clock = Date.now();
+	const r = new Recall(h, () => (clock += 2000));
+	const done = path.join(h.inbox("chief"), "done");
+	const day = path.join(h.root, "runs", "2026-11-01");
+	const past = new Date(Date.now() - 60_000);
+	const settle = () => [done, day].forEach((d) => fs.utimesSync(d, past, past));
+	const same = (q: string, who: string) => {
+		const fresh = new Recall(h).search(q, who).map((x) => [x.id, x.score.toFixed(6)]);
+		assert.deepEqual(r.search(q, who).map((x) => [x.id, x.score.toFixed(6)]), fresh, q);
+	};
+	settle();
+	same("lisbon", "chief");
+	same("vpn certificates", "ops");
+	// A record rewritten through a rename, as writeRecord does: the folder's mtime moves, and the new summary is found.
+	const rec = path.join(day, "01RUN.json");
+	fs.writeFileSync(`${rec}.tmp`, JSON.stringify({ id: "01RUN", persona: "ops", status: "succeeded", started: "2026-11-01T09:00:00Z", summary: "Renewed the DNS zone for the office." }));
+	fs.renameSync(`${rec}.tmp`, rec);
+	same("dns zone", "ops");
+	assert.equal(r.search("vpn certificates", "ops").length, 0, "the old summary is gone");
+	// A message moved into done/ is found; one removed from it is gone.
+	const id = message(h, "chief", "The gala venue is the observatory.", "ops");
+	fs.renameSync(path.join(h.inbox("chief"), `${id}.md`), path.join(done, `${id}.md`));
+	same("observatory gala", "chief");
+	settle();
+	same("observatory gala", "chief");
+	fs.rmSync(path.join(done, `${id}.md`));
+	same("observatory gala", "chief");
+	assert.equal(r.search("observatory", "chief").length, 0);
+	// What the trade costs: a settled folder whose file is changed in place, with no rename, is not read again until the folder changes.
+	settle();
+	r.search("lisbon", "chief");
+	const [kept] = fs.readdirSync(done);
+	fs.appendFileSync(path.join(done, kept), "Also the harbour.\n");
+	settle();
+	assert.equal(r.search("harbour", "chief").length, 0);
+});
+
+test("a run whose record is gone leaves recall: its transcript is dropped and recall forgets the run", () => {
+	const h = house();
+	const rec = (id: string) => fs.writeFileSync(path.join(h.root, "runs", "2026-11-01", `${id}.json`), JSON.stringify({ id, persona: "ops", status: "succeeded", started: "2026-11-01T10:00:00Z", summary: "Done." }));
+	rec("01GONE");
+	rec("01KEPT");
+	store(h, [
+		[1, 7, runEntry("01GONE", "Count the forklift tyres.")],
+		[2, 8, runEntry("01KEPT", "Count the pallet wraps.")],
+	]);
+	const r = new Recall(h);
+	assert.equal(r.search("forklift tyres", "ops").length, 1);
+	assert.ok(r["runInfo"].has("01GONE") && r["runInfo"].has("01KEPT"));
+	fs.rmSync(path.join(h.root, "runs", "2026-11-01", "01GONE.json"));
+	r["refreshedAt"] = 0;
+	assert.equal(r.search("forklift tyres", "ops").length, 0, "the transcript went with its record");
+	assert.equal(r.search("pallet wraps", "ops").length, 1, "the other run stays");
+	assert.equal(r["runInfo"].has("01GONE"), false, "the run is forgotten");
+	assert.ok(r["runInfo"].has("01KEPT"));
 	r.close();
 });

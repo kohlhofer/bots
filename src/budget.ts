@@ -52,8 +52,6 @@ export function maxTokensCeiling(window: number): number {
 
 /** The model of before the model block: a 262,144 window and 32,768 max tokens. Runs that are given no budget use it. */
 export const LEGACY_BUDGET = budgetFor(262_144, 32_768);
-export const RUN_STOP_TOKENS = LEGACY_BUDGET.stop;
-export const RUN_HARD_TOKENS = LEGACY_BUDGET.hard;
 
 /** The tools a run past the stop line may still call: what it needs to save its work and hand over. */
 export const SAVE_TOOLS = ["bots_remember", "bots_rewrite_memory", "recall", "bots_skill_save", "bots_problem_outcome", "bots_send", "bots_ask", "write_file", "edit_file", "task_complete", "task_wait", "task_block", "task_review"];

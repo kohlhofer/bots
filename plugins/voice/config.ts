@@ -1,10 +1,8 @@
 // The `voice:` block of bots.yaml: the realtime voice model the web UI's Voice page talks to, and the persona its spoken requests go to.
 // Absent block: voice is off and the page says so. The block is checked like the model block (src/model.ts parseModelBlock); a persona id
 // that names no persona of the house is not a start failure (the config does not know the personas): the page says it (src/voice.ts).
-import fs from "node:fs";
-import path from "node:path";
+import { isKeyFileName, KEY_FILE_RULE, PERSONA, readKeyFile, sayOnce } from "../../src/plugin-util.ts";
 type ModelSettings = { readonly baseUrl: string; readonly keyFile?: string };
-import { PERSONA } from "../../src/house.ts";
 
 export type VoiceSettings = {
 	/** The realtime model's id, as the server lists it. */
@@ -63,8 +61,7 @@ export function parseVoiceBlock(raw: unknown, file: string, model: ModelSettings
 	}
 	if (own("key_file")) {
 		keyFile = str("key_file");
-		if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(keyFile)) bad("key_file", "must be a file name in ~/.config/bots/, no folder");
-		if (["token", "connections.json", "store.key"].includes(keyFile.toLowerCase())) bad("key_file", `must not be ${keyFile}: that file is not a model's key`);
+		if (!isKeyFileName(keyFile)) bad("key_file", `must be ${KEY_FILE_RULE}`);
 	}
 	return { id, baseUrl, persona, sharesModel, ...(keyFile ? { keyFile } : {}) };
 }
@@ -73,8 +70,9 @@ export function parseVoiceBlock(raw: unknown, file: string, model: ModelSettings
 export function voiceKey(s: Pick<VoiceSettings, "keyFile">, env: NodeJS.ProcessEnv = process.env): string | undefined {
 	if (!s.keyFile) return undefined;
 	try {
-		return fs.readFileSync(path.join(env.HOME ?? "/", ".config", "bots", s.keyFile), "utf8").trim() || undefined;
-	} catch {
+		return readKeyFile(s.keyFile, env, sayOnce);
+	} catch (err) {
+		sayOnce(`WARN the voice server's key is not read: ${(err as Error).message}`);
 		return undefined;
 	}
 }

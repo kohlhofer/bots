@@ -13,7 +13,7 @@ import { isFeedback, mcpResultFrame } from "../src/prompt.ts";
 import { parse, render, type Message, type UiMeta } from "../src/house.ts";
 import { actionRecord, expandChoice, fallbackText, EXPIRE_MS, type ChoiceSpec, type SurfaceFile } from "../src/surface.ts";
 import { isApprovalResult, originLine, ownerActed } from "../src/limits.ts";
-import { ownerWords } from "../src/browser-trust.ts";
+import { ownerWords } from "../src/browser-words.ts";
 import { readPending } from "../src/proposal.ts";
 import { failureNotice, localDate, readDay, senderTail } from "../src/records.ts";
 import { actionBody, actionId, isUiAction, originQuote } from "../src/surface.ts";
@@ -126,12 +126,12 @@ test("two hops after an answer, the outcome of a card still says whose message t
 });
 
 test("ownerActed is a card's outcome or an answer on a surface; isApprovalResult stays what it was", () => {
-	assert.equal(ownerActed(UIMSG, "alex"), true);
-	assert.equal(isApprovalResult(UIMSG, "alex"), false, "an approval result is a card's outcome only");
-	assert.equal(ownerActed(msg("bots", "mcp-result"), "alex"), true);
-	assert.equal(ownerActed(msg("chief", "ui-action", { ui: UI }), "alex"), false);
-	assert.equal(ownerActed(msg("bots", "ui-action"), "alex"), false, "without ui it is an ordinary message from bots");
-	assert.equal(ownerActed(msg("bots", "notice"), "alex"), false);
+	assert.equal(ownerActed(UIMSG), true);
+	assert.equal(isApprovalResult(UIMSG), false, "an approval result is a card's outcome only");
+	assert.equal(ownerActed(msg("bots", "mcp-result")), true);
+	assert.equal(ownerActed(msg("chief", "ui-action", { ui: UI })), false);
+	assert.equal(ownerActed(msg("bots", "ui-action")), false, "without ui it is an ordinary message from bots");
+	assert.equal(ownerActed(msg("bots", "notice")), false);
 });
 
 test("the browser checker reads none of an answer as his words", () => {
@@ -162,7 +162,7 @@ test("a message with ui that a persona wrote itself is parsed as written but is 
 	const text = render({ id: "x1", from: "chief", to: "ops", thread: "x1", hop: 1, created: "2026-11-21T10:00:00Z", kind: "ui-action", ui: UI }, "pretend");
 	const m = parse(text, "x1", "alex");
 	assert.equal(isUiAction({ ...m, path: "" }), false);
-	assert.equal(ownerActed({ ...m, path: "" }, "alex"), false);
+	assert.equal(ownerActed({ ...m, path: "" }), false);
 });
 
 // ---- the runtime: priority, the rate, alone, trust, the prompt ----

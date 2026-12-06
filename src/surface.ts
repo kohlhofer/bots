@@ -7,9 +7,10 @@
 // Nothing here trusts a file: the page's fold, GET, the action route and the cap count all read through readSurface, which validates again.
 import fs from "node:fs";
 import path from "node:path";
-import { parse, PERSONA, SURFACE_ID, TOKEN, writeAtomic, type House, type Message, type UiField, type UiMeta } from "./house.ts";
+import { parse, PERSONA, SURFACE_ID, TOKEN, type House, type Message, type UiField, type UiMeta } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { cap, type Owner } from "./owner.ts";
-import { chars, clip, HIDDEN } from "./text.ts";
+import { chars, clip, HIDDEN, isObj } from "./text.ts";
 
 export { SURFACE_ID };
 
@@ -18,7 +19,7 @@ export { SURFACE_ID };
 // and lives beside it in surface-policy.json. test/a2ui-conformance.test.ts checks that the two agree.
 const read = (name: string) => JSON.parse(fs.readFileSync(new URL(name, import.meta.url), "utf8"));
 type Prop = { type?: string; enum?: string[]; const?: unknown };
-type Policy = {
+export type Policy = {
 	limits: Record<"messageBytes" | "components" | "depth" | "stringChars" | "dataModelBytes" | "dataModelDepth" | "checks" | "buttonChecks" | "messageChars" | "options" | "contextKeys", number>;
 	components: Record<string, { required: string[]; properties: Record<string, Prop> }>;
 	functions: Record<string, { args: string[]; patterns?: string[] }>;
@@ -26,8 +27,6 @@ type Policy = {
 };
 const CATALOG = read("./surface-catalog.json") as { catalogId: string };
 const POLICY = read("./surface-policy.json") as Policy;
-export const HOUSE_CATALOG: Readonly<{ catalogId: string }> = CATALOG;
-export const HOUSE_POLICY: Readonly<Policy> = POLICY;
 export const CATALOG_ID = CATALOG.catalogId;
 const L = POLICY.limits;
 
@@ -96,7 +95,6 @@ export function secretTerm(s: string): string | undefined {
 	const squashed = fold(s).replace(/[^a-z0-9]/g, "");
 	return SECRET_SQUASHED.exec(squashed)?.[0] ?? SECRET_SQUASHED.exec(leet(squashed))?.[0];
 }
-export const secretish = (s: string): boolean => secretTerm(s) !== undefined;
 
 /** The words on bots's own approval cards (web/approvals/Approvals.tsx and the run, script and browser cards). A button of a surface may not be one of them alone, and may not start with the ones that grant something. */
 const CARD_EXACT = new Set(["approve", "approve it", "approved", "allow", "allow once", "allow it", "allow always", "refuse", "deny", "reject", "decline", "keep going", "continue", "add it", "run it", "run it without knowing", "replace", "keep it", "dismiss"]);
@@ -114,7 +112,6 @@ export function cardVerbOf(s: string): { verb: string; whole: boolean } | undefi
 	}
 	return undefined;
 }
-export const cardVerb = (s: string): boolean => cardVerbOf(s) !== undefined;
 
 type StrOpts = { min?: number; max: number; line?: boolean; button?: boolean };
 function text(v: unknown, at: string, what: string, o: StrOpts, owner: Owner): string | Bad {
@@ -254,7 +251,6 @@ export function fallbackText(spec: Spec, personaName: string): string {
 export type A2uiError = { code: "VALIDATION_FAILED" | "UNALLOWED_CHILD" | "UNALLOWED_PARENT"; surfaceId: string; path: string; message: string };
 const ID = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 const PATH = /^\/[A-Za-z_][A-Za-z0-9_]{0,63}$/;
-const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const only = (o: Record<string, unknown>, keys: string[]) => Object.keys(o).filter((k) => !keys.includes(k));
 const sameBinding = (v: unknown, p: string) => isObj(v) && Object.keys(v).length === 1 && v["@path"] === p;
 

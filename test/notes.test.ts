@@ -67,6 +67,22 @@ test("a standing keep saves a scheduled run's note at once, records it for Activ
 	assert.match((await callTools(h, "desk", [["bots_remember", { note: "held again" }]], "chief"))[0].text, /^Held for Alex/);
 });
 
+test("bots_ask honours the standing keep as bots_remember does: off, the question is not kept; on, it is, with an auto-kept card to undo", async () => {
+	const h = makeHouse({ desk: persona("Desk.", "  session: fresh\n  connections: {github: [create_issue]}\n"), chief: persona("C.") });
+	const off = await callTools(h, "desk", [["bots_ask", { question: "Mornings or evenings for Ana?" }]], "chief");
+	assert.match(off[0].text, /^Sent.* This run may not save, so the question is not kept in your memory\./);
+	assert.ok(!h.memory("desk").includes("Mornings"));
+	assert.equal(readPendingNotes(h).length, 0, "no note is held: the question is in front of the owner");
+	setKeeps(h, "desk", true, Date.now());
+	const on = await callTools(h, "desk", [["bots_ask", { question: "Weekdays or weekends for Ana?" }]], "chief");
+	assert.ok(!on[0].text.includes("may not save"), on[0].text);
+	assert.match(h.memory("desk"), /^- \S+ asked Alex: Weekdays or weekends for Ana\?$/m);
+	const [kept] = autoKeptNotes(h);
+	assert.equal(kept.line, "asked Alex: Weekdays or weekends for Ana?");
+	assert.equal(undoNote({ house: h, now: Date.now, log: () => {} }, kept.id).status, 200);
+	assert.ok(!h.memory("desk").includes("Weekdays"), "Undo takes the line out");
+});
+
 test("Keep with always turns the standing keep on; a note held because the run opened a web page never does", async () => {
 	const h = makeHouse({ desk: persona("Desk.", "  session: fresh\n  connections: {github: [create_issue]}\n"), chief: persona("C.") });
 	await callTools(h, "desk", [["bots_remember", { note: "one" }], ["bots_remember", { note: "two" }]], "chief");

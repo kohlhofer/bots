@@ -11,7 +11,7 @@ import { readCandidate } from "../src/config-apply.ts";
 import { confine } from "../src/house.ts";
 import { checkPath, CHECKOUT, shellPathProblem } from "../src/shell-box.ts";
 import { MOON, rig, type Rig } from "./settings-rig.ts";
-import { persona } from "./helpers.ts";
+import { persona, TASKS_DIR } from "./helpers.ts";
 
 const PLUGIN = (name: string, extra = "") => `import fs from "node:fs";\nif (process.env.PLUGIN_MARKER) fs.appendFileSync(process.env.PLUGIN_MARKER, process.pid + "\\n");\n${extra}\nexport default { name: ${JSON.stringify(name)}, description: "Gives ${name}.", tools: () => [] };\n`;
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-picker-"));
@@ -334,6 +334,18 @@ test("the plugin routes need the token, this computer's browser and JSON, as the
 			assert.equal((await r.call("POST", route, undefined, { raw: "x".repeat(70_000) })).status, 413);
 		}
 		assert.deepEqual(markers(), []);
+	} finally {
+		await r.close();
+	}
+});
+
+test("turning off a plugin that gives an opt-in names the persona that holds the opt-in, and not one that holds nothing of it", async () => {
+	const r = await picker({ plugins: [TASKS_DIR], yaml: `plugins:\n  - ${TASKS_DIR}\nconcurrency: 1\n`, personas: { ops: persona("Ops.", "  tools: [tasks]\n"), news: persona("News.", "") } });
+	try {
+		const item = ((await r.get()).body.plugins.items as { name: string; path: string }[]).find((i) => i.name === "tasks")!;
+		const ask = await r.call("POST", "/api/settings/plugins", { action: "off", spec: item.path });
+		assert.equal(ask.body.needs_confirm, true);
+		assert.deepEqual(ask.body.holders, [{ persona: "ops", name: "ops", tools: ["tasks"] }]);
 	} finally {
 		await r.close();
 	}

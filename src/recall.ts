@@ -2,7 +2,7 @@
 // (one doc each, from runs/memory-changes.jsonl: only what changed, not the snapshots, so a stable line is found once), its skills, every message it sent or received,
 // the text files in work/ (shared by every persona), and the summaries of its own past runs and compacted sessions. The
 // index lives in memory: built on the first search and brought up to date before each one, rereading only files whose
-// size or mtime changed.
+// size or mtime changed and taking only their docs out and back in; done/ and the days of run records are skipped while their mtime holds.
 // A hit prints a short id; `open` returns the whole chunk (a message whole, optionally with its thread) under the same visibility rule as search.
 // The owner's ~/knowledge embedding index is not used: kb-index indexes a KB workspace's Wiki/ and Outputs/ into one shared
 // database, which kb_search also reads, so house files there would show up in the owner's knowledge-base searches.
@@ -16,6 +16,7 @@ import type { RunRecord } from "./records.ts";
 import { ledgerTail } from "./memory-log.ts";
 import { ARCHIVE_NAME } from "./memory-archive.ts";
 import { RECALL_LEDGER_BYTES } from "./thresholds.ts";
+import { terms } from "./text.ts";
 import { Transcripts } from "./transcripts.ts";
 
 /**
@@ -61,19 +62,6 @@ const OPEN_MAX = 8192;
 const K1 = 1.2;
 const B = 0.75;
 
-/** Lowercased words and numbers, with a light plural strip, so `deploys` finds `deploy`. */
-export function terms(text: string): string[] {
-	const out: string[] = [];
-	for (const m of text.toLowerCase().normalize("NFKD").replace(/[̀-ͯ]/g, "").matchAll(/[\p{L}\p{N}]+/gu)) {
-		let w = m[0];
-		if (w.length < 2 && !/\d/.test(w)) continue;
-		if (w.length > 4 && w.endsWith("ies")) w = `${w.slice(0, -3)}y`;
-		else if (w.length > 3 && w.endsWith("s") && !w.endsWith("ss")) w = w.slice(0, -1);
-		out.push(w);
-	}
-	return out;
-}
-
 /** Splits text into chunks of about CHUNK characters at blank lines, then at line ends. */
 export function chunks(text: string): string[] {
 	const out: string[] = [];
@@ -94,10 +82,11 @@ export function chunks(text: string): string[] {
 	return out;
 }
 
-type Entry = { sig: string; docs: Doc[] };
+type Entry = { sig: string; indexed: Indexed[] };
 type Indexed = { doc: Doc; tf: Map<string, number>; len: number; key: string };
 /** What a run record says that recall needs: whose run it is, when, and whether it opened a web page. */
-type RunInfo = { who: string; date: string; started: number; browsed: boolean; worker: boolean; status: string };
+/** A run record as recall last read it, by its file. */
+type RunInfo = { who: string; date: string; started: number; browsed: boolean; worker: boolean; status: string; file: string };
 
 const day = (iso: string) => (/^\d{4}-\d{2}-\d{2}/.exec(iso) ?? [""])[0];
 /** `nth` tells apart chunks of one source that start alike, as compaction summaries do. */
@@ -109,10 +98,18 @@ const textKey = (text: string) => createHash("sha256").update(text).digest("hex"
 const whole = (doc: Doc) => `${doc.label}, thread ${doc.link.thread}\n\n${doc.full ?? doc.text}`;
 
 export class Recall {
+	/** Every indexed file (or transcript, by `transcript:<run>`) and its docs, each doc's terms counted once when it came in. */
 	private files = new Map<string, Entry>();
-	private index: Indexed[] = [];
+	/** How many docs hold each term, the docs and their terms in all: kept as files come and go, never rebuilt whole. */
 	private df = new Map<string, number>();
+	private count = 0;
 	private avg = 1;
+	private total = 0;
+	/** The folders that only gain files or have files renamed in (done/, a day of run records), by their mtime: unchanged, their files are not looked at. */
+	private dirs = new Map<string, { mtime: number; files: string[] }>();
+	/** Each ranker key's text and how many docs carry it, and the keys that came or went since the ranker was told. */
+	private keys = new Map<string, { text: string; n: number }>();
+	private dirty = new Set<string>();
 	private refreshedAt = 0;
 	private house: House;
 	private now: () => number;
@@ -133,7 +130,8 @@ export class Recall {
 	setRanker(r: Ranker | undefined): void {
 		this.ranker = r;
 		this.synced = new Set();
-		if (r && this.index.length) this.syncRanker();
+		this.dirty = new Set(this.keys.keys());
+		if (r && this.count) this.syncRanker();
 	}
 
 	close(): void {
@@ -142,15 +140,18 @@ export class Recall {
 
 	/** Rereads changed files; at most once a second. */
 	refresh(): void {
-		if (this.now() - this.refreshedAt < 1000 && this.index.length) return;
+		if (this.now() - this.refreshedAt < 1000 && this.count) return;
 		this.refreshedAt = this.now();
 		const seen = new Set<string>();
+		/** The files a settled() folder holds, as they are visited. */
+		let collect: string[] | undefined;
 		let changed = false;
 		const visit = (file: string, make: (text: string) => Omit<Doc, "id">[], key = path.relative(this.house.root, file), max = MAX_FILE, read?: () => string) => {
 			seen.add(file);
+			collect?.push(file);
 			// A file that is gone, not a regular file or over the cap is no longer indexed: its old text must not outlive it.
 			const drop = () => {
-				if (this.files.delete(file)) changed = true;
+				if (this.drop(file)) changed = true;
 			};
 			let st: fs.Stats;
 			try {
@@ -171,8 +172,34 @@ export class Recall {
 					return { ...d, id: hitId(key, first, nth) };
 				});
 			} catch {}
-			this.files.set(file, { sig, docs });
+			this.put(file, sig, docs);
 			changed = true;
+		};
+		// A folder that only gains files (or has one renamed in, as every write here is, src/fsx.ts writeAtomic) and whose mtime has not
+		// moved: its files are as they were, and only marked seen. A folder that changed in the last 2 s is read whole, for a clock too coarse to tell.
+		const settled = (dir: string, each: () => void) => {
+			let mtime: number;
+			try {
+				mtime = fs.statSync(dir).mtimeMs;
+			} catch {
+				this.dirs.delete(dir);
+				return;
+			}
+			const was = this.dirs.get(dir);
+			if (was && was.mtime === mtime) {
+				for (const f of was.files) seen.add(f);
+				return;
+			}
+			const outer = collect;
+			const files: string[] = [];
+			collect = files;
+			try {
+				each();
+			} finally {
+				collect = outer;
+			}
+			if (Date.now() - mtime > 2000) this.dirs.set(dir, { mtime, files });
+			else this.dirs.delete(dir);
 		};
 		const list = (dir: string) => {
 			try {
@@ -236,7 +263,7 @@ export class Recall {
 			}
 		for (const who of [...people, this.house.owner.id]) {
 			const inbox = this.house.inbox(who);
-			for (const dir of [inbox, path.join(inbox, "done")])
+			const messages = (dir: string) => {
 				for (const n of list(dir)) {
 					if (!n.endsWith(".md")) continue;
 					visit(path.join(dir, n), (text) => {
@@ -254,6 +281,10 @@ export class Recall {
 						}));
 					}, `messages/${n}`); // Keyed by the file name alone: the id survives the move to done/ and a reroute.
 				}
+			};
+			messages(inbox);
+			const done = path.join(inbox, "done");
+			settled(done, () => messages(done));
 		}
 		const work = path.join(root, "work");
 		const walk = (dir: string, depth: number) => {
@@ -285,37 +316,42 @@ export class Recall {
 		const runs = this.house.runsDir();
 		for (const d of list(runs)) {
 			if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) continue;
-			for (const n of list(path.join(runs, d))) {
-				if (!n.endsWith(".json")) continue;
-				visit(path.join(runs, d, n), (text) => {
-					const r = JSON.parse(text) as RunRecord;
-					const who = r.worker ? r.worker.parent : r.persona;
-					const link = { persona: who, run: r.id, date: d };
-					this.runInfo.set(r.id, { who, date: d, started: Date.parse(r.started) || 0, browsed: r.browsed === true, worker: !!r.worker, status: r.status });
-					// A browsed run's summary and compaction summaries are page-influenced text a later run that can save would read: nothing of it is indexed.
-					if (r.browsed) return [];
-					const out = [];
-					if (r.summary?.trim())
-						out.push({
-							source: "run" as const,
-							visible: [who],
-							label: `${r.worker ? `${who}'s worker run` : `${who}'s run`} on ${d} (${r.status})`,
-							text: r.summary,
-							link,
-							at: Date.parse(r.started) || 0,
-						});
-					// What a compaction kept of the session: the older turns are only here (and in the transcript) now.
-					for (const c of r.compactions ?? [])
-						if (c.summary?.trim())
-							out.push(
-								...chunks(c.summary).map((t) => ({ source: "run" as const, visible: [who], label: `${who}'s session summary on ${d}`, text: t, link, at: Date.parse(c.at ?? r.started) || 0 })),
-							);
-					return out;
-				});
-			}
+			settled(path.join(runs, d), () => {
+				for (const n of list(path.join(runs, d))) {
+					if (!n.endsWith(".json")) continue;
+					const file = path.join(runs, d, n);
+					visit(file, (text) => {
+						const r = JSON.parse(text) as RunRecord;
+						const who = r.worker ? r.worker.parent : r.persona;
+						const link = { persona: who, run: r.id, date: d };
+						this.runInfo.set(r.id, { who, date: d, started: Date.parse(r.started) || 0, browsed: r.browsed === true, worker: !!r.worker, status: r.status, file });
+						// A browsed run's summary and compaction summaries are page-influenced text a later run that can save would read: nothing of it is indexed.
+						if (r.browsed) return [];
+						const out = [];
+						if (r.summary?.trim())
+							out.push({
+								source: "run" as const,
+								visible: [who],
+								label: `${r.worker ? `${who}'s worker run` : `${who}'s run`} on ${d} (${r.status})`,
+								text: r.summary,
+								link,
+								at: Date.parse(r.started) || 0,
+							});
+						// What a compaction kept of the session: the older turns are only here (and in the transcript) now.
+						for (const c of r.compactions ?? [])
+							if (c.summary?.trim())
+								out.push(
+									...chunks(c.summary).map((t) => ({ source: "run" as const, visible: [who], label: `${who}'s session summary on ${d}`, text: t, link, at: Date.parse(c.at ?? r.started) || 0 })),
+								);
+						return out;
+					});
+				}
+			});
 		}
 		// What was said and done in each run (src/transcripts.ts), keyed by run: rebuilt when the run grew or its record changed (a browsed run
 		// is dropped whole, as its summary is). A run with no record yet, or still going, waits: a run would otherwise find its own search.
+		// A record that is gone takes its run with it, as a fresh index would not know the run either.
+		for (const [run, info] of this.runInfo) if (!seen.has(info.file)) this.runInfo.delete(run);
 		this.transcripts.refresh();
 		for (const run of this.transcripts.runs()) {
 			const info = this.runInfo.get(run);
@@ -327,7 +363,7 @@ export class Recall {
 			if (this.files.get(key)?.sig === sig) continue;
 			// Its text was let go after it was indexed: a record that changed since (browsed now) only drops what is there.
 			if (!t.text && this.files.has(key)) {
-				if (info.browsed) this.files.set(key, { sig, docs: [] }), (changed = true);
+				if (info.browsed) this.put(key, sig, []), (changed = true);
 				continue;
 			}
 			const starts = new Map<string, number>();
@@ -347,48 +383,81 @@ export class Recall {
 							at: info.started,
 						};
 					});
-			this.files.set(key, { sig, docs });
+			this.put(key, sig, docs);
 			changed = true;
 			// A finished run does not grow: its text is in the docs now.
 			this.transcripts.release(run);
 		}
-		for (const f of [...this.files.keys()])
-			if (!seen.has(f)) {
-				this.files.delete(f);
-				changed = true;
-			}
-		if (changed || !this.index.length) this.rebuild();
+		for (const f of [...this.files.keys()]) if (!seen.has(f) && this.drop(f)) changed = true;
+		if (changed) {
+			this.avg = Math.max(1, this.total / Math.max(1, this.count));
+			this.syncRanker();
+		}
 	}
 
-	private rebuild(): void {
-		this.index = [];
-		this.df = new Map();
-		let total = 0;
-		for (const { docs } of this.files.values())
-			for (const doc of docs) {
-				const ts = terms(`${doc.label} ${doc.text}`);
-				const tf = new Map<string, number>();
-				for (const t of ts) tf.set(t, (tf.get(t) ?? 0) + 1);
-				for (const t of tf.keys()) this.df.set(t, (this.df.get(t) ?? 0) + 1);
-				this.index.push({ doc, tf, len: ts.length, key: textKey(doc.text) });
-				total += ts.length;
+	/** Every doc indexed, in the order its file came in. */
+	private *entries(): Generator<Indexed> {
+		for (const e of this.files.values()) yield* e.indexed;
+	}
+
+	/** Indexes `docs` as `file`'s, in place of what it had. */
+	private put(file: string, sig: string, docs: Doc[]): void {
+		this.drop(file);
+		const indexed: Indexed[] = [];
+		for (const doc of docs) {
+			const ts = terms(`${doc.label} ${doc.text}`);
+			const tf = new Map<string, number>();
+			for (const t of ts) tf.set(t, (tf.get(t) ?? 0) + 1);
+			for (const t of tf.keys()) this.df.set(t, (this.df.get(t) ?? 0) + 1);
+			const key = textKey(doc.text);
+			const k = this.keys.get(key);
+			if (k) k.n++;
+			else this.keys.set(key, { text: doc.text, n: 1 }), this.dirty.add(key);
+			indexed.push({ doc, tf, len: ts.length, key });
+			this.total += ts.length;
+		}
+		this.count += indexed.length;
+		this.files.set(file, { sig, indexed });
+	}
+
+	/** Takes `file`'s docs out of the index; false when it had none there. */
+	private drop(file: string): boolean {
+		const was = this.files.get(file);
+		if (!was) return false;
+		this.files.delete(file);
+		for (const e of was.indexed) {
+			for (const t of e.tf.keys()) {
+				const n = (this.df.get(t) ?? 0) - 1;
+				if (n > 0) this.df.set(t, n);
+				else this.df.delete(t);
 			}
-		this.avg = Math.max(1, total / Math.max(1, this.index.length));
-		this.syncRanker();
+			const k = this.keys.get(e.key)!;
+			if (--k.n === 0) this.keys.delete(e.key), this.dirty.add(e.key);
+			this.total -= e.len;
+		}
+		this.count -= was.indexed.length;
+		return true;
 	}
 
 	/** Tells the ranker which texts came and went since it was last told. A ranker that throws is logged by its host and keeps its old view. */
 	private syncRanker(): void {
-		if (!this.ranker) return;
-		const now = new Map<string, string>();
-		for (const e of this.index) if (!now.has(e.key)) now.set(e.key, e.doc.text);
-		const added = [...now].filter(([k]) => !this.synced.has(k)).map(([key, text]) => ({ key, text }));
-		const removed = [...this.synced].filter((k) => !now.has(k));
-		if (!added.length && !removed.length) return;
-		try {
-			this.ranker.sync(added, removed);
-			this.synced = new Set(now.keys());
-		} catch {}
+		if (!this.ranker || !this.dirty.size) return;
+		const added: { key: string; text: string }[] = [];
+		const removed: string[] = [];
+		for (const k of this.dirty) {
+			const now = this.keys.get(k);
+			if (now && !this.synced.has(k)) added.push({ key: k, text: now.text });
+			else if (!now && this.synced.has(k)) removed.push(k);
+		}
+		if (added.length || removed.length)
+			try {
+				this.ranker.sync(added, removed);
+			} catch {
+				return;
+			}
+		for (const a of added) this.synced.add(a.key);
+		for (const k of removed) this.synced.delete(k);
+		this.dirty.clear();
 	}
 
 	/**
@@ -402,7 +471,7 @@ export class Recall {
 		if (!this.ranker) return words.slice(0, limit);
 		const ownerId = this.house.owner.id;
 		const byKey = new Map<string, Doc>();
-		for (const e of this.index) if (!byKey.has(e.key) && (!opts.source || e.doc.source === opts.source) && sees(e.doc, who, ownerId)) byKey.set(e.key, e.doc);
+		for (const e of this.entries()) if (!byKey.has(e.key) && (!opts.source || e.doc.source === opts.source) && sees(e.doc, who, ownerId)) byKey.set(e.key, e.doc);
 		let meant: readonly { key: string; score: number }[] = [];
 		try {
 			let timer: NodeJS.Timeout | undefined;
@@ -438,9 +507,9 @@ export class Recall {
 		this.refresh();
 		const q = [...new Set(terms(query))];
 		if (!q.length) return [];
-		const n = this.index.length;
+		const n = this.count;
 		const hits: Hit[] = [];
-		for (const { doc, tf, len } of this.index) {
+		for (const { doc, tf, len } of this.entries()) {
 			if (opts.source && doc.source !== opts.source) continue;
 			if (!sees(doc, who, this.house.owner.id)) continue;
 			let score = 0;
@@ -463,12 +532,17 @@ export class Recall {
 	 */
 	open(id: string, who: string, opts: { thread?: boolean } = {}): string | undefined {
 		this.refresh();
-		const doc = this.index.find((e) => e.doc.id === id && sees(e.doc, who, this.house.owner.id))?.doc;
+		let doc: Doc | undefined;
+		for (const e of this.entries())
+			if (e.doc.id === id && sees(e.doc, who, this.house.owner.id)) {
+				doc = e.doc;
+				break;
+			}
 		if (!doc) return undefined;
 		if (doc.source !== "message") return `${doc.label}\n\n${doc.text}`;
 		if (!opts.thread) return whole(doc);
 		const messages = new Map<string, Doc>();
-		for (const { doc: d } of this.index)
+		for (const { doc: d } of this.entries())
 			if (d.source === "message" && d.link.thread === doc.link.thread && sees(d, who, this.house.owner.id) && !messages.has(d.link.message!)) messages.set(d.link.message!, d);
 		const all = [...messages.values()].sort((a, b) => a.at - b.at || a.link.message!.localeCompare(b.link.message!));
 		return `Thread ${doc.link.thread}: ${all.length} message${all.length > 1 ? "s" : ""} you may see, oldest first; you opened ${doc.link.message}.\n\n${all.map(whole).join("\n\n----\n\n")}`;

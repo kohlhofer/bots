@@ -1,7 +1,8 @@
 // The plugin API, and nothing else: the types a plugin is written against and the identity function that types its default export. EXPERIMENTAL:
 // any release may change it, and the Pi Durable types it names (ToolRegistration, ToolExecutionApi) and chord's Context are part of it
 // while it is. Only type imports here, so a plugin outside this repo that imports from this file types-only needs nothing at runtime.
-// The loader, the installer and the core's own types are in src/plugin.ts; docs/plugins.md has the rules.
+// The core's helpers a plugin may import are in src/plugin-util.ts; the loader, the installer and the core's own types are in src/plugin.ts;
+// docs/plugins.md has the rules.
 import type { Context } from "@earendil-works/chord/context";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import type { ToolExecutionApi, ToolRegistration } from "@earendil-works/pi-durable";
@@ -30,9 +31,9 @@ export type Effect = "read" | "write";
  * module that imports /ui/app/sdk-v1.js and default-exports a React component (`sdk = 1`), drawn with the page's own React and cache.
  * 11: PluginPersona.paused, the owner's pause. 12: ServiceEnv.personas, every persona with its name and the face the page draws for it, for a service that shows the house elsewhere.
  * 13: what a day in the house made and what waits on the owner: PluginRunRecord.summary, build and browsed, PluginPersona.capped and muted, HouseEnv.waiting
- * and HouseEnv.reports, and the HouseHooks.report that answers it.
+ * and HouseEnv.reports, and the HouseHooks.report that answers it. 14: src/plugin-util.ts, the core's helpers a plugin of this repo imports.
  */
-export const PLUGIN_API = 13;
+export const PLUGIN_API = 14;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };

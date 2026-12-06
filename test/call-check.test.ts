@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { acceptCall, callStrings, checkCall, type CallCheckEnv } from "../src/call-check.ts";
-import type { Entry } from "../src/browser-trust.ts";
+import type { Entry } from "../src/browser-words.ts";
 import { makeHouse, message, persona } from "./helpers.ts";
 
 const said: Entry = { id: "m:1", at: "", text: "Please label every newsletter from this week as Later", canAuthorize: true };

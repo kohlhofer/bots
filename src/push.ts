@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { ensureOwnDir } from "./secret-file.ts";
+import { writeAtomic } from "./fsx.ts";
 
 export type Subscription = { endpoint: string; keys: { p256dh: string; auth: string }; added: string; label: string };
 export type Vapid = { publicKey: string; privateJwk: crypto.JsonWebKey };
@@ -26,9 +27,7 @@ const vapidFile = (env: NodeJS.ProcessEnv) => path.join(dir(env), "push-vapid.js
 
 function writeOwn(file: string, value: unknown): void {
 	ensureOwnDir(path.dirname(file), () => {});
-	const tmp = `${file}.${process.pid}.tmp`;
-	fs.writeFileSync(tmp, `${JSON.stringify(value)}\n`, { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeAtomic(file, `${JSON.stringify(value)}\n`, { mode: 0o600 });
 }
 
 /** This house's VAPID key pair, made once. */

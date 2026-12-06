@@ -7,10 +7,11 @@ import { test } from "node:test";
 import { cardJson, cardNotice, readCard, readPendingCards, writeCard, type McpCard } from "../src/approval.ts";
 import { aboutCardHash, aboutCardJson, readAboutCard, readPendingAbout, writeAboutCard, type AboutCard } from "../src/about.ts";
 import { readPending, readProposal, toJson, writePending, type Proposal } from "../src/proposal.ts";
-import { readPendingScriptCards, readScriptCard, scriptCardHash, scriptCardJson, sha256, writeScriptCard, type ScriptCard } from "../src/script-card.ts";
+import { readPendingScriptCards, readScriptCard, scriptCardHash, scriptCardJson, writeScriptCard, type ScriptCard } from "../src/script-card.ts";
 import { loadAll } from "../src/persona.ts";
 import { House } from "../src/house.ts";
 import { makeHouse, persona } from "./helpers.ts";
+import { sha256 } from "../src/text.ts";
 
 const origin = { from: "alex", hop: 0, quote: "hi" };
 const name = (id: string) => id;

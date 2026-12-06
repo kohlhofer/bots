@@ -10,6 +10,7 @@ import path from "node:path";
 import { createModels, type AuthPrompt, type Credential, type CredentialInfo, type CredentialStore } from "@earendil-works/pi-ai";
 import { catalogProvider, type CatalogId } from "./catalog.ts";
 import { ensureOwnDir, readOwnSecret } from "./secret-file.ts";
+import { writeAtomic } from "./fsx.ts";
 
 const configDir = (env: NodeJS.ProcessEnv) => path.join(env.HOME ?? "/", ".config", "bots");
 export const signInFile = (kind: string, env: NodeJS.ProcessEnv = process.env) => path.join(configDir(env), `signin-${kind}.json`);
@@ -29,9 +30,7 @@ function writeSignIn(kind: string, c: Credential | undefined, env: NodeJS.Proces
 		return;
 	}
 	ensureOwnDir(configDir(env), () => {});
-	const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString("hex")}.tmp`;
-	fs.writeFileSync(tmp, `${JSON.stringify(c)}\n`, { mode: 0o600 });
-	fs.renameSync(tmp, file);
+	writeAtomic(file, `${JSON.stringify(c)}\n`, { mode: 0o600 });
 }
 
 export type CredentialSource = { catalog: CatalogId; signIn?: string; key?: () => string | undefined };

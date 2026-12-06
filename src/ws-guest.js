@@ -133,16 +133,22 @@ function forward(out, stream, type) {
 		}
 	});
 }
-/** Opens the slot's two ports; resolves with their servers, or rejects. */
+/** Opens the slot's two ports; resolves with their servers, or rejects with neither left open (one left would hold the slot's port). */
 function listenSlot(slot) {
-	return Promise.all([
+	return Promise.allSettled([
 		[PROXY_PORT + slot, "/p/" + slot],
 		[CONN_PORT + slot, "/c/" + slot],
 	].map(([port, path]) => new Promise((resolve, reject) => {
 		const server = net.createServer({ allowHalfOpen: true }, (t) => accept(t, path));
 		server.once("error", reject);
 		server.listen(port, "127.0.0.1", () => resolve(server));
-	})));
+	}))).then((all) => {
+		const up = all.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+		const bad = all.find((r) => r.status === "rejected");
+		if (!bad) return up;
+		for (const srv of up) srv.close();
+		throw bad.reason;
+	});
 }
 function runCommand(m) {
 	const slot = m && Number.isInteger(m.slot) && m.slot >= 0 && m.slot < SLOTS ? m.slot : -1;
@@ -192,7 +198,8 @@ function runCommand(m) {
 	listenSlot(slot).then(
 		(servers) => {
 			s.servers = servers;
-			if (s.done) return finish();
+			// Ended while its ports opened (the host cut it): finish has run and freed the slot, so they are closed here.
+			if (s.done) return void servers.forEach((srv) => srv.close());
 			start(s, m, out, finish);
 		},
 		(e) => fail("the command's proxy could not listen: " + e.message),

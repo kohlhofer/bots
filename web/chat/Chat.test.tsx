@@ -285,7 +285,10 @@ describe("what other pages draw into the chat", () => {
 		expect(cards).toBeTruthy();
 		expect(words(cards)).toMatch(/1 card waiting on you/);
 		expect(words(cards)).toMatch(/Paused until/);
-		expect(cards!.querySelectorAll("details").length).toBe(1);
+		const asks = cards!.querySelectorAll("article.ask");
+		expect(asks.length).toBe(1);
+		expect(asks[0].classList.contains("open"), "folded").toBe(false);
+		expect(asks[0].textContent, "its answer is on it while folded").toContain("Keep going");
 		s.S.approvals = [];
 		await s.draw();
 		expect(main(s).querySelectorAll(".chat-cards").length).toBe(0);

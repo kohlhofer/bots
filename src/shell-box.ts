@@ -90,14 +90,25 @@ export const realOr = (p: string) => {
 	}
 };
 
-/** The plugin folders of this process (src/plugin.ts): code that runs as the owner at the next start, so no shell reads or writes there. Set at start. */
-let pluginPaths: readonly string[] = [];
-export function setPluginPaths(paths: readonly string[]): void {
-	pluginPaths = [...paths];
+/**
+ * The git settings a shell reads, files only: ~/.config/git also holds git's XDG credential store (credentials), so the folder stays closed.
+ * These must hold no credential themselves (docs/shell.md).
+ */
+export const GIT_CONFIG = [".gitconfig", ".gitconfig.local", ".config/git/config", ".config/git/ignore", ".config/git/attributes"];
+
+/**
+ * The plugin folders of each house in this process, by house folder (src/plugin.ts): code that runs as the owner at the house's next start, so
+ * no shell of that house reads or writes there. Set at start; two houses in one process each keep their own.
+ */
+const pluginPaths = new Map<string, readonly string[]>();
+const pluginsOf = (houseRoot: string): readonly string[] => pluginPaths.get(path.resolve(houseRoot)) ?? [];
+export function setPluginPaths(houseRoot: string, paths: readonly string[]): void {
+	pluginPaths.set(path.resolve(houseRoot), [...paths]);
 }
-/** Clears the plugin folders given, unless a later start has set others. */
-export function clearPluginPaths(paths: readonly string[]): void {
-	if (pluginPaths.length === paths.length && pluginPaths.every((p, i) => p === paths[i])) pluginPaths = [];
+/** Clears the house's plugin folders given, unless a later start has set others. */
+export function clearPluginPaths(houseRoot: string, paths: readonly string[]): void {
+	const now = pluginsOf(houseRoot);
+	if (now.length === paths.length && now.every((p, i) => p === paths[i])) pluginPaths.delete(path.resolve(houseRoot));
 }
 
 /** Where no shell reads or writes, each with how the owner reads it: the house beyond work/, this code, the secret folders, the plugin folders. */
@@ -107,7 +118,7 @@ function refused(houseRoot: string): [string, string][] {
 		[
 			[houseRoot, "the house (work/ is always open; the rest is the runtime's)"],
 			[CHECKOUT, "the bots code"],
-			...pluginPaths.map((p): [string, string] => [p, "a plugin's folder (its code runs as you)"]),
+			...pluginsOf(houseRoot).map((p): [string, string] => [p, "a plugin's folder (its code runs as you)"]),
 			[path.join(home, ".config", "bots"), "~/.config/bots"],
 			[path.join(home, ".ssh"), "~/.ssh"],
 			[path.join(home, ".pi"), "~/.pi"],
@@ -232,7 +243,7 @@ export function shellBox(houseRoot: string, persona: string, spec: ShellSpec | u
 	try {
 		house = fs.readdirSync(houseRoot).filter((n) => n !== "work");
 	} catch {}
-	denyWrite.push(...house.map((n) => path.join(houseRoot, n)), CHECKOUT, ...pluginPaths, path.join(home, "Library", "LaunchAgents"));
+	denyWrite.push(...house.map((n) => path.join(houseRoot, n)), CHECKOUT, ...pluginsOf(houseRoot), path.join(home, "Library", "LaunchAgents"));
 	// The temp folders: /tmp (other programs' scratch, Claude's sessions among them) and the per-user folder whose T/
 	// holds os.tmpdir(), with its caches beside it in C/; also when TMPDIR is a folder inside T/. The command's scratch is reopened.
 	const t = realOr(os.tmpdir());
@@ -241,7 +252,7 @@ export function shellBox(houseRoot: string, persona: string, spec: ShellSpec | u
 	return {
 		policy: {
 			denyRead: [...new Set(["/Users", "/Volumes", home, houseRoot, "/tmp", "/private/tmp", ...tmp, ...DENY_EXEC])],
-			allowRead: [path.join(home, ".gitconfig"), path.join(home, ".gitconfig.local"), path.join(home, ".config", "git"), path.join(houseRoot, "personas", persona), scratch, ...writable, ...readable],
+			allowRead: [...GIT_CONFIG.map((f) => path.join(home, f)), path.join(houseRoot, "personas", persona), scratch, ...writable, ...readable],
 			allowWrite: [...writable, scratch],
 			denyWrite,
 			allowedDomains: [...(spec?.hosts ?? []), ...(proxy ? [proxy] : [])],

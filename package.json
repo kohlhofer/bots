@@ -1,6 +1,6 @@
 {
   "name": "bots",
-  "version": "0.7.8",
+  "version": "0.7.9",
   "license": "Apache-2.0",
   "author": "Field Bureau and Werkstatt LLC (https://fieldbw.com)",
   "private": true,
@@ -35,12 +35,15 @@
     "ws": "8.23.1",
     "yaml": "2.9.1"
   },
+  "overrides": {
+    "@anthropic-ai/sandbox-runtime": {
+      "zod": "4.6.7"
+    }
+  },
   "devDependencies": {
-    "@playwright/test": "1.65.2",
     "@tanstack/react-query": "5.108.4",
     "@testing-library/dom": "10.4.2",
     "@testing-library/react": "16.3.3",
-    "@testing-library/user-event": "14.6.14",
     "@types/node": "24.19.4",
     "@types/react": "19.3.3",
     "@types/react-dom": "19.3.0",

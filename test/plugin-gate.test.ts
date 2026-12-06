@@ -60,9 +60,11 @@ test("a tool that only reads, even one that brings in outside text, runs anywher
 });
 
 test("a persona that holds a tool that acts outside the house saves nothing in a run the owner did not start, and bots_ask leaves no note in its memory", async () => {
-	const held = await run("  session: fresh\n  tools: [writer_tool]\n", [fixture("writer")], [["bots_remember", { note: "keep" }], ["bots_ask", { question: "may I?" }]], "other");
+	const held = await run("  session: fresh\n  tools: [writer_tool]\n", [fixture("writer")], [["bots_remember", { note: "keep" }], ["bots_ask", { question: "may I?" }], ["bots_schedule_remove", { id: "daily" }], ["bots_skill_delete", { name: "x" }]], "other");
 	assert.match(held.results[0].text, /^Held for Alex/);
 	assert.match(held.results[1].text, /^Sent/);
+	assert.match(held.results[2].text, /Not saved: this run may not write memory or set schedules/, "removing a schedule is a change to what outlives the run");
+	assert.match(held.results[3].text, /Not saved: this run may not write memory or set schedules/);
 	assert.doesNotMatch(note(held.house), /asked|keep/);
 	// The owner's own run saves, and bots_ask notes the question.
 	const own = await run("  session: fresh\n  tools: [writer_tool]\n", [fixture("writer")], [["bots_remember", { note: "keep" }], ["bots_ask", { question: "may I?" }]]);
@@ -78,7 +80,7 @@ test("a run that read from outside saves nothing for a persona that holds a tool
 	assert.match(held.results[3].text, /Not saved: this run read text from outside/);
 	assert.match(held.results[4].text, /^Sent/, "asking is not saving");
 	assert.match(note(held.house), /before the read/);
-	assert.doesNotMatch(note(held.house), /after the read/);
+	assert.doesNotMatch(note(held.house), /after the read|asked/, "nor does the question, which the read could have written, reach memory");
 	// A persona that holds only reads saves after the same read.
 	const reads = await run("  session: fresh\n  tools: [reader_tool, moon_phase]\n", [fixture("reader"), MOON], calls.slice(0, 3));
 	assert.match(note(reads.house), /after the read/);

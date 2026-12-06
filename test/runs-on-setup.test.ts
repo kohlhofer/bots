@@ -10,11 +10,11 @@ import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { House } from "../src/house.ts";
 import { loadPersona } from "../src/persona.ts";
 import { EditRefused, planScalarSplice, withRunsOn } from "../src/persona-edit.ts";
-import { sha256 } from "../src/proposal.ts";
 import { askPort, newPortCardId } from "../src/port-card.ts";
-import { readToolChanges } from "../src/tool-toggles.ts";
+import { readToolChanges } from "../src/setup-log.ts";
 import { listen } from "../src/web.ts";
 import { makeHouse, openRuntime, persona } from "./helpers.ts";
+import { sha256 } from "../src/text.ts";
 
 const ROOT = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR ?? "/tmp"), "ro-root-"));
 const load = (t: string) => loadPersona(ROOT, "ro", t);

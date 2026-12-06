@@ -13,7 +13,7 @@ import {
 	actionsFit,
 	answersOnce,
 	actionRecord,
-	cardVerb,
+	cardVerbOf,
 	checkChoice,
 	checkFile,
 	checkForm,
@@ -34,7 +34,7 @@ import {
 	openSurfaces,
 	pruneSurfaces,
 	readSurface,
-	secretish,
+	secretTerm,
 	surfacePath,
 	surfaceView,
 	validate,
@@ -153,7 +153,7 @@ const BENIGN = [
 
 test("a request for a secret is refused in every string of both tools, through spacing, accents, leet, full-width and look-alike letters", () => {
 	for (const s of SECRETS) {
-		assert.ok(secretish(s), `not refused: ${s}`);
+		assert.ok(secretTerm(s) !== undefined, `not refused: ${s}`);
 		for (const o of owners) {
 			assert.match(bad(checkChoice({ question: s, options: ["a", "b"] }, o)).message, /never asks/, s);
 			assert.equal(bad(checkChoice({ question: "q", options: ["a", s] }, o)).path, "/options/1", s);
@@ -167,7 +167,7 @@ test("a request for a secret is refused in every string of both tools, through s
 
 test("ordinary words that merely contain those letters are not refused", () => {
 	for (const s of BENIGN) {
-		assert.equal(secretish(s), false, `refused: ${s}`);
+		assert.equal(secretTerm(s), undefined, `refused: ${s}`);
 		assert.ok(!("path" in (checkChoice({ question: s, options: [s, `${s}!`] }, LEGACY_OWNER) as object)), s);
 	}
 });
@@ -196,13 +196,13 @@ test("an invisible character is refused in every string of a surface, and an emo
 const CARD_WORDS = ["Approve", "approve", "APPROVE!", "Allow once", "Allow  Once.", "✅ Approve", "Keep going", "Continue", "Add it", "Deny", "Refuse", "Reject", "Аpprove", "Appr0ve", "Ａｐｐｒｏｖｅ", "Allow", "  deny  ", "Continue…", "Approve it", "Run it", "Run it without knowing", "Replace", "Keep it", "Dismiss", "Yes, approve", "Approve it now", "ok, allow", "Please deny", "Allow me to explain", "Approve the budget", "Run it again"];
 test("a card's verb is refused as a submit or an option, after the same normalisation, as the whole text, or as the start of it for the words that grant", () => {
 	for (const w of CARD_WORDS) {
-		assert.ok(cardVerb(w), w);
+		assert.ok(cardVerbOf(w), w);
 		assert.equal(bad(checkChoice({ question: "q", options: ["Yes", w] }, LEGACY_OWNER)).path, "/options/1", w);
 		assert.equal(bad(checkForm({ title: "t", fields: [{ label: "A", type: "text" }], submit: w }, LEGACY_OWNER)).path, "/submit", w);
 	}
 	// A longer phrase that only contains the word, or starts with one that grants nothing, says what the button does.
 	for (const w of ["Continue with the plan", "Yes, add it to the list", "Don't allow it", "Not now", "Replace the tyres", "Keep it simple", "Dismissal letter", "Running late", "Allowance"]) {
-		assert.equal(cardVerb(w), false, w);
+		assert.equal(cardVerbOf(w), undefined, w);
 		assert.ok(!("path" in (checkChoice({ question: "q", options: ["Yes", w] }, LEGACY_OWNER) as object)), w);
 	}
 	// A label or a title is not a button: a field may be called Approve.

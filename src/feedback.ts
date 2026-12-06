@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { House } from "./house.ts";
-import { appendLine } from "./memory-log.ts";
+import { appendLine } from "./fsx.ts";
 import { localShort } from "./own-schedule.ts";
 import { truncateBytes } from "./text.ts";
 import { cap, type Owner } from "./owner.ts";
@@ -65,7 +65,7 @@ export function readFeedback(house: House, persona?: string, since?: number): Fe
 
 export function appendFeedback(house: House, line: FeedbackLine): void {
 	fs.mkdirSync(house.runsDir(), { recursive: true });
-	appendLine(feedbackFile(house), `${JSON.stringify(line)}\n`);
+	appendLine(feedbackFile(house), JSON.stringify(line));
 }
 
 /** The body of the message a Not right sends: the start of the reply, quoted, and the owner's note. */

@@ -14,7 +14,8 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { formatDuration, type Config } from "./config.ts";
-import { writeAtomic, type House } from "./house.ts";
+import type { House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { host, type Os } from "./platform.ts";
 import type { Priority } from "./queue.ts";
 import { localIso, writeRecord, type RunRecord } from "./records.ts";
@@ -38,6 +39,8 @@ export type Build = {
 	persona: string;
 	/** The run that asked. */
 	run: string;
+	/** What the run that asked was when it asked: who started it and whether it was trusted or had read outside text or a web page. Missing on a build from before it. */
+	asked?: BuildAsked;
 	title: string;
 	brief: string;
 	state: BuildState;
@@ -74,6 +77,15 @@ export type Build = {
 	timedOut?: boolean;
 	error?: string;
 };
+
+export type BuildAsked = { from: string; via?: string; trusted: boolean; tainted: boolean; browsed: boolean };
+
+/** Why the run that asked forces a draft: it was not trusted, or it read outside text or a web page. None for a trusted, clean run. */
+export function askedFlags(b: Build): string[] {
+	const a = b.asked;
+	if (!a) return ["what started it is not on record"];
+	return [a.trusted ? undefined : "it was not trusted", a.tainted ? "it read outside text" : undefined, a.browsed ? "it opened a web page" : undefined].filter((x): x is string => !!x);
+}
 
 /** The model as a build's coding agent gets it: its own models.json entry, and the environment variable its key comes in. */
 export type BuildModel = {
@@ -223,16 +235,25 @@ export function parseRaw(raw: string): DiffEntry[] {
 	return out;
 }
 
-/** Why a change is refused: it touches .github/, launchd/ or systemd/, adds a symlink or a submodule, or names a path outside. */
+/**
+ * What a tool runs or loads by itself in a checkout, before anyone merges: agent and editor settings with hooks or servers (Claude Code,
+ * Cursor, VS Code, Zed, JetBrains, dev containers), git hook folders, and direnv and mise files. Any segment of the path, case folded, since
+ * this Mac's disk is case-insensitive.
+ */
+const RUNS_ON_CHECKOUT = new Set([".claude", ".mcp.json", ".cursor", ".vscode", ".zed", ".idea", ".devcontainer", ".githooks", ".husky", ".envrc", ".mise.toml", "mise.toml"]);
+
+/** Why a change is refused: it touches .github/, launchd/, systemd/ or a file a tool runs on checkout, adds a symlink or a submodule, or names a path outside. */
 export function forbidden(entries: DiffEntry[]): string[] {
 	const out: string[] = [];
 	for (const e of entries) {
 		const p = e.path;
 		const segs = p.split("/");
-		if (p.startsWith("/") || segs.includes("..") || segs.includes(".git")) out.push(`${p} (outside the repo)`);
-		else if (p.startsWith(".github/") || p === ".github") out.push(`${p} (.github/ is off limits)`);
-		else if (p.startsWith("launchd/") || p === "launchd") out.push(`${p} (launchd/ is off limits)`);
-		else if (p.startsWith("systemd/") || p === "systemd") out.push(`${p} (systemd/ is off limits)`);
+		const runs = segs.find((x) => RUNS_ON_CHECKOUT.has(x.toLowerCase()));
+		if (p.startsWith("/") || segs.includes("..") || segs.some((x) => x.toLowerCase() === ".git")) out.push(`${p} (outside the repo)`);
+		else if (segs[0].toLowerCase() === ".github") out.push(`${p} (.github/ is off limits)`);
+		else if (segs[0] === "launchd") out.push(`${p} (launchd/ is off limits)`);
+		else if (segs[0] === "systemd") out.push(`${p} (systemd/ is off limits)`);
+		else if (runs) out.push(`${p} (${runs} runs on checkout)`);
 		else if (e.newMode === "120000") out.push(`${p} (a symlink)`);
 		else if (e.newMode === "160000") out.push(`${p} (a submodule)`);
 	}
@@ -242,11 +263,11 @@ export function forbidden(entries: DiffEntry[]): string[] {
 const isTest = (p: string) => p.startsWith("test/");
 const SENSITIVE_FILES = new Set(["package.json", "package-lock.json", "tsconfig.json"]);
 
-/** What forces a draft and the first-line warning: what npm and tsc trust, and a test taken away. */
+/** What forces a draft and the first-line warning: what npm and tsc trust, what the installer and the app build run, and a test taken away. */
 export function sensitive(entries: DiffEntry[]): string[] {
 	const out: string[] = [];
 	for (const e of entries) {
-		if (SENSITIVE_FILES.has(e.path) || e.path.split("/").at(-1) === ".npmrc") out.push(e.path);
+		if (SENSITIVE_FILES.has(e.path) || e.path.split("/").at(-1) === ".npmrc" || e.path.startsWith("install/") || e.path === "mac/build.sh") out.push(e.path);
 		else if (isTest(e.path) && e.status === "D") out.push(`${e.path} (deleted)`);
 	}
 	return out;
@@ -268,7 +289,7 @@ export function agentPrompt(b: Build, branch: string, owner: Owner): string {
 		"- Put tests alongside the code in test/*.test.ts (node --test), like the tests next to them.",
 		"- Run `npm run typecheck && npm test` and fix what fails before you finish.",
 		"- Commit with explicit paths (`git add <path>...`, never `git add -A` or `git add .`), one logical change per commit, with conventional messages (feat:, fix:, test:, docs:, refactor:). Never amend, never --no-verify.",
-		"- Never touch .github/, launchd/ or systemd/: a change there is refused.",
+		"- Never touch .github/, launchd/, systemd/, .claude/, .mcp.json, editor settings (.vscode/, .cursor/, .idea/, .zed/, .devcontainer/), git hook folders or .envrc: a change there is refused.",
 		"- You have no network but the model and this machine's local ports (the tests need them), no GitHub and nothing outside this worktree. Do not push: the runtime checks your commits and opens the pull request.",
 		"- If the brief cannot be done, or not safely, stop without committing and say why.",
 		"- End with a short summary: what you changed, in which files, how you tested it, what is left open.",
@@ -280,12 +301,21 @@ export function agentPrompt(b: Build, branch: string, owner: Owner): string {
 	].join("\n");
 }
 
+/** The body's first line: who asked, in which run, who started that run and what it was. */
+export function askedLine(b: Build): string {
+	const a = b.asked;
+	const who = `${b.persona} asked for this build (${b.id}) in run ${b.run}`;
+	if (!a) return `${who}; what started that run is not on record.`;
+	const by = `${escapeControls(a.from)}${a.via ? ` (${escapeControls(a.via)})` : ""}`;
+	return `${who}, started by ${by}: ${a.trusted ? "trusted" : "not trusted"}, ${a.tainted ? "read outside text" : "read nothing from outside"}, ${a.browsed ? "opened a web page" : "opened no web page"}.`;
+}
+
 /** The pull request's body: who asked and why, what the agent says, the checks, the diff's stat. */
 export function prBody(b: Build): string {
 	const c = b.checks;
 	const warning = b.sensitive?.length ? [`Warning: this draft touches ${b.sensitive.map(escapeControls).join(", ")}. Read those paths before anything else.`, ""] : [];
 	const marked = b.checkFiles?.length ? ` (agent-modified: ${b.checkFiles.map(escapeControls).join(", ")})` : "";
-	const out = [...warning, `${b.persona} asked for this build (${b.id}).`, "", "## Brief", "", quote(b.brief), "", "## What the coding agent says", ""];
+	const out = [askedLine(b), "", ...warning, "## Brief", "", quote(b.brief), "", "## What the coding agent says", ""];
 	out.push(b.summary?.trim() ? quote(truncateBytes(b.summary.trim(), 16 * 1024)) : "(It wrote no summary.)", "");
 	out.push("## Checks", "");
 	if (!c) out.push("Not run.");
@@ -304,7 +334,13 @@ export function prBody(b: Build): string {
 const passFail = (b: Build) => (b.checks ? `typecheck ${b.checks.typecheck.ok ? "passes" : "fails"}, tests ${b.checks.test.ok ? "pass" : "fail"}` : "no checks ran");
 
 const draftWhy = (b: Build) =>
-	[b.checks && !(b.checks.typecheck.ok && b.checks.test.ok) ? "the checks failed" : undefined, b.sensitive?.length ? `it touches ${b.sensitive.map(escapeControls).join(", ")}` : undefined].filter(Boolean).join(" and ");
+	[
+		b.checks && !(b.checks.typecheck.ok && b.checks.test.ok) ? "the checks failed" : undefined,
+		b.sensitive?.length ? `it touches ${b.sensitive.map(escapeControls).join(", ")}` : undefined,
+		askedFlags(b).length ? `the run that asked: ${askedFlags(b).join(", ")}` : undefined,
+	]
+		.filter(Boolean)
+		.join(" and ");
 
 /** The report: to the persona that asked, and as a notice to alex. */
 export function reportText(b: Build, forOwner: boolean, owner: Owner): string {
@@ -712,7 +748,8 @@ export async function runBuild(b: Build, env: BuildEnv, signal: AbortSignal): Pr
 			}
 			const ghCmd = (args: string[], what: string) => must({ file: "gh", args, cwd: at.root, env: trusted, timeoutMs: 2 * 60_000 }, what);
 			const known = (await ghCmd(["pr", "list", "--repo", gh, "--head", b.branch, "--state", "all", "--json", "url", "--jq", ".[0].url // \"\""], "looking for the pull request")).trim();
-			b.draft = (!!b.checks && !(b.checks.typecheck.ok && b.checks.test.ok)) || !!b.sensitive?.length;
+			// A build a run asked for that was not trusted, or that read outside text or a page, may carry what that text wanted: a draft too.
+			b.draft = (!!b.checks && !(b.checks.typecheck.ok && b.checks.test.ok)) || !!b.sensitive?.length || askedFlags(b).length > 0;
 			if (known) b.pr = known.split("\n").at(-1);
 			else {
 				const out = await ghCmd(

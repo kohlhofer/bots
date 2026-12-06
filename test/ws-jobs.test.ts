@@ -11,10 +11,12 @@ import { spec } from "./shell-rig.ts";
 import { wsRig } from "./ws-rig.ts";
 
 async function jobsRig(t: TestContext, over: WorkspaceOptions = {}) {
+	// Closed before the workspace (hooks run in the order they are registered).
+	let jobs: BackgroundJobs | undefined;
+	t.after(() => jobs?.close());
 	const r = await wsRig(t, over);
 	const told: { persona: string; text: string; id: string }[] = [];
-	const jobs = new BackgroundJobs({ house: r.house, workspaces: r.ws, tell: (persona, text, id) => told.push({ persona, text, id }), log: () => {}, now: Date.now });
-	t.after(() => jobs.close());
+	jobs = new BackgroundJobs({ house: r.house, workspaces: r.ws, tell: (persona, text, id) => told.push({ persona, text, id }), log: () => {}, now: Date.now });
 	const records = () => fs.readdirSync(path.join(r.house.runsDir(), "ws-jobs")).map((f) => JSON.parse(fs.readFileSync(path.join(r.house.runsDir(), "ws-jobs", f), "utf8")) as JobRecord);
 	return { ...r, jobs, told, records };
 }

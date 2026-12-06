@@ -350,6 +350,22 @@ test("after 90 seconds with no answer the page says where the log is, and keeps 
 	}
 });
 
+test("the wait for bots to come back goes on through Settings' tabs and stops when the owner leaves Settings", async (t) => {
+	const s = await shell(t, waiting());
+	s.page.on("POST", "/api/settings/restart", () => ({ status: 202, json: { restarting: true } }));
+	await s.press("Apply and restart…");
+	await s.press("Restart bots");
+	s.page.on("GET", "/api/settings", () => { throw new Error("fetch failed"); });
+	await s.tab("system");
+	await s.timers.run();
+	assert.equal(s.timers.pending(), 1, "another tab of Settings: it asks again");
+	await s.go("#/feed");
+	assert.equal(s.timers.pending(), 0, "leaving Settings drops the next ask");
+	const before = s.calls.filter((c) => c.path === "/api/settings").length;
+	await s.timers.run();
+	assert.equal(s.calls.filter((c) => c.path === "/api/settings").length, before, "nothing asks the server after");
+});
+
 test("a refusal of the restart is shown in words and nothing says it is restarting; where nothing supervises, the file is written and the owner restarts by hand", async (t) => {
 	const s = await shell(t, waiting());
 	s.page.on("POST", "/api/settings/restart", () => ({ status: 409, json: { error: "bots is not idle: ops is running. Restart when it finishes, or stop the run in Activity, under Runs." } }));

@@ -46,7 +46,7 @@ function inBox(house: House, persona: string, id: string): Message | undefined {
 	return undefined;
 }
 
-/** The agent whose request started this thread of the persona's: the thread's first message is the request (its id is the thread's, src/runtime.ts voiceAsk). */
+/** The agent whose request started this thread of the persona's: the thread's first message is the request (its id is the thread's, src/surface-host.ts voiceAsk). */
 export function agentOf(house: House, persona: string, thread: string): string | undefined {
 	if (!TOKEN.test(thread)) return undefined;
 	const first = inBox(house, persona, thread);

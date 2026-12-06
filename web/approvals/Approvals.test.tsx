@@ -88,7 +88,8 @@ describe("a browser card", () => {
 		expect(between(SRC, "export function BrowserCard(", "// ---- About you"), "Markdown is never used for a browser card").not.toContain("<Markdown");
 	});
 
-	test("in each state: later asks to allow once, waiting to send now, allowed can be cancelled, pressing has no button and says Sending now once; an old card says its date once and a lookalike host its ASCII name", async () => {
+	// Each row is a draw of the whole shell (about 0.1 s here, several times that on a loaded machine), so the states are three tests.
+	test("in each state: later asks to allow once, waiting to send now, allowed can be cancelled, pressing has no button and says Sending now once", async () => {
 		const p = await page();
 		const states = async (state: BrowserCard["state"], over: Partial<BrowserCard> = {}) => buttonsOf(await rowOf(p, jsonOf(cardOf({ state, ...over }))));
 		expect(await states("later")).toEqual(["Allow once", "Refuse"]);
@@ -104,9 +105,17 @@ describe("a browser card", () => {
 		// The consequence sits above the buttons, in the document order.
 		const row = words(await rowOf(p, jsonOf(cardOf())));
 		expect(row.indexOf("gets a message and does it again")).toBeLessThan(row.indexOf("Allow once"));
+	});
+
+	test("a card asked for later says why it was not waited for", async () => {
+		const p = await page();
 		const waits = new Date(2026, 10, 19, 14, 5).getTime();
 		for (const [why, say] of [["timeout", /ops waited until 14:05, then went on\./], ["steer", /You wrote to ops while it waited\./], ["closed", /The browser closed while it waited\./], ["stopped", /The run was stopped while it waited\./], ["restart", /bots restarted while ops waited; nothing was sent\./], ["time", /ops had no time left to wait\./], ["away", /ops did not wait: you were not in this run\./]] as const)
 			expect(words(await rowOf(p, jsonOf(cardOf({ why_later: why, wait_until: waits })))), why).toMatch(say);
+	});
+
+	test("an old card says its date once, a lookalike host its ASCII name, and one that cannot be sent has only Refuse", async () => {
+		const p = await page();
 		const old = words(await rowOf(p, jsonOf(cardOf(), Date.parse("2026-11-21T10:00:00"))));
 		expect(old.match(/Thu 19 Nov/g)!.length, "the date once").toBe(1);
 		expect(old).toMatch(/Asked Thu 19 Nov; prices and dates may have changed\./);
@@ -550,21 +559,30 @@ describe("persona proposals", () => {
 });
 
 describe("the folds and the limit cards", () => {
-	test("cards are folded to one line until opened, on the Approvals page (and in the persona's chat: web/chat/Chat.test.tsx), and a browser card whose run waits now is drawn open", async () => {
+	test("cards are raised cards folded to their head and their answer until opened, on the Approvals page (and in the persona's chat: web/chat/Chat.test.tsx), and a browser card whose run waits now is drawn open", async () => {
 		const p = await page();
 		p.s.S.personas = [persona()];
 		const limit = { kind: "limit", id: "s1", persona: "ops", limit: "hour", until: "2026-11-30T11:00:00Z", runs: 9, run: "r1", run_started: "2026-11-30T10:00:00Z", asked_at: "2026-11-30T10:00:00Z" };
 		const other = { kind: "limit", id: "n1", persona: "chief", limit: "hour", until: "2026-11-30T11:00:00Z", runs: 9, run: "r2", run_started: "2026-11-30T10:00:00Z", asked_at: "2026-11-30T10:00:00Z" };
 		await p.show([limit, other]);
-		const folds = [...p.s.root.querySelectorAll("details.card-fold")] as HTMLDetailsElement[];
-		expect(folds.length).toBe(2);
-		expect(folds[0].open, "folded by default").toBe(false);
-		expect(words(folds[0].querySelector("summary"))).toMatch(/Ops: Paused until/);
+		const asks = [...p.s.root.querySelectorAll("article.ask")] as HTMLElement[];
+		expect(asks.length).toBe(2);
+		expect(asks[0].classList.contains("open"), "folded by default").toBe(false);
+		expect(words(asks[0].querySelector(".ask-head"))).toMatch(/Ops: Paused until/);
+		expect(buttonsOf(asks[0]), "the answer is on the folded card, details are the lesser press").toEqual(["Keep going", "Show details"]);
+		const more = asks[0].querySelector(".ask-more") as HTMLButtonElement;
+		expect(more.getAttribute("aria-expanded")).toBe("false");
+		await press(more);
+		const opened = p.s.root.querySelector("article.ask") as HTMLElement;
+		expect(opened.classList.contains("open")).toBe(true);
+		expect((opened.querySelector(".ask-more") as HTMLElement).textContent).toBe("Hide details");
+		await press(opened.querySelector(".ask-more")!);
+		expect((p.s.root.querySelector("article.ask") as HTMLElement).classList.contains("open"), "and folds again").toBe(false);
 		const note = { kind: "note", id: "n9", persona: "ops", asked_at: "2026-11-30T10:00:00Z", line: "Prefers   short replies\nbefore 9 AM.", why: "untrusted", origin: { from: "chief", hop: 0, quote: "x" }, hash: "h" };
 		await p.show([note]);
-		expect(words(p.s.root.querySelector("details.card-fold summary")), "the folded line says what the note is").toMatch(/Keep a note for Ops\s+Prefers short replies before 9 AM\./);
+		expect(words(p.s.root.querySelector("article.ask .ask-head")), "the folded head says what the note is").toMatch(/Keep a note for Ops\s+Prefers short replies before 9 AM\./);
 		await p.show([jsonOf(cardOf({ state: "waiting" }))]);
-		expect(p.s.root.querySelector("details.card-fold"), "a card whose run waits now is open").toBeNull();
+		expect((p.s.root.querySelector("article.ask") as HTMLElement).classList.contains("open"), "a card whose run waits now is open").toBe(true);
 		expect(p.cards().length).toBe(1);
 	});
 

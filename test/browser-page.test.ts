@@ -9,11 +9,13 @@ import os from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
 import { Browsers, BROWSER_STOPPED, Refused, type BrowsersOptions } from "../src/browser.ts";
-import { sha, type Field, type Grant } from "../src/browser-veto.ts";
-import { CardGone, type CheckStep, type Judge, type Judged, type StepMeta } from "../src/browser-trust.ts";
+import { type Field, type Grant } from "../src/browser-veto.ts";
+import { CardGone, type Judge, type Judged, type StepMeta } from "../src/browser-judge.ts";
+import type { CheckStep } from "../src/browser-check.ts";
 import { ACT_FN, ACTIVATOR_FN, AX_ELEMENT_LIMIT, AX_EXTRA_BUDGET, effectLine, FORM_FN, HELP, MAX_REFS, Refs, SNAPSHOT_TEXT_MAX, COUNT_FN, effectOf, hasText, INSPECT_FN, INSPECT_FOCUS, isEditable, LABEL_FN, oneLine, route, SNAPSHOT_CHARS, WALK_ELS_FN, WALK_FN } from "../src/browser-page.ts";
 import { assertEveryPauseAnsweredOnce, fakeContainer } from "./browser-fake.ts";
 import { makeHouse, sleep, until } from "./helpers.ts";
+import { sha256 } from "../src/text.ts";
 
 type Rig = { dir: string; b: Browsers; spec(s: object): void; live(s: object): void; cmds(): string[] };
 
@@ -993,9 +995,12 @@ test("a dialog that opens in the middle of a step (a timer) is the page's condit
 test("two popups in one step are both kept (a tab counts once, not as attaching and as a tab), and the next one is closed", async () => {
 	const f = await formPage({}, NODES, { popupOn: { 32: ["https://example.com/new", "https://example.com/new"] } });
 	const r = await f.act({ action: "click", ref: f.ref("link", "Opens tab") });
-	assert.equal(r.text.split("\n").filter((l) => l.startsWith("[browser] A new tab opened")).length, 2, r.text);
+	// The page's script opens them a few milliseconds apart: on a loaded machine the second can come after the step's result, so the
+	// result tells one or both, and the tabs are asked for.
+	assert.ok(r.text.split("\n").filter((l) => l.startsWith("[browser] A new tab opened")).length >= 1, r.text);
 	assert.ok(!r.text.includes("tried to open a new tab"));
-	assert.equal((await f.act({ action: "tab_list" })).text.split("\n").length, 4, "t1, t2, t3 and the header");
+	await until(async () => (await f.act({ action: "tab_list" })).text.split("\n").length === 4, 3000, "t1, t2, t3 and the header");
+	assert.doesNotMatch(logOf(f.r, "target.log").join("\n"), /close T[23]\b/, "neither popup was closed");
 	await f.r.b.closeAll();
 });
 
@@ -1218,7 +1223,7 @@ async function stepWithGrant(f: Awaited<ReturnType<typeof formPage>>, grant: Gra
 test("a grant lets the form it names go once, with its body; it is gone when used, so a second send of the same form is stopped; the step says nothing of a stop", async () => {
 	const body = { method: "POST", url: BOOK, reason: "formSubmissionPost", body: "name=Ana", contentType: URLENCODED } as const;
 	const f = await formPage({}, NODES, { submitOn: { 21: [{ ...body, delayMs: 300 }, { ...body, delayMs: 600 }] } });
-	const r = await stepWithGrant(f, grantFor(f, [{ name: "name", sha: sha("Ana"), hidden: false }]));
+	const r = await stepWithGrant(f, grantFor(f, [{ name: "name", sha: sha256("Ana"), hidden: false }]));
 	await pausesAnswered(f, 2);
 	assert.deepEqual(logOf(f.r, "sent.log").filter((l) => l.startsWith("POST")), [`POST ${BOOK}`], "one POST went");
 	assert.deepEqual(logOf(f.r, "body.log"), ["POST name=Ana"]);
@@ -1240,7 +1245,7 @@ test("a form that is not the one the grant names is stopped like any form after 
 		["another type of body", { body: "name=Ana", contentType: "text/plain" }],
 	] as const) {
 		const f = await formPage({}, NODES, { submitOn: { 21: { method: "POST", url: BOOK, reason: "formSubmissionPost", delayMs: 300, ...send } } });
-		const r = await stepWithGrant(f, grantFor(f, [{ name: "name", sha: sha("Ana"), hidden: false }]));
+		const r = await stepWithGrant(f, grantFor(f, [{ name: "name", sha: sha256("Ana"), hidden: false }]));
 		await pausesAnswered(f, 1);
 		assert.deepEqual(logOf(f.r, "sent.log").filter((l) => l.startsWith("POST")), [], what);
 		assert.ok(logOf(f.r, "fetch.log").some((l) => /fail Aborted/.test(l)), what);
@@ -1252,7 +1257,7 @@ test("a form that is not the one the grant names is stopped like any form after 
 
 test("a grant that ended, and one set for another document, go on no form; the step's start clears what a step before it left", async () => {
 	const f = await formPage({}, NODES, { submitOn: { 21: { method: "POST", url: BOOK, reason: "formSubmissionPost", delayMs: 300, body: "a=1", contentType: URLENCODED } } });
-	const field = [{ name: "a", sha: sha("1"), hidden: false }];
+	const field = [{ name: "a", sha: sha256("1"), hidden: false }];
 	await stepWithGrant(f, { ...grantFor(f, field), until: Date.now() + 100 });
 	await pausesAnswered(f, 1);
 	assert.deepEqual(logOf(f.r, "sent.log").filter((l) => l.startsWith("POST")), [], "a grant that ended at 100 ms does not let a form at 300 ms go");
@@ -1272,7 +1277,7 @@ test("a 307 of a granted form to another site is stopped after its first hop: th
 	const A2 = "https://example.com/book2";
 	const B = "https://other.example/book3";
 	const f = await formPage({}, NODES, { redirect: { [BOOK]: A2, [A2]: B }, submitOn: { 21: { method: "POST", url: BOOK, reason: "formSubmissionPost", delayMs: 100, body: "a=1", contentType: URLENCODED } } });
-	const r = await stepWithGrant(f, grantFor(f, [{ name: "a", sha: sha("1"), hidden: false }]));
+	const r = await stepWithGrant(f, grantFor(f, [{ name: "a", sha: sha256("1"), hidden: false }]));
 	assert.equal(r.ok, false, r.text);
 	assert.ok(r.text.startsWith(`Stopped: you clicked link “Menu” (${f.ref("link", "Menu")}); the form went as it was checked, and the site then sent it on to ${B}, another site, with the same fields.`), r.text);
 	assert.deepEqual(logOf(f.r, "sent.log").filter((l) => l.startsWith("POST")), [`POST ${BOOK}`, `POST ${A2}`], "the first two went, the one to another site did not");
@@ -1285,7 +1290,7 @@ test("a 307 of a granted form to another site is stopped after its first hop: th
 test("a 303 or 302 of a granted form lands on its page as a GET with no fields: the hop goes", async () => {
 	const DONE = "https://other.example/done";
 	const f = await formPage({}, NODES, { redirect: { [BOOK]: { url: DONE, method: "GET" } }, pages: { [URL1]: page(FORM_AX), "https://example.com/menu": MENU, [DONE]: page(FORM_AX, { url: DONE }) }, submitOn: { 21: { method: "POST", url: BOOK, reason: "formSubmissionPost", delayMs: 100, body: "a=1", contentType: URLENCODED } } });
-	const r = await stepWithGrant(f, grantFor(f, [{ name: "a", sha: sha("1"), hidden: false }]));
+	const r = await stepWithGrant(f, grantFor(f, [{ name: "a", sha: sha256("1"), hidden: false }]));
 	assert.equal(r.ok, true, r.text);
 	assert.deepEqual(logOf(f.r, "sent.log").filter((l) => /book|done/.test(l)), [`POST ${BOOK}`, `GET ${DONE}`]);
 	await f.r.b.closeAll();

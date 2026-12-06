@@ -2,6 +2,20 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.9
+
+A review release: security fixes, steadier state files and a faster search, with much of the inside rebuilt.
+
+- A bot that read a web page or outside text can no longer write into its memory through a question to you, delete its skills or remove its schedules; the standing keep in Setup lets a question in as it does a note.
+- A build a bot asks for can no longer change files your tools run when a branch is checked out (`.claude/`, `.mcp.json`, `.vscode/` and the like). Its pull request now says which bot asked, who started that run and whether it read outside text, and a build from such a run is opened as a draft.
+- The Model form only reads a key file that bots.yaml names or that you just pasted, and a key file can no longer be one of the files bots keeps for itself.
+- An agent over MCP is no longer locked out by someone else's wrong tokens, and the companion port cannot be filled by devices that never say hello.
+- A file bots keeps its state in that does not read (after a power cut, say) is moved aside and you are told, instead of being started over. If it is the spend file, the caps count as reached for the rest of the day and month.
+- Search across the house answers in a few milliseconds again on a house that has been running for months, and a deleted run's transcript leaves search at once.
+- The Approvals count on the Dock, Home and notifications now includes settings and port cards.
+- A shell command no longer sees git's own credential store.
+- Plugins get API 14: `plugin-util`, the helpers a plugin may import from bots.
+
 ## 0.7.8
 
 - From your own devices on your tailnet you can now do what you can on the computer bots runs on: set the Composio key, set up a companion, and connect an app whose sign-in only returns to that computer. For those, the sign-in tab ends on a page that does not load; copy its address into the field under the app and press Finish.

@@ -8,7 +8,9 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { appendLine } from "./fsx.ts";
 import type { House } from "./house.ts";
+import { houseLog } from "./house-log.ts";
 import { localDate, localIso } from "./records.ts";
 import { escapeControls } from "./text.ts";
 
@@ -84,32 +86,8 @@ export function argsSummary(args: unknown): Decision["args"] {
 	return { keys, sha: createHash("sha256").update(sorted(args ?? null)).digest("hex").slice(0, 16) };
 }
 
-/** Where a line that could not be written is told: the runtime sets its log (setDecisionLog); until then the console. */
-let warn: (line: string) => void = (l) => console.error(l);
-/** Told once until a line is written again, so a full disk is one WARN, not one per call. */
-let failing = false;
-
-export function setDecisionLog(log: (line: string) => void): void {
-	warn = log;
-}
-
-/** Appends one line. A file that does not end in a newline (a torn write) gets one first, so the new line is not glued onto the torn one. */
-export function appendLine(file: string, line: string): void {
-	let lead = "";
-	try {
-		const fd = fs.openSync(file, "r");
-		try {
-			const size = fs.fstatSync(fd).size;
-			const last = Buffer.alloc(1);
-			if (size > 0 && fs.readSync(fd, last, 0, 1, size - 1) === 1 && last[0] !== 10) lead = "\n";
-		} finally {
-			fs.closeSync(fd);
-		}
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-	}
-	fs.appendFileSync(file, `${lead}${line}\n`);
-}
+/** The houses (by folder) told once until a line is written again, so a full disk is one WARN, not one per call. */
+const failing = new Set<string>();
 
 /** The most bytes an `inverse` may take as JSON; a longer one is left out, and that use has no Undo. */
 export const MAX_INVERSE = 4096;
@@ -127,7 +105,7 @@ export function writeDecision(house: House, d: DecisionInput, now: number): Deci
 	};
 	fs.mkdirSync(dir(house), { recursive: true });
 	appendLine(fileOf(house, now), JSON.stringify(line));
-	failing = false;
+	failing.delete(house.root);
 	return line;
 }
 
@@ -136,10 +114,11 @@ export function recordDecision(house: House, d: DecisionInput, now: number): voi
 	try {
 		writeDecision(house, d, now);
 	} catch (err) {
-		if (failing) return;
-		failing = true;
+		if (failing.has(house.root)) return;
+		failing.add(house.root);
+		// Told in the house's own log (src/house-log.ts), which its runtime set when it opened; until then the console.
 		try {
-			warn(`WARN decision log: a line was not written (${d.kind} ${d.source} ${d.persona}): ${String((err as Error)?.message ?? err).slice(0, 200)}; the action went on`);
+			(houseLog(house.root) ?? console.error)(`WARN decision log: a line was not written (${d.kind} ${d.source} ${d.persona}): ${String((err as Error)?.message ?? err).slice(0, 200)}; the action went on`);
 		} catch {}
 	}
 }

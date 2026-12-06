@@ -585,3 +585,14 @@ test("the stall guard's count is on the goal file: a restart picks it up", async
 	assert.equal(seen.runs.length, 1, "round 2 alone, the second idle round in a row");
 	assert.equal(readGoal(house, "ops")!.round, 2);
 });
+
+test("a goal file that does not parse is moved aside, not read as no goal and overwritten", () => {
+	const house = makeHouse({ ops: persona("Ops.") });
+	const dir = path.join(house.runsDir(), "goals");
+	fs.mkdirSync(dir, { recursive: true });
+	fs.writeFileSync(path.join(dir, "ops.json"), '{"id":"g1","persona":"ops","state":"act');
+	assert.equal(readGoal(house, "ops"), undefined);
+	const names = fs.readdirSync(dir);
+	assert.ok(names.some((n) => n.startsWith("ops.json.corrupt-")) && !names.includes("ops.json"), "kept beside");
+	assert.equal(readGoal(house, "chief"), undefined, "no file, no goal");
+});

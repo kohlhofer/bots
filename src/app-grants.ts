@@ -6,7 +6,8 @@ import { gate } from "./gate.ts";
 import { PERSONA } from "./house.ts";
 import { ADMIN, loadPersona, type Persona } from "./persona.ts";
 import { EditRefused, FileChanged, readPersonaForEdit, readRefusal, withMcp, writePersona } from "./persona-edit.ts";
-import { logToolChange, type Answer, type ToggleEnv } from "./tool-toggles.ts";
+import { logToolChange, type Answer } from "./setup-log.ts";
+import type { ToggleEnv } from "./tool-toggles.ts";
 
 /** What one persona row of an app shows: whether it holds the whole server, holds only some of its tools, and what the page says first. */
 export type GrantRow = {

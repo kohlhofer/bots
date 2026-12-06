@@ -14,9 +14,8 @@ const LIMIT = 1500;
 const SLACK = 150;
 /** Ceilings in lines: the size when pinned plus about 50. Raise one only on purpose, in the commit that needs it; lower one when a file shrinks. */
 const PINS: Record<string, number> = {
-	"src/runtime.ts": 5180,
-	"src/browser.ts": 2585,
-	"src/web.ts": 2130,
+	"src/runtime.ts": 4009,
+	"src/browser.ts": 2442,
 };
 const ROOTS = ["src", "web", "plugins"];
 const SKIP = new Set(["node_modules", "dist"]);

@@ -1,4 +1,4 @@
-// The checker's words, prompt, parser and the runtime's last word (src/browser-trust.ts), as pure functions and on a scratch house:
+// The checker's words, prompt, parser and the runtime's last word (src/browser-check.ts, src/browser-words.ts, src/browser-judge.ts), as pure functions and on a scratch house:
 // no browser, no model.
 import assert from "node:assert/strict";
 import { LEGACY_OWNER } from "../src/owner.ts";
@@ -8,7 +8,11 @@ import { test } from "node:test";
 import { parseForm, type FormEntry, type FormRead } from "../src/browser-page.ts";
 import { localDate } from "../src/records.ts";
 import { THINKING_LEVEL } from "../src/model.ts";
-import { CHECK_THINKING, cardFieldsOf, shortStamp, accept, appendCommit, checkerInput, CHECKER_PROMPT, destOf, echoed, formRefusal, isBare, isRepeat, logDecision, MAX_STEP_BYTES, memoKey, ownerWords, parseCheck, plain, readCommits, REPEAT_MS, RunChecks, names, nameText, sameSite, siteLabel, namedHost, normHost, placeOf, sendsOf, siteOf, sentKey, stamp, stepJson, stepStrings, stepValues, verifyQuote, type AcceptInput, type CheckStep, type Entry, type Verdict, type Words } from "../src/browser-trust.ts";
+import { CHECK_THINKING, cardFieldsOf, accept, checkerInput, CHECKER_PROMPT, destOf, formRefusal, MAX_STEP_BYTES, memoKey, parseCheck, RunChecks, nameText, namedHost, placeOf, sendsOf, sentKey, stepJson, stepStrings, stepValues, type AcceptInput, type CheckStep, type Verdict } from "../src/browser-check.ts";
+import { shortStamp, stamp } from "../src/text.ts";
+import { appendCommit, isRepeat, logDecision, readCommits, REPEAT_MS } from "../src/browser-commits.ts";
+import { echoed, isBare, ownerWords, plain, verifyQuote, type Entry, type Words } from "../src/browser-words.ts";
+import { names, sameSite, siteLabel, normHost, siteOf } from "../src/site.ts";
 import { makeHouse, persona, until } from "./helpers.ts";
 
 // ---- the answer ----
@@ -710,7 +714,8 @@ test("stamp is the local weekday, day, month and time of a message", () => {
 
 // ---- the judge: the whole of a check, with a stub in the place of the model ----
 
-import { CardGone, makeJudge, type JudgeEnv, type Judged, type Outcome, type StepMeta } from "../src/browser-trust.ts";
+import { CardGone, makeJudge, type JudgeEnv, type Judged, type StepMeta } from "../src/browser-judge.ts";
+import type { Outcome } from "../src/browser-commits.ts";
 
 const reply = (text: string, stopReason = "stop") => ({ role: "assistant", content: [{ type: "text", text }], stopReason }) as never;
 const META: StepMeta = { bindHash: "h", fields: [{ name: "name", sha: "s", hidden: false }], form: "post", entered: true };

@@ -2,20 +2,21 @@
 // for all of them. A persona cannot write it. One run, possibly injected, would otherwise reach every persona's prompt,
 // so bots_about_propose only makes a card, and only the owner's answer appends that exact line. Files are the truth: a
 // pending card is runs/proposals/about/pending/<id>.json, an answered one moves to done/. A rollback ignores them.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
-import { askedLine, isObj, isOrigin, isStr, readCardFile } from "./approval.ts";
+import { askedLine, isOrigin, isStr, readCardFile } from "./approval.ts";
 import { aboutName, cap, type Owner } from "./owner.ts";
 import type { RunState } from "./docs.ts";
 import { viaOutcome, type Origin } from "./gate.ts";
-import { TOKEN, ulid, writeAtomic, type House } from "./house.ts";
+import { TOKEN, ulid, type House, type Meta } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { memoryTail } from "./prompt.ts";
 import { localIso } from "./records.ts";
-import { chars, escapeControls, HIDDEN, quote } from "./text.ts";
+import { chars, escapeControls, HIDDEN, isObj, quote, sha256 } from "./text.ts";
 import { dropAnswered } from "./pending-cards.ts";
+import type { CardKind } from "./cards.ts";
 
 export const MAX_ABOUT_CHARS = 4000;
 export const MAX_LINE_CHARS = 300;
@@ -49,7 +50,6 @@ export type AboutCard = {
 
 const file = (house: House) => path.join(house.root, aboutName(house.owner));
 const dirs = (house: House) => ({ pending: path.join(house.runsDir(), "proposals", "about", "pending"), done: path.join(house.runsDir(), "proposals", "about", "done") });
-const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 export function readAbout(house: House): string {
 	try {
@@ -228,6 +228,8 @@ export type AboutEnv = {
 	emit(type: string, persona: string | null, run: string | null, data: unknown): void;
 	kick(): void;
 	name(id: string): string;
+	/** Writes a message from bots into an inbox, tells the pages and kicks (Runtime.deliver). */
+	deliver(meta: Meta, body: string): void;
 };
 
 /** Tells the persona how its card ended, in the words of an MCP outcome (prompt.ts mcpResultFrame). Idempotent by id. */
@@ -236,9 +238,7 @@ function tell(env: AboutEnv, c: AboutCard, outcome: "done" | "refused" | "stale"
 	if (!fs.existsSync(env.house.personaDir(c.persona)) || env.house.exists(c.persona, id)) return;
 	const thread = c.origin.thread && TOKEN.test(c.origin.thread) ? c.origin.thread : id;
 	const origin = { from: c.origin.from, thread: c.origin.thread, quote: c.origin.quote, card: c.id, tool: "bots_about_propose", outcome , ...viaOutcome(c.origin) };
-	env.house.write({ id, from: "bots", to: c.persona, thread, hop: c.origin.hop, created: new Date(env.now()).toISOString(), kind: "mcp-result", origin }, text);
-	env.emit("message.created", c.persona, null, { id, from: "bots", to: c.persona, kind: "mcp-result" });
-	env.kick();
+	env.deliver({ id, from: "bots", to: c.persona, thread, hop: c.origin.hop, created: new Date(env.now()).toISOString(), kind: "mcp-result", origin }, text);
 }
 
 function finish(env: AboutEnv, c: AboutCard, decision: string, note: string | undefined): void {
@@ -338,3 +338,14 @@ export function saveAbout(house: House, text: string, hash: string | undefined):
 	writeAtomic(file(house), text);
 	return undefined;
 }
+
+/** The About you card as one kind of card (src/cards.ts). */
+export const aboutCardKind = (env: AboutEnv): CardKind<AboutCard> => ({
+	kind: "about",
+	id: /^about_[0-9A-Z]{26}$/,
+	pending: () => readPendingAbout(env.house),
+	json: (c) => aboutCardJson(c, env.name, env.house.owner.id),
+	who: (c) => ({ persona: c.persona, run: c.run }),
+	notice: (c) => ({ text: aboutNotice(c, env.name, env.house.owner.id), id: `about-card-${c.id}` }),
+	answer: (id, decision, body) => answerAbout(env, id, decision, body),
+});

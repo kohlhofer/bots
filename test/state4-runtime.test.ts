@@ -112,7 +112,7 @@ test("a Continue of a stopped run that held a gated tool saves nothing once pers
 
 // 2. A card file that is not a card is logged once
 
-test("a pending file that does not parse, is not a card, or names another id is logged once each, never its content", async () => {
+test("a pending file that does not parse is moved aside and told once; one that is not a card or names another id is logged once; never its content", async () => {
 	const house = makeHouse({ ops: persona("Ops.") });
 	const secret = "SECRET-MARKER-41";
 	const files: string[] = [];
@@ -136,11 +136,16 @@ test("a pending file that does not parse, is not a card, or names another id is 
 	await rt.tick();
 	await rt.approvals();
 	await rt.close();
-	const warns = logs.filter((l) => l.startsWith("WARN skipped"));
+	const warns = logs.filter((l) => l.startsWith("WARN ") && l.includes(`${path.sep}proposals${path.sep}`));
 	for (const f of files) assert.equal(warns.filter((l) => l.includes(f)).length, 1, `${f}\n${warns.join("\n")}`);
 	assert.equal(warns.length, files.length, warns.join("\n"));
 	assert.ok(!logs.some((l) => l.includes(secret)), "never the file's content");
-	assert.ok(warns.some((l) => l.includes("01KCUT.json") && /does not parse/.test(l)));
+	for (const f of files.filter((f) => f.endsWith("01KCUT.json"))) {
+		assert.ok(warns.some((l) => l.startsWith(`WARN ${f} does not parse (it is not JSON): moved aside to 01KCUT.json.corrupt-`)), warns.join("\n"));
+		assert.ok(!fs.existsSync(f) && fs.readdirSync(path.dirname(f)).some((n) => n.startsWith("01KCUT.json.corrupt-")), "kept beside, under a new name");
+	}
+	assert.equal(delivered(house, "alex").filter((m) => /01KCUT\.json did not parse, so bots moved it aside/.test(m.body)).length, 4, "the owner is told once a file");
+	assert.ok(warns.some((l) => l.includes("01KSHAPE.json") && /WARN skipped .* is not a/.test(l)));
 	assert.ok(warns.some((l) => l.includes("01KOTHER.json") && /id that does not match its file name/.test(l)));
 });
 

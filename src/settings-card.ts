@@ -11,7 +11,8 @@ import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { readCardFile } from "./approval.ts";
 import { readCandidate } from "./config-apply.ts";
 import { parseConfig, readConfigText, type Config } from "./config.ts";
-import { ulid, writeAtomic, type House } from "./house.ts";
+import { ulid, type House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { cap } from "./owner.ts";
 import { ADMIN } from "./persona.ts";
 import { providerFor, providers } from "./providers.ts";
@@ -19,6 +20,7 @@ import { localIso } from "./records.ts";
 import { changeOps, CORE_PAGE_MODEL_KEYS, LIMITS, limitValue, type PluginField } from "./settings-fields.ts";
 import { escapeControls, hasHidden } from "./text.ts";
 import { dropAnswered } from "./pending-cards.ts";
+import type { CardKind } from "./cards.ts";
 
 export const MAX_PENDING_SETTINGS = 3;
 const MAX_TEXT = 500;
@@ -320,3 +322,15 @@ export function settingsText(now: SettingsNow, ownerName: string): string {
 	out.push(`Everything else in bots.yaml is changed by hand. Propose a change with bots_settings_propose(set, model, why): set takes the dotted names above (null leaves a field out), model the model's keys. ${cap(ownerName)} stages it from a card and applies it with a restart.`);
 	return out.map(escapeControls).join("\n");
 }
+
+/** The settings card as one kind of card (src/cards.ts). It is staged from the Settings page's own route (POST /api/settings/card), never approved here. */
+export const settingsCardKind = (env: Parameters<typeof answerSettings>[0] & { name(id: string): string }): CardKind<SettingsCard> => ({
+	kind: "settings",
+	id: /^set_[0-9A-Z]{26}$/,
+	pending: () => readPendingSettings(env.house),
+	json: (c) => settingsCardJson(c, env.name),
+	who: (c) => ({ persona: c.persona, run: c.run }),
+	notice: (c) => ({ text: settingsCardNotice(c, env.name), id: `settings-card-${c.id}` }),
+	answer: (id, decision, body) =>
+		decision === "once" ? { status: 409, body: { error: "press Stage it on the card: a settings change is staged from your own device, then applied on the Settings page" } } : answerSettings(env, id, "reject", body),
+});

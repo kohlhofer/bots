@@ -1,8 +1,7 @@
 // The `embeddings:` block of bots.yaml: which embedding model recall's search by meaning uses, on which OpenAI-compatible server
 // (`POST <base_url>/embeddings`). Any server that speaks that works: oMLX, LM Studio, Ollama, llama.cpp, a hosted one. Absent base_url: the house
 // model's server and key, so `embeddings: {id: Qwen3-Embedding-0.6B}` is enough where the model's server also serves embeddings.
-import fs from "node:fs";
-import path from "node:path";
+import { isKeyFileName, KEY_FILE_RULE, readKeyFile, sayOnce } from "../../src/plugin-util.ts";
 
 export type EmbeddingSettings = {
 	/** The embedding model's id, as its server lists it. */
@@ -54,8 +53,7 @@ export function parseEmbeddingsBlock(raw: unknown, file: string, model: { readon
 	}
 	if (own("key_file")) {
 		keyFile = str("key_file");
-		if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(keyFile)) bad("key_file", "must be a file name in ~/.config/bots/, no folder");
-		if (["token", "connections.json", "store.key"].includes(keyFile.toLowerCase())) bad("key_file", `must not be ${keyFile}: that file is not a model's key`);
+		if (!isKeyFileName(keyFile)) bad("key_file", `must be ${KEY_FILE_RULE}`);
 	}
 	const queryPrefix = own("query_prefix") ? (typeof raw.query_prefix === "string" ? raw.query_prefix : bad("query_prefix", "must be text")) : "";
 	if (queryPrefix.length > 500) bad("query_prefix", "must be at most 500 characters");
@@ -68,8 +66,9 @@ export function parseEmbeddingsBlock(raw: unknown, file: string, model: { readon
 export function embeddingKey(s: Pick<EmbeddingSettings, "keyFile">, env: NodeJS.ProcessEnv = process.env): string | undefined {
 	if (!s.keyFile) return undefined;
 	try {
-		return fs.readFileSync(path.join(env.HOME ?? "/", ".config", "bots", s.keyFile), "utf8").trim() || undefined;
-	} catch {
+		return readKeyFile(s.keyFile, env, sayOnce);
+	} catch (err) {
+		sayOnce(`WARN the embeddings server's key is not read: ${(err as Error).message}`);
 		return undefined;
 	}
 }

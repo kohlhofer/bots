@@ -4,7 +4,7 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { PERSONA as PERSONA_ID } from "../../src/house.ts";
+import { PERSONA as PERSONA_ID, writeAtomic } from "../../src/plugin-util.ts";
 
 /** persona: whom the device shows and talks to; absent, the voice persona (voice.persona). */
 export type Device = { id: string; name: string; mac: string; hash: string; paired: string; last_seen?: string; fw?: string; persona?: string };
@@ -15,7 +15,7 @@ export const MAX_DEVICES = 8;
 const PREFIX = "bots_companion_";
 const TOKEN_SHAPE = /^bots_companion_[A-Za-z0-9_-]{32}$/;
 export const MAC = /^[0-9a-f]{12}$/;
-export { PERSONA as PERSONA_ID } from "../../src/house.ts";
+export { PERSONA as PERSONA_ID } from "../../src/plugin-util.ts";
 export const DEVICE_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._'-]{0,39}$/u;
 
 const hashOf = (token: string) => createHash("sha256").update(token).digest("hex");
@@ -47,10 +47,7 @@ export class Devices {
 	}
 
 	private write(): void {
-		fs.mkdirSync(path.dirname(this.file), { recursive: true });
-		const tmp = `${this.file}.${process.pid}.tmp`;
-		fs.writeFileSync(tmp, `${JSON.stringify(this.list, null, 2)}\n`, { mode: 0o600 });
-		fs.renameSync(tmp, this.file);
+		writeAtomic(this.file, `${JSON.stringify(this.list, null, 2)}\n`, { mode: 0o600 });
 	}
 
 	all(): DeviceView[] {

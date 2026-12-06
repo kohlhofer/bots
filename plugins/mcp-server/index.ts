@@ -11,34 +11,47 @@ import { serve } from "./mcp.ts";
 
 /** The endpoint's path under the page's address. */
 export const ENDPOINT = "/plugins/mcp-server/mcp";
-/** Refused tokens in a minute before every request waits out the minute. */
-const MAX_FAILURES = 30;
+/** Refused tokens in a minute from one peer before its requests wait out the minute; a known token is never held up by them. */
+export const MAX_FAILURES = 30;
+/** Peers whose refusals are remembered at once: past this the oldest is forgotten. */
+const MAX_PEERS = 1000;
 
 const houses = new Map<string, HouseEnv>();
 
-type Running = { clients: Clients; desk: AgentDesk; env: ServiceEnv; house: HouseEnv; failures: number[] };
+/** Refused tokens by peer: the times of the last minute's. */
+type Failures = Map<string, number[]>;
+type Running = { clients: Clients; desk: AgentDesk; env: ServiceEnv; house: HouseEnv; failures: Failures };
 
 function reply(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
 	res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store", ...headers });
 	res.end(JSON.stringify(body));
 }
 
-/** The agent a request's bearer token is, or a refusal already sent. */
-function authenticate(req: IncomingMessage, res: ServerResponse, r: Running): { id: string; name: string } | undefined {
+/** Who a refusal is counted against: the tailnet user behind Tailscale Serve (the peer is this Mac then), else the socket's address. */
+function peerOf(req: Pick<IncomingMessage, "headers" | "socket">): string {
+	const ip = req.socket.remoteAddress ?? "?";
+	const login = req.headers["tailscale-user-login"];
+	return (ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1") && typeof login === "string" && login ? `tailnet:${login}` : ip;
+}
+
+/** The agent a request's bearer token is, or a refusal already sent. The token is checked first, so another peer's refusals never shut an agent out. */
+export function authenticate(req: Pick<IncomingMessage, "headers" | "socket">, res: ServerResponse, r: { clients: Pick<Clients, "check">; env: Pick<ServiceEnv, "now">; failures: Failures }): { id: string; name: string } | undefined {
+	const auth = req.headers.authorization ?? "";
+	const client = auth.startsWith("Bearer ") ? r.clients.check(auth.slice(7).trim()) : undefined;
+	if (client) return { id: client.id, name: client.name };
 	const now = r.env.now();
-	r.failures = r.failures.filter((t) => now - t < 60_000);
-	if (r.failures.length >= MAX_FAILURES) {
+	const peer = peerOf(req);
+	const failed = (r.failures.get(peer) ?? []).filter((t) => now - t < 60_000);
+	r.failures.delete(peer);
+	if (failed.length >= MAX_FAILURES) {
+		r.failures.set(peer, failed);
 		reply(res, 429, { error: "too many refused tokens; wait a minute" }, { "retry-after": "60" });
 		return undefined;
 	}
-	const auth = req.headers.authorization ?? "";
-	const client = auth.startsWith("Bearer ") ? r.clients.check(auth.slice(7).trim()) : undefined;
-	if (!client) {
-		r.failures.push(now);
-		reply(res, 401, { error: "missing or unknown agent token: let the agent in on Settings, Agents in bots and use the token it shows" }, { "www-authenticate": 'Bearer realm="bots"' });
-		return undefined;
-	}
-	return { id: client.id, name: client.name };
+	r.failures.set(peer, [...failed, now]);
+	if (r.failures.size > MAX_PEERS) r.failures.delete(r.failures.keys().next().value!);
+	reply(res, 401, { error: "missing or unknown agent token: let the agent in on Settings, Agents in bots and use the token it shows" }, { "www-authenticate": 'Bearer realm="bots"' });
+	return undefined;
 }
 
 function service(env: ServiceEnv, house: HouseEnv) {
@@ -57,7 +70,7 @@ function service(env: ServiceEnv, house: HouseEnv) {
 			log: env.log,
 			dataDir: house.dataDir,
 		}),
-		failures: [],
+		failures: new Map(),
 	};
 	r.desk.start();
 	return {

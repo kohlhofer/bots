@@ -6,8 +6,7 @@
 // (fetch, XHR, beacon, WebSocket, an image): those never pause. docs/browser.md has the table; test/browser-veto.test.ts has a
 // test for each row. One thing lets a form through after input: a grant, which a checked step mints from what the browser would
 // send (src/browser.ts) and which names that one request by frame, document, method, address and fields.
-import { createHash } from "node:crypto";
-import { escapeControls } from "./text.ts";
+import { escapeControls, isObj, sha256 } from "./text.ts";
 import { reach, type Owner } from "./owner.ts";
 
 /** Steps whose own result was a form stop (a form, or a form into a new tab; a new tab or an unclear load is told and does not count), after which the steps that send input are refused for the rest of the run. */
@@ -38,7 +37,6 @@ export type Paused = {
 	contentType?: string;
 };
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The paused request in `params`, or undefined when it is not a well-formed document request (it is then aborted, if it can be answered at all). */
 export function parsePaused(raw: unknown, sessionId?: string): Paused | undefined {
@@ -68,7 +66,6 @@ export function parsePaused(raw: unknown, sessionId?: string): Paused | undefine
 
 /** One field of the form a grant names, as the check read it: the value is bound by its hash. A hidden field is bound by its name and place only: the check never saw its value, and pages fill a token in on submit. */
 export type Field = { name: string; sha: string; hidden: boolean };
-export const sha = (v: string): string => createHash("sha256").update(v).digest("hex");
 
 /** What a step may cause: a form exactly as read, or (a click the owner allowed on a card) one form to the same site. */
 export type Grant = FormGrant | SiteGrant;
@@ -143,7 +140,7 @@ export const originOf = (url: string): string => {
 
 /** The fields the request sends against the grant's: the same names in the same order, the same values of the visible ones. */
 function fieldsMatch(want: Field[], sent: [string, string][]): boolean {
-	return want.length === sent.length && want.every((f, n) => f.name === sent[n][0] && (f.hidden || f.sha === sha(crlf(sent[n][1]))));
+	return want.length === sent.length && want.every((f, n) => f.name === sent[n][0] && (f.hidden || f.sha === sha256(crlf(sent[n][1]))));
 }
 
 /** A site grant: the tab's main frame and document, within its time, a form navigation (a POST, or a form submission) to its site. */

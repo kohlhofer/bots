@@ -19,7 +19,7 @@ const systemOf = (ctx: Ctx) => JSON.stringify(ctx.messages.filter((m) => (m.role
 const textOf = (m: Ctx["messages"][number] | undefined) => (!m ? "" : typeof m.content === "string" ? m.content : (m.content as { type: string; text?: string }[]).map((c) => c.text ?? "").join(""));
 const lastUser = (ctx: Ctx) => textOf(ctx.messages.findLast((m) => m.role === "user"));
 const aboutFile = (h: House) => path.join(h.root, "about-alex.md");
-const answerEnv = (h: House): AboutEnv => ({ house: h, now: () => Date.now(), log: () => {}, notice: () => {}, emit: () => {}, kick: () => {}, name: (id) => id });
+const answerEnv = (h: House): AboutEnv => ({ house: h, now: () => Date.now(), log: () => {}, notice: () => {}, emit: () => {}, kick: () => {}, name: (id) => id, deliver: (meta, body) => void h.write(meta, body) });
 
 function card(id: string, over: Partial<AboutCard> = {}): AboutCard {
 	const base: AboutCard = { id, persona: "ops", run: "r1", line: "Alex drinks tea.", why: "It keeps coming up.", hash: "", origin: { from: "alex", hop: 0, quote: "tea, not coffee" }, trust: "alex", asked_at: localIso(Date.now()), ...over };

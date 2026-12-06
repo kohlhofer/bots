@@ -1,25 +1,27 @@
 // Persona proposals: the admin proposes a complete persona.md or a delete, the owner approves or rejects it. Files are the
 // truth: a pending proposal is runs/proposals/pending/<id>.json in the Rust daemon's Proposal shape, an answered one
 // moves to done/. A port of the retired Rust daemon's proposals for the runtime's persona format.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { readCardFile } from "./approval.ts";
 import { DEFAULT_LIMITS, formatDuration, type LimitDefaults } from "./config.ts";
 import { unified } from "./diff.ts";
-import { split, writeAtomic, type House } from "./house.ts";
+import { split, type House } from "./house.ts";
+import type { CardKind } from "./cards.ts";
+import { markPersonaWrite } from "./persona-edits.ts";
+import { logChange, skillDiff, skillText, writeSkill, type Skill } from "./skills.ts";
+import { writeAtomic } from "./fsx.ts";
 import { describe, loadOwn } from "./own-schedule.ts";
 import { shellReach } from "./connections.ts";
 import { gate, type Classifier } from "./gate.ts";
 import { entriesGive } from "./mcp.ts";
-import { LEGACY_OWNER, type Owner } from "./owner.ts";
+import { cap, LEGACY_OWNER, type Owner } from "./owner.ts";
 import { ADMIN, effectiveRunsOn, optInNames, parsePersona, RESERVED, RETIRED, SHELL_KEPT, type McpCheck, type Persona } from "./persona.ts";
 import type { ToolCatalog } from "./plugin.ts";
 import { localIso } from "./records.ts";
 import { LOCAL_HOST, type ShellSpec } from "./shell-box.ts";
-import type { Skill } from "./skills.ts";
-import { escapeControls, hasHidden } from "./text.ts";
+import { escapeControls, hasHidden, pad, sha256 } from "./text.ts";
 import { dropAnswered } from "./pending-cards.ts";
 
 export const MAX_BYTES = 32 * 1024;
@@ -52,16 +54,15 @@ export type Proposal = {
 	notes?: string[];
 };
 
-export const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 export const file = (p: Pick<Proposal, "action" | "target">) => (p.action === "delete" ? `personas/${p.target}/` : `personas/${p.target}/persona.md`);
 export const what = (p: Pick<Proposal, "action" | "base">) => (p.action === "delete" ? "delete" : p.base === null ? "create" : "change");
 const requested = (p: Proposal) => (p.requested_by.length ? `requested by ${p.requested_by.join(", ")}` : "no message asked for it");
 const clause = (s: string) => s.trim().replace(/\.+$/, "").trimEnd();
 const dirs = (house: House) => ({ pending: path.join(house.runsDir(), "proposals", "pending"), done: path.join(house.runsDir(), "proposals", "done") });
 
-/** The first YAML anchor, alias, tag or merge key in the frontmatter, as a refusal. */
-export function yamlNodes(yaml: string): string | undefined {
-	const doc = YAML.parseDocument(yaml);
+/** The first YAML anchor, alias, tag or merge key in the frontmatter (its text or its parsed document), as a refusal. */
+export function yamlNodes(yaml: string | YAML.Document): string | undefined {
+	const doc = typeof yaml === "string" ? YAML.parseDocument(yaml) : yaml;
 	let why: string | undefined;
 	YAML.visit(doc, {
 		Node(_k, n) {
@@ -204,7 +205,7 @@ export function shellGrantLines(target: string, before: Persona | undefined, par
 /** A browser reaches anywhere public: what it is, what it is not, and what a page can do to the run. */
 export function browserGrantLine(target: string, parsed: Persona, setupLine = true, catalog?: ToolCatalog): string {
 	const reading = parsed.tools.filter((t) => catalog?.get(t)?.taints);
-	return `browser opens public https pages for ${target} in a throwaway container on this Mac: none of your cookies, logins or files, and nothing on this Mac or your network, is reachable. Sending, booking, buying or changing anything needs your words naming the site, as the house's model reads them, in that run or in ${target}'s persona.md, which counts in every run when the site's address is written out there, sends you a notice when it acts in a run you did not start, and does not act again on a site within 6 days of an earlier run. A form your words do not cover is put to you on Approvals with exactly what the form sends, and the form goes only if you allow it there, once, whichever run asked; the page's own scripts can still send other things after the press, which the card does not show; while you are around the run waits up to 3 minutes for you, which can hold up other personas, and a card you allow later wakes the persona, and only the run it wakes can send it. A button the page's scripts handle is put on a card that shows the step and what was typed, not what it sends, and a form it then sends may go to that site only; passwords, payments and forms to another site or in a frame are refused. ${target} can send anything it knows to any public site by opening a URL. After a page, a connection write asks you first, and the run cannot save skills or set a schedule; a memory note waits for your Keep.${setupLine ? " It needs `node src/cli.ts browser setup` once on this Mac; the Setup page shows whether it is ready." : ""}${reading.length ? ` ${reading.join(" and ")} still ${reading.length === 1 ? "reads" : "read"} from outside, from this Mac.` : ""}`;
+	return `browser opens public https pages for ${target} in a throwaway container on this Mac: none of your cookies, logins or files, and nothing on this Mac or your network, is reachable. Sending, booking, buying or changing anything needs your words naming the site, as the house's model reads them, in that run or in ${target}'s persona.md, which counts in every run when the site's address is written out there, sends you a notice when it acts in a run you did not start, and does not act again on a site within 6 days of an earlier run. A form your words do not cover is put to you on Approvals with exactly what the form sends, and the form goes only if you allow it there, once, whichever run asked; the page's own scripts can still send other things after the press, which the card does not show; while you are around the run waits up to 3 minutes for you, which can hold up other personas, and a card you allow later wakes the persona, and only the run it wakes can send it. A button the page's scripts handle is put on a card that shows the step and what was typed, not what it sends, and a form it then sends may go to that site only; passwords, payments and forms to another site or in a frame are refused. ${target} can send anything it knows to any public site by opening a URL. After a page, a connection write asks you first, and the run cannot change its skills or schedule; a memory note waits for your Keep.${setupLine ? " It needs `node src/cli.ts browser setup` once on this Mac; the Setup page shows whether it is ready." : ""}${reading.length ? ` ${reading.join(" and ")} still ${reading.length === 1 ? "reads" : "read"} from outside, from this Mac.` : ""}`;
 }
 
 /** Checks what a write proposal would write. Throws why it is refused; returns the warnings for the card. */
@@ -452,8 +453,7 @@ export function lossesSummary(l: Losses): string {
 /** archive/personas/<id>-<YYYYMMDD-HHMMSS>, with -2, -3, ... when that is taken. */
 export function archiveDest(house: House, id: string, now: number): string {
 	const d = new Date(now);
-	const p = (n: number) => String(n).padStart(2, "0");
-	const stem = `${id}-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+	const stem = `${id}-${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}${pad(d.getSeconds())}`;
 	const archive = path.join(house.root, "archive", "personas");
 	let dest = path.join(archive, stem);
 	for (let n = 2; fs.existsSync(dest); n++) dest = path.join(archive, `${stem}-${n}`);
@@ -554,4 +554,162 @@ export function proposedNotice(house: House, p: Proposal): string {
 	if (p.action === "write")
 		return `admin proposes to ${what(p)} ${file(p)} (${requested(p)}): ${reason}.${warn} Proposal ${p.id}; read the diff and approve or reject it on the Approvals page.`;
 	return `admin proposes to DELETE persona ${p.target} (${requested(p)}): ${reason}. It stops; ${lossesSummary(losses(house, p.target, p.base ?? ""))} move to archive/personas/.${warn} Proposal ${p.id}; approve or reject it on the Approvals page.`;
+}
+
+export type ProposalsEnv = {
+	house: House;
+	now(): number;
+	log(line: string): void;
+	name(id: string): string;
+	notice(text: string, id?: string, about?: string): void;
+	/** A message from bots to a persona (the admin) about its proposal, when it still exists. */
+	tell(who: string, text: string, id: string): void;
+	emit(type: string, persona: string | null, run: string | null, data: unknown): void;
+	kick(): void;
+	/** The persona has a run going: a delete waits for it to end. */
+	running(id: string): boolean;
+	/** Moves a persona to the archive and archives its conversation; the archive path, relative to the house. */
+	archive(id: string): Promise<string>;
+};
+
+/** The owner's answer to a proposal and what follows it: persona.md written or the persona archived, the admin told. */
+export class Proposals {
+	private env: ProposalsEnv;
+
+	constructor(env: ProposalsEnv) {
+		this.env = env;
+	}
+
+	/** The kind as the Approvals list and the runtime's answer see it. Admin's proposals tell the owner themselves, so the kind adds quietly. */
+	kind(): CardKind<Proposal> {
+		const env = this.env;
+		return {
+			kind: "persona",
+			id: /^prop_[0-9A-Z]{26}$/,
+			pending: () => readPending(env.house),
+			json: (p) => toJson(env.house, p, env.running(p.target)),
+			who: (p) => ({ persona: p.from, run: p.run }),
+			answer: (id, decision, body) => this.answer(id, decision, body),
+		};
+	}
+
+	/** The proposal is stale: the admin hears, the card goes, and the owner is told what to do. */
+	private stale(p: Proposal, why: string): { status: number; body: unknown } {
+		finish(this.env.house, p, "stale", why, this.env.now());
+		this.env.tell(p.from, `Your proposal ${p.id} was not applied: ${why}. Read it again and propose anew if the change still matters.`, `stale-${p.id}`);
+		// One the owner approved and then lost to a change (a delete held for a running persona): he is told, once, since his page showed it as approved.
+		if (p.approved_at) this.env.notice(`The ${p.action === "delete" ? "deletion of" : "change to"} ${this.env.name(p.target)} you approved (proposal ${p.id}) was not applied: ${escapeControls(why)}. Ask admin to propose it again if you still want it.`, `stale-alex-${p.id}`, p.target);
+		this.env.emit("approval.removed", ADMIN, p.run, { id: p.id });
+		return { status: 409, body: { error: `${p.target} changed since admin proposed this; ask admin to propose again` } };
+	}
+
+
+	/** The owner's answer to a proposal: `once` (with the hash it was shown) applies it, `reject` drops it. */
+	async answer(id: string, decision: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
+		const found = /^prop_[0-9A-Z]{26}$/.test(id) ? readProposal(this.env.house, id) : undefined;
+		if (!found || found.done) return { status: 404, body: { error: `no pending approval ${id}` } };
+		const p = found.p;
+		if (decision === "reject") {
+			const message = typeof body.message === "string" && body.message.trim() ? body.message.trim() : undefined;
+			const tail = message ? `: ${escapeControls(message.trim().replace(/\.+$/, ""))}` : "";
+			finish(this.env.house, p, "rejected", message, this.env.now());
+			this.env.tell(p.from, `${cap(this.env.house.owner.name)} rejected your proposal ${id} for ${file(p)}${tail}.`, `rejected-${id}`);
+			this.env.emit("approval.removed", ADMIN, p.run, { id });
+			return { status: 200, body: { ok: true } };
+		}
+		if (typeof body.hash !== "string") return { status: 400, body: { error: "approving a proposal needs its hash" } };
+		if (body.hash !== p.hash) return { status: 409, body: { error: `the proposal for ${p.target} is not the one you saw; reload the page and look again` } };
+		// Answered already: a second approve while the first applies must not see the half-done result and call it stale.
+		if (p.approved_at) return { status: 409, body: { error: `the proposal for ${p.target} is already approved and being applied` } };
+		const target = path.join(this.env.house.personaDir(p.target), "persona.md");
+		let now: string | null = null;
+		try {
+			now = fs.readFileSync(target, "utf8");
+		} catch {}
+		if (p.action === "write") {
+			if (now !== p.content && now !== p.base) return this.stale(p, `${file(p)} changed since this was proposed`);
+			// The owner's answer is recorded before the file changes, so recovery acts on his answer, never on file state.
+			p.approved_at = localIso(this.env.now());
+			writePending(this.env.house, p);
+			this.applyWrite(p);
+			return { status: 200, body: { ok: true } };
+		}
+		if (now === null) return this.stale(p, `${file(p)} is gone`);
+		if (now !== p.base) return this.stale(p, `personas/${p.target}/persona.md changed since this was proposed`);
+		p.approved_at = localIso(this.env.now());
+		writePending(this.env.house, p);
+		if (this.env.running(p.target)) {
+			this.env.emit("approval.changed", ADMIN, p.run, { id });
+			return { status: 202, body: { ok: true, deferred: true, message: `approved; ${p.target} is deleted when its current run ends` } };
+		}
+		const archived = await this.applyDelete(p);
+		return { status: 200, body: { ok: true, archived_to: archived } };
+	}
+
+	/** Carries out what the owner approved and the last process did not finish. Only his answer (approved_at) counts; file state alone never does. */
+	async reconcile(): Promise<void> {
+		for (const p of readPending(this.env.house)) {
+			if (!p.approved_at) continue;
+			let now: string | null = null;
+			try {
+				now = fs.readFileSync(path.join(this.env.house.personaDir(p.target), "persona.md"), "utf8");
+			} catch {}
+			if (p.action === "write") {
+				if (now === p.content || now === p.base) this.applyWrite(p);
+				else this.stale(p, `${file(p)} changed since this was proposed`);
+			} else if (!this.env.running(p.target)) {
+				if (!fs.existsSync(this.env.house.personaDir(p.target))) this.approved(p, `${cap(this.env.house.owner.name)} approved your proposal ${p.id}: ${p.target} is deleted.`);
+				else if (now !== p.base) this.stale(p, `personas/${p.target}/persona.md changed since this was approved`);
+				else await this.applyDelete(p);
+			}
+		}
+	}
+
+	/** Writes an approved proposal's persona.md (unless it already holds it) and finishes the proposal. */
+	private applyWrite(p: Proposal): void {
+		const target = path.join(this.env.house.personaDir(p.target), "persona.md");
+		let now: string | null = null;
+		try {
+			now = fs.readFileSync(target, "utf8");
+		} catch {}
+		// An import's skills go first: a crash between them and persona.md leaves the proposal approved, and recovery writes both again.
+		if (p.skills?.length) {
+			this.env.house.ensurePersona(p.target);
+			for (const s of p.skills) {
+				const old = skillText(this.env.house, p.target, s.name);
+				const after = writeSkill(this.env.house, p.target, s.name, s.summary, s.body);
+				if (old !== after) logChange(this.env.house, { id: `skill_${p.id}_${s.name}`, at: new Date(this.env.now()).toISOString(), persona: p.target, name: s.name, action: old === undefined ? "created" : "updated", by: this.env.house.owner.id, diff: skillDiff(old ?? "", after) });
+			}
+		}
+		if (now !== p.content) {
+			this.env.house.ensurePersona(p.target);
+			markPersonaWrite(this.env.house, p.target, p.content);
+			writeAtomic(target, p.content);
+		}
+		this.approved(p, `${cap(this.env.house.owner.name)} approved your proposal ${p.id}: ${file(p)} is written and loads within a few seconds.`);
+		this.env.kick();
+	}
+
+	private approved(p: Proposal, told: string): void {
+		finish(this.env.house, p, "approved", undefined, this.env.now());
+		this.env.tell(p.from, told, `approved-${p.id}`);
+		this.env.emit("approval.removed", ADMIN, p.run, { id: p.id });
+	}
+
+	private async applyDelete(p: Proposal): Promise<string> {
+		const t = p.target;
+		const archived = await this.env.archive(t);
+		const names = naming(this.env.house, t);
+		const still =
+			names.length === 0
+				? ""
+				: names.length === 1
+					? ` ${names[0]}'s persona.md still names ${t}; propose a change to it if that should go too.`
+					: ` ${names.join(", ")} still name ${t} in their persona.md; propose a change to each if that should go too.`;
+		p.archived = archived;
+		this.approved(p, `${cap(this.env.house.owner.name)} approved your proposal ${p.id}: ${t} is deleted and its directory is in ${archived}.${still}`);
+		this.env.log(`EVENT deleted ${t} to ${archived}`);
+		this.env.kick();
+		return archived;
+	}
 }

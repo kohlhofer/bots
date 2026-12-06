@@ -12,7 +12,7 @@ bots runs as you, on your computer, for one owner. It is not a multi-user or hos
 
 - A tool not on the list of reads is asked about on a card: "A tool not listed as a read in `src/gate.ts` (`MCP_READS`, default-deny) is gated." ([Connections](connections.md))
 - A run that read outside text through the browser or a connection cannot write quietly through a connection. "Whatever a page says is untrusted, so every browser result taints the run (a later write through a connection, or a gated call of an MCP connection, asks on a card even in a run the owner started)" ([Browser](browser.md)).
-- "A continuation is never trusted: a gated MCP call in it makes a card, and a persona holding a gated tool cannot save in it." "A steer never changes `trusted`." ([Runs](runs.md))
+- A continuation takes its trust from the stopped run's card: Continue that carries on in the same conversation is trusted only if the stopped run was and the persona's session is unchanged, it keeps what that run read (tainted, browsed), and "a restart of a fresh persona is untrusted, since the first attempt may already have made its calls." A goal's later round is never trusted: "a gated MCP call in it makes a card, and a persona holding a gated tool cannot save in it." "A steer never changes `trusted`." ([Runs](runs.md))
 - An answer on a surface is never the owner's words: it is a message from bots, so it never raises a run's trust ([Surfaces](surfaces.md)).
 - A memory note an untrusted, tainted or browsed run saves waits for the owner's Keep on Approvals and reaches no prompt before it ([Connections](connections.md#held-notes)).
 - In a run the owner alone started that read outside text, a gated call runs without a card only when the house's model quotes the owner's own words of that run asking for it, verified against the file; a run anyone else started is never checked ([Connections](connections.md#words-check)).
@@ -56,7 +56,7 @@ What this does not stop, in [known issues, shell](known-issues.md#shell): a secr
 
 **What it is.** A persona asks for a change to bots' own code with `build`. The coding agent runs sandboxed in a worktree, the checks run with no network but local ports, and the result is a pull request ([Builds](builds.md)).
 
-**It stops.** A build touching `.github/`, `launchd/` or `systemd/`, a symlink or a submodule. The model's key is cut from what a build says, and a pull request that holds it is refused, as a scan for accidents only ([Model](model.md)). While a build runs its key is in the environment of the build's sandbox process, which a shell command can read.
+**It stops.** A build touching `.github/`, `launchd/`, `systemd/`, a file a tool runs or loads on checkout (`.claude/`, `.mcp.json`, `.vscode/`, `.cursor/`, `.idea/`, `.zed/`, `.devcontainer/`, `.githooks/`, `.husky/`, `.envrc`, `mise.toml`), a symlink or a submodule. A pull request is a draft when the run that asked was not trusted or had read outside text or a web page, and its first line says what that run was. The model's key is cut from what a build says, and a pull request that holds it is refused, as a scan for accidents only ([Model](model.md)). While a build runs its key is in the environment of the build's sandbox process, which a shell command can read.
 
 **You are responsible for.** "The pull request is the gate": review it. If a key may have leaked, rotate it. A build needs a repository of your own as `build_repo`.
 
@@ -165,7 +165,7 @@ What this does not stop, in [known issues, voice](known-issues.md#voice): anythi
 
 - A device, or anyone on the network, getting more than voice: a token reaches the companion port only, is checked against a hash in constant time, and lets the device send the Voice page's own frames to the bridge and nothing else. A spoken request from it is exactly as untrusted as one from the page, for the same reasons ([Voice](#voice)). The bots token never goes down the port.
 - The Wi-Fi password or a device's token being kept or shown: setup runs only from a browser on the computer the device is plugged into, the password goes over the cable into the device and nowhere else, the token is shown to nobody (the page never sees it), and only its hash is kept.
-- Guessing tokens: ten refused tokens from one address in a minute drop that address for the minute, at most sixteen connections at once, a hello within five seconds, small frames.
+- Guessing tokens: ten refused tokens (a silent connection counts as one) from one address in a minute drop that address for the minute, at most sixteen connections at once and four from one address before their hello, a hello within five seconds, small frames.
 
 **You are responsible for.** The network the device is on: the port is plain TCP, so the network must be your own. Forgetting a device you gave away.
 
@@ -180,8 +180,8 @@ What this does not stop, in [known issues, companion](known-issues.md#companion)
 - An agent's request raising a run's trust: it is relayed as a message from `bots`, kind `voice`, naming the agent, so `isTrusted` is false for it and any batch it is in, the browser checker reads the owner's own messages only, and every card its run makes says the agent passed on a request. The persona is told the request may carry anything the agent read. A run that read outside text or browsed marks the agent's next request within two hours.
 - An agent doing more than ask and read: its token reaches only `/plugins/mcp-server/mcp`. It cannot answer a card, change a setting, read memory, files or other messages, or steer a run, and the page's bearer token is not accepted there.
 - A web page reaching the address: a request with an Origin header is refused before the plugin sees it, and the Host must be one the house allows, as for every request.
-- Guessing a token: a token is 24 random bytes, only its SHA-256 is stored (mode 600), and after 30 refused tokens in a minute every request waits out the minute. Revoke takes effect at the next request.
-- One agent flooding the house: 5 open requests and 30 an hour per agent, at most 16,000 characters each, a body of at most 1 MB.
+- Guessing a token: a token is 24 random bytes, only its SHA-256 is stored (mode 600), and after 30 refused tokens in a minute from one peer that peer waits out the minute; a known token is never held up by another peer's guesses. Revoke takes effect at the next request.
+- One agent flooding the house: 5 open requests and 30 an hour per agent, at most 16,000 characters each, a body of at most 256 KB, and at most eight bodies read at once before any token is checked.
 
 **You are responsible for.** Which agents you let in, and keeping each token where only that agent reads it (Claude Code keeps it in its own config file). An agent that reads the web or other people's text can pass their words on: a persona treats them as another persona's, and what that persona may do on its own is what an agent's request may do. The address is plain http on loopback or behind Tailscale Serve: do not expose the port elsewhere.
 

@@ -6,6 +6,8 @@ There is no retention setting. The only sweeps are the ones named at the bottom,
 
 Stop bots before you delete anything by hand, and keep a copy of what you remove.
 
+A state file that does not parse (`runs/spend.json`, a goal, a limit card, an approval card, a run record, a worker request) is never read as empty and overwritten: bots moves it aside to `<name>.corrupt-<time>` beside it, logs a WARN in the log of the house it is in and gives that house's owner one notice naming the new name. What it held is not shown until it is put back by hand; delete the `.corrupt-` file once you have looked at it.
+
 ## Stores that grow
 
 | Store | Read by | If you delete it | Seen | By hand |

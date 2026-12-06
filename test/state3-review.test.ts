@@ -15,11 +15,11 @@ test("a kind of card whose reconcile throws logs one ERROR and the kinds after i
 	const { rt, logs } = await openRuntime(house);
 	const rtx = rt as Any;
 	const calls: string[] = [];
-	rtx.reconcileCards = () => {
+	rtx.mcpCards.reconcile = () => {
 		calls.push("cards");
 		throw new Error("cards broke");
 	};
-	rtx.reconcileScriptCards = () => void calls.push("script");
+	rtx.scriptCards.reconcile = () => void calls.push("script");
 	rtx.reconcileLimits = () => void calls.push("limits");
 	const before = logs.length;
 	await rtx.reconcile();

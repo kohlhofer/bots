@@ -10,7 +10,8 @@ import { effectiveState, expandChoice, listSurfaces, EXPIRE_MS, fallbackText, wr
 import { askedLine } from "../src/approval.ts";
 import { connectionsOf } from "../src/connections.ts";
 import { memoryStore } from "../src/keychain.ts";
-import { ownerWords, startedBy } from "../src/browser-trust.ts";
+import { ownerWords } from "../src/browser-words.ts";
+import { startedBy } from "../src/browser-judge.ts";
 import { RunDoc } from "../src/docs.ts";
 import { isTrusted, runOrigin, viaOutcome } from "../src/gate.ts";
 import { parse, render, type Message, type VoiceMeta } from "../src/house.ts";
@@ -106,10 +107,10 @@ test("the origin of a run a voice message woke is bots, via voice, in the ask's 
 });
 
 test("ownerActed is true for a voice message, isApprovalResult stays what it was, and a persona's look-alike is nothing", () => {
-	assert.equal(ownerActed(VMSG, "alex"), true);
-	assert.equal(isApprovalResult(VMSG, "alex"), false);
-	assert.equal(ownerActed(msg("chief", "voice", { voice: VOICE }), "alex"), false);
-	assert.equal(ownerActed(msg("bots", "voice"), "alex"), false, "without voice it is an ordinary message from bots");
+	assert.equal(ownerActed(VMSG), true);
+	assert.equal(isApprovalResult(VMSG), false);
+	assert.equal(ownerActed(msg("chief", "voice", { voice: VOICE })), false);
+	assert.equal(ownerActed(msg("bots", "voice")), false, "without voice it is an ordinary message from bots");
 });
 
 // ---- every reader of `via` ----

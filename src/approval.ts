@@ -2,19 +2,20 @@
 // runtime makes exactly that call: the model does not get to retry it. Files are the truth: a pending card is
 // runs/proposals/mcp/pending/<id>.json, an answered one moves to done/. Separate from persona proposals, so a rollback
 // simply ignores cards.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { Context } from "@earendil-works/chord/context";
 import type { HookApi, JsonObject } from "@earendil-works/pi-durable";
 import type { RunState } from "./docs.ts";
 import type { Origin } from "./gate.ts";
-import { ulid, writeAtomic, type House } from "./house.ts";
+import { ulid, type House } from "./house.ts";
+import { quarantine, writeAtomic } from "./fsx.ts";
 import type { Mcp } from "./mcp.ts";
 import { localIso } from "./records.ts";
-import { escapeControls } from "./text.ts";
+import { escapeControls, isObj, sha256 } from "./text.ts";
 import { dropAnswered } from "./pending-cards.ts";
 import { recordDecision } from "./decisions.ts";
+import { houseLog } from "./house-log.ts";
 
 export const MAX_PENDING_CARDS = 5;
 
@@ -52,7 +53,6 @@ export type McpCard = {
 };
 
 const dirs = (house: House) => ({ pending: path.join(house.runsDir(), "proposals", "mcp", "pending"), done: path.join(house.runsDir(), "proposals", "mcp", "done") });
-const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 
 /** JSON with object keys sorted, so the same arguments in another order are the same call. */
 export function canonical(v: unknown): string {
@@ -71,7 +71,6 @@ const callKey = (persona: string, server: string, tool: string, args: JsonObject
 	sha256(conn ? `${persona}|conn:${server}/${tool}|${canonical(args)}|${conn.def_hash}` : `${persona}|${server}/${tool}|${canonical(args)}`);
 export const cardHash = (key: string, details: WorkflowDetails | undefined) => sha256(`${key}|${details?.updatedAt ?? "unknown"}|${details?.version ?? "unknown"}`);
 
-export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 export const isStr = (v: unknown): v is string => typeof v === "string";
 export const isStrs = (v: unknown): v is string[] => Array.isArray(v) && v.every(isStr);
 const optStr = (v: unknown) => v === undefined || isStr(v);
@@ -91,27 +90,28 @@ export function isMcpCard(c: unknown): c is McpCard {
 	return true;
 }
 
-/** Where a skipped card file is told: the runtime sets it once, when it opens (setCardLog). */
-let cardLog: ((line: string) => void) | undefined;
 /** The card files already told, by path: one WARN per file per process, not one per 2 s tick. */
 const toldSkipped = new Set<string>();
 
-/** Gives the card readers (MCP, script and about cards, persona proposals) the runtime's log. */
-export function setCardLog(log: (line: string) => void): void {
-	cardLog = log;
-}
-
 /**
- * One card file as the readers list it, or undefined with one WARN naming its path: a file that does not parse, fails its
- * shape guard or names another id is skipped, and never quoted (a parse error quotes the text). A file that is not there
- * (not written, or moved to done/ meanwhile) is nothing to tell.
+ * One card file as the readers list it, or undefined: a file that does not parse is moved aside as a state file is (src/fsx.ts
+ * quarantine, which tells the owner once), and one that fails its shape guard or names another id is skipped with one WARN naming
+ * its path. Neither is quoted (a parse error quotes the text). A file that is not there (not written, or moved to done/ meanwhile)
+ * is nothing to tell.
  */
 export function readCardFile<T extends { id: string }>(file: string, id: string, is: (v: unknown) => v is T, what = "a card"): T | undefined {
+	let text: string;
+	try {
+		text = fs.readFileSync(file, "utf8");
+	} catch (err) {
+		if ((err as NodeJS.ErrnoException).code !== "ENOENT") skipped(file, "cannot be read");
+		return undefined;
+	}
 	let v: unknown;
 	try {
-		v = JSON.parse(fs.readFileSync(file, "utf8"));
-	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code !== "ENOENT") skipped(file, "does not parse");
+		v = JSON.parse(text);
+	} catch {
+		quarantine(file, "it is not JSON");
 		return undefined;
 	}
 	if (!is(v)) return skipped(file, `is not ${what}`);
@@ -123,9 +123,11 @@ export function readCardFile<T extends { id: string }>(file: string, id: string,
 }
 
 function skipped(file: string, why: string): undefined {
-	if (!cardLog || toldSkipped.has(file)) return undefined;
+	// Told in the log of the house the card is in (src/house-log.ts), which its runtime set when it opened.
+	const log = houseLog(file);
+	if (!log || toldSkipped.has(file)) return undefined;
 	toldSkipped.add(file);
-	cardLog(`WARN skipped ${file}: it ${why}, so it is not shown`);
+	log(`WARN skipped ${file}: it ${why}, so it is not shown`);
 	return undefined;
 }
 

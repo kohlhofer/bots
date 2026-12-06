@@ -7,10 +7,11 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { ABSENT, applyCandidate, beginStart, countStart, currentSha, readCandidate, readMarker, readReverted, revertToPrevious, settle, sha, writeCandidate } from "../src/config-apply.ts";
+import { ABSENT, applyCandidate, beginStart, countStart, currentSha, readCandidate, readMarker, readReverted, revertToPrevious, settle, writeCandidate } from "../src/config-apply.ts";
 import { startUp, type UpOpts } from "../src/up.ts";
 import { memoryStore } from "../src/keychain.ts";
 import { delivered, makeHouse, until } from "./helpers.ts";
+import { sha256 } from "../src/text.ts";
 
 const F0 = "# the house\nconcurrency: 1  # runs at once\nhop_limit: 4\n";
 const F1 = "# the house\nconcurrency: 2  # runs at once\nhop_limit: 4\n";
@@ -31,16 +32,16 @@ const exists = (root: string, name: string) => fs.existsSync(path.join(root, nam
 function written(root: string, previous: string, current: string, starts = 0) {
 	fs.writeFileSync(path.join(root, "bots.yaml.previous"), previous);
 	fs.writeFileSync(path.join(root, "bots.yaml"), current);
-	fs.writeFileSync(path.join(root, "runs", "settings-marker.json"), JSON.stringify({ written_sha: sha(current), previous_sha: sha(previous), at: AT.toISOString(), starts }));
+	fs.writeFileSync(path.join(root, "runs", "settings-marker.json"), JSON.stringify({ written_sha: sha256(current), previous_sha: sha256(previous), at: AT.toISOString(), starts }));
 }
 
 test("a candidate is staged beside bots.yaml and bots.yaml is untouched until apply", () => {
 	const h = makeHouse({}, F0);
-	writeCandidate(h.root, F1, sha(F0), ["concurrency"], AT.toISOString());
+	writeCandidate(h.root, F1, sha256(F0), ["concurrency"], AT.toISOString());
 	assert.equal(yamlOf(h.root), F0);
 	const c = readCandidate(h.root)!;
 	assert.equal(c.text, F1);
-	assert.equal(c.base_sha, sha(F0));
+	assert.equal(c.base_sha, sha256(F0));
 	// Half a write (the text without its record, or a text that does not match it) reads as nothing staged.
 	fs.writeFileSync(path.join(h.root, "runs", "settings-candidate.yaml"), "concurrency: 9\n");
 	assert.equal(readCandidate(h.root), undefined);
@@ -49,19 +50,19 @@ test("a candidate is staged beside bots.yaml and bots.yaml is untouched until ap
 test("apply keeps the previous file, leaves a marker, writes the candidate byte for byte and clears the staging", async () => {
 	const h = makeHouse({}, F0);
 	fs.chmodSync(path.join(h.root, "bots.yaml"), 0o640);
-	writeCandidate(h.root, F1, sha(F0), ["concurrency"], AT.toISOString());
+	writeCandidate(h.root, F1, sha256(F0), ["concurrency"], AT.toISOString());
 	const r = await applyCandidate(h.root, ok);
 	assert.equal(r.ok, true);
 	assert.equal(yamlOf(h.root), F1);
 	assert.equal(fs.readFileSync(path.join(h.root, "bots.yaml.previous"), "utf8"), F0);
 	assert.equal(fs.statSync(path.join(h.root, "bots.yaml")).mode & 0o777, 0o640, "the mode is kept");
-	assert.deepEqual(readMarker(h.root), { written_sha: sha(F1), previous_sha: sha(F0), at: AT.toISOString(), starts: 0 });
+	assert.deepEqual(readMarker(h.root), { written_sha: sha256(F1), previous_sha: sha256(F0), at: AT.toISOString(), starts: 0 });
 	assert.equal(readCandidate(h.root), undefined);
 });
 
 test("apply refuses when bots.yaml was edited by hand since the candidate was made, and writes nothing", async () => {
 	const h = makeHouse({}, F0);
-	writeCandidate(h.root, F1, sha(F0), [], AT.toISOString());
+	writeCandidate(h.root, F1, sha256(F0), [], AT.toISOString());
 	fs.writeFileSync(path.join(h.root, "bots.yaml"), F0 + "tasks_daily: 5\n");
 	const r = await applyCandidate(h.root, ok);
 	assert.equal(r.ok, false);
@@ -75,7 +76,7 @@ test("apply refuses when bots.yaml was edited by hand since the candidate was ma
 
 test("a candidate that fails validation never touches bots.yaml, the previous file or the marker", async () => {
 	const h = makeHouse({}, F0);
-	writeCandidate(h.root, F1, sha(F0), [], AT.toISOString());
+	writeCandidate(h.root, F1, sha256(F0), [], AT.toISOString());
 	const r = await applyCandidate(h.root, { ...ok, validate: () => "concurrency must be at least 1" });
 	assert.equal(!r.ok && r.status, 422);
 	assert.match(!r.ok ? r.error : "", /would not start: concurrency must be at least 1\. Nothing was written/);
@@ -86,7 +87,7 @@ test("a candidate that fails validation never touches bots.yaml, the previous fi
 
 test("a plugins check that fails after the write puts the previous file back, clears the marker and keeps the candidate staged", async () => {
 	const h = makeHouse({}, F0);
-	writeCandidate(h.root, F1, sha(F0), [], AT.toISOString());
+	writeCandidate(h.root, F1, sha256(F0), [], AT.toISOString());
 	const r = await applyCandidate(h.root, { ...ok, check: async () => "moon: failed (boom)" });
 	assert.equal(!r.ok && r.status, 422);
 	assert.match(!r.ok ? r.error : "", /moon: failed \(boom\)\. bots\.yaml is as it was/);
@@ -222,19 +223,19 @@ test("a file started twice without settling is put back before it is read a thir
 test("a second apply before the first was started keeps the file bots last started with as the previous one, and a failed one puts the first back with its marker", async () => {
 	const h = makeHouse({}, F0);
 	const F2 = F1.replace("hop_limit: 4", "hop_limit: 6");
-	writeCandidate(h.root, F1, sha(F0), [], AT.toISOString());
+	writeCandidate(h.root, F1, sha256(F0), [], AT.toISOString());
 	assert.equal((await applyCandidate(h.root, ok)).ok, true);
-	writeCandidate(h.root, F2, sha(F1), [], AT.toISOString());
+	writeCandidate(h.root, F2, sha256(F1), [], AT.toISOString());
 	const second = await applyCandidate(h.root, ok);
-	assert.equal(second.ok && second.previous_sha, sha(F0));
+	assert.equal(second.ok && second.previous_sha, sha256(F0));
 	assert.equal(fs.readFileSync(path.join(h.root, "bots.yaml.previous"), "utf8"), F0, "F1 never started, so it is not the file to go back to");
-	assert.deepEqual(readMarker(h.root), { written_sha: sha(F2), previous_sha: sha(F0), at: AT.toISOString(), starts: 0 });
+	assert.deepEqual(readMarker(h.root), { written_sha: sha256(F2), previous_sha: sha256(F0), at: AT.toISOString(), starts: 0 });
 	// A third that fails its plugins check goes back to F2, and F2's marker is still there.
-	writeCandidate(h.root, F1 + "# x\n", sha(F2), [], AT.toISOString());
+	writeCandidate(h.root, F1 + "# x\n", sha256(F2), [], AT.toISOString());
 	assert.equal((await applyCandidate(h.root, { ...ok, check: async () => "boom" })).ok, false);
 	assert.equal(yamlOf(h.root), F2);
-	assert.equal(readMarker(h.root)?.written_sha, sha(F2));
-	assert.equal(readMarker(h.root)?.previous_sha, sha(F0));
+	assert.equal(readMarker(h.root)?.written_sha, sha256(F2));
+	assert.equal(readMarker(h.root)?.previous_sha, sha256(F0));
 	assert.equal(revertToPrevious(h.root, "x", AT), true);
 	assert.equal(yamlOf(h.root), F0);
 });
@@ -316,9 +317,9 @@ test("the restart route ends the process through stop with the restart status 75
 	const exits: number[] = [];
 	const s = await startUp(h.root, { env: { HOME: fs.mkdtempSync(path.join(os.tmpdir(), "pibots-up-home-")), BOTS_PORT: String(port) }, token: "t".repeat(64), web: { supervisor: () => ({ state: "supervised", sup: { kind: "declared" } }), flushMs: 5, pluginsJson: async () => ({ ok: true, listed: 0, only: null, plugins: [], persona_errors: [], persona_missing: [], start_refusal: null }) }, runtime: { now: () => clock.t, mcp: { config: { file: "(test)", servers: new Map(), skipped: [] } }, connections: { config: { file: "(test)", connections: new Map(), invalid: new Map() }, secrets: memoryStore() }, browser: { cli: [] }, container: { cli: [] }, host: { os: "darwin", arch: "arm64" } } }, (c) => exits.push(c));
 	try {
-		writeCandidate(h.root, F1, sha(F0), ["concurrency"], AT.toISOString());
+		writeCandidate(h.root, F1, sha256(F0), ["concurrency"], AT.toISOString());
 		clock.t += 121_000;
-		const res = await fetch(`http://127.0.0.1:${port}/api/settings/restart`, { method: "POST", headers: { authorization: `Bearer ${"t".repeat(64)}`, "content-type": "application/json" }, body: JSON.stringify({ version: sha(F0), candidate: sha(F1) }) });
+		const res = await fetch(`http://127.0.0.1:${port}/api/settings/restart`, { method: "POST", headers: { authorization: `Bearer ${"t".repeat(64)}`, "content-type": "application/json" }, body: JSON.stringify({ version: sha256(F0), candidate: sha256(F1) }) });
 		assert.equal(res.status, 202);
 		await until(() => exits.length === 1, 5000, "the exit");
 		assert.deepEqual(exits, [75]);

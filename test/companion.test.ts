@@ -10,7 +10,7 @@ import { companionPlugin } from "../plugins/companion/index.ts";
 import { DEFAULT_PORT, parseCompanionBlock } from "../plugins/companion/config.ts";
 import { Devices } from "../plugins/companion/devices.ts";
 import { AUDIO_FRAME, encode, encodeJson, FrameReader, JSON_FRAME, type Frame } from "../plugins/companion/frames.ts";
-import { CompanionService, lanAddresses, type CompanionVoice } from "../plugins/companion/service.ts";
+import { CompanionService, lanAddresses, MAX_UNKNOWN_PER_IP, type CompanionVoice } from "../plugins/companion/service.ts";
 import { DeviceVoice, type VoiceLike } from "../plugins/companion/session.ts";
 import { answers, serialPorts, type Usb } from "../plugins/companion/usb.ts";
 import type { Client, ClientLink } from "../plugins/voice/bridge.ts";
@@ -384,7 +384,8 @@ test("a device that never says hello is dropped, and an address that keeps sendi
 		await until(() => svc.port() !== 0, 2000);
 		const quiet = device(svc.port());
 		await quiet.closed;
-		for (let i = 0; i < 10; i++) {
+		// The silent one counts too: nine wrong tokens reach the limit.
+		for (let i = 0; i < 9; i++) {
 			const d = device(svc.port());
 			d.send({ type: "hello", token: "nope" });
 			await d.closed;
@@ -396,6 +397,42 @@ test("a device that never says hello is dropped, and an address that keeps sendi
 		assert.equal(st.voice.ok, false);
 		assert.deepEqual(st.usb, []);
 		assert.equal((await svc.route({ method: "POST", path: "usb/info", query: {}, body: {}, local: true, host: "x" })).status, 404);
+	} finally {
+		svc.close();
+	}
+});
+
+test("silent sockets count as refused tokens, one address holds only a few that have not said hello, and a denied device is closed both ways", async () => {
+	const dir = tmp();
+	const { env } = fakeEnv(dir);
+	const svc = new CompanionService(env, { dataDir: dir }, { port: 0 }, { usb: { ports: () => [], command: async () => undefined }, voice: () => undefined, bind: "127.0.0.1", timing: { helloMs: 300 } });
+	try {
+		await until(() => svc.port() !== 0, 2000);
+		// A device that keeps its own side open after the denial is still let go.
+		const s = net.connect({ port: svc.port(), host: "127.0.0.1", allowHalfOpen: true });
+		s.resume();
+		const ended = new Promise<void>((res) => s.on("end", () => res()));
+		const gone = new Promise<void>((res) => s.on("error", () => res()).on("close", () => res()));
+		s.on("connect", () => s.write(encodeJson({ type: "hello", token: "nope" })));
+		await ended;
+		const poke = setInterval(() => s.writable && s.write(encodeJson({ type: "ping" })), 20);
+		await gone;
+		clearInterval(poke);
+		s.destroy();
+		// Silent ones: past the cap for one address the next is closed at once, before the hello window.
+		const quiet = Array.from({ length: MAX_UNKNOWN_PER_IP }, () => device(svc.port()));
+		await new Promise((r) => setTimeout(r, 50));
+		const extra = device(svc.port());
+		const t0 = Date.now();
+		await extra.closed;
+		assert.ok(Date.now() - t0 < 250, "refused before the hello window");
+		await Promise.all(quiet.map((d) => d.closed));
+		// 1 denied + 4 silent; five more silent ones reach the limit, and the next is refused at once.
+		for (let i = 0; i < 5; i++) await device(svc.port()).closed;
+		const late = device(svc.port());
+		const t1 = Date.now();
+		await late.closed;
+		assert.ok(Date.now() - t1 < 250, "the address waits out the minute");
 	} finally {
 		svc.close();
 	}

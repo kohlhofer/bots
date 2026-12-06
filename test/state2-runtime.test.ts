@@ -33,8 +33,8 @@ test("a sweep and a reconcile that throw each log one ERROR and neither stops th
 		throw new Error("reconcile broke");
 	};
 	rtx.dispatch = async () => void calls.push("dispatch");
-	const paused = rtx.refreshPaused.bind(rt);
-	rtx.refreshPaused = () => {
+	const paused = rtx.holds.refreshPaused.bind(rtx.holds);
+	rtx.holds.refreshPaused = () => {
 		calls.push("refreshPaused");
 		paused();
 	};
@@ -50,8 +50,8 @@ test("a tick whose steps all work logs no error and does not read the pause list
 	const { rt, logs } = await openRuntime(house);
 	let paused = 0;
 	const rtx = rt as Any;
-	const real = rtx.refreshPaused.bind(rt);
-	rtx.refreshPaused = () => (paused++, real());
+	const real = rtx.holds.refreshPaused.bind(rtx.holds);
+	rtx.holds.refreshPaused = () => (paused++, real());
 	await rt.tick();
 	assert.deepEqual(logs.filter((l) => l.includes("ERROR")), []);
 	assert.equal(paused, 1, "the sweep's own read only");
@@ -149,7 +149,7 @@ test("the restart scan counts an installed script card's job and not a partial e
 	fs.writeFileSync(path.join(done, "script_A.json"), JSON.stringify(card("script_A", "full", "installed")));
 	fs.writeFileSync(path.join(done, "script_B.json"), JSON.stringify(card("script_B", "half", "partial")));
 	const { rt } = await openRuntime(house);
-	const added = (rt as Any).jobAddedAt() as Map<string, number>;
+	const added = (rt as Any).scriptCards.jobAddedAt() as Map<string, number>;
 	assert.ok(added.has("ops/full"));
 	assert.ok(!added.has("ops/half"), "script installed, job not added");
 });
@@ -226,7 +226,7 @@ test("the sweep sends the week's notice once the base stamp is a day old althoug
 	assert.equal(sent.length, 1, "sent by the sweep");
 	assert.equal(sent[0].meta.id, `review-${utcStamp(base)}`);
 	assert.match(sent[0].body, /a \(.*\); b \(/);
-	(rt as Any).reviewChecked = 0;
+	(rt as Any).reviews.checked = 0;
 	rt.sweep();
 	assert.equal(reviewNotices(house).length, 1, "once per week");
 });
@@ -236,8 +236,9 @@ test("the sweep sends nothing before the day is up, and reads the ledger at most
 	rt.sweep();
 	assert.deepEqual(reviewNotices(house), [], "a base stamp half an hour old is not a backstop");
 	let reads = 0;
-	const send = (rt as Any).sendReviewNotice.bind(rt);
-	(rt as Any).sendReviewNotice = (...a: unknown[]) => (reads++, send(...a));
+	const reviews = (rt as Any).reviews;
+	const send = reviews.sendNotice.bind(reviews);
+	reviews.sendNotice = (...a: unknown[]) => (reads++, send(...a));
 	rt.sweep();
 	rt.sweep();
 	assert.equal(reads, 0, "bounded by the cadence and the day check");

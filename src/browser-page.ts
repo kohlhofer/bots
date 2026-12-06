@@ -3,7 +3,7 @@
 // the page said is ever called. A page string is one line of at most a few hundred characters, so it cannot make a line that
 // looks like the runtime's `[browser]` line or like a ref line of its own.
 import { cap, reach, type Owner } from "./owner.ts";
-import { escapeControls } from "./text.ts";
+import { escapeControls, isObj } from "./text.ts";
 
 /** At most this many characters of a snapshot in one result, cut at a line; `from` reads on. */
 export const SNAPSHOT_CHARS = 24_000;
@@ -22,7 +22,6 @@ export const MAX_REFS = 10_000;
 /** Elements the walk keeps a handle of, to learn their backend ids. */
 export const MAX_WALK_REFS = 400;
 
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Roles that get a ref. A node whose AX `focusable` is true and that has a name does too. */
 export const REF_ROLES = new Set(["button", "link", "textbox", "searchbox", "combobox", "checkbox", "radio", "switch", "option", "menuitem", "menuitemcheckbox", "menuitemradio", "tab", "slider", "spinbutton", "listbox", "treeitem", "gridcell", "row"]);
@@ -418,7 +417,7 @@ export const MAX_TABS = 3;
 /** Stage 1 has no logins and no saved state. Every waiver below is written against it. */
 export const SIGNED_IN = false;
 export const MAX_TEXT = 2000;
-/** A run's checks of the house's model, at most (src/browser-trust.ts); the refusal says the number. */
+/** A run's checks of the house's model, at most (src/browser-judge.ts); the refusal says the number. */
 export const MAX_CHECKS = 20;
 /**
  * Which element of a chain (the hit element first, then its parents) the DOM activates when it is clicked: the nearest with

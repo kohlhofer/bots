@@ -117,9 +117,21 @@ export function redraw(stick?: unknown, msg?: string | null) {
 }
 
 // ---- arriving at an address ----
+/** What the plugins show at an address: a plugin's page, its apps tab, or the sections on Home and in a chat (web/plugins/host.ts). */
+async function loadPlugins(r: Route) {
+	try {
+		if (r.view === "plugin") await pluginHost().loadPage(r);
+		if (r.view === "apps") await pluginHost().loadAppsTab(r);
+		if (r.view === "home") await pluginHost().loadSections("home");
+		if (r.view === "persona") await pluginHost().loadSections("chat", r.id!);
+	} catch { /* the page says so */ }
+}
 // The page the last address showed: a move inside one plugin page (a task opened on the Board) keeps it where it is.
 let lastPage = "";
+// Counts the arrivals: one that is no longer the last when its plugins have loaded draws nothing, as the newer one draws.
+let arrivals = 0;
 async function arrive() {
+	const n = ++arrivals;
 	const was = lastPage;
 	const now = route();
 	lastPage = now.view === "plugin" ? now.plugin + "/" + now.page : "";
@@ -137,16 +149,14 @@ async function arrive() {
 		keepReplyFor(r.id!);
 		redraw(true);
 		openAtMessage(r.id!);
-		await pluginHost().loadSections("chat", r.id!);
-		redraw(keepBottom());
-		return;
+	} else {
+		redraw();
+		scrollPage(0);
 	}
-	redraw();
-	scrollPage(0);
-	// A plugin's page and sections are its module's DOM: the host loads them (web/plugins/host.ts).
-	if (r.view === "plugin") { await pluginHost().loadPage(r); redraw(); }
-	if (r.view === "apps") { await pluginHost().loadAppsTab(r); redraw(); }
-	if (r.view === "home") { await pluginHost().loadSections("home"); redraw(); }
+	// A plugin's page and sections are its module's DOM: the host loads them.
+	if (!["plugin", "apps", "home", "persona"].includes(r.view)) return;
+	await loadPlugins(r);
+	if (n === arrivals) redraw(keepBottom());
 }
 
 /** Reached from a link to one message (Home's question rows): the chat opens at it; a reply begun on Home puts the focus in the composer. */
@@ -186,12 +196,6 @@ document.addEventListener("keydown", (e) => {
 	try { await queryClient.fetchQuery({ queryKey: QK.personas, queryFn: FETCH.personas }); } catch { if (!tokenNow()) return; }
 	redraw(route().view === "persona");
 	stream();
-	const r = route();
-	try {
-		if (r.view === "plugin") await pluginHost().loadPage(r);
-		if (r.view === "apps") await pluginHost().loadAppsTab(r);
-		if (r.view === "home") await pluginHost().loadSections("home");
-		if (r.view === "persona") await pluginHost().loadSections("chat", r.id!);
-	} catch { /* the page says so */ }
+	await loadPlugins(route());
 	if (tokenNow()) redraw(keepBottom());
 })();

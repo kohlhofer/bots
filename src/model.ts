@@ -2,8 +2,6 @@
 // OpenAI-compatible server through pi-ai's openai-completions API). The core parses the keys every model has and owns the budget, the check
 // and the runs. Its settings are one object (ModelSettings) that feeds the runs, compaction, the checker, the judge, the probe and the builds.
 import fs from "node:fs";
-import { isIP } from "node:net";
-import path from "node:path";
 import { createModels, createProvider, type Api, type ApiKeyAuth, type CredentialStore, type Model, type ModelThinkingLevel } from "@earendil-works/pi-ai";
 import { openAICompletionsApi } from "@earendil-works/pi-ai/api/openai-completions.lazy";
 import { maxTokensCeiling } from "./budget.ts";
@@ -11,7 +9,8 @@ import type { BuildModel } from "./build.ts";
 import type { Config } from "./config.ts";
 import type { PluginProvider } from "./plugin-api.ts";
 import { DEFAULT_KIND, providerFor } from "./providers.ts";
-import { readOwnSecret } from "./secret-file.ts";
+import { readKeyFile, sayOnce } from "./secret-file.ts";
+import { KEY_OVER_HTTP, keyOverPlainHttp } from "./plain-http.ts";
 import { catalogModel, catalogProvider, type CatalogId } from "./catalog.ts";
 import { credentialStore, readSignIn } from "./signin.ts";
 
@@ -214,19 +213,7 @@ function separateProviders(models: ModelSettings[], def: ModelSettings | undefin
 	return out;
 }
 
-/** This computer: `localhost`, `::1`, or an IP literal in 127.0.0.0/8. A name that merely starts with `127.` is another computer's. */
-const loopback = (host: string) => {
-	const h = host.replace(/^\[|\]$/g, "");
-	return h === "localhost" || (isIP(h) === 4 && h.startsWith("127.")) || (isIP(h) === 6 && h === "::1");
-};
-
-export const KEY_OVER_HTTP = "the model's key is sent over plain http to a host that is not this computer";
-
-/** The model's key would travel over plain http to a host that is not this computer: a start only says so, and the Settings page refuses to save it. */
-export function keyOverPlainHttp(s: Pick<ModelSettings, "baseUrl" | "keyFile">): boolean {
-	const url = new URL(s.baseUrl);
-	return !!s.keyFile && url.protocol === "http:" && !loopback(url.hostname);
-}
+export { KEY_OVER_HTTP, keyOverPlainHttp } from "./plain-http.ts";
 
 /** The model this process runs, and what the log should say about it; with no model block, why there is none. */
 export function resolveModel(config: Pick<Config, "model"> & Partial<Pick<Config, "models">>): ModelChoice {
@@ -244,13 +231,6 @@ export function resolveModel(config: Pick<Config, "model"> & Partial<Pick<Config
 	return { settings: s, ...(warns.length ? { warn: warns.join("; ") } : {}) };
 }
 
-/** Each line said once per process: the key is read on every run, and a refused file would otherwise fill the log. */
-const said = new Set<string>();
-const sayOnce = (line: string) => {
-	if (said.has(line)) return;
-	said.add(line);
-	console.error(line);
-};
 
 /**
  * The model's key as read now, or `problem`, the sentence for a key file bots will not read (a link, another user's, not a file): read
@@ -259,7 +239,7 @@ const sayOnce = (line: string) => {
 export function readModelKey(s: Pick<ModelSettings, "keyFile">, env: NodeJS.ProcessEnv = process.env, warn: (line: string) => void = sayOnce): { key?: string; problem?: string } {
 	if (!s.keyFile) return {};
 	try {
-		const key = readOwnSecret(path.join(env.HOME ?? "/", ".config", "bots", s.keyFile), warn)?.trim();
+		const key = readKeyFile(s.keyFile, env, warn);
 		return key ? { key } : {};
 	} catch (err) {
 		const problem = (err as Error).message;
@@ -391,7 +371,7 @@ export async function probeModel(s: Pick<ModelSettings, "baseUrl" | "id" | "keyF
 	const key = modelApiKey(s, env);
 	if (!key) return { ok: false, kind: "key", why: (s.keyFile && readModelKey(s, env).problem) || "no model key: the model's key file is missing or empty", url };
 	try {
-		const res = await fetch(url, { headers: { authorization: `Bearer ${key}` }, redirect: "error", signal: AbortSignal.timeout(10_000) });
+		const res = await fetcher(url, { headers: { authorization: `Bearer ${key}` }, redirect: "error", signal: AbortSignal.timeout(10_000) });
 		if (res.status !== 200) {
 			// The key file's key was refused: the key is read on every call, so no restart is needed for a new key.
 			if (res.status === 401 || res.status === 403) return { ok: false, kind: "refused", why: `the model's server refused the key (${res.status} to GET /models)`, url, status: res.status };
@@ -409,12 +389,18 @@ export async function probeModel(s: Pick<ModelSettings, "baseUrl" | "id" | "keyF
 		if (!listed.includes(s.id)) return { ok: false, kind: "unlisted", why: "the model's server does not list the configured model: check model.id in bots.yaml, then restart bots", url, status: 200, listed };
 		return { ok: true, url, status: 200, listed };
 	} catch (err) {
-		const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } };
-		const redirected = /redirect/i.test(e.cause?.message ?? e.message ?? "");
-		if (redirected) return { ok: false, kind: "redirect", why: "the model's server answered with a redirect, which is not followed: model.base_url must be the final URL, then restart bots", url };
-		const code = e.cause?.code ?? (e.name === "TimeoutError" ? "no answer in 10 seconds" : "no answer");
-		return { ok: false, kind: "down", why: `the model's server is unreachable: ${code}`, url, code };
+		const f = fetchFailure(err);
+		if (f.redirect) return { ok: false, kind: "redirect", why: "the model's server answered with a redirect, which is not followed: model.base_url must be the final URL, then restart bots", url };
+		return { ok: false, kind: "down", why: `the model's server is unreachable: ${f.said}`, url, code: f.said };
 	}
+}
+
+/** What a fetch that threw was: a redirect it refused, a timeout, the network error's code; `said` is the code, else the timeout or no answer, in words. */
+function fetchFailure(err: unknown): { redirect: boolean; timeout: boolean; code?: string; said: string } {
+	const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } };
+	const timeout = e?.name === "TimeoutError";
+	const code = e?.cause?.code;
+	return { redirect: /redirect/i.test(e?.cause?.message ?? e?.message ?? ""), timeout, ...(code ? { code } : {}), said: code ?? (timeout ? "no answer in 10 seconds" : "no answer") };
 }
 
 /**
@@ -447,9 +433,8 @@ async function probeHosted(s: ModelSettings, env: NodeJS.ProcessEnv, fetcher: ty
 		if (res.status !== 200) return { ok: false, kind: "status", why: `the model's server answered ${res.status} to GET /models`, url, status: res.status };
 		return { ok: true, url, status: 200, listed: [s.id] };
 	} catch (err) {
-		const e = err as { name?: string; cause?: { code?: string } };
-		const code = e.cause?.code ?? (e.name === "TimeoutError" ? "no answer in 10 seconds" : "no answer");
-		return { ok: false, kind: "down", why: `the model's server is unreachable: ${code}`, url, code };
+		const { said } = fetchFailure(err);
+		return { ok: false, kind: "down", why: `the model's server is unreachable: ${said}`, url, code: said };
 	}
 }
 
@@ -482,9 +467,9 @@ export async function listModels(baseUrl: string, keyFile: string | undefined, e
 			.slice(0, 1000);
 		return models.length ? { ok: true, models } : { ok: false, why: "the server lists no models: load or download one there first" };
 	} catch (err) {
-		const e = err as { name?: string; message?: string; cause?: { code?: string; message?: string } };
-		if (/redirect/i.test(e.cause?.message ?? e.message ?? "")) return { ok: false, why: "the server answered with a redirect: give its final address" };
-		return { ok: false, why: e.name === "TimeoutError" ? "the server did not answer in 10 seconds" : `the server is not reachable (${e.cause?.code ?? "no answer"}): is it running?` };
+		const f = fetchFailure(err);
+		if (f.redirect) return { ok: false, why: "the server answered with a redirect: give its final address" };
+		return { ok: false, why: f.timeout ? "the server did not answer in 10 seconds" : `the server is not reachable (${f.code ?? "no answer"}): is it running?` };
 	}
 }
 

@@ -30,7 +30,7 @@ export type SettingsEnv = {
 	listed: readonly string[];
 	off: readonly string[];
 	bundled: readonly string[];
-	/** Plugins a house keeps on from before they were plugins (tasks, for a house with tasks): src/tasks-plugin.ts. */
+	/** Plugins a house keeps on from before they were plugins (tasks, for a house with tasks): keptOn in src/plugin.ts. */
 	kept?: readonly string[];
 	personas: readonly SettingsPersona[];
 	/** The folder holding the plugins that come with bots, so the page can say which ones those are. */
@@ -186,8 +186,6 @@ export function settingsView(env: SettingsEnv) {
 		computer: { version: packageVersion(), sha: env.sha, house: tilde(env.house, env.home), started_at: env.startedAt, secrets: { kind: env.secrets } },
 	};
 }
-
-export type SettingsView = ReturnType<typeof settingsView>;
 
 /** The Config's view of its plugins key, for SettingsEnv. */
 export const pluginsKey = (c: Pick<Config, "plugins" | "pluginsEmpty">): SettingsEnv["pluginsKey"] => (c.plugins ? "listed" : c.pluginsEmpty ? "empty" : "absent");

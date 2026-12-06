@@ -8,7 +8,7 @@
 // - its bots.yaml key, `tasks_daily`, which the Settings page's General tab changes (config.settings).
 // The board itself (board.ts) keeps every task in <house>/runs/tasks/<id>.json and is crash safe on its own: docs/tasks.md.
 import type { HouseEnv, Plugin, PluginOwnMessage, PluginReply, PluginReport, PluginRequest } from "../../src/plugin-api.ts";
-import { escapeControls } from "../../src/text.ts";
+import { escapeControls } from "../../src/plugin-util.ts";
 import { holdsTask, MAX_ATTEMPTS, TaskBoard, taskJson, type Outcome, type Task, type TaskRef } from "./board.ts";
 import { TASK_TOOLS, taskTools } from "./tools.ts";
 import { chatView, homeView, type ViewHost } from "./views.ts";

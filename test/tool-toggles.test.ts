@@ -11,11 +11,13 @@ import { memoryStore } from "../src/keychain.ts";
 import { House } from "../src/house.ts";
 import { CORE_OPT_INS } from "../src/persona.ts";
 import { localIso } from "../src/records.ts";
-import { sha256, writePending, type Proposal } from "../src/proposal.ts";
-import { readToolChanges, setTool, TOOL_INFO, type ToggleEnv } from "../src/tool-toggles.ts";
+import { writePending, type Proposal } from "../src/proposal.ts";
+import { readToolChanges } from "../src/setup-log.ts";
+import { setTool, TOOL_INFO, type ToggleEnv } from "../src/tool-toggles.ts";
 import { listen } from "../src/web.ts";
 import { ADMIN_TOOLS, DISPLAY_TOOLS, FILE_TOOLS, HOUSE_TOOLS, OPT_IN_GIVES, SURFACE_TOOLS } from "../src/tools/index.ts";
 import { boardIn, lastRole, makeHouse, openRuntime, persona, personaOfRequest, until } from "./helpers.ts";
+import { sha256 } from "../src/text.ts";
 
 const TOKEN = "t".repeat(64);
 const freePort = () =>
@@ -511,7 +513,7 @@ test("a sweep that throws after the write is a logged warning: the answer is 200
 	try {
 		const before = text(s.house, "ops");
 		const logs: string[] = [];
-		const env = (s.rt as unknown as { toggleEnv(): ToggleEnv }).toggleEnv();
+		const env = (s.rt as unknown as { setup: { toggleEnv(): ToggleEnv } }).setup.toggleEnv();
 		const out = setTool(env, "ops", { tool: "oc", on: true, hash: sha256(before), confirm: true }, { ulid: () => "01KULID0000000000000000000", now: () => Date.now(), log: (l) => logs.push(l), afterWrite: () => { throw new Error("sweep broke"); } });
 		assert.equal(out.status, 200, JSON.stringify(out.body));
 		assert.equal(text(s.house, "ops"), before.replace("[check]", "[check, oc]"));

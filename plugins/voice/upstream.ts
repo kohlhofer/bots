@@ -1,6 +1,6 @@
 // The realtime session with the voice server as the bridge opens it: Node's own WebSocket to <base_url>/realtime?model=<id>, the key as the second subprotocol
 // the way the server takes it (`openai-insecure-api-key.<key>`). The key never leaves this file: the bridge sees events and closes, nothing of the connection.
-import { keyOverPlainHttp } from "../../src/model.ts";
+import { keyOverPlainHttp } from "../../src/plugin-util.ts";
 import type { Upstream, UpstreamEvents } from "./bridge.ts";
 import { voiceKey, type VoiceSettings } from "./config.ts";
 import { VoiceError, SPEECH_SAID } from "./speech.ts";

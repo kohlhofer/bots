@@ -4,7 +4,7 @@ import path from "node:path";
 import { defineTool } from "@earendil-works/pi-durable";
 import { num, obj, opt, str } from "@earendil-works/pi-schema";
 import type { PluginEnv } from "../../src/plugin-api.ts";
-import { escapeControls } from "../../src/text.ts";
+import { escapeControls } from "../../src/plugin-util.ts";
 import { exec, first, HOME, onPath, PATH, runOf } from "./exec.ts";
 
 /** only-cli's cli.js (the `oc` on PATH is a node script): run with this node, so launchd's PATH needs no nvm. */

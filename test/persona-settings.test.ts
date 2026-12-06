@@ -11,9 +11,9 @@ import type { House } from "../src/house.ts";
 import { loadPersona } from "../src/persona.ts";
 import { EditRefused } from "../src/persona-edit.ts";
 import { withSettings } from "../src/persona-settings.ts";
-import { sha256 } from "../src/proposal.ts";
 import { fromOwnerDevice, listen } from "../src/web.ts";
 import { makeHouse, openRuntime, persona } from "./helpers.ts";
+import { sha256 } from "../src/text.ts";
 
 const ROOT = fs.mkdtempSync(path.join(fs.realpathSync(process.env.TMPDIR ?? "/tmp"), "ps-root-"));
 const load = (t: string) => loadPersona(ROOT, "ps", t);

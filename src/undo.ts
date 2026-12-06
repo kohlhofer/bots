@@ -5,10 +5,11 @@
 // presses before the log held them, the lines of runs/grants/undone.jsonl, read and never written now.
 import fs from "node:fs";
 import path from "node:path";
-import { isObj, isStr, isStrs } from "./approval.ts";
+import { isStr, isStrs } from "./approval.ts";
 import { scanBack, type Decision } from "./decisions.ts";
 import type { GrantUse } from "./grants.ts";
 import type { House } from "./house.ts";
+import { isObj } from "./text.ts";
 
 export type Inverse = { tool: string; args: Record<string, unknown> };
 

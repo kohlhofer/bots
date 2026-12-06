@@ -2,12 +2,12 @@
 // reads the goal and the persona's last reply and says done or not done. Not done: a continuation run, through the
 // Continue path, until the judge says done or the round cap is reached. State is one file a persona,
 // runs/goals/<persona>.json, written whole and only by the runtime: no tool of a persona reaches it.
-import fs from "node:fs";
 import path from "node:path";
 import type { AssistantMessage, Context as ModelContext } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import type { RunState } from "./docs.ts";
-import { ulid, writeAtomic, type House, type Message, type Meta } from "./house.ts";
+import { ulid, type House, type Message, type Meta } from "./house.ts";
+import { readJson, readJsonDir, writeAtomic } from "./fsx.ts";
 import { finishLimit, readLimit, writeLimit, type ContinueCard } from "./limits.ts";
 import { longLocal, youAre } from "./prompt.ts";
 import { lastText, localIso, type Status } from "./records.ts";
@@ -69,31 +69,12 @@ export type Goal = {
 const dir = (house: House) => path.join(house.runsDir(), "goals");
 const file = (house: House, persona: string) => path.join(dir(house), `${persona}.json`);
 
-export function readGoal(house: House, persona: string): Goal | undefined {
-	try {
-		return JSON.parse(fs.readFileSync(file(house, persona), "utf8"));
-	} catch {
-		return undefined;
-	}
-}
+/** A goal file that does not parse is moved aside (src/fsx.ts quarantine), never read as no goal and then overwritten. */
+export const readGoal = (house: House, persona: string): Goal | undefined => (readJson(file(house, persona)) as Goal | undefined) || undefined;
 
-export function readGoals(house: House): Goal[] {
-	let names: string[] = [];
-	try {
-		names = fs.readdirSync(dir(house));
-	} catch {
-		return [];
-	}
-	const out: Goal[] = [];
-	for (const n of names.sort()) {
-		if (n.startsWith(".") || !n.endsWith(".json")) continue;
-		const g = readGoal(house, n.slice(0, -5));
-		if (g) out.push(g);
-	}
-	return out;
-}
+export const readGoals = (house: House): Goal[] => readJsonDir(dir(house), (v) => (v ? (v as Goal) : undefined));
 
-export const writeGoal = (house: House, g: Goal) => writeAtomic(file(house, g.persona), JSON.stringify(g, null, 2));
+export const writeGoal = (house: House, g: Goal) => writeAtomic(file(house, g.persona), JSON.stringify(g, null, 2), { fsync: true });
 
 export const isOpen = (g: Goal | undefined): g is Goal => g?.state === "active" || g?.state === "paused";
 export const goalMark = (g: Goal): GoalMark => ({ id: g.id, round: g.round, of: g.max_rounds });

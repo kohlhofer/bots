@@ -1,8 +1,8 @@
 // The Approvals page: every card that waits on the owner, folded to one line until it is opened, and the standing grants. A card is where a
 // persona's action is allowed, so it shows exactly what is approved: every string as text, never as Markdown unless the old page did too,
 // and the hash of what was shown goes with the answer.
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import { ago, api, clock, needsApproval, plural, runLink, scrollPage, soon, who } from "../lib/index.ts";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { ago, api, clock, needsApproval, opened, plural, runLink, scrollPage, soon, who } from "../lib/index.ts";
 import { useGrants, useHouse } from "../data/queries.ts";
 import { ui, useUi } from "../state/ui.ts";
 import { addFromCard, addGitFromCard } from "../apps/actions.ts";
@@ -589,6 +589,7 @@ function GitCard({ a }: { a: Card }) {
 	// The field is the apps tabs' own secret input (web/apps/secret.tsx): one node kept by key, never React state; read only when sent.
 	const key = "git-card:" + a.id;
 	const label = "Token for " + a.name;
+	const unfold = useContext(Unfold);
 	const answer = async (decision: "once" | "reject") => {
 		const reason = decision === "reject" ? reasonFor(who(a.from)) : "";
 		if (reason === null) return false;
@@ -786,25 +787,34 @@ function cardHint(a: Card) {
 	return one.length > 120 ? one.slice(0, 119) + "…" : one;
 }
 
+/** Opens the card it is drawn in: a press that needs a field from the details (a git token) shows them. */
+const Unfold = createContext<() => void>(() => {});
+
 /**
- * A card folded to one line (who, what, when) until it is opened: some are long (a diff, a form, a script). A browser card whose run waits
- * for the answer now is drawn open, since it has minutes. What is open stays open, on the Approvals page and in the chat alike.
+ * A card that waits on the owner: a raised card whose head says who wants what and when, with its answer (the body's own buttons) always on
+ * it. The rest of the body (the diff, the form, the script, the arguments) is folded under Show details until opened. A browser card whose run
+ * waits for the answer now is drawn open, since it has minutes. What is open stays open, on the Approvals page and in the chat alike.
  */
 export function CardView({ a, inChat = false }: { a: Card; inChat?: boolean }) {
 	useUi(); // what is ticked under Always allow, how far a script was read
-	if (a.kind === "browser" && a.state === "waiting") return <CardBody a={a} />;
+	const k = "card:" + a.id;
+	const [open, setOpen] = useState(() => opened.has(k) || (a.kind === "browser" && a.state === "waiting"));
+	const show = (on: boolean) => { if (on) opened.add(k); else opened.delete(k); setOpen(on); };
 	const hint = cardHint(a);
-	const line = (
-		<span className="card-line">
-			{a.persona && !inChat ? <Avatar id={a.persona} /> : null}
-			<span className="card-what">
-				<span>{(a.persona && !inChat ? who(a.persona) + ": " : "") + approvalLine(a)}</span>
-				{hint ? <span className="card-hint">{hint}</span> : null}
-			</span>
-			{a.asked_at ? <span className="card-when"><Time at={a.asked_at} /></span> : null}
-		</span>
+	return (
+		<article className={"ask" + (open ? " open" : "")}>
+			<div className="ask-head" onClick={(e) => { if (!(e.target as Element).closest("button, a")) show(!open); }}>
+				{a.persona && !inChat ? <Avatar id={a.persona} /> : null}
+				<span className="card-what">
+					<span>{(a.persona && !inChat ? who(a.persona) + ": " : "") + approvalLine(a)}</span>
+					{hint && !open ? <span className="card-hint">{hint}</span> : null}
+				</span>
+				{a.asked_at ? <span className="card-when"><Time at={a.asked_at} /></span> : null}
+			</div>
+			<Unfold.Provider value={() => show(true)}><CardBody a={a} /></Unfold.Provider>
+			<button className="ask-more" aria-expanded={open} onClick={() => show(!open)}>{open ? "Hide details" : "Show details"}</button>
+		</article>
 	);
-	return <Disclose k={"card:" + a.id} className="card-fold" summary={line}><CardBody a={a} /></Disclose>;
 }
 
 export function ApprovalsBar() {

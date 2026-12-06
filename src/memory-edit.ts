@@ -4,11 +4,11 @@
 // edit is a line in runs/memory-changes.jsonl (action `edited`, by the owner's id) with a snapshot of the old file, as a rewrite is.
 import fs from "node:fs";
 import path from "node:path";
-import { writeAtomic, PERSONA, ulid, type House } from "./house.ts";
+import { PERSONA, ulid, type House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { logMemoryChange, memoryChange, writeSnapshot, type MemoryChange } from "./memory-log.ts";
-import { sha256 } from "./proposal.ts";
-import { chars, hasHidden } from "./text.ts";
-import type { Answer } from "./tool-toggles.ts";
+import { chars, hasHidden, sha256 } from "./text.ts";
+import type { Answer } from "./setup-log.ts";
 
 /** Memory longer than this is refused: the page sends it whole, under the route's 64 KB. */
 export const MAX_MEMORY_EDIT = 48 * 1024;

@@ -2,10 +2,11 @@
 // itself (an approved proposal, the Setup page, the Apps page, a script card's job, an archive) marks the content it wrote; a
 // change to content nobody marked is told to Admin once it has held for SETTLE_MS, so an editor that saves three times makes
 // one notice. What was last seen is kept in runs/persona-seen.json, so an edit made while bots was stopped is told at the next start.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { PERSONA, writeAtomic } from "./house.ts";
+import { PERSONA } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
+import { sha256 } from "./text.ts";
 
 /** How long a new content must hold before it is told. */
 export const SETTLE_MS = 60_000;
@@ -16,15 +17,14 @@ const MARKS = 8;
 export type EditKind = "changed" | "new" | "removed";
 type State = { seen: Record<string, string>; pending: Record<string, { sha: string | null; since: number }> };
 
-const sha = (text: string) => createHash("sha256").update(text).digest("hex");
 const marks = new Map<string, string[]>();
 const key = (root: string, id: string) => `${path.resolve(root)}\0${id}`;
 
 /** bots is about to write `text` to personas/<id>/persona.md (null: it removes the persona). Call before the write. */
 export function markPersonaWrite(house: { root: string }, id: string, text: string | null): void {
 	const k = key(house.root, id);
-	const list = (marks.get(k) ?? []).filter((s) => s !== (text === null ? "-" : sha(text)));
-	list.push(text === null ? "-" : sha(text));
+	const list = (marks.get(k) ?? []).filter((s) => s !== (text === null ? "-" : sha256(text)));
+	list.push(text === null ? "-" : sha256(text));
 	marks.set(k, list.slice(-MARKS));
 }
 
@@ -44,7 +44,7 @@ function current(root: string): Map<string, string> {
 	for (const id of names) {
 		if (!PERSONA.test(id)) continue;
 		try {
-			out.set(id, sha(fs.readFileSync(path.join(root, "personas", id, "persona.md"), "utf8")));
+			out.set(id, sha256(fs.readFileSync(path.join(root, "personas", id, "persona.md"), "utf8")));
 		} catch {}
 	}
 	return out;

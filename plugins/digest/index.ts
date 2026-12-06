@@ -3,6 +3,7 @@
 // when `daily` is on, once a day a notice of what each persona made that day and what waits on the owner. It reads the run records through
 // HouseEnv.runs, the personas through HouseEnv.personas, the cards through HouseEnv.waiting and the other plugins' lines through HouseEnv.reports
 // (API 13), and writes nothing but the notices and its own runs/digest/state.json. Bundled (src/plugin.ts BUNDLED): a `digest:` block turns it on.
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Cron } from "croner";
@@ -188,7 +189,7 @@ export function digestHooks(env: HouseEnv): { sweep(): void } | undefined {
 		}
 	};
 	const write = (s: State) => {
-		const tmp = `${file}.tmp`;
+		const tmp = `${file}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
 		fs.writeFileSync(tmp, JSON.stringify(s));
 		fs.renameSync(tmp, file);
 	};

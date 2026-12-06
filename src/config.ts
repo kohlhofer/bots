@@ -13,6 +13,9 @@ import { HouseFolderError, parseOwner, type Owner } from "./owner.ts";
 import { ensureOwnDir, readOwnSecret } from "./secret-file.ts";
 import { hasHidden } from "./text.ts";
 
+/** When the weekly reflection runs: Sunday 19:00. */
+const DEFAULT_REFLECT_AT = "0 19 * * 0";
+
 export type Config = {
 	/** Canonical house root. */
 	house: string;
@@ -210,7 +213,7 @@ function parseConfigText(text: string, house: string, env: NodeJS.ProcessEnv): C
 		...(raw.session_compact_tokens !== undefined && raw.session_compact_tokens !== null ? { sessionCompactSet: true as const } : {}),
 		allowedHosts: hosts as string[],
 		mcpConfig: DEFAULT_MCP_CONFIG,
-		reflectAt: "0 19 * * 0",
+		reflectAt: DEFAULT_REFLECT_AT,
 		buildsDaily: uint(raw, "builds_daily", 3),
 		buildTimeoutMs: raw.build_timeout === undefined || raw.build_timeout === null ? 90 * 60_000 : parseDuration(String(raw.build_timeout)),
 		runsPerHour: atLeastOne(raw, "runs_per_hour", DEFAULT_LIMITS.runsPerHour),

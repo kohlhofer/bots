@@ -15,13 +15,15 @@ import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprot
 import { readPendingCards } from "../src/approval.ts";
 import { allowanceKey, BrowserCards, sendsHash, wakeId, type CardField } from "../src/browser-card.ts";
 import type { FormEntry } from "../src/browser-page.ts";
-import { appendCommit, makeJudge, sentKey, type CheckStep, type JudgeEnv, type Judged, type Outcome, type StepMeta } from "../src/browser-trust.ts";
-import { sha } from "../src/browser-veto.ts";
+import { appendCommit, type Outcome } from "../src/browser-commits.ts";
+import { makeJudge, type JudgeEnv, type Judged, type StepMeta } from "../src/browser-judge.ts";
+import { sentKey, type CheckStep } from "../src/browser-check.ts";
 import { connectionsOf } from "../src/connections.ts";
 import type { House } from "../src/house.ts";
 import { memoryStore } from "../src/keychain.ts";
 import type { Connector, McpConfig } from "../src/mcp.ts";
 import { makeHouse, message, openRuntime, persona, until } from "./helpers.ts";
+import { sha256 } from "../src/text.ts";
 
 // ---- 1. the same form twice in one run, by a new judge ----
 
@@ -239,7 +241,7 @@ test("a fresh persona's run Alex started that stays fresh still calls gated tool
 // ---- 3. a later card he allows after a restart is this process's ----
 
 const FIELDS: CardField[] = [{ label: "Name", name: "name", type: "text", value: "Ana", hidden: false, by: "persona" }];
-const KEY = { persona: "ops", site: "tasca.pt", control: { role: "button", label: "Reserve" }, method: "POST", to: "https://www.tasca.pt/r", fields: FIELDS.map((f) => ({ name: f.name, sha: sha(f.value), hidden: f.hidden })) };
+const KEY = { persona: "ops", site: "tasca.pt", control: { role: "button", label: "Reserve" }, method: "POST", to: "https://www.tasca.pt/r", fields: FIELDS.map((f) => ({ name: f.name, sha: sha256(f.value), hidden: f.hidden })) };
 function cardsOf() {
 	const house = makeHouse({ ops: persona("Ops.", "  session: fresh\n  tools: [browser]\n") });
 	const t = { now: Date.parse("2026-11-19T14:00:00") };

@@ -194,7 +194,7 @@ export async function look(raw: string, f: Fetch = fetch): Promise<Look> {
 	return { kind: "token", url, ...(ch.scheme ? { scheme: ch.scheme } : {}) };
 }
 
-/** A provider that will not take one of the addresses: registration is tried again with fewer (see mcpAdd in src/web.ts). */
+/** A provider that will not take one of the addresses: registration is tried again with fewer (see mcpAdd in src/web-connections.ts). */
 export const refusedRedirect = (err: unknown) => (err as { code?: string }).code === "invalid_redirect_uri";
 
 export type Registered = { client_id: string; client_secret?: string; token_auth: "none" | "post" | "basic" };

@@ -206,13 +206,8 @@ test("model block errors", () => {
 	err(`${MIN}\ncontext_window: 262144\nmax_tokens: 49152`, /model\.max_tokens must be at most 48128 for a context_window of 262144/);
 	assert.equal(loadConfig(dir(block(`${MIN}\nmax_tokens: 20480`)), {}).model!.maxTokens, 20_480);
 	err(`${MIN}\nthinking: medium\nmax_tokens: 8192`, /model\.max_tokens must be at least 16384 when model\.thinking is not off: a compaction's summary/);
-	err(`${MIN}\nkey_file: ../x`, /model\.key_file must be a file name/);
-	err(`${MIN}\nkey_file: token`, /model\.key_file must not be token/);
-	err(`${MIN}\nkey_file: Token`, /model\.key_file must not be Token/);
-	err(`${MIN}\nkey_file: Connections.JSON`, /model\.key_file must not be Connections\.JSON/);
-	err(`${MIN}\nkey_file: connections.json`, /model\.key_file must not be connections\.json/);
-	err(`${MIN}\nkey_file: store.key`, /model\.key_file must not be store\.key/);
-	err(`${MIN}\nkey_file: STORE.KEY`, /model\.key_file must not be STORE\.KEY/);
+	for (const name of ["../x", "token", "Token", "Connections.JSON", "connections.json", "store.key", "STORE.KEY", "signin-chatgpt.json", "push-vapid.json", "device-id", "secrets"]) err(`${MIN}\nkey_file: ${name}`, /model\.key_file must be a plain file name in ~\/\.config\/bots\/.*not a \.json file/);
+	assert.equal(loadConfig(dir(block(`${MIN}\nkey_file: omlx.key`)), {}).model!.keyFile, "omlx.key");
 	err(`${MIN}\nimages: yes please`, /model\.images must be true or false/);
 	err(`${MIN}\ncompat: {thinkingFormat: nope}`, /model\.compat is not valid: /);
 	err(`${MIN}\ncompat: 3`, /model\.compat must be a mapping/);

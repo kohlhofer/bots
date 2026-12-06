@@ -3,9 +3,10 @@
 // sweep queues every request that has no record yet. A port of the retired Rust daemon's workers.
 import fs from "node:fs";
 import path from "node:path";
-import { writeAtomic, type House } from "./house.ts";
+import type { House } from "./house.ts";
+import { readJsonDir, writeAtomic } from "./fsx.ts";
 import type { Priority } from "./queue.ts";
-import { addLocalDays, days, localDate, readDay, type RunRecord } from "./records.ts";
+import { addLocalDays, days, localDate, readRecord, type RunRecord } from "./records.ts";
 import { escapeControls, quote, truncateBytes } from "./text.ts";
 import { longLocal } from "./prompt.ts";
 import { REPORT } from "./tools/files.ts";
@@ -25,23 +26,11 @@ export type Request = { id: string; from: string; run: string; session: string; 
 export const requestsDir = (house: House) => path.join(house.runsDir(), "workers");
 export const folder = (house: House, id: string) => path.join(house.root, "work", "workers", id);
 
-export function readRequests(house: House): Request[] {
-	let names: string[] = [];
-	try {
-		names = fs.readdirSync(requestsDir(house)).sort();
-	} catch {
-		return [];
-	}
-	const out: Request[] = [];
-	for (const n of names) {
-		if (n.startsWith(".") || !n.endsWith(".json")) continue;
-		try {
-			const r = JSON.parse(fs.readFileSync(path.join(requestsDir(house), n), "utf8")) as Request;
-			if (r && typeof r.id === "string" && `${r.id}.json` === n) out.push(r);
-		} catch {}
-	}
-	return out;
-}
+export const readRequests = (house: House): Request[] =>
+	readJsonDir(requestsDir(house), (v, n) => {
+		const r = v as Request | null;
+		return r && typeof r.id === "string" && `${r.id}.json` === n ? r : undefined;
+	});
 export const readRequest = (house: House, id: string) => readRequests(house).find((r) => r.id === id);
 export const writeRequest = (house: House, r: Request) => writeAtomic(path.join(requestsDir(house), `${r.id}.json`), `${JSON.stringify(r, null, 2)}\n`);
 export const removeRequest = (house: House, id: string) => fs.rmSync(path.join(requestsDir(house), `${id}.json`), { force: true });
@@ -56,8 +45,8 @@ export function findRecord(house: House, id: string, created?: string): RunRecor
 	const oldest = Number.isNaN(t) ? undefined : localDate(addLocalDays(t, -1));
 	const all = days(house.runsDir());
 	for (const d of oldest === undefined ? all.slice(0, 8) : all.filter((x) => x >= oldest)) {
-		const r = readDay(house.runsDir(), d).find((x) => x.id === id && x.worker);
-		if (r) return r;
+		const r = readRecord(house.runsDir(), d, id);
+		if (r?.worker) return r;
 	}
 	return undefined;
 }

@@ -12,31 +12,35 @@
 // Containers are named bots-browser-<ulid> and labelled bots.browser=1, bots.house=<hash of this house> and bots.boot=<this
 // process>: the labels, as `container ls -a --format json` shows them, are the one record of what is ours. A start reaps
 // the house's containers of another boot; nothing without these labels is ever touched.
-import { execFile, spawn, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { Cdp, MAX_CDP_MESSAGE, type CdpEvent } from "./browser-cdp.ts";
 import { canonical } from "./approval.ts";
-import { capSentence, decide, GRANT_MS, MAX_CONTINUED, MAX_STOPPED_STEPS, noteSentence, originOf, parsePaused, sha, stopSentence, where, type Grant, type Stop } from "./browser-veto.ts";
+import { capSentence, decide, GRANT_MS, MAX_CONTINUED, MAX_STOPPED_STEPS, noteSentence, originOf, parsePaused, stopSentence, where, type Grant, type Stop } from "./browser-veto.ts";
 import { ACT_FN, AFTER_ACTION_CHARS, AX_ELEMENT_LIMIT, AX_EXTRA_BUDGET, centre, COUNT_FN, cutLines, DATE_TYPES, effectLine, effectOf, frameLine, frameLines, FOCUSED_EL, hasText, HELP, FORM_FN, INSPECT_FN, INSPECT_FOCUS, isEditable, KEYS, LABEL_FN, looksLikeCard, MAX_TABS, MAX_TEXT, MAX_WALK_REFS, oneLine, parseAx, parseFacts, parseForm, parseFrameTree, parseWalk, Refs, route, sentences, secretKind, SIGNED_IN, SNAPSHOT_CHARS, SNAPSHOT_MS, SNAPSHOT_TEXT_MAX, WALK_ELS_FN, WALK_FN, walkLines, type Budget, type Effect, type Facts, type FormRead, type RefInfo, type Route, type Step } from "./browser-page.ts";
-import { CardGone, formRefusal, normHost, sendsOf, siteOf, siteOfUrl, type CheckStep, type Entered, type Judge, type Outcome, type StepMeta } from "./browser-trust.ts";
+import { CardGone, type Judge, type StepMeta } from "./browser-judge.ts";
+import { formRefusal, sendsOf, type CheckStep, type Entered } from "./browser-check.ts";
+import { normHost, siteOf, siteOfUrl } from "./site.ts";
+import type { Outcome } from "./browser-commits.ts";
 import { serveGuest } from "./browser-mux.ts";
+import { CLI_ENV, ContainerCli, flat, REASONS, sweepDirs, waitUntil, type Availability } from "./container-cli.ts";
 import { createEgress, guardRefusesLoopbackName, MAX_BYTES, type Egress, type EgressOptions, type Refusal } from "./egress.ts";
 import { ulid } from "./house.ts";
 import { killTree } from "./sandbox.ts";
-import { escapeControls, truncateBytes } from "./text.ts";
+import { escapeControls, isObj, sha256, truncateBytes } from "./text.ts";
 import type { Owner } from "./owner.ts";
 
 /** The pinned image, by its index digest (tag v1.65.1-noble); a Chromium fix is a new digest in a commit, then `browser setup`. */
 export const IMAGE_DIGEST = "sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579";
 export const IMAGE = `mcr.microsoft.com/playwright@${IMAGE_DIGEST}`;
-export const CLI_PATHS = ["/usr/local/bin/container", "/opt/homebrew/bin/container"];
+export { CLI_PATHS, type Availability } from "./container-cli.ts";
 export const MAX_BROWSERS = 2;
 export const MAX_PROXIED = 64;
 /** Room over MAX_PROXIED + 1 (the DevTools leg too) for the lag of a close: a tab that closes and one that opens at once (200 rounds at 64 tabs measured) can find the old leg's socket still counted for a few turns of the loop. The mux keeps the legs it holds, closing ones included, within the streams the guest may have open (it gives up the oldest leg that is still handing over what its closed stream sent), so the sockets of the egress are at most MAX_PROXIED + this. */
-const LEG_SLACK = 8;
+export const LEG_SLACK = 8;
 /** The connections the guest's socket takes at once, counted from accept: the multiplexed one and a few that have not said what they are. */
 export const MAX_GUEST_CONNECTIONS = 4;
 /** A run's browser starts in under a second (measured); `browser setup` allows its smoke test longer. */
@@ -46,11 +50,11 @@ export const FIRST_BYTE_MS = 5_000;
 export const SMOKE_START_MS = 60_000;
 export const PAGE_BYTES = 16 * 1024;
 export const MAX_PNG = 5 * 1024 * 1024;
-const PROBE_MS = 60_000;
 const NAVIGATE_MS = 30_000;
 const SETTLE_MS = 5_000;
 /** `bots.browser` is the label, `bots.house` the house's hash, `bots.boot` the runtime process's id. */
 export const LABEL = "bots.browser";
+const NAME_PREFIX = "bots-browser-";
 
 export const SENTENCES = {
 	missing: "Install Apple's container tool (macOS 26 or later, Apple silicon; the .pkg at https://github.com/apple/container/releases), run `container system start` in Terminal, then run `bots browser setup` (in a clone, `node src/cli.ts browser setup`).",
@@ -62,9 +66,6 @@ export const SENTENCES = {
 
 /** Permissions a page may ask for, denied up front (Browser.setPermission names; the ones this Chromium accepts, measured). */
 const DENIED_PERMISSIONS = ["geolocation", "notifications", "midi", "camera", "microphone", "clipboard-read", "clipboard-write", "display-capture", "nfc", "screen-wake-lock", "window-management", "local-fonts", "storage-access", "persistent-storage", "idle-detection", "speaker-selection", "accelerometer", "gyroscope", "magnetometer", "ambient-light-sensor", "payment-handler", "background-sync"];
-
-/** `startable`: the tool is there and its system is only stopped, so bots can start it (`ShellBoxes.startSystem`). */
-export type Availability = { state: "ready" } | { state: "checking" } | { state: "not_ready"; why: string; startable?: true };
 
 export type BrowsersOptions = {
 	/** The house's root: its hash labels the containers. */
@@ -337,16 +338,11 @@ export function judgeDirect(lines: string[]): string | undefined {
 	return undefined;
 }
 
-/** Why a connection was refused, in the footer's words. */
-const REASONS = { address: "not a public address", port: "a port other than 443", http: "plain http", busy: "too many connections opening at once" } as const;
-
 /** The marker never occurs in a page string: every [browser], in any case, becomes (browser), the same length. Invisible characters in front of it then change nothing, and a cut anywhere is safe. */
 /** Text of the guest, a page or a failed call as it goes into a log line: hidden characters escaped and every newline a space, so that it cannot start a line of its own (the runtime's log writes what it is given). */
-const flat = (t: string): string => escapeControls(t).replace(/[\r\n]+/g, " ");
 const defang = (t: string) => t.replace(/\[browser\]/gi, "(browser)");
 
 const wait = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
-const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** The text of a page and its links, gathered in an isolated world: nothing the page defined is called. */
 const GATHER = `(() => {
@@ -372,8 +368,8 @@ export class Browsers {
 	private locks = new Map<string, Promise<unknown>>();
 	private opts: BrowsersOptions;
 	private checker: Egress;
-	private cached?: { at: number; value: Availability };
-	private probing?: Promise<Availability>;
+	/** The container CLI: its probe, removal and reap. */
+	private containers: ContainerCli;
 	private log: (line: string) => void;
 	/** The sentences a step answers with, naming the house's owner. */
 	private S: ReturnType<typeof sentences>;
@@ -385,6 +381,7 @@ export class Browsers {
 		this.boot = opts.boot ?? ulid().toLowerCase();
 		this.log = opts.log ?? (() => {});
 		this.checker = createEgress(opts.egress);
+		this.containers = new ContainerCli({ what: "browser", sentences: SENTENCES, image: IMAGE_DIGEST, cli: opts.cli, platform: opts.platform, stepMs: opts.stepMs, log: this.log });
 	}
 
 	/** Whether a URL may be opened at all, before anything starts: https, no user name, port 443, no private literal address. */
@@ -392,149 +389,37 @@ export class Browsers {
 		return this.checker.checkUrl(raw);
 	}
 
-	private get step() {
-		return this.opts.stepMs ?? 5000;
-	}
-
-	/** The CLI's absolute path, or undefined. Looked up by path: /usr/local/bin is not on the runtime's PATH under launchd. */
+	/** The CLI's absolute path, or undefined. */
 	cliPath(): string | undefined {
-		return (this.opts.cli ?? CLI_PATHS).find((p) => {
-			try {
-				fs.accessSync(p, fs.constants.X_OK);
-				return true;
-			} catch {
-				return false;
-			}
-		});
-	}
-
-	/** One CLI call under its own time limit, from a minimal environment. Resolves, never rejects. */
-	private run(args: string[], ms = this.step): Promise<{ ok: boolean; out: string }> {
-		const bin = this.cliPath();
-		if (!bin) return Promise.resolve({ ok: false, out: "" });
-		return new Promise((resolve) => {
-			execFile(bin, args, { timeout: ms, killSignal: "SIGKILL", maxBuffer: 8 * 1024 * 1024, env: { HOME: process.env.HOME ?? "/", PATH: "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" } }, (err, stdout) => resolve({ ok: !err, out: String(stdout) }));
-		});
+		return this.containers.cliPath();
 	}
 
 	// ---- availability ----
 
 	/** What the last probe found: "checking" before the first, and a stale answer starts a new probe in the background. Never waits. */
 	availability(): Availability {
-		if (!this.cached || Date.now() - this.cached.at > PROBE_MS) void this.probe();
-		return this.cached?.value ?? { state: "checking" };
+		return this.containers.availability();
 	}
 
 	/** Probes (at most once a minute, the answer cached) and returns the state. Nothing here is on a request path: callers that serve one use availability(). */
 	probe(force = false): Promise<Availability> {
-		if (!force && this.cached && Date.now() - this.cached.at <= PROBE_MS) return Promise.resolve(this.cached.value);
-		this.probing ??= this.check().then((value) => {
-			this.cached = { at: Date.now(), value };
-			this.probing = undefined;
-			return value;
-		});
-		return this.probing;
-	}
-
-	private async check(): Promise<Availability> {
-		const no = (why: string): Availability => ({ state: "not_ready", why });
-		if ((this.opts.platform ?? `${process.platform}-${process.arch}`) !== "darwin-arm64") return no(SENTENCES.mac);
-		if (!this.cliPath()) return no(SENTENCES.missing);
-		const status = await this.run(["system", "status"]);
-		if (!status.ok || !/^status\s+running\b/m.test(status.out)) return { state: "not_ready", why: SENTENCES.stopped, startable: true };
-		const image = await this.imageState();
-		if (image === "shape") return no(SENTENCES.shape);
-		if (image === "absent") return no(SENTENCES.image);
-		if ((await this.listed()) === null) return no(SENTENCES.shape);
-		return { state: "ready" };
+		return this.containers.probe(force);
 	}
 
 	/** Whether the pinned image is in the store; "shape" when the CLI's list is not what this code reads. */
-	async imageState(): Promise<"present" | "absent" | "shape"> {
-		const r = await this.run(["image", "ls", "--format", "json"]);
-		if (!r.ok) return "absent";
-		try {
-			const list: unknown = JSON.parse(r.out);
-			if (!Array.isArray(list) || !list.every((i) => isObj(i) && isObj(i.configuration) && isObj(i.configuration.descriptor) && typeof i.configuration.descriptor.digest === "string")) return this.shapeChanged("image ls") === null ? "shape" : "absent";
-			return (list as { configuration: { descriptor: { digest: string } } }[]).some((i) => i.configuration.descriptor.digest === IMAGE_DIGEST) ? "present" : "absent";
-		} catch {
-			return this.shapeChanged("image ls") === null ? "shape" : "absent";
-		}
+	imageState(): Promise<"present" | "absent" | "shape"> {
+		return this.containers.imageState();
 	}
 
 	// ---- containers ----
 
-	/** The containers on this Mac as the CLI lists them: id, labels, state. Undefined when the CLI cannot say, null (with a WARN) when its answer is not the shape this code reads. */
-	private async listed(ms = this.step): Promise<{ id: string; labels: Record<string, string>; state: string }[] | undefined | null> {
-		const r = await this.run(["ls", "-a", "--format", "json"], ms);
-		if (!r.ok) return undefined;
-		try {
-			const list: unknown = JSON.parse(r.out);
-			if (!Array.isArray(list) || !list.every((c) => isObj(c) && isObj(c.configuration) && typeof c.configuration.id === "string")) return this.shapeChanged("ls");
-			return (list as { configuration: { id: string; labels?: Record<string, string> }; status?: { state?: string } }[]).map((c) => ({ id: c.configuration.id, labels: isObj(c.configuration.labels) ? (c.configuration.labels as Record<string, string>) : {}, state: String(c.status?.state ?? "") }));
-		} catch {
-			return this.shapeChanged("ls");
-		}
-	}
-
-	private shapeChanged(what: string): null {
-		this.log(`WARN browser: \`container ${what}\` answered in a shape this code does not read; the container tool may have been updated`);
-		return null;
-	}
-
-	/** The pids of a container's runtime helper: the one process that can end a container the CLI cannot. */
-	private async helpers(name: string): Promise<number[]> {
-		return new Promise((resolve) => {
-			execFile("/usr/bin/pgrep", ["-f", "--", `--uuid ${name}( |$)`], { timeout: this.step, killSignal: "SIGKILL" }, (_err, stdout) =>
-				resolve(
-					String(stdout)
-						.split("\n")
-						.map(Number)
-						.filter((n) => Number.isInteger(n) && n > 1 && n !== process.pid),
-				),
-			);
-		});
-	}
-
-	/** Removes one container of ours: kill, delete, and when it is still listed (or cannot be listed) SIGKILL its runtime helper. Never throws. */
-	private async remove(name: string): Promise<void> {
-		try {
-			await this.run(["kill", name]);
-			await this.run(["delete", "--force", name]);
-			const now = await this.listed();
-			if (!now || now.some((c) => c.id === name)) {
-				for (const pid of await this.helpers(name))
-					try {
-						process.kill(pid, "SIGKILL");
-					} catch {}
-				this.log(`EVENT browser ${name} removed by killing its runtime helper`);
-			}
-		} catch (err) {
-			this.log(`WARN browser remove ${name}: ${flat((err as Error).message)}`);
-		}
-	}
-
 	/**
 	 * Before the harness resumes: this house's containers of another boot are removed, in 10 s at most. Skipped when the CLI is
-	 * absent; only containers carrying all three of our labels are touched.
+	 * absent; only containers carrying all three of our labels and named bots-browser- are touched.
 	 */
-	async reap(): Promise<number> {
+	reap(): Promise<number> {
 		this.sweepDirs();
-		// Apple's container runs on an Apple-silicon Mac only: elsewhere no program is looked for, and none is run to list containers.
-		if ((this.opts.platform ?? `${process.platform}-${process.arch}`) !== "darwin-arm64") return 0;
-		if (!this.cliPath()) return 0;
-		let n = 0;
-		const work = (async () => {
-			// A shape this code cannot read is logged by listed(); nothing is touched on a guess.
-			for (const c of (await this.listed(10_000)) ?? []) {
-				if (c.labels[LABEL] !== "1" || c.labels["bots.house"] !== this.house || !c.labels["bots.boot"] || c.labels["bots.boot"] === this.boot || !c.id.startsWith("bots-browser-")) continue;
-				await this.remove(c.id);
-				n++;
-			}
-		})();
-		await Promise.race([work.catch(() => {}), wait(10_000)]);
-		if (n) this.log(`EVENT removed ${n} browser containers left by the last process`);
-		return n;
+		return this.containers.reap({ label: LABEL, house: this.house, boot: this.boot, prefix: NAME_PREFIX });
 	}
 
 	/**
@@ -543,26 +428,7 @@ export class Browsers {
 	 * and one of this process's own is never removed. Returns how many were removed.
 	 */
 	sweepDirs(now = Date.now()): number {
-		const tmp = this.opts.tmp ?? "/tmp";
-		const mine = new Set([...this.live.values()].map((l) => l.dir));
-		let n = 0;
-		let names: string[] = [];
-		try {
-			names = fs.readdirSync(tmp);
-		} catch {
-			return 0;
-		}
-		for (const name of names) {
-			if (!name.startsWith(DIR_PREFIX)) continue;
-			const p = path.join(tmp, name);
-			if (mine.has(p)) continue;
-			try {
-				const st = fs.lstatSync(p);
-				if (!st.isDirectory() || now - st.mtimeMs < STALE_DIR_MS) continue;
-				fs.rmSync(p, { recursive: true, force: true });
-				n++;
-			} catch {}
-		}
+		const n = sweepDirs(this.opts.tmp ?? "/tmp", DIR_PREFIX, { olderThanMs: STALE_DIR_MS, keep: new Set([...this.live.values()].map((l) => l.dir)), now });
 		if (n) this.log(`EVENT removed ${n} browser socket folders left by the last process`);
 		return n;
 	}
@@ -607,7 +473,7 @@ export class Browsers {
 			this.log(`EVENT browser ${l.name} started in ${Date.now() - began} ms`);
 		} catch (err) {
 			// The state the probe cached may no longer be true: the next call probes again.
-			this.cached = undefined;
+			this.containers.forget();
 			void this.close(runId);
 			throw err instanceof Refused ? err : new Refused("The browser did not start.");
 		}
@@ -624,7 +490,7 @@ export class Browsers {
 			fs.rmSync(dir, { recursive: true, force: true });
 			throw new Error("the socket path is too long");
 		}
-		const l: Live = { runId, persona, name: `bots-browser-${ulid().toLowerCase()}`, dir, egress: createEgress(this.opts.egress), server: net.createServer(), inner: net.createServer(), innerPath: path.join(dir, "i.sock"), conns: new Set(), proxied: 0, closed: false, misses: 0, base: new Map(), refs: new Refs(), tabs: [], tabSeq: 0, ready: false, sessions: new Map(), ours: new Set(), creating: [], adopting: new Map(), attaching: 0, pending: [], fresh: [], skipped: 0, notes: [], stops: [], stoppedSteps: 0, continued: new Map(), entered: new Map(), navigating: 0, stepDialogs: 0, dialogRun: 0, quiets: [] };
+		const l: Live = { runId, persona, name: `${NAME_PREFIX}${ulid().toLowerCase()}`, dir, egress: createEgress(this.opts.egress), server: net.createServer(), inner: net.createServer(), innerPath: path.join(dir, "i.sock"), conns: new Set(), proxied: 0, closed: false, misses: 0, base: new Map(), refs: new Refs(), tabs: [], tabSeq: 0, ready: false, sessions: new Map(), ours: new Set(), creating: [], adopting: new Map(), attaching: 0, pending: [], fresh: [], skipped: 0, notes: [], stops: [], stoppedSteps: 0, continued: new Map(), entered: new Map(), navigating: 0, stepDialogs: 0, dialogRun: 0, quiets: [] };
 		this.live.set(runId, l);
 		return l;
 	}
@@ -655,7 +521,7 @@ export class Browsers {
 		];
 		const spawned = Date.now();
 		l.spawned = spawned;
-		const child = spawn(bin, args, { stdio: ["pipe", "ignore", "pipe"], env: { HOME: process.env.HOME ?? "/", PATH: "/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" } });
+		const child = spawn(bin, args, { stdio: ["pipe", "ignore", "pipe"], env: CLI_ENV() });
 		l.child = child;
 		let err = "";
 		child.stderr?.on("data", (d: Buffer) => (err = (err + d).slice(-2000)));
@@ -756,13 +622,7 @@ export class Browsers {
 
 	/** Waits for the DevTools connection, the child's exit or the time limit. */
 	private connected(l: Live, ms: number): Promise<void> {
-		return new Promise((resolve, reject) => {
-			const timer = setTimeout(() => reject(new Refused("The browser did not start in time.")), Math.max(0, ms));
-			const poll = setInterval(() => {
-				if (l.cdp) (clearTimeout(timer), clearInterval(poll), resolve());
-				else if (l.failed || l.closed) (clearTimeout(timer), clearInterval(poll), reject(l.failed ?? new Refused("The browser did not start.")));
-			}, 20);
-		});
+		return waitUntil(() => !!l.cdp, () => (l.failed || l.closed ? (l.failed ?? new Refused("The browser did not start.")) : undefined), ms, () => new Refused("The browser did not start in time."));
 	}
 
 	/** A page of a fixed size; downloads denied. Dialogs and new tabs are the page's to raise and the persona's to deal with (`event`). */
@@ -1556,7 +1416,7 @@ l.snapHeader = `[browser] ${title ? `“${title}”` : "(no title)"} — ${oneLi
 	/** What the proxy refused since this run's last open, from its own counts, never from the guest: at most 10 lines, each with its reason. */
 	private footer(l: Live): string {
 		const r = this.fresh(l).filter((x) => x.why !== "lookup");
-		const lines = r.slice(0, 10).map((x) => `\n[browser] refused: ${escapeControls(x.target.slice(0, 100))} (${REASONS[x.why as keyof typeof REASONS]}, ${x.count} request${x.count === 1 ? "" : "s"})`);
+		const lines = r.slice(0, 10).map((x) => `\n[browser] refused: ${escapeControls(x.target.slice(0, 100))} (${REASONS[x.why] ?? x.why}, ${x.count} request${x.count === 1 ? "" : "s"})`);
 		if (r.length > 10) lines.push(`\n[browser] and ${r.length - 10} more refused.`);
 		if (r.some((x) => x.why === "http" || x.why === "port")) lines.push("\n[browser] Plain http and ports other than 443 are refused; only https on 443 goes out.");
 		if (l.egress.capped()) lines.push(`\n[browser] The ${MAX_BYTES / 1024 / 1024} MB limit for this run was reached and the connections were cut.`);
@@ -1577,7 +1437,7 @@ l.snapHeader = `[browser] ${title ? `“${title}”` : "(no title)"} — ${oneLi
 			const v = await l?.cdp?.send("Browser.getVersion");
 			if (!l || !isObj(v) || typeof v.product !== "string") throw new Error("DevTools did not answer Browser.getVersion");
 			if (!/\[browser\] refused: localhost:443 /.test(page.text)) throw new SmokeUnsafe("a connection to a name that is this Mac was not refused");
-			const guest = await this.run(["exec", l.name, "sh", "-c", GUEST_CHECK], 20_000);
+			const guest = await this.containers.run(["exec", l.name, "sh", "-c", GUEST_CHECK], 20_000);
 			const lines = guest.out.split("\n").map((x) => x.trim()).filter(Boolean);
 			const nets = lines.filter((x) => x.startsWith("IF ")).map((x) => x.slice(3));
 			if (!guest.ok || !nets.length) throw new SmokeUnsafe("the guest's network could not be checked");
@@ -1926,7 +1786,7 @@ l.snapHeader = `[browser] ${title ? `“${title}”` : "(no title)"} — ${oneLi
 
 	/**
 	 * A step the checker would be asked about. Without a judge it is refused as before. With one: a form is read and refused before any
-	 * call when the browser cannot check it (a key sends it, it is in a frame, the runtime's overrides: src/browser-trust.ts), the
+	 * call when the browser cannot check it (a key sends it, it is in a frame, the runtime's overrides: src/browser-check.ts), the
 	 * judge is asked, the page is read again and must be what the check saw (anything else is stale at once, nothing pressed), and a
 	 * form gets a grant for exactly what was read. The step keeps the record of itself (`commit`) right before its input. Whatever goes
 	 * wrong is a refusal that leaves the browser open: a judge that throws, a page that changed, a record that could not be written.
@@ -1952,7 +1812,7 @@ l.snapHeader = `[browser] ${title ? `“${title}”` : "(no title)"} — ${oneLi
 			const s = await g.snap();
 			return { s, page: frames[0]?.url ?? "", frame: g.frameId !== undefined && g.frameId !== tab.targetId ? frames.find((f) => f.id === g.frameId)?.url : undefined };
 		};
-		const bindOf = (r: Awaited<ReturnType<typeof read>>) => canonical({ ...r.s.bind, page: noFragment(r.page).split("?")[0], form: r.s.read && { method: r.s.read.method, to: r.s.read.to, enctype: r.s.read.enctype, target: r.s.read.target, fields: r.s.read.entries.map((e) => [e.name, sha(e.value), e.hidden]) }, entered: [...l.entered.values()].map((e) => [e.site, e.field, sha(e.value)]) });
+		const bindOf = (r: Awaited<ReturnType<typeof read>>) => canonical({ ...r.s.bind, page: noFragment(r.page).split("?")[0], form: r.s.read && { method: r.s.read.method, to: r.s.read.to, enctype: r.s.read.enctype, target: r.s.read.target, fields: r.s.read.entries.map((e) => [e.name, sha256(e.value), e.hidden]) }, entered: [...l.entered.values()].map((e) => [e.site, e.field, sha256(e.value)]) });
 		const first = await read();
 		if (first.s.effect.kind !== g.effect.kind) throw new Refused(this.S.stale("something else is under the pointer"));
 		let host = "";
@@ -1977,8 +1837,8 @@ l.snapHeader = `[browser] ${title ? `“${title}”` : "(no title)"} — ${oneLi
 			entered,
 		};
 		const meta: StepMeta = {
-			bindHash: sha(bindOf(first)),
-			fields: f ? f.entries.map((e) => ({ name: e.name, sha: sha(e.value), hidden: e.hidden })) : [],
+			bindHash: sha256(bindOf(first)),
+			fields: f ? f.entries.map((e) => ({ name: e.name, sha: sha256(e.value), hidden: e.hidden })) : [],
 			...(f ? { entries: f.entries } : {}),
 			...(f ? { form: f.method === "post" ? ("post" as const) : originOf(f.to) === originOf(first.page) ? ("get" as const) : ("get-other" as const) } : {}),
 			entered: l.entered.size > 0,
@@ -2016,7 +1876,7 @@ l.snapHeader = `[browser] ${title ? `“${title}”` : "(no title)"} — ${oneLi
 				if (e instanceof Refused) stale = true;
 				throw e;
 			});
-			if (sha(bindOf(second)) !== meta.bindHash) {
+			if (sha256(bindOf(second)) !== meta.bindHash) {
 				stale = true;
 				const a = first.s.read;
 				const b = second.s.read;
@@ -2027,7 +1887,7 @@ l.snapHeader = `[browser] ${title ? `“${title}”` : "(no title)"} — ${oneLi
 			const r = second.s.read;
 			// A click he allowed on a card (the page's scripts handle it): one form navigation it causes may go to the same site, nothing else is bound.
 			const siteGrant: Grant | undefined = j.site !== undefined && g.effect.kind !== "form" && tab.lastLoader ? { kind: "site", tab: tab.id, frameId: tab.targetId, loaderId: tab.lastLoader, site: j.site, until: Date.now() + GRANT_MS, bindHash: meta.bindHash } : undefined;
-			const grant: Grant | undefined = siteGrant ?? (r && g.effect.kind === "form" ? { tab: tab.id, frameId: String(second.s.bind.frame), loaderId: String(second.s.bind.loader), method: r.method === "post" ? "POST" : "GET", to: noFragment(r.to), fields: r.entries.map((e) => ({ name: e.name, sha: sha(e.value), hidden: j.exact === true ? false : e.hidden })), until: Date.now() + GRANT_MS, bindHash: meta.bindHash } : undefined);
+			const grant: Grant | undefined = siteGrant ?? (r && g.effect.kind === "form" ? { tab: tab.id, frameId: String(second.s.bind.frame), loaderId: String(second.s.bind.loader), method: r.method === "post" ? "POST" : "GET", to: noFragment(r.to), fields: r.entries.map((e) => ({ name: e.name, sha: sha256(e.value), hidden: j.exact === true ? false : e.hidden })), until: Date.now() + GRANT_MS, bindHash: meta.bindHash } : undefined);
 			// The record is kept by the step, right before its input: a step that is refused after the check (the page shifted, the run stopped) leaves none.
 			const commit = () => {
 				if (signal?.aborted || l.closed) throw new Refused("Stopped.");
@@ -2510,7 +2370,7 @@ if (DATE_TYPES.has(f.type)) {
 				l.inner.close();
 				l.egress.close();
 			} catch {}
-			await this.remove(l.name);
+			await this.containers.remove(l.name);
 			const pid = l.child?.pid;
 			if (pid && l.child!.exitCode === null) killTree(pid, 0);
 			fs.rmSync(l.dir, { recursive: true, force: true });

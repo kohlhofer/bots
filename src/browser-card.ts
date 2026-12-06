@@ -16,18 +16,20 @@
 // passed its last check and the press is going). An unanswered card has no clock: it stays until he answers or a newer card for the
 // same persona and form replaces it. An allowed card is used only by the run whose batch holds its wake message, once, and ends when
 // that run ends, when he takes it back, or 24 hours after he sent it if that run never started.
-import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { askedLine, canonical } from "./approval.ts";
-import { readCommits, shortStamp, siteDomain, stamp } from "./browser-trust.ts";
+import { readCommits } from "./browser-commits.ts";
+import { siteDomain } from "./site.ts";
 import { viaOutcome, type Origin } from "./gate.ts";
-import { render, TOKEN, ulid, writeAtomic, type House } from "./house.ts";
+import { render, TOKEN, ulid, type House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { localDate, localIso } from "./records.ts";
-import { escapeControls, truncateBytes } from "./text.ts";
+import { escapeControls, isObj, pad, sha256, shortStamp, stamp, truncateBytes } from "./text.ts";
 import { domainToASCII } from "node:url";
 import { cap, type Owner } from "./owner.ts";
 import { dropAnswered } from "./pending-cards.ts";
+import type { CardKind } from "./cards.ts";
 
 /** How long a run waits for him, at most. */
 export const CARD_WAIT_MS = 180_000;
@@ -113,7 +115,6 @@ export type BrowserCard = {
 	note?: string;
 };
 
-const sha256 = (s: string) => createHash("sha256").update(s).digest("hex");
 export const sha = sha256;
 const line = (v: unknown, max: number): string => (typeof v === "string" ? escapeControls(v.toWellFormed().replace(/\s+/g, " ").trim()).slice(0, max) : "");
 /** A value as the card shows it: the characters that hide something escaped, a break written as a visible ↵ (one already in the value is escaped first, so a page cannot draw the card's own marks). */
@@ -225,7 +226,7 @@ export const cardNotices = {
 };
 export const clock = (ms: number): string => {
 	const d = new Date(ms);
-	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+	return `${pad(d.getHours())}:${pad(d.getMinutes())}`;
 };
 /** The id of the message that wakes the persona to use an allowance. */
 export const wakeId = (card: string): string => `browser-result-${card}`;
@@ -380,22 +381,21 @@ const STATES = ["waiting", "later", "live", "allowed", "pressing"];
 const ENDS = ["sent", "pressed", "stopped", "redirected", "unknown", "declined", "expired", "superseded", "interrupted", "stale"];
 const REASONS = ["words", "site", "repeat", "unanswered"];
 const LATERS = ["away", "time", "steer", "closed", "stopped", "restart", "timeout"];
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === "string";
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const optional = (v: unknown, f: (x: unknown) => boolean): boolean => v === undefined || f(v);
 /** Whether a parsed file has every field `browserCardJson` and `shownForm` read, of the type they read it as: a card that does not is skipped, never listed and never usable. */
 export function isCard(c: unknown): c is BrowserCard {
-	if (!isObject(c)) return false;
+	if (!isObj(c)) return false;
 	const { control, form, origin } = c;
 	if (!isStr(c.id) || !CARD_ID.test(c.id) || !isStr(c.persona) || !isStr(c.run) || !isStr(c.boot) || !isStr(c.state) || !STATES.includes(c.state)) return false;
 	if (!isStr(c.host) || !isStr(c.site) || !isStr(c.site_ascii) || !isStr(c.page) || !isStr(c.key) || !isStr(c.hash) || !isNum(c.asked_ms) || !isStr(c.asked_at)) return false;
-	if (!isObject(control) || !isStr(control.role) || !isStr(control.label)) return false;
-	if (!isObject(form) || (form.method !== "POST" && form.method !== "GET") || !isStr(form.to) || !Array.isArray(form.fields)) return false;
-	for (const f of form.fields) if (!isObject(f) || !isStr(f.label) || !isStr(f.name) || !isStr(f.type) || !isStr(f.value) || typeof f.hidden !== "boolean" || !(f.by === "persona" || f.by === "chosen" || f.by === "page") || !optional(f.shown, isStr)) return false;
-	if (!optional(c.click, (k) => isObject(k) && isStr(k.action) && optional(k.option, isStr))) return false;
+	if (!isObj(control) || !isStr(control.role) || !isStr(control.label)) return false;
+	if (!isObj(form) || (form.method !== "POST" && form.method !== "GET") || !isStr(form.to) || !Array.isArray(form.fields)) return false;
+	for (const f of form.fields) if (!isObj(f) || !isStr(f.label) || !isStr(f.name) || !isStr(f.type) || !isStr(f.value) || typeof f.hidden !== "boolean" || !(f.by === "persona" || f.by === "chosen" || f.by === "page") || !optional(f.shown, isStr)) return false;
+	if (!optional(c.click, (k) => isObj(k) && isStr(k.action) && optional(k.option, isStr))) return false;
 	if (!isStr(c.reason) || !REASONS.includes(c.reason)) return false;
-	if (!isObject(origin) || !isStr(origin.from) || !isNum(origin.hop) || !isStr(origin.quote) || !optional(origin.senders, (s) => Array.isArray(s) && s.every(isStr)) || !optional(origin.after, isStr) || !optional(origin.via, isStr)) return false;
+	if (!isObj(origin) || !isStr(origin.from) || !isNum(origin.hop) || !isStr(origin.quote) || !optional(origin.senders, (s) => Array.isArray(s) && s.every(isStr)) || !optional(origin.after, isStr) || !optional(origin.via, isStr)) return false;
 	if (!optional(c.sent, isStr) || !optional(c.repeat, isStr) || !optional(c.words, isStr) || !optional(c.note, isStr) || !optional(c.pressed_by, isStr) || !optional(c.decided_at, isStr)) return false;
 	if (!optional(c.wait_until, isNum) || !optional(c.allowed_ms, isNum) || !optional(c.allow_until, isNum) || !optional(c.answered_ms, isNum)) return false;
 	if (!optional(c.why_later, (v) => isStr(v) && LATERS.includes(v)) || !optional(c.decision, (v) => isStr(v) && ENDS.includes(v))) return false;
@@ -524,6 +524,25 @@ return readDir(dir, since, (n) => {
 	}
 	list(): BrowserCard[] {
 		return this.pending();
+	}
+	/**
+	 * The browser card as one kind of card (src/cards.ts). It writes the decision line of its arrival itself (the checker's). One a run
+	 * waits on is listed before every other card: it has about three minutes, and the run holds a slot and a browser until he answers.
+	 */
+	kind(): CardKind<BrowserCard> {
+		return {
+			kind: "browser",
+			id: CARD_ID,
+			logs: "added",
+			pending: () => this.list(),
+			count: () => this.count(),
+			json: (c) => browserCardJson(c, this.env.name, this.env.house.owner.id, this.env.now(), this.canSend(c.persona)),
+			who: (c) => ({ persona: c.persona, run: c.run }),
+			first: (c) => c.state === "waiting",
+			// A card already sent waits for a persona, not the owner (needsApproval in web/lib/status.ts).
+			waits: (c) => c.state === "waiting" || c.state === "later",
+			answer: (id, decision, body) => this.answer(id, decision, body),
+		};
 	}
 	/** The newest answer of his to a card of this persona, epoch ms: by when he answered, not by how old the card is. */
 	answeredAt(persona: string): number | undefined {

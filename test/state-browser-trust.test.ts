@@ -1,4 +1,4 @@
-// What the checker remembers of a form that did not go (src/browser-trust.ts): the commit records' outcome lines and the repeat
+// What the checker remembers of a form that did not go (src/browser-commits.ts): the commit records' outcome lines and the repeat
 // rule across runs, and the run's own memo of sent forms. A scratch house and a stub in the place of the model; no browser.
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -6,7 +6,9 @@ import path from "node:path";
 import { test } from "node:test";
 import type { FormEntry } from "../src/browser-page.ts";
 import { BrowserCards, sendsHash } from "../src/browser-card.ts";
-import { appendCommit, isRepeat, makeJudge, markNotSent, readCommits, RunChecks, type CheckStep, type JudgeEnv, type Judged, type Outcome, type StepMeta } from "../src/browser-trust.ts";
+import { appendCommit, isRepeat, markNotSent, readCommits, type Outcome } from "../src/browser-commits.ts";
+import { makeJudge, type JudgeEnv, type Judged, type StepMeta } from "../src/browser-judge.ts";
+import { RunChecks, type CheckStep } from "../src/browser-check.ts";
 import { makeHouse, persona, until } from "./helpers.ts";
 
 const NOW = Date.parse("2026-11-17T15:00:00Z");

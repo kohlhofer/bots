@@ -51,8 +51,9 @@ test("errors name the file and the key: unknown key, missing id or persona, a ba
 	err("  id: rt\n  persona: Scout Bot\n", /voice.persona must be a persona id/);
 	err("  id: rt\n  persona: scout\n  base_url: ftp://x/v1\n", /voice.base_url must start with http/);
 	err("  id: rt\n  persona: scout\n  base_url: http://u:p@x/v1\n", /voice.base_url must not hold a user name/);
-	err("  id: rt\n  persona: scout\n  key_file: ../x\n", /voice.key_file must be a file name/);
-	err("  id: rt\n  persona: scout\n  key_file: token\n", /voice.key_file must not be token/);
+	err("  id: rt\n  persona: scout\n  key_file: ../x\n", /voice.key_file must be a plain file name/);
+	err("  id: rt\n  persona: scout\n  key_file: token\n", /voice.key_file must be a plain file name.*not token/);
+	err("  id: rt\n  persona: scout\n  key_file: push-vapid.json\n", /voice.key_file must be a plain file name/);
 	assert.throws(() => voiceOf(dir("voice:\n  id: rt\n  persona: scout\n")), /voice.base_url is required when bots.yaml has no model block/);
 	assert.throws(() => voiceOf(dir("voice: yes\n")), /voice must be a mapping/);
 });
@@ -64,6 +65,12 @@ test("voiceKey reads the key file when asked and is undefined when it is missing
 	fs.writeFileSync(path.join(home, ".config", "bots", "k"), "  secret\n");
 	assert.equal(voiceKey({ keyFile: "k" }, { HOME: home }), "secret");
 	assert.equal(voiceKey({}, { HOME: home }), undefined);
+	// Read as the model's key is: never through a link, and never a file bots keeps for itself.
+	fs.writeFileSync(path.join(home, "elsewhere"), "other\n");
+	fs.symlinkSync(path.join(home, "elsewhere"), path.join(home, ".config", "bots", "linked"));
+	assert.equal(voiceKey({ keyFile: "linked" }, { HOME: home }), undefined);
+	fs.writeFileSync(path.join(home, ".config", "bots", "token"), "page-token\n", { mode: 0o600 });
+	assert.equal(voiceKey({ keyFile: "token" }, { HOME: home }), undefined);
 });
 
 test("config check leaves the voice block to its plugin: it names the key, never its key file's secret, and points at the plugins command", async () => {

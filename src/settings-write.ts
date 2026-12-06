@@ -8,12 +8,12 @@ import os from "node:os";
 import type http from "node:http";
 import path from "node:path";
 import YAML from "yaml";
-import { applyCandidate, clearReverted, currentSha, dropCandidate, readCandidate, readMarker, readReverted, readYaml, writeCandidate, sha, type Candidate } from "./config-apply.ts";
+import { applyCandidate, clearReverted, currentSha, dropCandidate, readCandidate, readMarker, readReverted, readYaml, writeCandidate, type Candidate } from "./config-apply.ts";
 import { edit, EditRefused, type FolderList, type Op } from "./config-edit.ts";
 import { formatDuration, parseConfig, readConfigText, resolveSpec, type Config } from "./config.ts";
 import { fingerprint, foldersOf, offers, resolveChoice, specFor, stableDir, type Folders } from "./plugin-folder.ts";
 import { tilde } from "./settings.ts";
-import { escapeControls } from "./text.ts";
+import { escapeControls, sha256 } from "./text.ts";
 import { limitValue, changeLabels, changeOps, changedKeys, CORE_PAGE_MODEL_KEYS, deepKeys, LIMITS, modelOps, pageKey, SWITCH_DROPS, switchOps, type ModelAt, type PluginField } from "./settings-fields.ts";
 import { DEFAULT_KIND, PROVIDER_DIRS, providerFor, providers } from "./providers.ts";
 import { catalogModels } from "./catalog.ts";
@@ -22,7 +22,8 @@ import type { PluginProvider, ProviderEndpoint } from "./plugin-api.ts";
 import type { ModelSettings } from "./model.ts";
 import { unified } from "./diff.ts";
 import { KEY_OVER_HTTP, keyOverPlainHttp, listModels, resolveModel } from "./model.ts";
-import { ensureOwnDir } from "./secret-file.ts";
+import { ensureOwnDir, isKeyFileName, KEY_FILE_RULE } from "./secret-file.ts";
+import { writeAtomic } from "./fsx.ts";
 import { judgePlugins, type PluginsJson } from "./plugin-cli.ts";
 import { bundledOn, claimable, claimRefusal, firstLine, startRefusal } from "./plugin.ts";
 import { readSettingsCard, settingsCardHash } from "./settings-card.ts";
@@ -32,8 +33,11 @@ import { headSha, type Runtime } from "./runtime.ts";
 import { CHECKOUT, realOr } from "./shell-box.ts";
 import { detectSupervisor, supervisorName, thisProcess, type Detected } from "./supervisor.ts";
 import { checkView, copyOf, performUpdate, updateView, run as runProgram, type Copy, type Fetch, type UpdateView } from "./release.ts";
+import { fromOwnerDevice, json, jsonOf } from "./web-http.ts";
 
 type Res = http.ServerResponse;
+/** What of the runtime the Settings routes use. */
+export type SettingsHost = Pick<Runtime, "house" | "bus" | "busyWith" | "config" | "displayName" | "holdForRestart" | "log" | "model" | "now" | "personas" | "plugins" | "settingsCardStaged" | "sha" | "upAt">;
 
 /** A process that has run less than this long is not restarted from the page: a start that has not lasted a minute counts as a failed one (src/config-apply.ts), and the launcher of an update counts it too. */
 export const MIN_UPTIME_MS = 120_000;
@@ -82,9 +86,6 @@ export const LOCAL_SERVERS = [
 	{ label: "Ollama", base_url: "http://127.0.0.1:11434/v1" },
 ] as const;
 
-/** A key file's name: a file in ~/.config/bots, no folder (as the openai provider's key_file). */
-const KEY_FILE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
-
 /** How long an answer from GitHub about the latest release is reused. */
 const UPDATE_CHECK_MS = 10 * 60_000;
 
@@ -124,10 +125,6 @@ export type Helpers = {
 	hooks: SettingsHooks;
 	/** The page's own token, so a model key that is the token is refused. */
 	token?: string;
-	json(res: Res, status: number, body: unknown, headers?: Record<string, string>): void;
-	readRaw(req: http.IncomingMessage, max: number, timeoutMs?: number): Promise<Buffer>;
-	/** A browser on this computer, or the owner's own device on its tailnet (fromOwnerDevice in web.ts). */
-	fromOwnerDevice(config: Config, req: Pick<http.IncomingMessage, "headers" | "socket">): boolean;
 };
 
 /** A parser's sentence without the file it names, for the page. */
@@ -154,6 +151,8 @@ export function settingsWrites(h: Helpers) {
 	const folders = hooks.folders ?? foldersOf(config.house, CHECKOUT);
 	/** What the owner looked at, by choice: the hash of the folder and the name its plugin gave, until it is added or 30 minutes pass. */
 	const looked = new Map<string, { hash: string; name: string; at: number }>();
+	/** The key files the Model form wrote since this process started: List models may send their keys before bots.yaml names them. */
+	const wroteKeys = new Set<string>();
 	let writing = false;
 	let restarting = false;
 	const at: number[] = [];
@@ -171,24 +170,13 @@ export function settingsWrites(h: Helpers) {
 	 * The guards every write shares, in order, then the handler with the parsed body. The handler's answer is `{status, body}`. Returns after the
 	 * answer is sent. 403 comes before anything that reads the request, as on the Apps routes.
 	 */
-	async function guarded(r: Runtime, req: http.IncomingMessage, res: Res, keys: string[], run: (body: Body) => Promise<{ status: number; body: unknown }>): Promise<void> {
-		const reply = (status: number, body: unknown) => h.json(res, status, body, { "cache-control": "no-store" });
+	async function guarded(r: SettingsHost, req: http.IncomingMessage, res: Res, keys: string[], run: (body: Body) => Promise<{ status: number; body: unknown }>): Promise<void> {
+		const reply = (status: number, body: unknown) => json(res, status, body, { "cache-control": "no-store" });
 		const refuse = (status: number, message: string, extra: Body = {}) => reply(status, { error: message, ...extra });
-		if (!h.fromOwnerDevice(config, req)) return refuse(403, `Settings are changed on the computer bots runs on, or from your own devices through Tailscale Serve. Open http://127.0.0.1:${config.port}/#/settings there.`);
-		if ((req.headers["content-type"] ?? "").split(";")[0].trim().toLowerCase() !== "application/json") return refuse(415, "The request must be JSON.");
-		let raw: Buffer;
-		try {
-			raw = await h.readRaw(req, BODY_MAX, READ_MS);
-		} catch (err) {
-			return (err as { status?: number }).status === 408 ? refuse(408, "The request body did not arrive in time.") : refuse(413, "The request is too large.");
-		}
-		let body: unknown;
-		try {
-			body = JSON.parse(raw.toString("utf8"));
-		} catch {
-			return refuse(400, "The body is not valid JSON.");
-		}
-		if (!body || typeof body !== "object" || Array.isArray(body)) return refuse(400, "The body must be a JSON object.");
+		if (!fromOwnerDevice(config, req)) return refuse(403, `Settings are changed on the computer bots runs on, or from your own devices through Tailscale Serve. Open http://127.0.0.1:${config.port}/#/settings there.`);
+		const read = await jsonOf(req, { max: BODY_MAX, ms: READ_MS, type: true, object: true });
+		if (!read.ok) return refuse(read.status, read.error);
+		const body = read.value as Body;
 		const got = Object.keys(body);
 		const extra = got.filter((k) => !keys.includes(k));
 		if (extra.length) return refuse(400, `The body takes ${keys.map((k) => `"${k}"`).join(", ")}, not ${extra.map((k) => `"${k.slice(0, 40)}"`).join(", ")}.`);
@@ -208,7 +196,7 @@ export function settingsWrites(h: Helpers) {
 	const copy = hooks.copy ?? copyOf();
 	let checked: { view: UpdateView; at: number } | undefined;
 	/** The update card: what runs, and the latest release when it was asked for (by the Check button or `bots update`), cached for ten minutes. */
-	async function updateState(r: Runtime, ask: boolean): Promise<UpdateView> {
+	async function updateState(r: SettingsHost, ask: boolean): Promise<UpdateView> {
 		if (ask && (!checked || r.now() - checked.at > UPDATE_CHECK_MS || checked.view.error)) checked = { view: await checkView(copy, hooks.fetch, () => new Date(r.now()), undefined, r.house.root), at: r.now() };
 		// The Go back check is the house's own, read each time: a start of a newer version can change it.
 		const here = updateView(copy, undefined, r.house.root);
@@ -216,7 +204,7 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** POST /api/settings/update {to}: downloads a release beside this one, switches to it and restarts, as Apply and restart does. */
-	async function update(r: Runtime, req: http.IncomingMessage, res: Res): Promise<void> {
+	async function update(r: SettingsHost, req: http.IncomingMessage, res: Res): Promise<void> {
 		return guarded(r, req, res, ["to"], async (b) => {
 			if (b.to !== undefined && b.to !== null && typeof b.to !== "string") return { status: 400, body: { error: 'The body must be {"to": null} or {"to": "v1.2.3"}.' } };
 			if (copy.kind !== "installed") return { status: 409, body: { error: (await updateState(r, false)).why_not } };
@@ -250,7 +238,7 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** Why the process cannot be restarted from the page right now, or undefined. Checked before anything is written. */
-	function refusal(r: Runtime): string | undefined {
+	function refusal(r: SettingsHost): string | undefined {
 		// From when bots reported up, as the deploy watcher's stable window is, not from the constructor: init can take a while.
 		if (r.upAt === undefined || r.now() - r.upAt < MIN_UPTIME_MS) return "bots started a moment ago; try again in a minute.";
 		const busy = r.busyWith();
@@ -262,7 +250,7 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** The checks a start makes on a candidate, by the functions a start uses: its config, its model, and the plugin refusal against what is loaded now. */
-	function validate(r: Runtime, text: string): string | undefined {
+	function validate(r: SettingsHost, text: string): string | undefined {
 		let cfg: Config;
 		try {
 			cfg = parseConfig(text, config.house, process.env);
@@ -278,7 +266,7 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** A key of the candidate that no loaded plugin claims, or a claimed key its plugin refuses: the start would refuse it too. An offered plugin's key is checked by its own parse, as its start will. */
-	function claimsOf(cfg: Config, r: Runtime): string | undefined {
+	function claimsOf(cfg: Config, r: SettingsHost): string | undefined {
 		const why = claimRefusal(claimable(cfg), r.plugins);
 		if (why) return plain(why);
 		const c = claimable(cfg);
@@ -304,6 +292,26 @@ export function settingsWrites(h: Helpers) {
 		return undefined;
 	}
 
+	/** Every key file bots.yaml names, as this process runs it and as staged: the models' and each plugin's key_file settings. */
+	function keyFilesNamed(r: SettingsHost): Set<string> {
+		const out = new Set<string>();
+		const add = (cfg: Config) => {
+			for (const m of cfg.models) if (m.keyFile) out.add(m.keyFile);
+			for (const f of plugged(r).filter((x) => x.kind === "key_file")) {
+				const v = f.path.reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), cfg.extra ?? {});
+				if (typeof v === "string") out.add(v.trim());
+			}
+		};
+		add(r.config);
+		const from = base();
+		if (!("error" in from)) {
+			try {
+				add(parseConfig(from.text, config.house, process.env));
+			} catch {}
+		}
+		return out;
+	}
+
 	/** What the page's edits start from: the staged candidate when there is a fresh one, else bots.yaml. A candidate made from a file that has changed since is stale. */
 	function base(): { text: string; fileSha: string; baseSha: string; cand?: Candidate } | { error: string; stale?: true } {
 		let file: ReturnType<typeof readYaml>;
@@ -327,19 +335,19 @@ export function settingsWrites(h: Helpers) {
 	};
 
 	/** What a staged text changes against bots.yaml as it is, in words: read from the two files, never from what the candidate's record says. */
-	function labelsOf(r: Runtime, text: string, file = readConfigText(config.house)): string[] {
+	function labelsOf(r: SettingsHost, text: string, file = readConfigText(config.house)): string[] {
 		const both = parsed(file, text);
 		return both ? changeLabels(both[0], both[1], plugged(r)) : [];
 	}
 
 	const ready = async (): Promise<void> => void (await bundledOffers());
-	const offered = (r: Runtime): Offer[] => offeredNow(r.plugins, r.config.pluginsOff);
+	const offered = (r: SettingsHost): Offer[] => offeredNow(r.plugins, r.config.pluginsOff);
 
 	/** The settings the page writes: the plugins that run now, and the bundled ones it offers. */
-	const plugged = (r: Runtime): PluginField[] => settingFields(r.plugins, r.config.pluginsOff);
+	const plugged = (r: SettingsHost): PluginField[] => settingFields(r.plugins, r.config.pluginsOff);
 
 	/** A sentence when `text` differs from `current` in a key this page does not write (bind, port, allowed_hosts, mcp_config, model.compat ...), else undefined. */
-	function outsideThePage(r: Runtime, current: string, text: string): string | undefined {
+	function outsideThePage(r: SettingsHost, current: string, text: string): string | undefined {
 		const both = parsed(current, text);
 		if (!both) return "The staged file does not read as bots.yaml.";
 		// A change of provider removes the old one's hand-written keys with it: that removal is the page's too.
@@ -360,7 +368,7 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** Applies `ops` to what is staged (or bots.yaml) and stages the result: the checks a start makes first, bots.yaml never touched. */
-	async function stage(r: Runtime, ops: readonly Op[], confirm: boolean): Promise<{ status: number; body: unknown }> {
+	async function stage(r: SettingsHost, ops: readonly Op[], confirm: boolean): Promise<{ status: number; body: unknown }> {
 		const b = base();
 		if ("error" in b) return { status: 409, body: b };
 		let out: { text: string; lost: string[]; changed: Op[] };
@@ -391,11 +399,11 @@ export function settingsWrites(h: Helpers) {
 		if (b.cand && out.text === b.cand.text) return { status: 200, body: { staged: true, already: true, version: b.fileSha, candidate: b.cand.candidate_sha, changes: labelsOf(r, b.cand.text, file) } };
 		const changes = labelsOf(r, out.text, file);
 		writeCandidate(config.house, out.text, b.baseSha, changes, new Date(r.now()).toISOString());
-		return { status: 200, body: { staged: true, version: b.fileSha, candidate: sha(out.text), changes } };
+		return { status: 200, body: { staged: true, version: b.fileSha, candidate: sha256(out.text), changes } };
 	}
 
 	/** POST /api/settings/restart {version, candidate}: writes the staged candidate over bots.yaml and ends the process for its supervisor to start again. */
-	async function restart(r: Runtime, req: http.IncomingMessage, res: Res): Promise<void> {
+	async function restart(r: SettingsHost, req: http.IncomingMessage, res: Res): Promise<void> {
 		return guarded(r, req, res, ["version", "candidate"], async (b) => {
 			if (typeof b.version !== "string" || typeof b.candidate !== "string") return { status: 400, body: { error: 'The body must be {"version": ..., "candidate": ...}.' } };
 			const cand = readCandidate(config.house);
@@ -442,7 +450,7 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** The fields as the page shows them: what the file will make of them at the next start (the staged text when there is some), beside what runs now. */
-	function fields(r: Runtime) {
+	function fields(r: SettingsHost) {
 		const from = base();
 		if ("error" in from) return { error: from.error, fields: null };
 		let cfg: Config;
@@ -492,7 +500,7 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** The loaded plugins' settings by plugin, for the General tab: each field's value as staged (or in the file) and as it runs now. */
-	function pluginSections(r: Runtime, cfg: Config) {
+	function pluginSections(r: SettingsHost, cfg: Config) {
 		const at = (extra: Record<string, unknown> | undefined, f: PluginField): unknown => {
 			const v = f.path.reduce<unknown>((o, k) => (o && typeof o === "object" && !Array.isArray(o) ? (o as Record<string, unknown>)[k] : undefined), extra ?? {});
 			return v === undefined || (v !== null && typeof v === "object") ? null : v;
@@ -511,8 +519,8 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** The `edit` block of GET /api/settings. Reads only. */
-	function editView(r: Runtime, req: http.IncomingMessage) {
-		const local = h.fromOwnerDevice(config, req);
+	function editView(r: SettingsHost, req: http.IncomingMessage) {
+		const local = fromOwnerDevice(config, req);
 		const file = currentSha(config.house);
 		const cand = readCandidate(config.house);
 		const marker = readMarker(config.house);
@@ -553,7 +561,7 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** The plugins bots.yaml lists now, as the staged text (or the file) writes them: each spec as written and the folder it resolves to. */
-	function listedNow(r: Runtime, key: FolderList = "plugins"): { spec: string; abs: string }[] {
+	function listedNow(r: SettingsHost, key: FolderList = "plugins"): { spec: string; abs: string }[] {
 		const from = base();
 		const text = "error" in from ? readConfigText(config.house) : from.text;
 		let list: unknown;
@@ -567,22 +575,20 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** The folders `plugins_off:` names now, as the staged text (or the file) has them. */
-	const offNow = (r: Runtime) => listedNow(r, "plugins_off");
+	const offNow = (r: SettingsHost) => listedNow(r, "plugins_off");
 
 	/** Every folder bots.yaml already knows: listed, off, a bundled plugin running now, or a model provider (always on). The picker offers none of them. */
-	const known = (r: Runtime) => new Set([...PROVIDER_DIRS.map(realOr), ...listedNow(r).map((l) => realOr(l.abs)), ...offNow(r).map((l) => realOr(l.abs)), ...(r.config.plugins ?? []), ...r.plugins.report.flatMap((p) => (p.path ? [p.path] : []))]);
+	const known = (r: SettingsHost) => new Set([...PROVIDER_DIRS.map(realOr), ...listedNow(r).map((l) => realOr(l.abs)), ...offNow(r).map((l) => realOr(l.abs)), ...(r.config.plugins ?? []), ...r.plugins.report.flatMap((p) => (p.path ? [p.path] : []))]);
 
 	/** The picker, for the edit block: choices only, no plugin code run and no folder read beyond its names. */
-	function pickerView(r: Runtime) {
+	function pickerView(r: SettingsHost) {
 		const listed = known(r);
 		return offers(folders, config.house, listed).map((o) => ({ source: o.source, label: o.label, path: tilde(o.path, home), usable: o.usable, why: o.why, choices: o.choices }));
 	}
 
 	/** The personas that would lose tools if the plugin `name` went, with the tools. */
-	function holders(r: Runtime, name: string) {
+	function holders(r: SettingsHost, name: string) {
 		const mine = new Set([...r.plugins.catalog].filter(([, d]) => d.plugin === name).map(([t]) => t));
-		// The tasks plugin gives the core's `tasks` opt-in.
-		if (name === "tasks") mine.add("tasks");
 		return [...r.personas.personas.values()].flatMap((p) => {
 			const tools = [...p.tools, ...(p.workers?.tools ?? [])].filter((t, i, a) => mine.has(t) && a.indexOf(t) === i);
 			return tools.length ? [{ persona: p.id, name: r.displayName(p.id), tools }] : [];
@@ -590,7 +596,7 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** POST /api/settings/plugins/look {choice, confirm: "run"}: runs the folder's plugin once in a child process and says what it gives. The only call that runs plugin code. */
-	async function look(r: Runtime, req: http.IncomingMessage, res: Res): Promise<void> {
+	async function look(r: SettingsHost, req: http.IncomingMessage, res: Res): Promise<void> {
 		return guarded(r, req, res, ["choice", "confirm"], async (b) => {
 			if (b.confirm !== "run") return { status: 409, body: { error: "Say you want to run it first: this runs the plugin's code once." } };
 			const listed = known(r);
@@ -617,7 +623,7 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	/** POST /api/settings/plugins {action: "add", choice, hash, confirm: "<name>"} | {action: "remove" | "off", spec, confirm?: true} | {action: "on", spec}. */
-	async function plugins(r: Runtime, req: http.IncomingMessage, res: Res): Promise<void> {
+	async function plugins(r: SettingsHost, req: http.IncomingMessage, res: Res): Promise<void> {
 		return guarded(r, req, res, ["action", "choice", "hash", "spec", "confirm"], async (b) => {
 			if (b.action === "add") {
 				const listed = known(r);
@@ -707,7 +713,7 @@ export function settingsWrites(h: Helpers) {
 		return ops;
 	}
 
-	async function handle(r: Runtime, req: http.IncomingMessage, res: Res, method: string, route: string): Promise<boolean> {
+	async function handle(r: SettingsHost, req: http.IncomingMessage, res: Res, method: string, route: string): Promise<boolean> {
 		if (method !== "POST") return false;
 		await ready();
 		if (route === "/api/settings/restart") {
@@ -772,20 +778,18 @@ export function settingsWrites(h: Helpers) {
 			await guarded(r, req, res, ["file", "key"], async (b) => {
 				const file = typeof b.file === "string" ? b.file.trim() : "";
 				const key = typeof b.key === "string" ? b.key.trim() : "";
-				if (!KEY_FILE.test(file) || ["token", "connections.json", "store.key"].includes(file.toLowerCase())) return { status: 400, body: { error: "The key file's name is letters, digits, dots, dashes and underscores, and not token, connections.json or store.key." } };
+				if (!isKeyFileName(file)) return { status: 400, body: { error: `The key file's name must be ${KEY_FILE_RULE}.` } };
 				if (!key || key.length > 4096 || /[\s\0-\x1f\x7f]/.test(key)) return { status: 400, body: { error: "Paste the key alone: no spaces or line breaks, at most 4096 characters." } };
 				if (h.token && key === h.token) return { status: 400, body: { error: "That is this page's own access token, not the model's key." } };
 				const dir = path.join(home, ".config", "bots");
 				try {
 					ensureOwnDir(dir, (l) => r.log(l));
-					const tmp = path.join(dir, `.${file}.${process.pid}.tmp`);
-					fs.rmSync(tmp, { force: true });
-					fs.writeFileSync(tmp, `${key}\n`, { mode: 0o600 });
-					fs.renameSync(tmp, path.join(dir, file));
+					writeAtomic(path.join(dir, file), `${key}\n`, { mode: 0o600 });
 				} catch (err) {
 					r.log(`WARN the model's key file ${file} was not written: ${(err as NodeJS.ErrnoException).code ?? "error"}`);
 					return { status: 500, body: { error: `The key could not be saved in ~/.config/bots/${file}. Nothing was changed.` } };
 				}
+				wroteKeys.add(file);
 				r.log(`INFO the model's key file ${file} was written from Settings`);
 				return { status: 200, body: { saved: true, file } };
 			});
@@ -806,7 +810,8 @@ export function settingsWrites(h: Helpers) {
 				}
 				if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password || url.search || url.hash) return { status: 400, body: { error: "The address starts with http:// or https:// and has no user name, query or #." } };
 				const keyFile = typeof b.key_file === "string" && b.key_file.trim() ? b.key_file.trim() : undefined;
-				if (keyFile && !KEY_FILE.test(keyFile)) return { status: 400, body: { error: "The key file's name is letters, digits, dots, dashes and underscores." } };
+				// Only a key file bots.yaml names (as it runs or as staged) or one this page wrote: a key goes to the address the request names.
+				if (keyFile && (!isKeyFileName(keyFile) || !(wroteKeys.has(keyFile) || keyFilesNamed(r).has(keyFile)))) return { status: 400, body: { error: `${keyFile} is not a key file bots.yaml names: paste the key, so the page saves it, then list the models.` } };
 				const base = `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
 				if (keyOverPlainHttp({ baseUrl: base, keyFile })) return { status: 400, body: { error: KEY_OVER_HTTP } };
 				const out = await (hooks.listModels ?? listModels)(base, keyFile, { ...process.env, HOME: home });

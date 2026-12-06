@@ -1,6 +1,6 @@
 // Speech out of the voice server: POST <base_url>/audio/speech with the voice model's id, answered with a 24 kHz PCM16 WAV. Used to speak a persona's reply
 // directly, with no realtime model in between. Every call has a timeout; a failure is a code and a plain sentence, never the server's own text.
-import { keyOverPlainHttp } from "../../src/model.ts";
+import { keyOverPlainHttp } from "../../src/plugin-util.ts";
 import { voiceKey, type VoiceSettings } from "./config.ts";
 
 /** The realtime model and its speech endpoint speak and listen at this rate, in 16-bit mono. */

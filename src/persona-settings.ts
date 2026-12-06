@@ -7,9 +7,8 @@ import { isDeepStrictEqual } from "node:util";
 import { parseDuration, type LimitDefaults } from "./config.ts";
 import { PERSONA, split, type House } from "./house.ts";
 import { ADMIN, loadPersona, type McpCheck, type Persona } from "./persona.ts";
-import { EditRefused, FileChanged, planValueSplice, readPersonaForEdit, readRefusal, verifiedChange, writePersona } from "./persona-edit.ts";
-import { yamlNodes } from "./proposal.ts";
-import type { Answer } from "./tool-toggles.ts";
+import { editableFrontmatter, EditRefused, FileChanged, planValueSplice, readPersonaForEdit, readRefusal, verifiedChange, writePersona } from "./persona-edit.ts";
+import type { Answer } from "./setup-log.ts";
 
 export type PersonaSettingsEnv = {
 	house: House;
@@ -160,13 +159,7 @@ function holds(key: Exclude<Key, "instructions">, value: unknown, p: Persona): b
  */
 export function withSettings(raw: string, set: Partial<Record<Key, unknown>>, load: (text: string) => Persona): { text: string; persona: Persona; changed: Key[] } {
 	const refuse = (reason: string, sentence: string) => new EditRefused(reason, sentence);
-	let yaml: string;
-	try {
-		yaml = split(raw).yaml;
-	} catch {
-		throw refuse("split", "Its setup is written in a way this page cannot change without touching other lines. Ask Admin to make the change.");
-	}
-	if (yamlNodes(yaml)) throw refuse("anchors", "Its setup uses a YAML anchor, alias, tag or merge key, which this page does not change. Ask Admin to make the change.");
+	const { eol } = editableFrontmatter(raw);
 	let text = raw;
 	let persona: Persona | undefined;
 	const changed: Key[] = [];
@@ -192,7 +185,6 @@ export function withSettings(raw: string, set: Partial<Record<Key, unknown>>, lo
 		if (HIDDEN.test(v.replace(/\r\n/g, "\n"))) throw refuse("value", "The instructions hold a hidden or control character. Take it out and save again.");
 		if (!v.trim()) throw refuse("value", "The instructions cannot be empty: they are what it is told it is.");
 		const { body } = split(text);
-		const eol = text.startsWith("---\r\n") ? "\r\n" : "\n";
 		// A blank line under the closing --- stays: the page shows the text without it.
 		let next = (/^\r?\n/.test(body) ? "\n" : "") + v.replace(/\r\n/g, "\n").replace(/^\n+/, "").replace(/\s+$/, "") + "\n";
 		if (eol === "\r\n") next = next.replace(/\n/g, "\r\n");

@@ -167,7 +167,7 @@ function setup(f: Fake, yaml = `build_repo: ${GH_URL}\n`) {
 }
 
 function queued(house: House, extra: Partial<Build> = {}): Build {
-	const b: Build = { id: "01KBUILD0000000000000000AA", persona: "builder", run: "01KRUN", title: "Add a comment explaining HIDDEN", brief: "Add a one-line comment to src/text.ts explaining HIDDEN.", state: "queued", created: new Date().toISOString(), ...extra };
+	const b: Build = { id: "01KBUILD0000000000000000AA", persona: "builder", run: "01KRUN", asked: { from: house.owner.id, trusted: true, tainted: false, browsed: false }, title: "Add a comment explaining HIDDEN", brief: "Add a one-line comment to src/text.ts explaining HIDDEN.", state: "queued", created: new Date().toISOString(), ...extra };
 	writeBuild(house, b);
 	return b;
 }
@@ -272,6 +272,32 @@ test("happy path: prepare, a sandboxed agent commits, checks pass, bots/* is pus
 	assert.deepEqual(tx.at(-1), { type: "idle", outcome: "succeeded" });
 });
 
+test("a build a run asked for that was not trusted, read outside text or opened a page is a draft, and the body's first line says so", async () => {
+	for (const [asked, why] of [
+		[{ trusted: false, tainted: false, browsed: false }, "it was not trusted"],
+		[{ trusted: true, tainted: true, browsed: true }, "it read outside text, it opened a web page"],
+		[undefined, "what started it is not on record"],
+	] as const) {
+		const f: Fake = { calls: [] };
+		const { house, env } = setup(f);
+		const b = queued(house, asked ? { asked: { from: "other", ...asked } } : {});
+		// A build from before the stamp.
+		if (!asked) {
+			delete b.asked;
+			writeBuild(house, b);
+		}
+		const out = await runBuild(b, env, never);
+		assert.equal(out.state, "done", out.error);
+		assert.equal(out.draft, true, why);
+		const create = ran(f, "gh", "create")[0];
+		assert.ok(create.args.includes("--draft"), why);
+		const first = create.args[create.args.indexOf("--body") + 1].split("\n")[0];
+		assert.match(first, asked ? /^builder asked for this build \(\w+\) in run 01KRUN, started by other: / : /; what started that run is not on record\.$/);
+		if (asked?.tainted) assert.match(first, /: trusted, read outside text, opened a web page\.$/);
+		assert.ok(delivered(house, "builder")[0].body.includes(`draft, the run that asked: ${why}`), delivered(house, "builder")[0].body);
+	}
+});
+
 test("failing checks open a draft pull request; no commits push nothing", async () => {
 	const f: Fake = { calls: [], tests: false };
 	const { house, env } = setup(f);
@@ -297,8 +323,37 @@ test("failing checks open a draft pull request; no commits push nothing", async 
 	assert.equal(readDay(s2.house.runsDir(), localDate(Date.now()))[0].status, "failed");
 });
 
+test("the build tool stamps what the run that asked was on the build", async () => {
+	const house = makeHouse({ builder: BUILDER });
+	const run = { runId: "RUN2", hop: 0, priority: "message", origin: { from: house.owner.id, hop: 0, quote: "x", via: "voice" }, trusted: true, tainted: true, browsed: true };
+	const id = /Requested build ([0-9A-Z]{26})/.exec(await direct(house, "builder", run).call("build", { title: "t", brief: "b" }))![1];
+	assert.deepEqual(readBuild(house, id)!.asked, { from: house.owner.id, via: "voice", trusted: true, tainted: true, browsed: true });
+});
+
+test("what tools run on checkout is refused anywhere in the path, case folded; names that only look alike are not", () => {
+	const e = (p: string) => ({ oldMode: "000000", newMode: "100644", status: "A", path: p });
+	assert.deepEqual(
+		forbidden([".claude/settings.json", ".Claude/hooks/x.sh", ".mcp.json", "web/.vscode/settings.json", ".githooks/pre-commit", ".husky/pre-commit", ".envrc", "mise.toml", ".cursor/mcp.json", ".devcontainer/devcontainer.json", ".GitHub/workflows/x.yml"].map(e)),
+		[
+			".claude/settings.json (.claude runs on checkout)",
+			".Claude/hooks/x.sh (.Claude runs on checkout)",
+			".mcp.json (.mcp.json runs on checkout)",
+			"web/.vscode/settings.json (.vscode runs on checkout)",
+			".githooks/pre-commit (.githooks runs on checkout)",
+			".husky/pre-commit (.husky runs on checkout)",
+			".envrc (.envrc runs on checkout)",
+			"mise.toml (mise.toml runs on checkout)",
+			".cursor/mcp.json (.cursor runs on checkout)",
+			".devcontainer/devcontainer.json (.devcontainer runs on checkout)",
+			".GitHub/workflows/x.yml (.github/ is off limits)",
+		],
+	);
+	assert.deepEqual(forbidden(["src/claude.ts", "web/claude.tsx", "test/fixtures/x.claude", "src/envrc.ts"].map(e)), []);
+});
+
 test("what forces a draft and what is only named: the manifest, the lock file, .npmrc, tsconfig and deleted tests", () => {
 	const e = (status: string, p: string) => ({ oldMode: "100644", newMode: status === "D" ? "000000" : "100644", status, path: p });
+	assert.deepEqual(sensitive([e("M", "install/install.sh"), e("A", "install/new.sh"), e("M", "mac/build.sh"), e("M", "mac/Sources/App.swift")]), ["install/install.sh", "install/new.sh", "mac/build.sh"], "what the installer and the app build run forces a draft");
 	assert.deepEqual(sensitive([e("M", "package.json"), e("M", "package-lock.json"), e("A", "sub/dir/.npmrc"), e("M", "tsconfig.json"), e("D", "test/a.test.ts")]), ["package.json", "package-lock.json", "sub/dir/.npmrc", "tsconfig.json", "test/a.test.ts (deleted)"]);
 	assert.deepEqual(sensitive([e("M", "src/sandbox.ts"), e("M", "src/build.ts"), e("M", "test/a.test.ts"), e("A", "test/b.test.ts"), e("M", "sub/package.json")]), [], "src/ and changed or added tests do not force a draft");
 	assert.deepEqual(checkInputs([e("M", "package.json"), e("M", "tsconfig.json"), e("A", "test/b.test.ts"), e("M", "scripts/x.sh"), e("M", "src/a.ts")]), ["package.json", "tsconfig.json", "test/b.test.ts", "scripts/x.sh"]);
@@ -315,7 +370,8 @@ test("a changed package.json opens a draft whose first line warns; the report sa
 	const create = ran(f, "gh", "create")[0];
 	assert.ok(create.args.includes("--draft"));
 	const body = create.args[create.args.indexOf("--body") + 1];
-	assert.match(body.split("\n")[0], /^Warning: this draft touches package\.json\b/);
+	assert.match(body.split("\n")[0], /^builder asked for this build \(\w+\) in run 01KRUN, started by \w+: trusted, read nothing from outside, opened no web page\.$/);
+	assert.match(body.split("\n")[2], /^Warning: this draft touches package\.json\b/);
 	assert.match(body, /npm run typecheck: pass \(agent-modified: package\.json\)/);
 	assert.match(body, /npm test: pass \(agent-modified: package\.json\)/);
 	assert.match(delivered(house, "builder")[0].body, /draft, it touches package\.json/);
@@ -487,14 +543,14 @@ test("the pull request body without checks or summary", () => {
 });
 
 /** The tools called directly, with a fake durable api: the memo holds across a rerun, as it does after a crash. */
-function direct(house: House, who = "builder") {
+function direct(house: House, who = "builder", run: Record<string, unknown> = { runId: "RUN1", hop: 0, priority: "alex" }) {
 	const config = loadConfig(house.root, {});
 	const personas = () => ({ personas: new Map([["builder", { tools: ["build"] }], ["other", { tools: [] }]]) as never, errors: new Map() });
 	const tools = buildTools({ house, config, personas, log: () => {}, now: Date.now, model: "faux-1", recall: undefined as never, openWork: () => false, gate: gate(), budget: LEGACY_BUDGET, contextOf: undefined as never });
 	const store = new Map<string, unknown>();
 	const api = {
 		conversationId: 1,
-		snapshot: async (doc: unknown) => (doc === ConvDoc ? { kind: "persona", persona: who } : { current: { runId: "RUN1", hop: 0, priority: "alex" } }),
+		snapshot: async (doc: unknown) => (doc === ConvDoc ? { kind: "persona", persona: who } : { current: run }),
 		memo: async (name: string, ...rest: unknown[]) => {
 			if (rest.length === 2 && !store.has(name)) store.set(name, rest[0]);
 			return store.get(name);
@@ -528,6 +584,7 @@ test("build: the checks, one at a time house-wide, the daily cap and an exactly-
 	assert.equal(fs.readdirSync(path.join(house.runsDir(), "builds")).length, 1);
 	const b = readBuild(house, id)!;
 	assert.deepEqual([b.persona, b.run, b.state, b.title, b.priority], ["builder", "RUN1", "queued", "Add a comment", "message"]);
+	assert.deepEqual(b.asked, { from: "bots", trusted: false, tainted: false, browsed: false }, "a run with no origin is stamped as one nobody started and not trusted");
 
 	// One at a time house-wide.
 	assert.match(await call("build", { title: "another", brief }), new RegExp(`build ${id} for builder is still queued; one build at a time`));

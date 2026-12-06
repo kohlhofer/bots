@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { wakeBody } from "../src/browser-card.ts";
 import { sentences } from "../src/browser-page.ts";
-import { accept, type AcceptInput } from "../src/browser-trust.ts";
+import { accept, type AcceptInput } from "../src/browser-check.ts";
 import { capSentence, noteSentence, stopSentence } from "../src/browser-veto.ts";
 import { FormGone } from "../src/browser.ts";
 import type { Owner } from "../src/owner.ts";

@@ -90,13 +90,13 @@ test("a worker keeps the fixed 40 turns, not its parent's", async () => {
 
 test("what counts as an approval result: from bots, an mcp-result or a proposal's answer", () => {
 	const m = (from: string, kind: string, id = "x") => ({ meta: { id, from, to: "p", thread: "t", hop: 0, created: "", kind }, body: "", path: "" });
-	assert.ok(isApprovalResult(m("bots", "mcp-result", "mcp-result-mcp_1"), "alex"));
-	for (const a of ["approved", "rejected", "stale"]) assert.ok(isApprovalResult(m("bots", "notice", `${a}-${PROP}`), "alex"), a);
-	assert.ok(!isApprovalResult(m("chief", "mcp-result"), "alex"), "a persona's message is not one");
-	assert.ok(!isApprovalResult(m("chief", "notice", `approved-${PROP}`), "alex"));
-	assert.ok(!isApprovalResult(m("bots", "notice", "run-failed-01"), "alex"), "another notice is not one");
-	assert.ok(!isApprovalResult(m("bots", "notice", "approved-prop_short"), "alex"));
-	assert.ok(!isApprovalResult(m("bots", "message", `approved-${PROP}`), "alex"));
+	assert.ok(isApprovalResult(m("bots", "mcp-result", "mcp-result-mcp_1")));
+	for (const a of ["approved", "rejected", "stale"]) assert.ok(isApprovalResult(m("bots", "notice", `${a}-${PROP}`)), a);
+	assert.ok(!isApprovalResult(m("chief", "mcp-result")), "a persona's message is not one");
+	assert.ok(!isApprovalResult(m("chief", "notice", `approved-${PROP}`)));
+	assert.ok(!isApprovalResult(m("bots", "notice", "run-failed-01")), "another notice is not one");
+	assert.ok(!isApprovalResult(m("bots", "notice", "approved-prop_short")));
+	assert.ok(!isApprovalResult(m("bots", "message", `approved-${PROP}`)));
 });
 
 test("a card's outcome runs at Alex's priority past a full window; a look-alike is limited", async () => {
@@ -527,4 +527,22 @@ test("the stall guard on a Continue chain: the third stop with no successful too
 	assert.equal((await rt.answerApproval(cards[2].id, { decision: "once" })).status, 202);
 	await until(() => readLimit(house, cards[2].id)?.done === true && !rt.queue.isRunning("ops"), 10_000, "the third continue");
 	await rt.close();
+});
+
+test("a pending card that does not parse is moved aside and the owner told once, not dropped in silence", async () => {
+	const house = makeHouse({ ops: persona("Ops.") });
+	const pending = path.join(house.runsDir(), "proposals", "limit", "pending");
+	fs.mkdirSync(pending, { recursive: true });
+	fs.writeFileSync(path.join(pending, "limit_r1.json"), '{"kind":"continue",');
+	const { rt } = await openRuntime(house, many(answers));
+	rt.start();
+	await until(() => fs.readdirSync(house.inbox(house.owner.id)).some((n) => n.startsWith("corrupt-")), 5000, "the notice");
+	const names = fs.readdirSync(pending);
+	assert.ok(!names.includes("limit_r1.json") && names.some((n) => n.startsWith("limit_r1.json.corrupt-")), "kept beside under a new name");
+	assert.deepEqual(readPendingLimits(house), []);
+	const notice = fs.readdirSync(house.inbox(house.owner.id)).filter((n) => n.startsWith("corrupt-"));
+	assert.equal(notice.length, 1);
+	assert.match(fs.readFileSync(path.join(house.inbox(house.owner.id), notice[0]), "utf8"), /runs\/proposals\/limit\/pending\/limit_r1\.json did not parse/);
+	await rt.close();
+	assert.equal(readLimit(house, "missing"), undefined, "a missing card is none");
 });

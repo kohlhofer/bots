@@ -139,6 +139,36 @@ export function readOwnSecret(p: string, warn: (line: string) => void, max = MAX
 	}
 }
 
+/** The files and folders bots itself keeps in ~/.config/bots that are not JSON: never a key file. Every JSON file there is bots's too. */
+const OWN_FILES: ReadonlySet<string> = new Set(["token", "store.key", "store", "secrets", "device-id"]);
+
+/**
+ * Whether `name` may be a key file's name (a model's, a plugin's server's): a plain file name in ~/.config/bots, no folder, never a `.json`
+ * file (the sign-ins, connections, push keys and plugin state are JSON) and never one of bots's own files there. Case does not matter: a Mac's
+ * disk ignores it.
+ */
+export function isKeyFileName(name: string): boolean {
+	const n = name.toLowerCase();
+	return /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name) && !n.endsWith(".json") && !n.endsWith(".tmp") && !OWN_FILES.has(n);
+}
+
+/** What a refused key file name is told. */
+export const KEY_FILE_RULE = "a plain file name in ~/.config/bots/ (letters, digits, dots, dashes and underscores, no folder), not a .json file and not token, store.key, store, secrets or device-id";
+
+/** Each line said once per process: a key is read on every call, and a refused file would otherwise fill the log. */
+const said = new Set<string>();
+export const sayOnce = (line: string): void => {
+	if (said.has(line)) return;
+	said.add(line);
+	console.error(line);
+};
+
+/** A key file's key, read through readOwnSecret's checks and trimmed; undefined when there is none. A name isKeyFileName refuses throws. */
+export function readKeyFile(name: string, env: NodeJS.ProcessEnv, warn: (line: string) => void): string | undefined {
+	if (!isKeyFileName(name)) throw new Error(`${name} is not a key file's name: it must be ${KEY_FILE_RULE}`);
+	return readOwnSecret(path.join(env.HOME ?? "/", ".config", "bots", name), warn)?.trim() || undefined;
+}
+
 /**
  * The folder the owner's secrets sit in (`~/.config/bots`): made with mode 0700 when missing; a link or a folder of another user throws;
  * one of the owner's that others may open is set to 0700, and `warn` says so.

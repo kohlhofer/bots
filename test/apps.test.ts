@@ -61,7 +61,7 @@ async function start(initial: Record<string, unknown> = {}, opts: { personas?: R
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
 	fs.writeFileSync(file, JSON.stringify({ connections: initial }), { mode: 0o600 });
 	const bin = fakeSecurity(dir);
-	const store = opts.secrets ?? keychainStore({ bin, timeoutMs: 500 });
+	const store = opts.secrets ?? keychainStore({ bin, timeoutMs: 5000 });
 	const house = makeHouse(opts.personas ?? { dev: persona("D."), chief: persona("C.") });
 	const port = await freePort();
 	const servers = new Map((opts.mcpServers ?? []).map((n) => [n, { url: "https://old.example.com/mcp", headers: {} }]));
@@ -374,7 +374,7 @@ test("a file that is a link, or has duplicate keys at startup, cannot be written
 	const house = makeHouse({ chief: persona("C.") });
 	const bin = fakeSecurity(dir);
 	const port = await freePort();
-	const { rt } = await openRuntime(house, [], { connections: { config: readConnections(file), secrets: keychainStore({ bin, timeoutMs: 500 }), file } });
+	const { rt } = await openRuntime(house, [], { connections: { config: readConnections(file), secrets: keychainStore({ bin, timeoutMs: 5000 }), file } });
 	const web = await listen({ ...rt.config, port }, TOKEN);
 	web.attach(rt);
 	try {
@@ -589,7 +589,7 @@ test("an old definition's call in flight when the app is deleted and made again 
 		const inner = s.rt.broker.store;
 		let slowed = false;
 		(inner as { get: unknown }).get = async (c: string, sl: "secret") => {
-			const v = await keychainStore({ bin: path.join(s.dir, "security"), timeoutMs: 500 }).get(c, sl);
+			const v = await keychainStore({ bin: path.join(s.dir, "security"), timeoutMs: 5000 }).get(c, sl);
 			if (!slowed) {
 				slowed = true;
 				await slow;

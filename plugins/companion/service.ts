@@ -30,9 +30,12 @@ export type CompanionOpts = {
 type Timing = { helloMs: number; pingMs: number; deadMs: number; houseMs: number; idleMs: number; openMs: number };
 const TIMING: Timing = { helloMs: 5000, pingMs: 30_000, deadMs: 90_000, houseMs: 30_000, idleMs: 3 * 60_000, openMs: 10_000 };
 
-/** Connections at once, said hello or not; refused tokens from one address in a minute before it waits out the minute. */
+/** Connections at once, said hello or not; of those, ones from one address that have not said hello yet; refused tokens and silent
+ * connections from one address in a minute before it waits out the minute; addresses whose failures are remembered at once. */
 const MAX_SOCKETS = 16;
+export const MAX_UNKNOWN_PER_IP = 4;
 const MAX_FAILURES = 10;
+const MAX_FAILING_IPS = 1000;
 /** A device's own JSON frames are small; its audio comes in pieces of 40 ms. */
 const MAX_DEVICE_JSON = 8 * 1024;
 
@@ -124,13 +127,23 @@ export class CompanionService implements PluginService {
 		const ip = socket.remoteAddress ?? "?";
 		const now = this.env.now();
 		const fails = (this.failures.get(ip) ?? []).filter((t) => now - t < 60_000);
-		if (this.closed || this.conns.size >= MAX_SOCKETS || fails.length >= MAX_FAILURES) {
+		const unknown = [...this.conns].filter((o) => !o.device && o.ip === ip).length;
+		if (this.closed || this.conns.size >= MAX_SOCKETS || unknown >= MAX_UNKNOWN_PER_IP || fails.length >= MAX_FAILURES) {
 			socket.destroy();
 			return;
 		}
 		socket.setNoDelay(true);
 		socket.setKeepAlive(true, 20_000);
-		const c: Conn = { socket, lastIn: now, ip, hello: setTimeout(() => socket.destroy(), this.t.helloMs) };
+		// A socket that never says hello holds a slot: it counts as a refused token.
+		const c: Conn = {
+			socket,
+			lastIn: now,
+			ip,
+			hello: setTimeout(() => {
+				this.failed(ip);
+				socket.destroy();
+			}, this.t.helloMs),
+		};
 		this.conns.add(c);
 		const reader = new FrameReader();
 		socket.on("data", (chunk) => {
@@ -143,7 +156,7 @@ export class CompanionService implements PluginService {
 			}
 			c.lastIn = this.env.now();
 			for (const f of frames) {
-				if (socket.destroyed) return;
+				if (socket.destroyed || socket.writableEnded) return;
 				if (f.type === JSON_FRAME) {
 					if (f.payload.length > MAX_DEVICE_JSON) return void socket.destroy();
 					let m: unknown;
@@ -173,11 +186,12 @@ export class CompanionService implements PluginService {
 			if (m.type !== "hello") return void c.socket.destroy();
 			const d = this.devices.check(m.token);
 			if (!d) {
-				const fails = (this.failures.get(c.ip) ?? []).filter((t) => this.env.now() - t < 60_000);
-				fails.push(this.env.now());
-				this.failures.set(c.ip, fails);
+				clearTimeout(c.hello);
+				this.failed(c.ip);
 				this.send(c, { type: "denied", said: "Pair me again in bots" });
-				c.socket.end();
+				// Closed both ways once the answer is out, or after a second: a device that keeps its side open holds no slot.
+				c.socket.end(() => c.socket.destroy());
+				setTimeout(() => c.socket.destroy(), 1000).unref();
 				return;
 			}
 			clearTimeout(c.hello);
@@ -220,6 +234,15 @@ export class CompanionService implements PluginService {
 		c.sent = JSON.stringify(view);
 		this.send(c, { type: "welcome", device: { id: c.device.id, name: c.device.name }, ...view });
 		c.voice?.watch();
+	}
+
+	/** One more refusal for an address; the oldest address is forgotten past MAX_FAILING_IPS. */
+	private failed(ip: string): void {
+		const now = this.env.now();
+		const fails = (this.failures.get(ip) ?? []).filter((t) => now - t < 60_000);
+		this.failures.delete(ip);
+		this.failures.set(ip, [...fails, now]);
+		if (this.failures.size > MAX_FAILING_IPS) this.failures.delete(this.failures.keys().next().value!);
 	}
 
 	private drop(c: Conn): void {

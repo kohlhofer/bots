@@ -38,8 +38,8 @@ export const BUILD_MAC_ONLY: string | false = process.platform !== "darwin" && "
 
 /** The plugin that gives a house the owner's six tools (plugins/local-tools). */
 export const LOCAL_TOOLS = path.join(import.meta.dirname, "..", "plugins", "local-tools");
-export { TASKS_DIR } from "../src/tasks-plugin.ts";
-import { TASKS_DIR } from "../src/tasks-plugin.ts";
+/** The tasks plugin: tasks and the Board (plugins/tasks). */
+export const TASKS_DIR = path.join(import.meta.dirname, "..", "plugins", "tasks");
 import { boardOf } from "../plugins/tasks/index.ts";
 import type { BoardHost } from "../plugins/tasks/board.ts";
 

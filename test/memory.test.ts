@@ -5,7 +5,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
-import { capDropped, droppedAll, droppedLines, KEEP_DAYS, KEEP_SNAPSHOTS, logMemoryChange, memoryChangesFile, readMemoryChanges, snapshotFile, TAIL_BYTES, writeSnapshot } from "../src/memory-log.ts";
+import { capDropped, droppedAll, KEEP_DAYS, KEEP_SNAPSHOTS, logMemoryChange, memoryChangesFile, readMemoryChanges, snapshotFile, TAIL_BYTES, writeSnapshot } from "../src/memory-log.ts";
 import { Recall } from "../src/recall.ts";
 import { callTools, makeHouse, message, openRuntime, persona, sleep, until } from "./helpers.ts";
 
@@ -116,7 +116,7 @@ test("recall finds a line dropped two rewrites ago, and returns one hit for a li
 	assert.equal(stable.length, 2, "memory.md and memory.prev.md, not one per snapshot or rewrite");
 });
 
-test("droppedLines: rephrased lines match by best line; recent, work and task lines are annotated; lost tokens flag a line", () => {
+test("dropped lines: rephrased lines match by best line; recent, work and task lines are annotated; lost tokens flag a line", () => {
 	const house = makeHouse({ ops: persona("Ops.") });
 	fs.mkdirSync(path.join(house.root, "work", "ops"), { recursive: true });
 	fs.writeFileSync(path.join(house.root, "work", "ops", "plan.md"), "plan");
@@ -136,7 +136,7 @@ test("droppedLines: rephrased lines match by best line; recent, work and task li
 		"- Mentions work/../secret.md in passing",
 	].join("\n");
 	const next = ["# Heading", "- Alex likes morning tea", "- Follow up on the vendor about invoices"].join("\n");
-	const d = droppedLines(house, old, next, now, open);
+	const d = capDropped(droppedAll(house, old, next, now, open));
 	const by = (needle: string) => d.find((x) => x.text.includes(needle));
 	assert.equal(by("tea in the morning"), undefined, "a rephrase is found by its best line");
 	assert.equal(by("the in on of"), undefined, "a line with no terms is skipped");
@@ -148,7 +148,7 @@ test("droppedLines: rephrased lines match by best line; recent, work and task li
 	assert.equal(by("Plan lives")?.keep, "work");
 	assert.equal(by("secret.md")?.keep, undefined, "a path with .. is no work file");
 	// The same line with the task kept in the new text is not flagged.
-	assert.equal(droppedLines(house, old, `${next}\n- Follow up on ${T} with the vendor about invoices`, now, open).some((x) => x.keep === "task"), false);
+	assert.equal(capDropped(droppedAll(house, old, `${next}\n- Follow up on ${T} with the vendor about invoices`, now, open)).some((x) => x.keep === "task"), false);
 });
 
 test("dropped is capped at about 12 KB of lines, each at most 300 bytes", () => {
@@ -205,7 +205,7 @@ test("capDropped puts an open-task line past the 40th first", () => {
 	const house = makeHouse({ ops: persona("Ops.") });
 	const T = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 	const old = [...Array.from({ length: 60 }, (_, i) => `- plain${i}word ${"filler ".repeat(40)}`), `- Follow up on ${T} soon`].join("\n");
-	const d = droppedLines(house, old, "- unrelated zebra", Date.now(), (id) => id === T);
+	const d = capDropped(droppedAll(house, old, "- unrelated zebra", Date.now(), (id) => id === T));
 	assert.equal(d[0].keep, "task");
 	assert.ok(d.length < 61);
 });

@@ -3,6 +3,7 @@
 // watches the house's events to tie runs and answers to requests: the run that took the request in, the runs a card's outcome or a hand-off's
 // answer woke for it, the cards those runs made, and every message they wrote to the owner. It is the voice desk's bookkeeping
 // (plugins/voice/desk.ts) without speech: an agent reads the whole answer, and may come back for it later, so requests are kept on disk.
+import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { PluginEvent, PluginMessage, RelayOpts } from "../../src/plugin-api.ts";
@@ -112,8 +113,9 @@ export class AgentDesk {
 		this.asks = this.asks.filter((a) => now - a.at < KEEP_MS).slice(-KEEP);
 		if (f) {
 			try {
-				fs.writeFileSync(`${f}.tmp`, JSON.stringify(this.asks));
-				fs.renameSync(`${f}.tmp`, f);
+				const tmp = `${f}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+				fs.writeFileSync(tmp, JSON.stringify(this.asks));
+				fs.renameSync(tmp, f);
 			} catch (err) {
 				this.deps.log(`WARN mcp-server: requests not saved: ${(err as Error).message}`);
 			}

@@ -4,10 +4,9 @@
 // quote is checked against the file it names, and one that the call's own arguments carry does not count. It can only spare a card in a run
 // that would otherwise be free but for what it read: never in a run someone else started, a continuous session, or a run that opened a page.
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
-import { isObj } from "./approval.ts";
-import { echoed, isBare, ownerWords, verifyQuote, type Entry, type RunLike } from "./browser-trust.ts";
+import { echoed, isBare, ownerWords, verifyQuote, type Entry, type RunLike } from "./browser-words.ts";
 import type { House } from "./house.ts";
-import { escapeControls } from "./text.ts";
+import { escapeControls, isObj } from "./text.ts";
 import { chargeTo } from "./spend.ts";
 
 /** Words checks per run: past this, every gated call of the run makes its card. */

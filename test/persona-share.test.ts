@@ -289,6 +289,13 @@ test("the routes: export as a zip with what was left out; import from a zip or a
 		assert.match(((await priv.json()) as { error: string }).error, /private, or the address is wrong/);
 		assert.match(((await (await post({ url: "http://github.com/o/r" })).json()) as { error: string }).error, /only an https address/);
 		assert.equal((await post({})).status, 400);
+		// Only JSON, so a cross-site form cannot post it, and at most 4 MB.
+		const text = await fetch(`http://127.0.0.1:${port}/api/personas/import`, { method: "POST", headers: { "content-type": "text/plain", authorization: `Bearer ${TOKEN}` }, body: JSON.stringify({ zip: ex.zip }) });
+		assert.equal(text.status, 415);
+		const big = await post({ zip: "A".repeat(4 * 1024 * 1024) });
+		assert.equal(big.status, 413);
+		assert.equal(((await big.json()) as { error: string }).error, "The request is too large.");
+		assert.equal((await call("/api/personas/import", { method: "POST", body: "{" })).status, 400);
 	} finally {
 		await w.close();
 		await rt.close();

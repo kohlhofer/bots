@@ -9,7 +9,7 @@
 // What it adds: start_task is accepted only from the first response of a real microphone turn; the model's own speech does not become a turn because audio
 // that may be the speaker's echo is cut from the head of a turn before the model hears it (echoSkip), every function call gets an output, an output that says
 // error is voiced, nothing the browser can read holds the model's key or the bots token, and an answer is delivered only after the page says it played.
-import { ulid } from "../../src/house.ts";
+import { ulid } from "../../src/plugin-util.ts";
 import type { Spoken, VoiceDesk } from "./desk.ts";
 import { RATE } from "./speech.ts";
 

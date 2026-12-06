@@ -5,6 +5,7 @@
 import { OpenAICompletionsCompatSchema } from "@earendil-works/pi-ai/providers/compat-schema";
 import { compile } from "@earendil-works/pi-schema";
 import type { Plugin, PluginProvider, ProviderEndpoint } from "../../src/plugin-api.ts";
+import { isKeyFileName, KEY_FILE_RULE } from "../../src/plugin-util.ts";
 
 export const KIND = "openai";
 /** The keys of a model entry this provider reads; the core reads name, kind, id, thinking, context_window, max_tokens and images. */
@@ -39,8 +40,7 @@ export function parseServer(raw: Readonly<Record<string, unknown>>, { file, at }
 	let keyFile: string | undefined;
 	if (own("key_file")) {
 		keyFile = str("key_file");
-		if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(keyFile)) bad("key_file", "must be a file name in ~/.config/bots/, no folder");
-		if (["token", "connections.json", "store.key"].includes(keyFile.toLowerCase())) bad("key_file", `must not be ${keyFile}: that file is not the model's key`);
+		if (!isKeyFileName(keyFile)) bad("key_file", `must be ${KEY_FILE_RULE}`);
 	}
 	if (own("compat")) {
 		if (!isMapping(raw.compat)) bad("compat", "must be a mapping of OpenAI-compatible flags");

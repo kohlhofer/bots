@@ -6,11 +6,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import YAML from "yaml";
-import { split, type House } from "./house.ts";
+import { frontmatterDoc, split, type House } from "./house.ts";
 import type { Persona, RunsOn } from "./persona.ts";
 import { markPersonaWrite } from "./persona-edits.ts";
-import { sha256, yamlNodes } from "./proposal.ts";
+import { yamlNodes } from "./proposal.ts";
 import { comments, readPersonaFile, writeDurable } from "./script-card.ts";
+import { sha256 } from "./text.ts";
 
 /** Why a change was refused, in words for the owner; `reason` is a short tag for logs and tests. */
 export class EditRefused extends Error {
@@ -58,47 +59,64 @@ export function planMcpSplice(raw: string, entries: readonly string[]): Splice {
 	return planListSplice(raw, "mcp", entries);
 }
 
-/** The splice that makes `bots.<key>` the flow list `tools`: the one value replaced, or a line added under `bots:`, or `bots:` added. */
-function planListSplice(raw: string, key: "tools" | "mcp", tools: readonly string[]): Splice {
-	const refuse = (reason: string, sentence = FORM) => new EditRefused(reason, sentence);
-	const { yaml } = split(raw);
-	const prefix = raw.startsWith("---\r\n") ? 5 : 4;
-	const eol = raw.startsWith("---\r\n") ? "\r\n" : "\n";
-	const doc = YAML.parseDocument(yaml);
-	if (doc.errors.length) throw refuse("parse", "Its setup could not be read cleanly, so this page does not change it. Ask Admin to make the change.");
+const PARSE = "Its setup could not be read cleanly, so this page does not change it. Ask Admin to make the change.";
+const ANCHORS = "Its setup uses a YAML anchor, alias, tag or merge key, which this page does not change. Ask Admin to make the change.";
+const refuse = (reason: string, sentence = FORM) => new EditRefused(reason, sentence);
+
+/** persona.md's frontmatter for a change from a page: refused when it does not split or uses a YAML anchor, alias, tag or merge key. */
+export function editableFrontmatter(raw: string): ReturnType<typeof frontmatterDoc> {
+	let fm: ReturnType<typeof frontmatterDoc>;
+	try {
+		fm = frontmatterDoc(raw);
+	} catch {
+		throw refuse("split");
+	}
+	if (yamlNodes(fm.doc)) throw refuse("anchors", ANCHORS);
+	return fm;
+}
+
+/**
+ * Where `key: <valueText>` goes while `bots.<key>` is absent: `bots:` added at the end of the frontmatter, after whatever comments it ends
+ * with, or a line right under `bots:` (never above the first key, whose own comment may sit over it). When the key is there: its pair, for
+ * the caller to splice its value. Throws EditRefused for a frontmatter that does not parse cleanly or a `bots:` that is not a block map.
+ */
+function placeKey(raw: string, key: string, valueText: string): Splice | { pair: YAML.Pair; prefix: number; eol: string } {
+	const { yaml, doc, prefix, eol, botsPair } = frontmatterDoc(raw);
+	if (doc.errors.length) throw refuse("parse", PARSE);
 	if (doc.contents !== null && !YAML.isMap(doc.contents)) throw refuse("not-a-map");
-	const top = doc.contents as YAML.YAMLMap | null;
-	const botsPair = top?.items.find((p) => YAML.isScalar(p.key) && p.key.value === "bots");
+	const line = `${key}: ${valueText}${eol}`;
 	if (!botsPair) {
-		// No bots: at the end of the frontmatter, after whatever comments it ends with.
 		if (yaml !== "" && !yaml.endsWith("\n")) throw refuse("no-final-newline");
-		return { start: prefix + yaml.length, end: prefix + yaml.length, insert: `bots:${eol}  ${key}: ${flow(tools)}${eol}` };
+		return { start: prefix + yaml.length, end: prefix + yaml.length, insert: `bots:${eol}  ${line}` };
 	}
 	const bots = botsPair.value as Node | null;
-	const keyAt = (botsPair.key as Node).range![0];
-	const lineStart = raw.lastIndexOf("\n", prefix + keyAt - 1) + 1;
-	// The column of a key is its indent; the whole file's offsets are the YAML's plus the `---` line.
-	const column = (n: Node) => prefix + n.range![0] - (raw.lastIndexOf("\n", prefix + n.range![0] - 1) + 1);
 	const afterBotsLine = () => {
 		const nl = raw.indexOf("\n", prefix + (botsPair.key as Node).range![1]);
 		if (nl < 0) throw refuse("no-final-newline");
 		return nl + 1;
 	};
+	// The column of a key is its indent; the whole file's offsets are the YAML's plus the `---` line.
+	const column = (n: Node) => prefix + n.range![0] - (raw.lastIndexOf("\n", prefix + n.range![0] - 1) + 1);
 	if (bots === null || (isNullScalar(bots) && (bots as Node).range![0] === (bots as Node).range![1])) {
 		// A bare `bots:`: the new line goes under it, indented two past the key.
-		const indent = " ".repeat(prefix + keyAt - lineStart + 2);
 		const at = afterBotsLine();
-		return { start: at, end: at, insert: `${indent}${key}: ${flow(tools)}${eol}` };
+		return { start: at, end: at, insert: `${" ".repeat(column(botsPair.key as Node) + 2)}${line}` };
 	}
 	if (!YAML.isMap(bots) || bots.flow) throw refuse("bots-form");
-	const toolsPair = bots.items.find((p) => YAML.isScalar(p.key) && p.key.value === key);
-	if (!toolsPair) {
-		// Right under `bots:`, never above the first key, whose own comment may sit over it.
-		const indent = " ".repeat(column(bots.items[0].key as Node));
+	const pair = bots.items.find((p) => YAML.isScalar(p.key) && p.key.value === key);
+	if (!pair) {
 		const at = afterBotsLine();
-		return { start: at, end: at, insert: `${indent}${key}: ${flow(tools)}${eol}` };
+		return { start: at, end: at, insert: `${" ".repeat(column(bots.items[0].key as Node))}${line}` };
 	}
-	const value = toolsPair.value as Node | null;
+	return { pair, prefix, eol };
+}
+
+/** The splice that makes `bots.<key>` the flow list `tools`: the one value replaced, or a line added under `bots:`, or `bots:` added. */
+function planListSplice(raw: string, key: "tools" | "mcp", tools: readonly string[]): Splice {
+	const placed = placeKey(raw, key, flow(tools));
+	if ("start" in placed) return placed;
+	const { pair, prefix, eol } = placed;
+	const value = pair.value as Node | null;
 	if (value === null) throw refuse(`${key}-form`);
 	const [a, b] = value.range!;
 	if (YAML.isSeq(value)) {
@@ -106,14 +124,14 @@ function planListSplice(raw: string, key: "tools" | "mcp", tools: readonly strin
 		if (key !== "mcp") throw refuse(`${key}-block`);
 		// A block list of bots.mcp (as Admin writes it) becomes a flow list on the key's own line: from right after the colon to the end of its last item's line. The
 		// verification refuses any span but plain items (a comment among them would be lost) and checks every other byte.
-		const colon = raw.indexOf(":", prefix + (toolsPair.key as Node).range![1]);
+		const colon = raw.indexOf(":", prefix + (pair.key as Node).range![1]);
 		if (colon < 0 || colon >= prefix + a || !raw.slice(prefix + a, prefix + b).endsWith("\n")) throw refuse(`${key}-block`);
 		return { start: colon + 1, end: prefix + b, insert: ` ${flow(tools)}${eol}` };
 	}
 	if (!isNullScalar(value)) throw refuse(`${key}-form`);
 	if (a !== b) return { start: prefix + a, end: prefix + b, insert: flow(tools) };
 	// `tools:` with nothing after it has a zero-width value, which can sit past a comment: the list goes right after the colon, with its space.
-	const colon = raw.indexOf(":", prefix + (toolsPair.key as Node).range![1]);
+	const colon = raw.indexOf(":", prefix + (pair.key as Node).range![1]);
 	if (colon < 0 || colon >= prefix + a) throw refuse(`${key}-form`);
 	return { start: colon + 1, end: colon + 1, insert: ` ${flow(tools)}` };
 }
@@ -136,15 +154,7 @@ export function withTools(
 	load: (text: string) => Persona,
 	opts: { splice?: (raw: string, tools: readonly string[]) => { splice: Splice; text: string } } = {},
 ): { text: string; persona: Persona; splice: Splice } {
-	const refuse = (reason: string, sentence = FORM, detail?: string) => new EditRefused(reason, sentence, detail);
-	let yaml: string;
-	try {
-		yaml = split(raw).yaml;
-	} catch {
-		throw refuse("split");
-	}
-	const anchors = yamlNodes(yaml);
-	if (anchors) throw refuse("anchors", "Its setup uses a YAML anchor, alias, tag or merge key, which this page does not change. Ask Admin to make the change.");
+	editableFrontmatter(raw);
 	const planned = opts.splice ? opts.splice(raw, tools) : (() => {
 		const s = planSplice(raw, tools);
 		return { splice: s, text: apply(raw, s) };
@@ -158,14 +168,7 @@ export function withTools(
  * The same checks as withTools: one value changed, every other byte, comment and key the same, and the loader reads it.
  */
 export function withMcp(raw: string, entries: readonly string[], load: (text: string) => Persona): { text: string; persona: Persona; splice: Splice } {
-	const refuse = (reason: string, sentence = FORM, detail?: string) => new EditRefused(reason, sentence, detail);
-	let yaml: string;
-	try {
-		yaml = split(raw).yaml;
-	} catch {
-		throw refuse("split");
-	}
-	if (yamlNodes(yaml)) throw refuse("anchors", "Its setup uses a YAML anchor, alias, tag or merge key, which this page does not change. Ask Admin to make the change.");
+	editableFrontmatter(raw);
 	const s = planMcpSplice(raw, entries);
 	return verified(raw, { splice: s, text: apply(raw, s) }, load, { oldSpan: OLD_MCP_SPAN, differs: "mcp-differs", holds: (p) => isDeepStrictEqual([...p.mcp], [...new Set(entries)]), set: (bots) => void (bots.mcp = [...entries]) });
 }
@@ -230,7 +233,6 @@ const OLD_RUNS_ON = /^(?:container|workspace|mac|~|null|Null|NULL)?$/;
  * Generalised from planSplice for one scalar; the same shapes are refused.
  */
 export function planScalarSplice(raw: string, key: string, value: string): Splice {
-	const refuse = (reason: string, sentence = FORM) => new EditRefused(reason, sentence);
 	if (!/^[a-z][a-z0-9_]*$/.test(key) || !/^[a-z][a-z0-9_-]*$/.test(value)) throw refuse("scalar-name");
 	return planValueSplice(raw, key, value, false);
 }
@@ -240,60 +242,24 @@ export function planScalarSplice(raw: string, key: string, value: string): Splic
  * string, or a flow list. The old value may be a plain or quoted scalar or a flow list; a block scalar or block list is refused.
  */
 export function planValueSplice(raw: string, key: string, valueText: string, list = true): Splice {
-	const refuse = (reason: string, sentence = FORM) => new EditRefused(reason, sentence);
 	if (!/^[a-z][a-z0-9_]*$/.test(key) || !valueText || /[\r\n#]/.test(valueText)) throw refuse("scalar-name");
-	const value = valueText;
-	const { yaml } = split(raw);
-	const prefix = raw.startsWith("---\r\n") ? 5 : 4;
-	const eol = raw.startsWith("---\r\n") ? "\r\n" : "\n";
-	const doc = YAML.parseDocument(yaml);
-	if (doc.errors.length) throw refuse("parse", "Its setup could not be read cleanly, so this page does not change it. Ask Admin to make the change.");
-	if (doc.contents !== null && !YAML.isMap(doc.contents)) throw refuse("not-a-map");
-	const top = doc.contents as YAML.YAMLMap | null;
-	const botsPair = top?.items.find((p) => YAML.isScalar(p.key) && p.key.value === "bots");
-	if (!botsPair) {
-		if (yaml !== "" && !yaml.endsWith("\n")) throw refuse("no-final-newline");
-		return { start: prefix + yaml.length, end: prefix + yaml.length, insert: `bots:${eol}  ${key}: ${value}${eol}` };
-	}
-	const bots = botsPair.value as Node | null;
-	const keyAt = (botsPair.key as Node).range![0];
-	const lineStart = raw.lastIndexOf("\n", prefix + keyAt - 1) + 1;
-	const column = (n: Node) => prefix + n.range![0] - (raw.lastIndexOf("\n", prefix + n.range![0] - 1) + 1);
-	const afterBotsLine = () => {
-		const nl = raw.indexOf("\n", prefix + (botsPair.key as Node).range![1]);
-		if (nl < 0) throw refuse("no-final-newline");
-		return nl + 1;
-	};
-	if (bots === null || (isNullScalar(bots) && (bots as Node).range![0] === (bots as Node).range![1])) {
-		const at = afterBotsLine();
-		return { start: at, end: at, insert: `${" ".repeat(prefix + keyAt - lineStart + 2)}${key}: ${value}${eol}` };
-	}
-	if (!YAML.isMap(bots) || bots.flow) throw refuse("bots-form");
-	const pair = bots.items.find((p) => YAML.isScalar(p.key) && p.key.value === key);
-	if (!pair) {
-		const at = afterBotsLine();
-		return { start: at, end: at, insert: `${" ".repeat(column(bots.items[0].key as Node))}${key}: ${value}${eol}` };
-	}
+	const placed = placeKey(raw, key, valueText);
+	if ("start" in placed) return placed;
+	const { pair, prefix } = placed;
 	const old = pair.value as Node | null;
 	if (old === null) throw refuse("scalar-form");
 	if (YAML.isScalar(old) ? old.type === "BLOCK_LITERAL" || old.type === "BLOCK_FOLDED" : !(list && YAML.isSeq(old) && (old as Node).flow)) throw refuse("scalar-form");
 	const [a, b] = old.range!;
-	if (a !== b) return { start: prefix + a, end: prefix + b, insert: value };
+	if (a !== b) return { start: prefix + a, end: prefix + b, insert: valueText };
 	// `key:` with nothing after it has a zero-width value, which can sit past a comment: the word goes right after the colon, with its space.
 	const colon = raw.indexOf(":", prefix + (pair.key as Node).range![1]);
 	if (colon < 0 || colon >= prefix + a) throw refuse("scalar-form");
-	return { start: colon + 1, end: colon + 1, insert: ` ${value}` };
+	return { start: colon + 1, end: colon + 1, insert: ` ${valueText}` };
 }
 
 /** persona.md with `bots.runs_on` set to `value`, and the loaded persona of it; the same checks as withTools. Throws EditRefused. */
 export function withRunsOn(raw: string, value: RunsOn, load: (text: string) => Persona): { text: string; persona: Persona; splice: Splice } {
-	const refuse = (reason: string, sentence = FORM) => new EditRefused(reason, sentence);
-	try {
-		split(raw);
-	} catch {
-		throw refuse("split");
-	}
-	if (yamlNodes(split(raw).yaml)) throw refuse("anchors", "Its setup uses a YAML anchor, alias, tag or merge key, which this page does not change. Ask Admin to make the change.");
+	editableFrontmatter(raw);
 	const splice = planScalarSplice(raw, "runs_on", value);
 	return verified(raw, { splice, text: apply(raw, splice) }, load, { oldSpan: OLD_RUNS_ON, differs: "runs-on-differs", holds: (p) => p.runsOn === value, set: (bots) => void (bots.runs_on = value) });
 }

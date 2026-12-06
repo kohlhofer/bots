@@ -3,7 +3,8 @@
 import assert from "node:assert/strict";
 import { LEGACY_OWNER } from "../src/owner.ts";
 import { test } from "node:test";
-import { capSentence, decide, MAX_BODY, MAX_STOPPED_STEPS, noteSentence, parsePaused, sha, stopSentence, where, type Grant, type Input, type Paused, type Verdict } from "../src/browser-veto.ts";
+import { capSentence, decide, MAX_BODY, MAX_STOPPED_STEPS, noteSentence, parsePaused, stopSentence, where, type Grant, type Input, type Paused, type Verdict } from "../src/browser-veto.ts";
+import { sha256 } from "../src/text.ts";
 
 const URL1 = "https://example.com/page";
 /** A paused request on tab t1: a GET with no reason, nothing touched, no run of the runtime's own navigation. */
@@ -28,7 +29,7 @@ test("decide 2: a redirect hop of a request already continued goes on, even afte
 	assert.deepEqual(picks(verdict({ hop: true, anyTouched: true, reason: "formSubmissionPost", p: { method: "POST" } })), { act: "continue" });
 });
 
-const field = (name: string, value: string, hidden = false) => ({ name, sha: sha(value), hidden });
+const field = (name: string, value: string, hidden = false) => ({ name, sha: sha256(value), hidden });
 /** A grant for a POST to /book of two visible fields and a hidden token, and the paused request that is exactly it. */
 const grant: Grant = { tab: "t1", frameId: "F1", loaderId: "L1", method: "POST", to: "https://example.com/book", fields: [field("name", "Ana"), field("csrf", "tok", true), field("party", "2")], until: 10_000, bindHash: "h" };
 const post = (body: string, over: Over = {}): Over => ({ anyTouched: true, reason: "formSubmissionPost", loaderId: "L1", grant, now: 1000, p: { method: "POST", url: "https://example.com/book", postData: body, contentType: "application/x-www-form-urlencoded" }, ...over });

@@ -5,10 +5,12 @@
 // A run's life: the dispatch commit holds the submission and RunDoc.current together; then the record is written and
 // the messages move to done/. The finalizer waits for the submission to settle, writes the final record and notices,
 // then commits `reported` (which frees the slot). A crash anywhere in between is picked up at startup from RunDoc.
-import { answerApp, appCardJson, appCardNotice, readPendingApps, type AppCardEnv } from "./app-card.ts";
-import { answerSettings, readPendingSettings, settingsCardJson, settingsCardNotice, type SettingsCardEnv } from "./settings-card.ts";
+import { appCardKind, type AppCardEnv } from "./app-card.ts";
+import { answerSettings, settingsCardKind, type SettingsCardEnv } from "./settings-card.ts";
 import { bundledOffers, offered as offeredNow, settingFields } from "./settings-offers.ts";
-import { answerGit, GIT_CARD_ID, gitCardJson, gitCardNotice, readPendingGit, type GitCardEnv } from "./git-card.ts";
+import { gitCardKind, type GitCardEnv } from "./git-card.ts";
+import { countCards, drawCards, kindOf, listCards, type CardKind } from "./cards.ts";
+import { McpCards } from "./mcp-cards.ts";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
@@ -34,33 +36,32 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { ProviderDoc } from "@earendil-works/pi-durable";
-import { meterModels, reachedNotice, reachedNoticeId, Spend, spendFile, type Caps, type Reached, type Use } from "./spend.ts";
+import { meterModels, reachedNotice, reachedNoticeId, SessionOwners, Spend, spendFile, spendLostNotice, type Caps, type Reached, type Use } from "./spend.ts";
 import { ConfigError, sessionCompactFor, type Config } from "./config.ts";
 import { providerFor } from "./providers.ts";
 import { ConvDoc, IndexDoc, RunDoc, type ConvInfo, type EndReason, type IndexEntry, type RunState, type Upkeep } from "./docs.ts";
 import { Bus } from "./events.ts";
 import { hashText } from "./persona.ts";
 import { readPersonaForEdit } from "./persona-edit.ts";
-import { AGENT_NAME, House, parse, PERSONA, render, TOKEN, ulid, writeAtomic, writeConfined, type Message, type Meta, type UiMeta, type VoiceMeta } from "./house.ts";
+import { House, parse, PERSONA, render, ulid, writeConfined, type Message, type Meta } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { escapeControls, truncateBytes } from "./text.ts";
 import { REPORT } from "./tools/files.ts";
 import { castMessageId, castMessageText, castReport } from "./cast.ts";
 import { ADMIN, CORE_OPT_INS, effectiveRunsOn, loadAll, parsePersona, type Loaded, type LoadCache, type McpCheck, type Persona } from "./persona.ts";
-import { cleanAgentAsked, cleanAsked, isVoice, voiceBody } from "./voice-ask.ts";
-import { actionBody, actionId, actionRecord, answered, checkValues, findMessage, isUiAction, openSurfaces, openTitles, pruneSurfaces, readSurface, shownBy, surfaceView, unfinishedAnswers, valuesFromUi, writeSurface, SURFACE_ID, type SurfaceFile, type Values } from "./surface.ts";
-import { buildPrompt, continuePrompt, isFeedback, isJobOutput, restartNote, compactFocus, memorySection, schedulesSection, steerPrompt, upkeepPrompt } from "./prompt.ts";
+import { isVoice } from "./voice-ask.ts";
+import { isUiAction, openTitles, pruneSurfaces } from "./surface.ts";
+import { buildPrompt, continuePrompt, isJobOutput, restartNote, compactFocus, memorySection, schedulesSection, steerPrompt, upkeepPrompt } from "./prompt.ts";
 import { contextTokens, savedNotes, sessionNotes } from "./session.ts";
 import { planPrune, pruneStore, SESSION_KEEP_DAYS, type PruneTarget } from "./session-prune.ts";
 import { keptTranscript } from "./transcripts.ts";
 import { archiveMemory, hasArchive, memoryView } from "./memory-archive.ts";
-import { memoryEditView, setMemory as setMemoryText } from "./memory-edit.ts";
 import type { MemoryChange } from "./memory-log.ts";
 import { goalMark, goalPrompt, goalReply, Goals, isCurrent, isOpen, readGoal } from "./goals.ts";
-import { isBad, isInfra, computeOutcome, fireDueOf, logOutcome, readOutcomes, reviewNoticeDue, reviewNoticeText, sinceSection, stampTime, worseTwice, type Outcome } from "./outcome.ts";
-import { repeatSection } from "./learn.ts";
-import { foldProblems, markEvidence, problemsBrief, problemsSection, readRecord } from "./problems.ts";
-import { baseFireTime, firedRecently, isReflectFire, reflectDigest, reflectNeeded, reflectDue, reflectFireId, reflectOutcome, reflectPrompt, writeReflectFire } from "./reflect.ts";
-import { archiveDue, archivedText, listSkills, logChange, MAX_SKILLS, removeSkill, skillDiff, skillsSection, skillText, unarchive, writeSkill, type SkillChange } from "./skills.ts";
+import { isBad, isInfra } from "./outcome.ts";
+import { Reviews, firedRecently, isReflectFire, reflectDigest, reflectNeeded, reflectDue, reflectFireId, reflectOutcome, reflectPrompt, writeReflectFire } from "./reflect.ts";
+import { archivedText, listSkills, logChange, MAX_SKILLS, removeSkill, skillDiff, skillsSection, skillText, unarchive, type SkillChange } from "./skills.ts";
+import { problemsBrief } from "./problems.ts";
 import { importProposal, planImport, type Bundle } from "./persona-share.ts";
 import { Recall } from "./recall.ts";
 import { agentOf, markPersonaRead, unreadCounts } from "./unread.ts";
@@ -72,33 +73,37 @@ import { ConnectionProxy } from "./connection-proxy.ts";
 import { ABSENT, applyEffective, CONNECTIONS_FILE, readConnections, readConnectionsFile, type Connection, type ConnectionsConfig } from "./connections.ts";
 import { type SecretStore } from "./keychain.ts";
 import { secretStore } from "./secret-file.ts";
-import { host as thisHost, hostUnavailable, ownerUnavailable, type Host } from "./platform.ts";
-import { entriesBound, entriesGive, httpConnector, Mcp, readMcpConfig, serverNames, serversOf, toolName, type Connector, type McpConfig } from "./mcp.ts";
+import { host as thisHost, hostUnavailable, type Host } from "./platform.ts";
+import { entriesBound, httpConnector, Mcp, readMcpConfig, serverNames, serversOf, toolName, type Connector, type McpConfig } from "./mcp.ts";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { describeAttachment, MAX_INPUT_IMAGES, sweepUploads, VIEWABLE, workFile } from "./attachments.ts";
 import { workImage } from "./images.ts";
-import { alexDue, alexFireId, CATCH_UP_MS, due, fireId, forgetNoticed, loadOwn, noticeNewSchedules, utcStamp, writeAlexFire, writeFire, type Own } from "./own-schedule.ts";
-import { defHash } from "./tools/connections.ts";
-import { cardJson, cardNotice, finishCard, isObj, readCard, readDetails, readPendingCards, setCardLog, writeCard, type McpCard } from "./approval.ts";
-import { answerNote, noteJson, readPendingNotes } from "./notes.ts";
-import { addGrant, grantJson, grantProblem, readGrants, readUses, recentUses, revokeGrant, type Grant } from "./grants.ts";
+import { alexDue, alexFireId, CATCH_UP_MS, due, fireId, forgetNoticed, loadOwn, noticeNewSchedules, writeAlexFire, writeFire, type Own } from "./own-schedule.ts";
+import { noteKind } from "./notes.ts";
+import { grantJson, readGrants, readUses, recentUses, revokeGrant } from "./grants.ts";
 import { inverseOf, readUndone, UNDO_FAILED, UNDO_STARTED, UNDO_WENT } from "./undo.ts";
-import { recordDecision, setDecisionLog, writeDecision } from "./decisions.ts";
+import { recordDecision, writeDecision } from "./decisions.ts";
+import { setHouseLog, setQuarantineReport } from "./house-log.ts";
 import { noticeId, RECEIPT_DAYS, sweepReceipts, undoReceipt } from "./receipts.ts";
-import { aboutCardJson, aboutNote, aboutNotice, aboutSection, answerAbout, readAbout, readPendingAbout, reconcileAbout, type AboutEnv } from "./about.ts";
-import { gate, isTrusted, runOrigin, viaOutcome, type Classifier } from "./gate.ts";
-import { applyScriptCard, finishScriptCard, personaAfter, readDoneScriptCards, readPendingScriptCards, readScriptCard, scriptCardJson, scriptCardNotice, staleReason, writeScriptCard, type Ending, type ScriptCard } from "./script-card.ts";
-import { continueCardId, finishLimit, limitJson, MAX_CONTINUE_CARDS, originLine, ownerActed, PAUSE_MS, rateNotice, rateNoticeId, readLimit, readPendingLimits, stoppedWhy, writeLimit, type ContinueCard, type LimitCard, type RateCard } from "./limits.ts";
-import { archiveDest, checkDelete, file as proposalFile, finish as finishProposal, naming, readPending, readProposal, toJson, writePending, type Proposal } from "./proposal.ts";
-import { buildId, buildKey, Queue, workerId, workerKey, type Pending } from "./queue.ts";
-import { buildRecord, buildTranscript, places, readBuild, readBuilds, realDeps, redact, reportText, runBuild, writeBuild, type Build, type BuildCache, type BuildDeps } from "./build.ts";
+import { aboutNote, aboutSection, readAbout, reconcileAbout, type AboutEnv, aboutCardKind } from "./about.ts";
+import { gate, isTrusted, runOrigin, type Classifier } from "./gate.ts";
+import { ScriptCards } from "./script-card.ts";
+import { continueCardId, finishLimit, limitJson, MAX_CONTINUE_CARDS, originLine, ownerActed, readLimit, readPendingLimits, stoppedWhy, writeLimit, type ContinueCard, type LimitCard, limitKind } from "./limits.ts";
+import { archiveDest, checkDelete, naming, readPending, writePending, Proposals } from "./proposal.ts";
+import { admit, selectBatch } from "./admission.ts";
+import { Holds } from "./holds.ts";
+import { SetupHost } from "./setup-host.ts";
+import { SurfaceHost } from "./surface-host.ts";
+import { ModelHealth, refusalStatus } from "./model-health.ts";
+import { buildId, buildKey, Queue, workerId, workerKey, type Pending, type Priority, type Trigger } from "./queue.ts";
+import { buildRecord, buildTranscript, places, readBuild, readBuilds, realDeps, reportText, runBuild, writeBuild, type Build, type BuildCache, type BuildDeps } from "./build.ts";
+export { refusalStatus };
 import { type Budget, budgetFor, compactionFor, LEGACY_BUDGET } from "./budget.ts";
-import { buildModel, modelApiKey, modelRef, notReady, modelKey, modelView, probeModel, THINKING_LEVEL, type ModelChoice, type ModelSettings, type ProbeResult } from "./model.ts";
-import { checkView, pluginsKey, settingsView } from "./settings.ts";
-import { CHECK_THINKING } from "./browser-trust.ts";
-import { grantRows as appGrantRows, setGrant as changeGrant, type GrantRow } from "./app-grants.ts";
-import { setTool as changeTool, TOOL_INFO, toolsView as viewTools, type ToggleEnv } from "./tool-toggles.ts";
-import { CONNECTION_CALL } from "./tools/connections.ts";
+import { buildModel, modelApiKey, modelRef, modelKey, modelView, probeModel, THINKING_LEVEL, type ModelChoice, type ModelSettings, type ProbeResult } from "./model.ts";
+import { checkView } from "./settings.ts";
+import { CHECK_THINKING } from "./browser-check.ts";
+import type { GrantRow } from "./app-grants.ts";
+import { TOOL_INFO } from "./tool-toggles.ts";
 import { reapStale, realRunner } from "./sandbox.ts";
 import { secretsDir, shellSettingsDir, sweepScratch } from "./tools/shell.ts";
 import { Browsers, type Availability, type BrowsersOptions } from "./browser.ts";
@@ -107,39 +112,28 @@ import { Workspaces, type WorkspaceOptions } from "./workspace.ts";
 import { BackgroundJobs } from "./ws-jobs.ts";
 import { toolsFetcher } from "./ws-tools.ts";
 import type { BuildBox } from "./build-box.ts";
-import { readSettings, REGISTRY_HOSTS, workspaceAction, workspaceView, type WorkspaceEnv } from "./workspace-settings.ts";
-import { answerPort, PORT_CARD_ID, portCardJson, portCardNotice, readPendingPorts, type PortCardEnv } from "./port-card.ts";
-import { personaSettingsView, setPersonaSettings as changePersonaSettings } from "./persona-settings.ts";
-import { RUNS_ON_LABEL, runsOnView, setRunsOn as changeRunsOn, type RunsOnEnv } from "./runs-on.ts";
-import { BrowserCards, browserCardJson, CARD_ID } from "./browser-card.ts";
+import { readSettings, REGISTRY_HOSTS } from "./workspace-settings.ts";
+import { type PortCardEnv, portCardKind } from "./port-card.ts";
+import { RUNS_ON_LABEL } from "./runs-on.ts";
+import { BrowserCards } from "./browser-card.ts";
 import { findRecord, folder as workerFolder, folderFiles, readRequest, readRequests, removeRequest, REPORT_BYTES, reportBody, workerPrompt } from "./worker.ts";
 import { processLog } from "./log.ts";
-import { CONTEXT_FULL, CONTEXT_PARTIAL, REPORTED, pluginRuns, reportedFailure, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, recordPath, senderTail, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
+import { CONTEXT_FULL, CONTEXT_PARTIAL, REPORTED, pluginRuns, reportedFailure, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, readRecord as readRunRecord, recordDate, recordPath, senderTail, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
 import { compactionMarker, toTranscript, type TxMessage } from "./transcript.ts";
 import { botsExtension, reservedNames } from "./tools/index.ts";
-import { bundledOn, claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginMessage, pluginSpecs, startRefusal, unloadedRefusal, type Installed, type PluginLoad } from "./plugin.ts";
+import { claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginSpecs, startRefusal, unloadedRefusal, type Installed, type PluginLoad } from "./plugin.ts";
 import type { PluginPersonaState, PluginWaiting, ServiceEnv } from "./plugin-api.ts";
-import { clearPluginPaths, realOr, setPluginPaths, shellPathProblem, within } from "./shell-box.ts";
+import { clearPluginPaths, setPluginPaths, shellPathProblem, within } from "./shell-box.ts";
 import { Houses } from "./plugin-house.ts";
-import { keptOn } from "./tasks-plugin.ts";
 import { cap } from "./owner.ts";
 import { checkPersonaEdits, editNotice, markPersonaWrite } from "./persona-edits.ts";
-import { forgetMuted, muteNotice, muteNoticeId, noteFailure, readMute, unmute, writeMute, type MuteState } from "./failure-mute.ts";
 import { roundProgress, stalledWhy, stepStall, type RoundProgress } from "./stall.ts";
-import { ALL, readPause, resumedAt, pausedSince, writePause, type OwnerPause } from "./owner-pause.ts";
 
 const context = BACKGROUND_CONTEXT;
 /** Tool rounds for runs that are no persona's own turn: workers, upkeep and the weekly review. */
 export const MAX_TURNS = 40;
 /** What the owner is told when an approval comes while a restart from the Settings page is being checked: a call started now would be cut off by it. */
 export const RESTART_HOLD_SAID = "bots is about to restart for a change you made in Settings, so it is not carrying out calls for a moment. Answer this card again in a minute: it is still waiting.";
-
-/**
- * The harness's own compaction: a safety net. Background compaction starts at window - reserve - background (163k of
- * 262k), blocking at window - reserve, and a context overflow compacts and retries once. The runtime's own threshold
- * (session_compact_tokens) sits well below and gives the persona a turn to save first.
- */
-export const COMPACTION = compactionFor(LEGACY_BUDGET);
 
 export type RuntimeOptions = {
 	config: Config;
@@ -201,40 +195,14 @@ const ABORT_GRACE_MS = 2 * 60_000;
 const STOP_AGAIN_MS = 10_000;
 /** Takes of one build that threw before it is given up for this process. */
 const BUILD_TAKES = 3;
-/** How often the schedule pass looks at the weekly notice's 24-hour backstop. */
-const REVIEW_BACKSTOP_EVERY_MS = 10 * 60_000;
-const DAY_MS = 86_400_000;
 
 /** Outcomes that may mean the session itself is broken (a context the model chokes on); two in a row start it over. */
 const BROKEN = ["model_error", "faulted", "restart_limit"];
 const BROKEN_RUNS = 2;
 
-/**
- * The HTTP status of a provider's refusal of the key (401) or of the account (402) in a failed run's detail: pi-ai writes it first
- * (`401: {...}`, `401 status code (no body)`), and a failed compaction's summary step writes it after "Compaction failed: ". A 403 is not
- * one: a proxy, a firewall or a moderation filter on one persona's content answers 403 too, so it stays an ordinary broken run of that conversation.
- */
-export const refusalStatus = (detail: string | undefined): number | undefined => {
-	const m = /^(?:Compaction failed: )?(401|402)(?![0-9])/.exec(detail?.trimStart() ?? "");
-	return m ? Number(m[1]) : undefined;
-};
-/** A 402 is held this long, then the next run is the re-check: the owner may have added credit, and nothing else would tell bots. */
-const PAYMENT_HOLD_MS = 30 * 60_000;
-/** What the health line, the log and /api/status say; it names the way out (the key is read when a run starts, so only a changed key or a restart lifts a 401). */
-const refusedWhy = (status: number) =>
-	status === 402
-		? "the model's server refused the account (402): add credit; the next run checks again in 30 minutes"
-		: `the model's server refused the key (${status}): fix the key file or the account, then restart bots`;
-
-/** Probe pace: every 30 s while the model is down, every 5 min while it is up. */
-const PROBE_DOWN_MS = 30_000;
-const PROBE_UP_MS = 5 * 60_000;
-
 /** `settled`: the submission settled; the deadline no longer applies (an upkeep's compaction may outlast it). `abortedAt`/`abortWhy`: when and why its abort went through. */
 /** One model a run can use: what Pi Durable keeps in its conversation, the thinking level asked for, and where its context stops and compacts. */
 type RunModel = { name: string; ref: ModelRef; thinking: ModelThinkingLevel; budget: Budget; compactAt: number; settings?: ModelSettings };
-/** A model other than the default that some persona runs on: whether it answers (undefined: not probed yet), its open outage's id, and a refusal a run met. */
-type OtherModel = { state: true | string | undefined; outage?: string; refused?: { status: number; key: string | undefined; at: number } };
 
 type Active = { conv: Conversation; run: RunState; timeoutMs: number; key?: string; /** The name of the model it runs on. */ model?: string; tries?: number; watchFails?: number; retryAt?: number; finalizing?: boolean; settled?: boolean; abortedAt?: number; abortWhy?: "timedOut" | "stopped" };
 
@@ -379,8 +347,6 @@ export class Runtime {
 	private readonly defaultModel: RunModel;
 	/** Every model a persona can run on, by its name in bots.yaml, the default among them. */
 	private readonly runModels: Map<string, RunModel>;
-	/** The models other than the default that some persona runs on: whether each answers, and its outage (src/model.ts probeModel). */
-	private others = new Map<string, OtherModel>();
 	readonly startedAt: number;
 	/** When this runtime reported "up", the moment a deploy watcher's stable window starts from; undefined until init has finished. */
 	upAt: number | undefined;
@@ -427,19 +393,15 @@ export class Runtime {
 	/** What the house's model calls used, today and this month, for the spend caps. */
 	readonly spend: Spend;
 	/** Provider session id → the persona whose conversation it is: a Harness call is charged by the session it names. */
-	private sessionOwners = new Map<string, string>();
-	/** Conversations whose session id is already in sessionOwners (or has none to learn). */
-	private sessionsLearned = new Set<ConversationId>();
+	private sessionOwners = new SessionOwners<ConversationId>();
 	/** Which computer this runtime is on: the wording, and the earlier and friendlier refusals. Only a test gives one (the process never does), so in production it is the real host; what cannot be trusted to a value (the sandbox runner) reads the real host itself. */
 	private host: Host;
 	private pluginDirs: string[] = [];
+	/** Unsets this house's log for the card readers and the decision log (src/house-log.ts). */
+	private unsetLog = () => {};
 	private tools: ReturnType<typeof botsExtension>;
 	private timer?: NodeJS.Timeout;
 	private watchdog?: NodeJS.Timeout;
-	private probeTimer?: NodeJS.Timeout;
-	/** The probe in flight, and the one asked for while it runs: never two at once, and one timer. */
-	private probing?: Promise<void>;
-	private probeAgain?: Promise<void>;
 	/** Runs the watchdog is aborting, so a slow abort does not stall the next tick. */
 	private aborting = new Set<string>();
 	/** Runs the watchdog already aborted: never aborted twice, never the next run by mistake. */
@@ -454,36 +416,29 @@ export class Runtime {
 	private modelHeld = new Set<string>();
 	/** Keys a reached spend cap holds back now, logged once until one starts. */
 	private spendHeld = new Set<string>();
-	/** Personas with a pending rate card, derived on each sweep: they start no run of their own until it ends. */
-	private paused = new Map<string, RateCard>();
-	/** The owner's pause, of personas or the whole house (src/owner-pause.ts): kept in runs/owner-pause.json, changed only by pause and resume. */
-	private ownerPause: OwnerPause;
-	/** The failure mute (src/failure-mute.ts): kept in runs/failure-mute.json, changed only by a failed run's finalizer and the owner's unmute. */
-	private mute: MuteState;
+	/** The owner's pause, the failure mute, the rate pause and the spend caps' exception (src/holds.ts). */
+	private readonly holds: Holds;
+	/** Whether the default model and the others answer, their outages and the refusals runs met (src/model-health.ts). */
+	private readonly health: ModelHealth;
 	/** The model answers (true), does not (a reason), or is not probed yet (undefined): runs start only on true. */
-	model: true | string | undefined;
-	/** The current model outage, named by a ULID so its notices are written once; kept in runs/model-outage.json until the model is up, so a restart keeps it. */
-	private outage?: string;
-	/** The open outage began as a refusal of the key or the account: its "answers again" notice waits for a run that succeeded, since the model list answering proves nothing about the key. Kept in the outage file. */
-	private outageRefusal = false;
-	/** The status of the refusal the open outage began with; kept in the outage file (a file from an older build does not say). */
-	private outageStatus: number | undefined;
-	/** A run ended with the server refusing the key (401) or the account (402) while its model list may still answer: the model stays down, with that reason, until the key file's key changes or bots restarts (401), or for 30 minutes (402). `key` is the key the refused run started with. */
-	private refused?: { status: number; key: string | undefined; at: number };
-	/** Every key a run has started with in this process: a key rotated after a leak is still cut from what a failed run echoed. */
-	private keysSeen = new Set<string>();
+	get model(): true | string | undefined {
+		return this.health.state;
+	}
+	set model(state: true | string | undefined) {
+		this.health.state = state;
+	}
 	private watchers: fs.FSWatcher[] = [];
 	private ticking?: Promise<void>;
-	/** Approved cards being checked or run. An approved call has no other guard against a second run in this process. */
 	/** Undo presses being carried out: a second press waits for nothing and is refused. */
 	private undoing = new Set<string>();
-	private cardsInFlight = new Set<string>();
-	/** Cards whose call has run in this process but whose answer is not filed and told yet (settleCard): the true outcome, until it is. */
-	private cardOutcomes = new Map<string, { card: McpCard; outcome: "done" | "failed" | "interrupted"; text: string; filed: boolean; told: boolean }>();
-	private cardRuns = new Set<Promise<void>>();
-	private cardAbort = new AbortController();
-	/** The first reconcile after start is done: from then on a card with started_at is one this process is running. */
-	private reconciled = false;
+	/** The MCP cards' answers and the calls they approve (src/mcp-cards.ts). */
+	private readonly mcpCards: McpCards;
+	/** The script cards' answers and installs (src/script-card.ts). */
+	private readonly scriptCards: ScriptCards;
+	/** Admin's proposals' answers: persona.md written or the persona archived (src/proposal.ts). */
+	private readonly proposals: Proposals;
+	/** Every kind of card, in the Approvals page's order (src/cards.ts): built on first use. */
+	private kinds?: CardKind[];
 	/** A kick came while a tick ran: kick runs one more. */
 	private again = false;
 	private closing = false;
@@ -498,8 +453,12 @@ export class Runtime {
 	private scheduleChecked: number;
 	/** Personas whose last schedule pass failed, with the start of the window they still owe. */
 	private scheduleRetry = new Map<string, number>();
-	private reviewChecked = 0;
-	private reviewBackstopWeek = "";
+	/** The weekly review's steps that need no model, and the owner's weekly notice (src/reflect.ts). */
+	private readonly reviews: Reviews;
+	/** The Setup and Settings pages' envs (src/setup-host.ts). */
+	private readonly setup: SetupHost;
+	/** Surfaces and the relay (src/surface-host.ts). */
+	private readonly surfaces: SurfaceHost;
 	private seen = new Set<string>();
 	/** The sweep's persona.md cache (loadPersonas), with what it is valid for. */
 	private loadCache?: { refs: unknown[]; names: string; cache: LoadCache };
@@ -523,23 +482,66 @@ export class Runtime {
 		this.queue = new Queue(opts.config.concurrency);
 		this.log = opts.log ?? processLog();
 		// Set before the first read of a card (recovery reads them before start): a card file that is not one is logged, not passed over in silence.
-		setCardLog(this.log);
-		setDecisionLog(this.log);
-		// Every other kind of card the decision log hears of where it is added: an MCP card, a held note and a browser card say so themselves, with more.
+		const unsetLog = setHouseLog(this.house.root, this.log);
+		// A state file of this house that did not parse is moved aside (src/fsx.ts quarantine): the owner hears of it once, by the name it was moved to.
+		const unsetReport = setQuarantineReport(this.house.root, (file, to, why) => {
+			this.log(`WARN ${file} does not parse (${why}): moved aside to ${path.basename(to)}`);
+			this.notice(`${path.relative(this.house.root, file)} did not parse, so bots moved it aside to ${path.basename(to)} and went on without it. What it held (a card, a goal, a run record) is not shown until it is put back by hand.`, `corrupt-${hashText(to)}`);
+		});
+		this.unsetLog = () => {
+			unsetLog();
+			unsetReport();
+		};
+		// Every kind of card the decision log hears of where it is added, but one that says so itself, with more (CardKind.logs).
 		this.bus.subscribe((e) => {
 			const d = e.data as { id?: unknown; kind?: unknown };
-			if (e.type !== "approval.added" || typeof d?.id !== "string" || typeof d.kind !== "string" || ["mcp", "note", "browser"].includes(d.kind)) return;
+			if (e.type !== "approval.added" || typeof d?.id !== "string" || typeof d.kind !== "string" || this.cardKinds().find((k) => k.kind === d.kind)?.logs) return;
 			recordDecision(this.house, { kind: "card", source: "card", persona: e.persona ?? "", run: e.run ?? "", op: `${d.kind} card`, reason: "", card: d.id }, this.now());
 		});
-		// An outage a restart cut across: the first probe goes on with it (the model still down) or ends it (up again).
-		if (opts.probe) this.outage = this.readOutage();
-		const held = readPause(this.house);
-		if (held.bad) this.log(`WARN ${path.join(this.house.runsDir(), "owner-pause.json")} does not parse (${held.bad}); nothing is paused`);
-		this.ownerPause = held.pause;
-		const muted = readMute(this.house);
-		if (muted.bad) this.log(`WARN ${path.join(this.house.runsDir(), "failure-mute.json")} does not parse (${muted.bad}); nothing is muted`);
-		this.mute = muted.state;
 		this.now = opts.now ?? Date.now;
+		this.health = new ModelHealth({
+			house: this.house,
+			log: this.log,
+			now: this.now,
+			notice: (text, id) => this.notice(text, id),
+			name: this.displayName,
+			emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data),
+			kick: () => this.kick(),
+			closing: () => this.closing,
+			...(opts.probe ? { probe: opts.probe } : {}),
+			...(opts.probeOther ? { probeOther: opts.probeOther } : {}),
+			noModel: this.noModel,
+			defaultName: this.defaultModel.name,
+			names: () => this.runModels.keys(),
+			personas: () => this.personas.personas.values(),
+			modelOfKey: (key) => this.modelOf(this.personaOfKey(key)).name,
+			keyNow: (name) => this.modelKeyNow(name),
+		});
+		this.reviews = new Reviews({
+			house: this.house,
+			reflectAt: this.config.reflectAt,
+			memoryChars: this.config.memoryChars,
+			log: this.log,
+			now: this.now,
+			notice: (text, id) => this.notice(text, id),
+			name: this.displayName,
+			emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data),
+			personas: () => this.personas.personas.values(),
+			archiveMemory: (persona, why) => void this.archiveMemory(persona, why),
+			skillChanged: (c) => this.skillChanged(c),
+			modelIdOf: (persona) => this.modelOf(persona).ref.modelId,
+		});
+		this.holds = new Holds({
+			house: this.house,
+			log: this.log,
+			now: this.now,
+			notice: (text, id, about) => this.notice(text, id, about),
+			name: this.displayName,
+			emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data),
+			kick: () => this.kick(),
+			rate: (key) => this.queue.rate(key),
+			reached: (persona) => this.spend.reached(this.spendCaps(), persona),
+		});
 		this.startedAt = this.now();
 		this.spend = new Spend(spendFile(this.house), this.now, this.log);
 		this.models = meterModels(opts.models, (use, who) => this.charge(use, who));
@@ -547,7 +549,7 @@ export class Runtime {
 		this.scheduleChecked = this.startedAt - CATCH_UP_MS;
 		this.recall = new Recall(this.house, this.now);
 		// A job of a persona whose shell works in a container runs there (src/jobs.ts): with its shell's limits and secrets, never its connections.
-		this.jobs = new Jobs(this.house, this.log, this.now, (text, id, about) => this.notice(text, id, about), (persona, job) => this.jobAddedAt().get(`${persona}/${job}`), (p, script, ms, signal) => {
+		this.jobs = new Jobs(this.house, this.log, this.now, (text, id, about) => this.notice(text, id, about), (persona, job) => this.scriptCards.jobAddedAt().get(`${persona}/${job}`), (p, script, ms, signal) => {
 			const spec = p.shell ? { ...p.shell, connections: [] } : undefined;
 			const cmd = boxedCommand(script);
 			return jobPlace(p) === "workspace" ? this.workspaces.run(this.house, p.id, spec, cmd, ms, signal) : this.boxes.run(this.house, p.id, spec, cmd, ms, signal);
@@ -560,12 +562,9 @@ export class Runtime {
 			notice: (text, id, about) => this.notice(text, id, about),
 			changed: () => this.bus.emitBots("personas.changed", null, null, {}),
 			kick: () => this.kick(),
-			wrote: (m) => {
-				this.markSeen(m.id);
-				this.bus.emitBots("message.created", m.to, null, { id: m.id, from: m.from, to: m.to, thread: m.thread, kind: m.kind ?? null });
-			},
+			wrote: (m) => this.announce(m),
 			start: (key) => this.queue.push(key, "alex", this.now()),
-			paused: (key) => this.paused.has(key),
+			paused: (key) => this.holds.rateHeld(key),
 			held: (key) => this.ownerHeld(key),
 			modelReady: () => this.model === true && !this.closing,
 			// The judge holds a slot like any run: the queue is the only gate on the shared model, and an unqueued call would race the next dispatch.
@@ -612,7 +611,7 @@ export class Runtime {
 		if (unloaded) throw new ConfigError(unloaded);
 		// The folder, and the folder a linked index file leads to: both are code that runs as the owner at the next start.
 		this.pluginDirs = this.plugins.report.flatMap((r) => (r.path ? [r.path, ...(r.entry && !within(r.entry, r.path) ? [path.dirname(r.entry)] : [])] : []));
-		setPluginPaths(this.pluginDirs);
+		setPluginPaths(this.house.root, this.pluginDirs);
 		this.gate = gate(() => conns, (t) => this.plugins.catalog.get(t)?.effect);
 		this.proxy = new ConnectionProxy(this.broker, this.log, (d) => recordDecision(this.house, d, this.now()));
 		this.browsers = new Browsers({ root: this.house.root, owner: this.house.owner, log: this.log, ...opts.browser });
@@ -626,8 +625,7 @@ export class Runtime {
 			// The end of a background job, from bots: kind workspace-job, which only bots writes (prompt.ts frames it as data).
 			tell: (who, text, nid) => {
 				if (!fs.existsSync(this.house.personaDir(who)) || this.house.exists(who, nid)) return;
-				this.house.write({ id: nid, from: "bots", to: who, thread: nid, hop: 0, created: new Date(this.now()).toISOString(), kind: "workspace-job" }, text);
-				this.bus.emitBots("message.created", who, null, { id: nid, from: "bots", to: who, kind: "workspace-job" });
+				this.deliver({ id: nid, from: "bots", to: who, thread: nid, hop: 0, created: new Date(this.now()).toISOString(), kind: "workspace-job" }, text);
 			},
 		});
 		this.browserCards = new BrowserCards({ house: this.house, boot: this.browsers.boot, now: this.now, notice: (text, id, about) => this.notice(text, id, about), emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data), kick: () => this.kick(), name: (id) => this.displayName(id), log: this.log, canSend: (id) => this.personas.personas.get(id)?.tools.includes("browser") === true });
@@ -648,6 +646,10 @@ export class Runtime {
 				this.broker.auditMcp({ persona, ...(run ? { run } : {}), connection: info.server, operation: info.tool, via: info.ctx?.via ?? "mcp", write: this.gate.isGated(info.server, info.tool), ok: info.ok, ms: info.ms, ...(info.ctx?.card ? { card: info.ctx.card } : {}), ...(info.error ? { error: info.error } : {}) });
 			},
 		});
+		const cardEnv = { house: this.house, now: this.now, log: this.log, name: this.displayName, notice: (text: string, id?: string, about?: string) => this.notice(text, id, about), emit: (type: string, persona: string | null, run: string | null, data: unknown) => this.bus.emitBots(type, persona, run, data), kick: () => this.kick(), deliver: (meta: Meta, body: string) => this.deliver(meta, body) };
+		this.mcpCards = new McpCards({ ...cardEnv, mcp: this.mcp, broker: this.broker, persona: (id) => this.personas.personas.get(id), closing: () => this.closing, held: () => (this.restartHold ? RESTART_HOLD_SAID : undefined) });
+		this.scriptCards = new ScriptCards({ ...cardEnv, limits: this.config, problem: (s) => scriptProblem(this.house.root, s) });
+		this.proposals = new Proposals({ ...cardEnv, tell: (who, text, id) => this.tell(who, text, id), running: (id) => this.queue.isRunning(id), archive: (id) => this.archivePersona(id) });
 		const toolsEnv = pluginEnv(this.house, this.log, this.now, this.host);
 		this.houses = new Houses(this.plugins.active, () => toolsEnv, {
 			house: this.house,
@@ -661,10 +663,63 @@ export class Runtime {
 			runs: (since) => pluginRuns(this.house.runsDir(), since, this.now()),
 			waiting: () => this.waiting(),
 			emit: (type, data) => this.bus.emitBots(type, null, null, data),
-			written: (m) => this.bus.emitBots("message.created", m.to, null, { id: m.id, from: m.from, to: m.to, thread: m.thread, kind: m.kind ?? null }),
+			written: (m) => this.announce(m),
 		});
 		// A plugin's ranking by meaning, if one gives it (HouseHooks.recall): recall merges it with its word search.
 		this.recall.setRanker(this.houses.ranker());
+		this.surfaces = new SurfaceHost({
+			house: this.house,
+			log: this.log,
+			now: this.now,
+			emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data),
+			deliver: (meta, body) => this.deliver(meta, body),
+			closing: () => this.closing,
+			redact: (text) => {
+				for (const name of this.broker.config.connections.keys()) text = this.broker.redact(name, text);
+				return text;
+			},
+			loadError: (id) => this.personas.errors.get(id),
+			personaIds: () => this.personas.personas.keys(),
+			name: this.displayName,
+			pluginEnv: () => pluginEnv(this.house, this.log, this.now, this.host),
+			port: this.config.port,
+			subscribe: (fn) => this.bus.subscribe(fn),
+			faces: () => this.personaFaces(),
+		});
+		this.setup = new SetupHost({
+			house: this.house,
+			config: this.config,
+			log: this.log,
+			now: this.now,
+			name: this.displayName,
+			host: this.host,
+			personas: () => this.personas,
+			mcpCheck: () => this.mcpCheck(),
+			plugins: this.plugins,
+			release: (plugin, optIn, id) => this.houses.release(plugin, optIn, id),
+			openWork: (id) => this.houses.holds(id),
+			browserAvailability: () => this.browsers.availability(),
+			boxAvailability: () => this.boxes.availability(),
+			workspaces: this.workspaces,
+			jobs: this.bgJobs,
+			toolNames: async (p) => this.tools.toolNames({ kind: "persona", persona: p.id, mcpDeferred: await this.mcpDeferred(p) }, p),
+			models: () => this.modelOptions(),
+			sweep: () => this.sweep(),
+			running: (p) => this.queue.isRunning(p) || this.active.has(p),
+			memoryChanged: (c) => {
+				this.bus.emitBots("memory.changed", c.persona, null, { id: c.id, review: false, shrink: c.shrink === true, edited: true });
+				return this.archiveMemory(c.persona, "edit")?.moved?.length ?? 0;
+			},
+			isMcp: (n) => this.broker.get(n)?.type === "mcp",
+			process: () => ({
+				model: this.opts.modelChoice?.settings,
+				modelState: this.model,
+				sha: this.sha,
+				startedAt: localIso(this.startedAt),
+				secrets: this.broker.store.kind === "keychain" ? "keychain" : this.broker.store.kind === "file" ? "file" : "memory",
+				home: (this.opts.env ?? process.env).HOME ?? "/",
+			}),
+		});
 		this.tools = botsExtension({
 			house: this.house,
 			openWork: (id: string) => this.houses.holds(id),
@@ -695,36 +750,24 @@ export class Runtime {
 			},
 			modelReady: () => this.model === true && !this.closing,
 			checkModel: { id: this.opts.model.modelId, level: CHECK_THINKING },
-			proposed: (p) => this.bus.emitBots("approval.added", ADMIN, p.run, { id: p.id, kind: "persona" }),
+			proposed: (p) => this.cardAdded("persona", p),
 			portCards: {
 				house: this.house,
 				now: this.now,
 				log: this.log,
-				added: (c) => {
-					this.notice(portCardNotice(c, this.displayName), `port-card-${c.id}`, c.persona);
-					this.bus.emitBots("approval.added", c.persona, c.run, { id: c.id, kind: "port" });
-				},
+				added: (c) => this.cardAdded("port", c),
 			},
 			appCards: {
 				...this.appCardEnv(),
-				added: (c) => {
-					this.notice(appCardNotice(c, this.displayName), `app-card-${c.id}`, c.persona);
-					this.bus.emitBots("approval.added", c.persona, c.run, { id: c.id, kind: "app" });
-				},
+				added: (c) => this.cardAdded("app", c),
 			},
 			gitCards: {
 				...this.gitCardEnv(),
-				added: (c) => {
-					this.notice(gitCardNotice(c, this.displayName), `git-card-${c.id}`, c.persona);
-					this.bus.emitBots("approval.added", c.persona, c.run, { id: c.id, kind: "git" });
-				},
+				added: (c) => this.cardAdded("git", c),
 			},
 			settingsCards: {
 				...this.settingsCardEnv(),
-				added: (c) => {
-					this.notice(settingsCardNotice(c, this.displayName), `settings-card-${c.id}`, c.persona);
-					this.bus.emitBots("approval.added", c.persona, c.run, { id: c.id, kind: "settings" });
-				},
+				added: (c) => this.cardAdded("settings", c),
 			},
 			model: this.opts.model.modelId,
 			budget: this.defaultModel.budget,
@@ -735,30 +778,18 @@ export class Runtime {
 				await (await this.convOf(id)).submit({ type: "write", requestId, entry: { kind: "bots.clear", data, edits } }, context);
 			},
 			problemChanged: (persona, run, data) => this.bus.emitBots("problem.changed", persona, run, data),
-			sent: (m) => {
-				// Written by a run for another persona: announced now, with the run that wrote it. The sweep would announce it too, after the run may have ended.
-				this.markSeen(m.id);
-				this.bus.emitBots("message.created", m.to, null, { id: m.id, from: m.from, to: m.to, thread: m.thread, kind: m.kind ?? null, ...(m.run ? { run: m.run } : {}) });
-			},
+			// Written by a run for another persona: announced now, with the run that wrote it. The sweep would announce it too, after the run may have ended.
+			sent: (m) => this.announce(m),
 			skillChanged: (c) => this.skillChanged(c),
 			receipt: (r) => {
 				this.markSeen(noticeId(r.id));
 				this.bus.emitBots("message.created", r.persona, r.run ?? null, { id: noticeId(r.id), from: "bots", to: this.house.owner.id, kind: "notice", receipt: r.id });
 			},
 			memoryChanged: (c) => this.bus.emitBots("memory.changed", c.persona, c.run ?? null, { id: c.id, review: c.review === true, shrink: c.shrink === true, ...(c.action === "archived" ? { archived: true } : {}) }),
-			cardAdded: (c) => {
-				this.notice(cardNotice(c, this.displayName, this.house.owner.id), `card-${c.id}`, c.persona);
-				this.bus.emitBots("approval.added", c.persona, c.run, { id: c.id, kind: "mcp" });
-			},
-			noteAdded: (c) => this.bus.emitBots("approval.added", c.persona, c.run || null, { id: c.id, kind: "note" }),
-			aboutAdded: (c) => {
-				this.notice(aboutNotice(c, this.displayName, this.house.owner.id), `about-card-${c.id}`, c.persona);
-				this.bus.emitBots("approval.added", c.persona, c.run, { id: c.id, kind: "about" });
-			},
-			scriptCardAdded: (c) => {
-				this.notice(scriptCardNotice(c, this.displayName, this.house.owner.id), `script-card-${c.id}`, c.persona);
-				this.bus.emitBots("approval.added", c.persona, c.run, { id: c.id, kind: "script" });
-			},
+			cardAdded: (c) => this.cardAdded("mcp", c),
+			noteAdded: (c) => this.cardAdded("note", c),
+			aboutAdded: (c) => this.cardAdded("about", c),
+			scriptCardAdded: (c) => this.cardAdded("script", c),
 		});
 	}
 
@@ -835,10 +866,7 @@ export class Runtime {
 		}
 		// An answer written to the persona before a crash left its surface open: finish the file from the message, so the page and the cap agree with the persona.
 		try {
-			for (const { file, ui, at } of unfinishedAnswers(this.house)) {
-				this.finishAnswer(file, ui, valuesFromUi(file, ui), at);
-				this.log(`SWEEP surface finished from its answer ${file.persona}/${file.id}`);
-			}
+			this.surfaces.repair();
 		} catch (err) {
 			this.log(`WARN surfaces not repaired: ${(err as Error).message}`);
 		}
@@ -849,10 +877,9 @@ export class Runtime {
 		await this.dropPruned();
 		await this.migrate();
 		this.jobs.recover();
-		this.refreshPaused();
-		// A crash after a card was written and before the owner was told: the notice id makes it once.
-		for (const c of this.paused.values()) this.notice(rateNotice(c, this.displayName), rateNoticeId(c), c.persona);
-		for (const [id, m] of Object.entries(this.mute.muted)) this.notice(muteNotice(id, this.displayName), muteNoticeId(id, m), id);
+		this.holds.refreshPaused();
+		this.holds.retell();
+		if (this.spend.quarantined) this.notice(spendLostNotice(), `corrupt-${hashText(this.spend.quarantined)}`);
 		await this.recover();
 		// A deadline that passed while the runtime was down, or a Stop cut off between its mark and its abort: abort the
 		// run before it can take another turn.
@@ -1033,8 +1060,7 @@ export class Runtime {
 				this.log(`WARN recall index: ${(err as Error).message}`);
 			}
 		}).unref();
-		if (!this.opts.probe) this.model = true;
-		if (this.opts.probe || this.opts.probeOther) void this.probeNow();
+		this.health.start();
 		try {
 			this.watchers.push(fs.watch(path.join(this.house.root, "personas"), { recursive: true }, () => this.kick()));
 		} catch {}
@@ -1149,7 +1175,7 @@ export class Runtime {
 	async tick(): Promise<void> {
 		const step = (name: string, f: () => unknown) => this.attempt(`tick ${name}`, f);
 		// A sweep cut short may not have reached the pause read; dispatch must not run on a pause list older than the files.
-		if (!(await step("sweep", () => this.sweep()))) await step("sweep-paused", () => this.refreshPaused());
+		if (!(await step("sweep", () => this.sweep()))) await step("sweep-paused", () => this.holds.refreshPaused());
 		await step("retryFinalizers", () => this.retryFinalizers());
 		await step("reconcile", () => this.reconcile());
 		await this.dispatch();
@@ -1292,10 +1318,10 @@ export class Runtime {
 		} catch (err) {
 			this.log(`ERROR task board: ${(err as Error).message}`);
 		}
-		this.refreshPaused();
+		this.holds.refreshPaused();
 		// A paused persona that is gone loses its pause, so one made again under its id does not start out paused.
-		this.forgetPause(Object.keys(this.ownerPause.personas).filter((id) => !this.house.isPersona(id)));
-		this.forgetMute();
+		this.holds.forgetPause();
+		this.holds.forgetMute();
 		// A hold that has run out says nothing more (isHeld drops it when it looks; a worker's key may never be looked at again).
 		for (const [k, until] of this.held) if (until <= this.now()) this.held.delete(k);
 		const inboxes = new Set<string>();
@@ -1314,7 +1340,7 @@ export class Runtime {
 			if (this.queue.isPending(who)) {
 				// The owner's own message raises it too: an entry a spend cap holds stays queued, and must not hold the owner's message with it.
 				if (messages.some((m) => m.meta.from === this.house.owner.id)) this.queue.push(who, "alex", this.now());
-				else if (messages.some((m) => ownerActed(m, this.house.owner.id) && this.houses.current(m))) this.queue.push(who, "message", this.now(), "alex");
+				else if (messages.some((m) => ownerActed(m) && this.houses.current(m))) this.queue.push(who, "message", this.now(), "alex");
 				continue;
 			}
 			// A weekly review's fire is a run of its own (outside the rate), never part of a message batch.
@@ -1329,11 +1355,9 @@ export class Runtime {
 			if (!rest.length) continue;
 			const fromAlex = rest.some((m) => m.meta.from === this.house.owner.id);
 			const onlySchedule = rest.every((m) => m.meta.kind === "schedule" || isJobOutput(m));
-			// Paused: what the owner sent or already answered still starts a run; the rest stays in the inbox.
-			if (this.paused.has(who) && !fromAlex && !rest.some((m) => ownerActed(m, this.house.owner.id))) continue;
-			// Muted after its failures: only what is the owner's own starts a run; the rest stays in the inbox.
-			if (this.isMuted(who) && !rest.some((m) => this.ownersMessage(m))) continue;
-			this.queue.push(who, fromAlex ? "alex" : onlySchedule ? "cron" : "message", this.now(), !fromAlex && rest.some((m) => ownerActed(m, this.house.owner.id)) ? "alex" : undefined);
+			// Paused or muted: only what the holds let in starts a run (src/admission.ts); the rest stays in the inbox.
+			if (!admit(rest, { owner: this.house.owner.id, paused: this.holds.rateHeld(who), muted: this.isMuted(who) }).length) continue;
+			this.queue.push(who, fromAlex ? "alex" : onlySchedule ? "cron" : "message", this.now(), !fromAlex && rest.some((m) => ownerActed(m)) ? "alex" : undefined);
 		}
 		// What left the inboxes is not seen again (a file in done/ is never scanned as new), so the set holds only what is still in one.
 		for (const id of this.seen) if (!inboxes.has(id)) this.seen.delete(id);
@@ -1342,7 +1366,7 @@ export class Runtime {
 			const key = workerKey(r.id);
 			if (this.isHeld(key) || this.queue.isPending(key) || this.queue.isRunning(key)) continue;
 			// A paused persona's worker waits with it, its request on file.
-			if (this.ownerPause.house || Object.hasOwn(this.ownerPause.personas, r.from)) continue;
+			if (this.holds.personaPaused(r.from)) continue;
 			if (findRecord(this.house, r.id, r.created)) {
 				removeRequest(this.house, r.id);
 				continue;
@@ -1355,7 +1379,7 @@ export class Runtime {
 			// One given up after its takes threw is passed over, so it does not stand before every build after it.
 			const next = readBuilds(this.house, this.buildCache)
 				// A paused persona's build waits with it and does not stand before the others'.
-				.filter((b) => (b.state === "queued" || b.state === "running") && !this.buildsGivenUp.has(b.id) && !(this.ownerPause.house || Object.hasOwn(this.ownerPause.personas, b.persona)))
+				.filter((b) => (b.state === "queued" || b.state === "running") && !this.buildsGivenUp.has(b.id) && !this.holds.personaPaused(b.persona))
 				.sort((a, b) => (a.id < b.id ? -1 : 1))[0];
 			// One whose persona has lost the tool since it asked fails here, and the next is looked at on the following pass.
 			if (next && next.state === "queued" && this.refuseBuild(next)) {
@@ -1378,9 +1402,9 @@ export class Runtime {
 		const all = new Map<string, Own>();
 		for (const [id, p] of this.personas.personas) {
 			// Never back past the end of an owner's pause: what fell inside it was skipped, and a restart must not write it now.
-			const since = Math.max(this.scheduleRetry.get(id) ?? base, now - CATCH_UP_MS, resumedAt(this.ownerPause, id) ?? -Infinity);
-			const held = pausedSince(this.ownerPause, id) !== undefined || this.isMuted(id);
-			const heldWhy = this.isMuted(id) && pausedSince(this.ownerPause, id) === undefined ? "muted" : "paused";
+			const since = Math.max(this.scheduleRetry.get(id) ?? base, now - CATCH_UP_MS, this.holds.resumedAt(id) ?? -Infinity);
+			const held = this.holds.scheduleHeld(id);
+			const heldWhy = this.isMuted(id) && this.holds.pausedSince(id) === undefined ? "muted" : "paused";
 			// One persona's failure must not drop the others' fires.
 			try {
 				const own = loadOwn(this.house.personaDir(id), now);
@@ -1427,12 +1451,12 @@ export class Runtime {
 		// Before the jobs and the reviews: if one of them throws, its slot is lost, not looked at again (a slot skipped on purpose left no record to stop a second look).
 		this.scheduleChecked = now;
 		// A paused persona's jobs are skipped like its schedule fires (docs/runs.md, Pause).
-		this.jobs.pass(this.personas.personas.values(), since, now, { held: (id) => pausedSince(this.ownerPause, id) !== undefined || this.isMuted(id), resumed: (id) => resumedAt(this.ownerPause, id) });
+		this.jobs.pass(this.personas.personas.values(), since, now, { held: (id) => this.holds.scheduleHeld(id), resumed: (id) => this.holds.resumedAt(id) });
 		// The weekly reviews: reflect_at, then each persona 10 minutes after the one before (id order). Outside the rate.
 		const weekly = [...this.personas.personas.values()].filter((p) => p.reflect === "weekly").map((p) => p.id);
 		for (const r of reflectDue(this.config.reflectAt, weekly, since, now)) {
 			if (this.house.exists(r.persona, reflectFireId(r.persona, r.due)) || firedRecently(this.house, r.persona, now)) continue;
-			if (pausedSince(this.ownerPause, r.persona) !== undefined || this.isMuted(r.persona) || (resumedAt(this.ownerPause, r.persona) ?? -Infinity) >= r.due) {
+			if (this.holds.scheduleHeld(r.persona) || (this.holds.resumedAt(r.persona) ?? -Infinity) >= r.due) {
 				this.log(`EVENT schedule-skip ${r.persona} ${reflectFireId(r.persona, r.due)}: ${this.isMuted(r.persona) ? "muted" : "paused"}`);
 				continue;
 			}
@@ -1445,226 +1469,18 @@ export class Runtime {
 			if (!old || old.raw !== own.raw || old.errors.join("\n") !== own.errors.join("\n")) this.bus.emitBots("schedule.changed", id, null, {});
 		}
 		this.own = all;
-		this.reviewBackstop(now);
+		this.reviews.backstop(now);
 	}
 
-	/** Whether a model answers right now, the default or the named one (no probe: it does). */
-	private async modelUp(name?: string): Promise<boolean> {
-		const other = name !== undefined && name !== this.defaultModel.name;
-		const probe = other ? this.opts.probeOther && (() => this.opts.probeOther!(name)) : this.opts.probe;
-		if (!probe) return true;
-		try {
-			return (await probe()) === undefined;
-		} catch {
-			return false;
-		}
-	}
-
-	/** The names of the models other than the default that a loaded persona runs on. */
-	private otherModelsInUse(): Set<string> {
-		const out = new Set<string>();
-		for (const p of this.personas.personas.values()) if (p.model !== undefined && this.runModels.has(p.model) && p.model !== this.defaultModel.name) out.add(p.model);
-		return out;
-	}
-
-	/**
-	 * Why the model a queue key would run on does not answer, or undefined when it does (or is the default, which dispatch checks first). A model
-	 * not probed yet is down until its first probe, which this asks for.
-	 */
-	private otherModelDown(key: string): string | undefined {
-		if (!this.opts.probeOther || buildId(key) !== undefined) return undefined;
-		const m = this.modelOf(this.personaOfKey(key));
-		if (m === this.defaultModel) return undefined;
-		let o = this.others.get(m.name);
-		if (!o) {
-			this.others.set(m.name, (o = { state: undefined }));
-			void this.probeNow();
-		}
-		return o.state === true ? undefined : m.name;
-	}
-
-	/** Probes each model other than the default that a persona runs on, one after another. A model no persona runs on any more is forgotten. */
-	private async probeOthers(): Promise<void> {
-		const used = this.otherModelsInUse();
-		for (const name of [...this.others.keys()]) if (!used.has(name)) this.others.delete(name);
-		if (!this.opts.probeOther) return;
-		for (const name of used) {
-			const o = this.others.get(name) ?? { state: undefined };
-			this.others.set(name, o);
-			let why: string | undefined;
-			try {
-				why = await this.opts.probeOther(name);
-			} catch (err) {
-				why = (err as Error).message;
-			}
-			// As for the default: a public model list answers while runs are refused, so a refusal holds (401 until the key changes, 402 for half an hour).
-			if (why === undefined && o.refused) {
-				if (o.refused.status === 401 && this.modelKeyNow(name) === o.refused.key) why = refusedWhy(401);
-				else if (o.refused.status === 402 && this.now() - o.refused.at < PAYMENT_HOLD_MS) why = refusedWhy(402);
-				else o.refused = undefined;
-			}
-			this.setOther(name, o, why);
-		}
-	}
-
-	/** A model other than the default answers (why undefined) or not: one notice when it goes down and one when it is back, a log line, and a kick. */
-	private setOther(name: string, o: OtherModel, why: string | undefined): void {
-		const was = o.state;
-		o.state = why === undefined ? true : why;
-		if (was === o.state) return;
-		const who = [...this.personas.personas.values()].filter((p) => p.model === name).map((p) => this.displayName(p.id));
-		const them = who.length ? who.join(", ") : "Its bots";
-		const wait = who.length === 1 ? "waits" : "wait";
-		if (typeof o.state === "string" && typeof was !== "string") {
-			o.outage = ulid(this.now());
-			this.notice(`The model ${name} ${notReady(o.state) ? "is not ready" : "is unreachable"}: ${escapeControls(o.state)}. ${them} ${wait} until it answers; the other bots run.`, `model-down-${name}-${o.outage}`);
-		} else if (o.state === true && o.outage) {
-			this.notice(`The model ${name} answers again; ${them} ${who.length === 1 ? "runs" : "run"} again.`, `model-up-${name}-${o.outage}`);
-			o.outage = undefined;
-		}
-		this.log(o.state === true ? `EVENT model ${name} ok` : `WARN model ${name} ${notReady(o.state) ? "not ready" : "unreachable"}: ${why}; its personas wait`);
-		this.bus.emitBots("model.changed", null, null, { ok: o.state === true, error: why ?? null, model: name });
-		this.kick();
-	}
-
-	/**
-	 * Probes the model now and schedules the next probe; a change kicks the dispatcher. One probe runs at a time: a call while
-	 * one is in flight gets one more right after it (what changed meanwhile is seen), shared by every caller that asked.
-	 */
+	/** Probes the models now (src/model-health.ts); a change kicks the dispatcher. */
 	probeNow(): Promise<void> {
-		if (!(this.opts.probe || this.opts.probeOther) || this.closing) return Promise.resolve();
-		if (this.probing) {
-			this.probeAgain ??= this.probing.then(
-				() => this.probeAgainNow(),
-				() => this.probeAgainNow(),
-			);
-			return this.probeAgain;
-		}
-		clearTimeout(this.probeTimer);
-		this.probing = this.probe1().finally(() => (this.probing = undefined));
-		return this.probing;
-	}
-
-	private probeAgainNow(): Promise<void> {
-		this.probeAgain = undefined;
-		return this.probeNow();
-	}
-
-	private async probe1(): Promise<void> {
-		// The other models first: the default's state below decides the cadence, and theirs joins it.
-		await this.probeOthers();
-		if (!this.opts.probe) {
-			clearTimeout(this.probeTimer);
-			if (!this.closing) this.probeTimer = setTimeout(() => void this.probeNow().catch((err) => this.log(`ERROR model probe: ${(err as Error).stack ?? err}`)), this.othersDown() ? PROBE_DOWN_MS : PROBE_UP_MS).unref();
-			return;
-		}
-		let why: string | undefined;
-		try {
-			why = await this.opts.probe!();
-		} catch (err) {
-			why = (err as Error).message;
-		}
-		// A public model list answers while every run is refused: a 401 holds until the key changes, a 402 for half an hour.
-		if (why === undefined && this.refused) {
-			if (this.refused.status === 401 && this.modelKeyNow() === this.refused.key) why = refusedWhy(401);
-			else if (this.refused.status === 402 && this.now() - this.refused.at < PAYMENT_HOLD_MS) why = refusedWhy(402);
-			else this.refused = undefined;
-		}
-		const was = this.model;
-		this.model = why === undefined ? true : why;
-		const refusing = this.refused !== undefined && this.model === refusedWhy(this.refused.status);
-		if (typeof this.model === "string" && typeof was !== "string") {
-			// An outage a refusal opened stays open until a run succeeds. A different cause that begins after the refusal was lifted (the server
-			// unreachable, or a 402 after a 401) is a new outage with its own id, or its notice would be dropped as the old one's.
-			if (this.outageRefusal && !(refusing && (this.outageStatus === undefined || this.outageStatus === this.refused!.status))) {
-				this.outage = undefined;
-				this.outageRefusal = false;
-				this.outageStatus = undefined;
-			}
-		}
-		if (refusing) {
-			this.outageRefusal = true;
-			this.outageStatus ??= this.refused!.status;
-		}
-		if (typeof this.model === "string" && typeof was !== "string") {
-			// One notice per outage, as the daemon sent for opencode; the id is the outage's. An outage a restart left in its file
-			// keeps its id, so its notice is not sent twice; the file is written first, so a crash before the notice sends it next start.
-			this.outage ??= ulid(this.now());
-			this.saveOutage(this.outage);
-			if (this.noModel) this.notice("No model is configured yet, so runs wait and nothing is lost. Choose one in Settings, Model, then Apply and restart.", `model-none-${this.outage}`);
-			else if (this.refused && this.model === refusedWhy(this.refused.status)) this.notice(this.refused.status === 402 ? "The model's server refused the account (402), so runs wait. Add credit; the next run checks again in 30 minutes." : "The model's server refused the key (401), so runs wait. Fix the key file or the account, then restart bots.", `model-down-${this.outage}`);
-			else if (notReady(this.model)) this.notice(`The model is not ready: ${escapeControls(this.model)}. Runs wait until it is.`, `model-down-${this.outage}`);
-			else this.notice(`The model is unreachable: ${escapeControls(this.model)}. Runs wait until it answers again.`, `model-down-${this.outage}`);
-		} else if (this.model === true && was !== true && this.outage && !this.outageRefusal) {
-			// Also on the first probe after a start: the model came back while bots was down, and that outage's notice still waits for this one.
-			this.notice("The model answers again; runs start again.", `model-up-${this.outage}`);
-			this.outage = undefined;
-			this.saveOutage(undefined);
-		}
-		if (was !== this.model) {
-			this.log(this.model === true ? "EVENT model ok" : this.noModel ? `WARN ${why}; runs wait` : typeof this.model === "string" && notReady(this.model) ? `WARN model not ready: ${why}; runs wait` : `WARN model unreachable: ${why}; runs wait`);
-			this.bus.emitBots("model.changed", null, null, { ok: this.model === true, error: why ?? null });
-			this.kick();
-		}
-		clearTimeout(this.probeTimer);
-		if (!this.closing) this.probeTimer = setTimeout(() => void this.probeNow().catch((err) => this.log(`ERROR model probe: ${(err as Error).stack ?? err}`)), this.model === true && !this.othersDown() ? PROBE_UP_MS : PROBE_DOWN_MS).unref();
-	}
-
-	/** Some model other than the default that a persona runs on does not answer now. */
-	private othersDown(): boolean {
-		return [...this.others.values()].some((o) => o.state !== true);
-	}
-
-	/** A run succeeded after an outage that was a refusal: now the owner hears the model answers. */
-	private endRefusalOutage(): void {
-		if (this.outage) this.notice("The model answers again; runs start again.", `model-up-${this.outage}`);
-		this.outage = undefined;
-		this.outageRefusal = false;
-		this.outageStatus = undefined;
-		this.saveOutage(undefined);
-	}
-
-	/** Cuts the models' keys (each one now, and any a run here started with) from a text that is saved, told or shown. */
-	private scrubKeys(text: string, ...also: (string | undefined)[]): string {
-		for (const k of [this.modelKeyNow(), ...[...this.runModels.keys()].map((n) => this.modelKeyNow(n)), ...also, ...this.keysSeen]) text = redact(text, k);
-		return text;
+		return this.health.probeNow();
 	}
 
 	/** The key a run of the default model (or the named one) would send now, read through the runtime's own env. */
 	private modelKeyNow(name?: string): string | undefined {
 		const s = name === undefined ? this.opts.modelChoice?.settings : this.runModels.get(name)?.settings;
 		return s ? modelApiKey(s, this.opts.env) : undefined;
-	}
-
-	private outageFile(): string {
-		return path.join(this.house.runsDir(), "model-outage.json");
-	}
-
-	/** The outage a restart left open: its id, or undefined (no file, or one this code did not write). */
-	private readOutage(): string | undefined {
-		try {
-			const f = JSON.parse(fs.readFileSync(this.outageFile(), "utf8")) as { id?: unknown; refused?: unknown; status?: unknown };
-			const id = f.id;
-			if (typeof id === "string" && TOKEN.test(id)) {
-				this.outageRefusal = f.refused === true;
-				this.outageStatus = this.outageRefusal && typeof f.status === "number" ? f.status : undefined;
-				return id;
-			}
-			this.log(`WARN ${this.outageFile()} holds no outage id; ignored`);
-		} catch (err) {
-			if ((err as NodeJS.ErrnoException).code !== "ENOENT") this.log(`WARN reading ${this.outageFile()}: ${(err as Error).name}; ignored`);
-		}
-		return undefined;
-	}
-
-	/** Keeps the open outage's id (or removes it, once the model is up). A failure only logs: the notices then work as before, from memory. */
-	private saveOutage(id: string | undefined): void {
-		try {
-			if (id) writeAtomic(this.outageFile(), JSON.stringify(this.outageRefusal ? { id, refused: true, ...(this.outageStatus !== undefined ? { status: this.outageStatus } : {}) } : { id }));
-			else fs.rmSync(this.outageFile(), { force: true });
-		} catch (err) {
-			this.log(`WARN ${id ? "writing" : "removing"} ${this.outageFile()}: ${(err as Error).message}`);
-		}
 	}
 
 	/** Aborts runs past their deadline: marks the RunDoc timedOut first, then aborts without waiting for it. A run still going a grace period after that is given up on. */
@@ -1782,109 +1598,21 @@ export class Runtime {
 		}
 	}
 
-	/** One surface of a persona as the page gets it, or why not. The path is built from the persona id and the surface id, both checked first. */
+	/** Surfaces and the relay (src/surface-host.ts). */
 	surfaceGet(persona: unknown, id: string): { status: number; body: Record<string, unknown> } {
-		const bad = this.surfaceArgs(persona, id);
-		if (bad) return bad;
-		const file = this.surfaceFile(persona as string, id);
-		return file ? { status: 200, body: { ...surfaceView(this.house, file, this.now()) } } : { status: 404, body: { error: `no surface ${id}` } };
+		return this.surfaces.surfaceGet(persona, id);
 	}
-
-	/** Every surface still waiting for the owner, newest first: the home page's list, read from the files. */
 	surfacesOpen(): Record<string, unknown>[] {
-		return openSurfaces(this.house, this.personas.personas.keys(), this.now()).map((v) => ({ id: v.id, persona: v.persona, kind: v.kind, title: v.title, created: v.created, expires: v.expires, message: readSurface(this.house, v.persona, v.id)?.message, origin: v.origin }));
+		return this.surfaces.surfacesOpen();
 	}
-
-	private surfaceArgs(persona: unknown, id: string): { status: number; body: Record<string, unknown> } | undefined {
-		if (!SURFACE_ID.test(id)) return { status: 400, body: { error: "bad surface id" } };
-		if (typeof persona !== "string" || !PERSONA.test(persona)) return { status: 400, body: { error: "bad persona id" } };
-		return undefined;
-	}
-
-	/** The surface file of a persona, only when the message that shows it is the one the file names: nothing else is a surface of the owner's. */
-	private surfaceFile(persona: string, id: string): SurfaceFile | undefined {
-		const file = readSurface(this.house, persona, id);
-		return file && shownBy(this.house, file) ? file : undefined;
-	}
-
-	/**
-	 * The owner pressed or submitted a surface: one answer, once. Synchronous from the read to the second write, so two presses are told apart
-	 * by the file and not by luck. The answer is a message from bots to the persona, kind ui-action; it is not his words and grants nothing,
-	 * and the sweep wakes the persona at his priority (limits.ts ownerActed). `body` is {persona, rev, component, values}; nothing else is read.
-	 */
 	answerSurface(id: string, body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
-		const bad = this.surfaceArgs(body.persona, id);
-		if (bad) return bad;
-		const persona = body.persona as string;
-		const file = this.surfaceFile(persona, id);
-		if (!file) return { status: 404, body: { error: `no surface ${id}` } };
-		const now = this.now();
-		const view = () => ({ ...surfaceView(this.house, file, now) });
-		const mid = actionId(id);
-		// A crash between the message and the file update: the message is there and the file still open. Finish the file from the message, never from this request.
-		const earlier = findMessage(this.house, persona, mid);
-		if (file.state === "open" && earlier && isUiAction(earlier)) {
-			this.finishAnswer(file, earlier.meta.ui!, valuesFromUi(file, earlier.meta.ui!), earlier.meta.created);
-			return { status: 409, body: { error: "answered", surface: { ...surfaceView(this.house, readSurface(this.house, persona, id)!, now) } } };
-		}
-		const state = surfaceView(this.house, file, now).state;
-		if (state === "answered") return { status: 409, body: { error: "answered", surface: view() } };
-		if (state === "gone") return { status: 410, body: { error: "gone", surface: view() } };
-		if (state === "expired") return { status: 410, body: { error: "expired", surface: view() } };
-		if (state === "closed") return { status: 409, body: { error: "closed", surface: view() } };
-		if (body.rev !== file.rev) return { status: 409, body: { error: "stale", surface: view() } };
-		const checked = checkValues(file, body.component, body.values);
-		if ("error" in checked) return { status: 400, body: checked };
-		// A saved secret in a typed value is replaced before anything is written, and the label says so.
-		const masked: string[] = [];
-		const merged: Values = { ...checked.merged };
-		for (const [key, v] of Object.entries(merged)) {
-			if (typeof v !== "string" || !v) continue;
-			let s = v;
-			for (const name of this.broker.config.connections.keys()) s = this.broker.redact(name, s);
-			if (s !== v) {
-				merged[key] = s;
-				masked.push(key);
-			}
-		}
-		const at = new Date(now).toISOString();
-		const ui = actionRecord(file, checked.component, merged, masked, at);
-		const meta = { id: mid, from: "bots", to: persona, thread: file.thread, hop: 0, created: at, kind: "ui-action", ui };
-		this.house.write(meta, `${actionBody(ui, this.house.owner)}\n`);
-		this.finishAnswer(file, ui, merged, at);
-		this.bus.emitBots("message.created", persona, null, { id: mid, from: "bots", to: persona, thread: file.thread, kind: "ui-action" });
-		this.markSeen(mid);
-		this.log(`EVENT surface-answered ${persona} ${id}`);
-		this.kick();
-		return { status: 200, body: { ok: true, message: mid, surface: { ...surfaceView(this.house, readSurface(this.house, persona, id)!, now) } } };
+		return this.surfaces.answerSurface(id, body);
 	}
-
-	/**
-	 * A request the owner spoke, passed on by the voice model: one message from bots to the persona, kind voice (src/voice-ask.ts). Like an answer on a surface it is
-	 * never his words and grants nothing, and the sweep wakes the persona at his priority. `thread` continues an earlier request's thread; none starts a new one.
-	 * `session` names the voice session, and `tainted` and `browsed` say that a reply the session spoke earlier came from a run that read outside text or browsed.
-	 * A saved secret in the request is replaced before anything is written.
-	 */
 	voiceAsk(persona: string, asked: string, opts: { session: string; thread?: string; tainted?: boolean; browsed?: boolean; agent?: string }): { ok: true; id: string; thread: string } | { ok: false; error: string } {
-		if (this.closing) return { ok: false, error: "bots is shutting down" };
-		if (!this.house.isPersona(persona)) return { ok: false, error: `${persona} is not a persona of this house` };
-		const loadError = this.personas.errors.get(persona);
-		if (loadError !== undefined) return { ok: false, error: `${persona} has an error in persona.md: ${loadError}` };
-		if (!TOKEN.test(opts.session) || (opts.thread !== undefined && !TOKEN.test(opts.thread))) return { ok: false, error: "bad session or thread id" };
-		if (opts.agent !== undefined && !AGENT_NAME.test(opts.agent)) return { ok: false, error: "bad agent name" };
-		let text = opts.agent ? cleanAgentAsked(asked) : cleanAsked(asked);
-		for (const name of this.broker.config.connections.keys()) text = this.broker.redact(name, text);
-		if (!text) return { ok: false, error: "the request is empty" };
-		const id = ulid(this.now());
-		const at = new Date(this.now()).toISOString();
-		const voice: VoiceMeta = { session: opts.session, asked: text, ...(opts.tainted || opts.browsed ? { tainted: true as const } : {}), ...(opts.browsed ? { browsed: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) };
-		const thread = opts.thread ?? id;
-		this.house.write({ id, from: "bots", to: persona, thread, hop: 0, created: at, kind: "voice", voice }, voiceBody(text, this.house.owner, opts.agent));
-		this.bus.emitBots("message.created", persona, null, { id, from: "bots", to: persona, thread, kind: "voice" });
-		this.markSeen(id);
-		this.log(opts.agent ? `EVENT agent-asked ${persona} ${id} by ${opts.agent}` : `EVENT voice-asked ${persona} ${id}`);
-		this.kick();
-		return { ok: true, id, thread };
+		return this.surfaces.voiceAsk(persona, asked, opts);
+	}
+	serviceEnv(config: unknown): Omit<ServiceEnv, "holdsToken"> {
+		return this.surfaces.serviceEnv(config);
 	}
 
 	/** Every persona with its face as the page draws it (faceOf in web/lib/status.ts): a broken persona.md, a card waiting on the owner, a run, unread news, a pause, else idle. */
@@ -1900,33 +1628,6 @@ export class Runtime {
 		}
 		for (const id of this.personas.errors.keys()) if (!out.some((p) => p.id === id)) out.push({ id, name: this.displayName(id), face: "failed" });
 		return out;
-	}
-
-	/** What a plugin's service gets of the house (src/plugin-api.ts ServiceEnv): its tools' env, its parsed config, events, reads and the one write, a relayed request. */
-	serviceEnv(config: unknown): Omit<ServiceEnv, "holdsToken"> {
-		return {
-			...pluginEnv(this.house, this.log, this.now, this.host),
-			config,
-			port: this.config.port,
-			subscribe: (fn: Parameters<ServiceEnv["subscribe"]>[0]) => this.bus.subscribe((e) => fn({ type: e.type, persona: e.persona, run: e.run, data: e.data })),
-			message: (box: string, id: string) => {
-				if (box !== this.house.owner.id && !this.house.isPersona(box)) return undefined;
-				const m = findMessage(this.house, box, id);
-				return m ? pluginMessage(m) : undefined;
-			},
-			messages: (box: string) => (box === this.house.owner.id || this.house.isPersona(box) ? this.house.scan(box).messages.map(pluginMessage) : []),
-			name: (id: string) => this.displayName(id),
-			personaProblem: (id: string) => (!this.house.isPersona(id) ? ("missing" as const) : this.personas.errors.has(id) ? ("broken" as const) : undefined),
-			personas: () => this.personaFaces(),
-			relay: (persona: string, request: string, o: Parameters<ServiceEnv["relay"]>[2]) => this.voiceAsk(persona, request, o),
-		};
-	}
-
-	/** Writes the surface as answered and tells the pages. */
-	private finishAnswer(file: SurfaceFile, ui: UiMeta, values: Values, at: string): void {
-		const done = answered(file, ui, values, at);
-		writeSurface(this.house, done);
-		this.bus.emitBots("surface.changed", file.persona, null, { id: file.id, rev: done.rev, state: "answered" });
 	}
 
 	/** The title of the surface a run was woken by his answer on, or undefined: the failure notice names it (the message is in done/ by then). */
@@ -1967,90 +1668,27 @@ export class Runtime {
 		}
 	}
 
-	/** Which personas are paused, from the pending rate cards: the files are the truth. */
-	private refreshPaused(): void {
-		this.paused = new Map(readPendingLimits(this.house).filter((c): c is RateCard => c.kind === "rate").map((c) => [c.persona, c]));
-	}
-
-	/**
-	 * Whether the owner's pause holds a queue key: anything while the whole house is paused, else a persona he paused, its
-	 * workers and its builds. A held key starts nothing; what woke it stays in its files (inbox, requests, builds, cards).
-	 */
+	/** Whether the owner's pause holds a queue key (src/holds.ts). */
 	ownerHeld(key: string): boolean {
-		if (this.ownerPause.house) return true;
-		const held = this.ownerPause.personas;
-		if (!Object.keys(held).length) return false;
-		if (workerId(key) !== undefined) {
-			const parent = this.workerInfo(key)?.worker.parent;
-			return parent !== undefined && Object.hasOwn(held, parent);
-		}
-		if (buildId(key) !== undefined) {
-			const persona = this.buildInfo(key)?.build.persona;
-			return persona !== undefined && Object.hasOwn(held, persona);
-		}
-		return Object.hasOwn(held, key);
+		return this.holds.ownerHeld(key);
 	}
-
 	/** The owner's own pause of a persona, as a time, or null; the house's is `housePaused`. */
 	ownerPausedSince(id: string): string | null {
-		return Object.hasOwn(this.ownerPause.personas, id) ? this.ownerPause.personas[id] : null;
+		return this.holds.ownerPausedSince(id);
 	}
 	housePaused(): string | null {
-		return this.ownerPause.house ?? null;
+		return this.holds.housePaused();
 	}
-
-	// ---- the failure mute (src/failure-mute.ts) ----
-
 	isMuted(id: string): boolean {
-		return Object.hasOwn(this.mute.muted, id);
+		return this.holds.isMuted(id);
 	}
 	/** A persona's mute as the page shows it, or null. */
 	mutedView(id: string): { at: string; runs: string[] } | null {
-		return Object.hasOwn(this.mute.muted, id) ? this.mute.muted[id] : null;
+		return this.holds.mutedView(id);
 	}
-	/** What a muted persona still takes: the owner's own message, or what he did (a card's outcome, his answer on a surface, his spoken request), never an agent's request. */
-	private ownersMessage(m: Message): boolean {
-		return m.meta.from === this.house.owner.id || (ownerActed(m, this.house.owner.id) && !m.meta.voice?.agent);
-	}
-
-	/** A persona's own run failed: counted, and at MUTE_FAILURES in an hour the persona is muted, the file first, then one notice. */
-	private noteFailed(key: string, run: string, now: number): void {
-		try {
-			const out = noteFailure(this.mute, key, run, now);
-			if (out.state === this.mute) return;
-			writeMute(this.house, out.state);
-			this.mute = out.state;
-			if (!out.muted) return;
-			const m = this.mute.muted[key];
-			this.log(`EVENT muted ${key}: ${m.runs.length} failed runs in an hour (${m.runs.join(", ")})`);
-			this.notice(muteNotice(key, this.displayName), muteNoticeId(key, m), key);
-			this.bus.emitBots("personas.changed", null, null, {});
-		} catch (err) {
-			this.log(`ERROR counting the failure of ${run} toward ${key}'s mute: ${(err as Error).message}`);
-		}
-	}
-
 	/** The owner unmutes a persona: what waited in its inbox starts from the next sweep. Owner routes only. */
 	unmutePersona(id: string): { status: number; body: unknown } {
-		if (!this.isMuted(id)) return { status: 200, body: { ok: true, unmuted: id, was_muted: false } };
-		const next = unmute(this.mute, id);
-		writeMute(this.house, next);
-		this.mute = next;
-		this.log(`EVENT unmuted ${id}`);
-		this.bus.emitBots("personas.changed", null, null, {});
-		this.kick();
-		return { status: 200, body: { ok: true, unmuted: id, was_muted: true } };
-	}
-
-	private forgetMute(): void {
-		const next = forgetMuted(this.mute, (id) => this.house.isPersona(id));
-		if (!next) return;
-		try {
-			writeMute(this.house, next);
-			this.mute = next;
-		} catch (err) {
-			this.log(`WARN forgetting a mute: ${(err as Error).message}`);
-		}
+		return this.holds.unmute(id);
 	}
 
 	/**
@@ -2059,17 +1697,7 @@ export class Runtime {
 	 */
 	async pause(persona?: string): Promise<{ status: number; body: unknown }> {
 		if (persona !== undefined && !this.house.isPersona(persona)) return { status: 404, body: { error: `no persona ${persona}` } };
-		const now = this.now();
-		const at = localIso(now);
-		const p = this.ownerPause;
-		const already = persona === undefined ? !!p.house : Object.hasOwn(p.personas, persona);
-		if (!already) {
-			const next: OwnerPause = persona === undefined ? { ...p, house: at } : { ...p, personas: { ...p.personas, [persona]: at } };
-			writePause(this.house, next, now);
-			this.ownerPause = next;
-			this.log(`EVENT owner-pause ${persona ?? "all"}`);
-			this.bus.emitBots("personas.changed", null, null, {});
-		}
+		const since = this.holds.pause(persona);
 		// Each run going that the pause now holds is stopped, as the owner's Stop would; a pause pressed again stops what still runs.
 		const stopped: string[] = [];
 		for (const [key, a] of [...this.active]) {
@@ -2077,44 +1705,17 @@ export class Runtime {
 			const out = await this.stopRun(a.run.runId);
 			if (out.status === 202) stopped.push(a.run.runId);
 		}
-		return { status: 200, body: { ok: true, paused: persona ?? "all", since: persona === undefined ? this.ownerPause.house : this.ownerPause.personas[persona], stopped } };
+		return { status: 200, body: { ok: true, paused: persona ?? "all", since, stopped } };
 	}
 
 	/** The owner resumes a persona, or the whole house: what waited in the files starts as usual from the next sweep. */
 	resume(persona?: string): { status: number; body: unknown } {
-		const p = this.ownerPause;
-		const was = persona === undefined ? p.house : Object.hasOwn(p.personas, persona) ? p.personas[persona] : undefined;
-		if (was === undefined) return { status: 200, body: { ok: true, resumed: persona ?? "all", was_paused: false } };
-		const now = this.now();
-		const personas = { ...p.personas };
-		if (persona !== undefined) delete personas[persona];
-		const next: OwnerPause = { personas, resumed: { ...p.resumed, [persona ?? ALL]: localIso(now) }, ...(persona !== undefined && p.house ? { house: p.house } : {}) };
-		writePause(this.house, next, now);
-		this.ownerPause = next;
-		this.log(`EVENT owner-resume ${persona ?? "all"}`);
-		this.bus.emitBots("personas.changed", null, null, {});
-		this.kick();
-		return { status: 200, body: { ok: true, resumed: persona ?? "all", was_paused: true } };
-	}
-
-	/** A persona that is gone loses its pause, so one made again under the same id is not born paused. */
-	private forgetPause(ids: string[]): void {
-		const p = this.ownerPause;
-		const gone = ids.filter((id) => Object.hasOwn(p.personas, id));
-		if (!gone.length) return;
-		const personas = Object.fromEntries(Object.entries(p.personas).filter(([id]) => !gone.includes(id)));
-		const next = { ...p, personas };
-		try {
-			writePause(this.house, next, this.now());
-			this.ownerPause = next;
-		} catch (err) {
-			this.log(`WARN forgetting the pause of ${gone.join(", ")}: ${(err as Error).message}`);
-		}
+		return this.holds.resume(persona);
 	}
 
 	/** When a persona's pause ends, or null when it is not paused. */
 	pausedUntil(key: string): string | null {
-		return this.paused.get(key)?.until ?? null;
+		return this.holds.pausedUntil(key);
 	}
 
 	/** Persona → its messages and notices alex has not seen: what is still in alex/inbox. */
@@ -2166,65 +1767,19 @@ export class Runtime {
 
 	/** The persona a provider session belongs to: a persona's conversation, or a worker's (charged to the persona that spawned it). */
 	private async ownerOfSession(session: string): Promise<string | undefined> {
-		const known = this.sessionOwners.get(session);
-		if (known !== undefined || !this.harness) return known;
-		const idx = await this.harness.snapshot(IndexDoc, context);
-		const learn = async (conv: ConversationId, persona: () => Promise<string | undefined>) => {
-			if (this.sessionsLearned.has(conv)) return;
-			const sid = (await this.harness.snapshot(ProviderDoc, conv, context))?.sessionId;
-			const who = await persona();
-			if (sid && who) this.sessionOwners.set(sid, who);
-			this.sessionsLearned.add(conv);
-		};
-		for (const [p, entries] of Object.entries(idx?.personas ?? {})) for (const e of entries) await learn(e.conv, async () => p);
-		for (const conv of Object.values(idx?.workers ?? {})) await learn(conv, async () => (await this.harness.snapshot(ConvDoc, conv, context))?.parent);
-		return this.sessionOwners.get(session);
-	}
-
-	/** The persona whose caps a queue key's work counts against: the persona, a worker's parent, a build's asker. */
-	private spendPersona(key: string): string | undefined {
-		const w = workerId(key);
-		if (w !== undefined) return readRequest(this.house, w)?.from;
-		const b = buildId(key);
-		if (b !== undefined) return readBuild(this.house, b)?.persona;
-		return key;
-	}
-
-	/**
-	 * Whether the entry is the owner's own work, which a reached cap never holds: a message the owner sent, Run now, a feedback, a goal set,
-	 * an upkeep's save turn, a Continue the owner pressed, a worker or build an owner's run asked for, or a message batch with an answer of
-	 * the owner's in it (a card's outcome, a surface, a spoken request). A request an agent passed on over MCP is not the owner's.
-	 */
-	private ownersOwn(key: string, entry: Pending): boolean {
-		const t = entry.triggers;
-		if (t.includes("alex") || t.includes("manual") || t.includes("upkeep")) return true;
-		if (workerId(key) !== undefined || buildId(key) !== undefined) return entry.priority === "alex";
-		if (t.includes("continue") && entry.priority === "alex") {
-			const card = readPendingLimits(this.house).find((c): c is ContinueCard => c.kind === "continue" && c.persona === key && !!c.approved_at);
-			if (!card?.goal) return true;
-		}
-		if (entry.priority !== "alex") return false;
-		return this.house.scan(key).messages.some((m) => m.meta.from === this.house.owner.id || (ownerActed(m, this.house.owner.id) && !m.meta.voice?.agent));
-	}
-
-	/** The cap that holds this entry back, when one is reached and the work is not the owner's own. */
-	private spendHold(key: string, entry: Pending): Reached | undefined {
-		const r = this.spend.reached(this.spendCaps(), this.spendPersona(key));
-		if (!r || this.ownersOwn(key, entry)) return undefined;
-		return r;
-	}
-
-	/** A persona hit its rate: one card, one log line and at most one notice a day. Its messages stay in the inbox. */
-	private pauseForRate(key: string): void {
-		if (this.paused.has(key)) return;
-		const now = this.now();
-		const card: RateCard = { id: `limit_${ulid(now)}`, kind: "rate", persona: key, runs: this.queue.rate(key), asked_at: localIso(now), until: localIso(now + PAUSE_MS) };
-		writeLimit(this.house, card);
-		this.paused.set(key, card);
-		this.log(`EVENT paused ${key} until ${card.until}, ${card.runs} runs in the last hour`);
-		this.notice(rateNotice(card, this.displayName), rateNoticeId(card), key);
-		this.bus.emitBots("approval.added", key, null, { id: card.id, kind: "limit" });
-		this.bus.emitBots("personas.changed", null, null, {});
+		if (!this.harness) return undefined;
+		// Each conversation the index lists, and its persona when it is a persona's own; a worker's is charged to the persona that spawned it.
+		const persona = new Map<ConversationId, string>();
+		return this.sessionOwners.ownerOf(
+			session,
+			async () => {
+				const idx = await this.harness.snapshot(IndexDoc, context);
+				persona.clear();
+				for (const [p, entries] of Object.entries(idx?.personas ?? {})) for (const e of entries) persona.set(e.conv, p);
+				return [...persona.keys(), ...Object.values(idx?.workers ?? {})];
+			},
+			async (conv) => ({ session: (await this.harness.snapshot(ProviderDoc, conv, context))?.sessionId, persona: persona.get(conv) ?? (await this.harness.snapshot(ConvDoc, conv, context))?.parent }),
+		);
 	}
 
 	/** A rate card whose hour is over, or whose persona is gone, ends by itself; an approved continue card left unstarted runs. */
@@ -2238,7 +1793,7 @@ export class Runtime {
 				if (!this.personas.personas.has(c.persona)) {
 					finishLimit(this.house, c, "stale", `${c.persona} is gone`, this.now());
 					this.bus.emitBots("approval.removed", c.persona, c.run, { id: c.id });
-				} else if (this.ownerHeld(c.persona) || (c.goal && (this.paused.has(c.persona) || this.isHeld(c.persona) || this.isMuted(c.persona)))) {
+				} else if (this.ownerHeld(c.persona) || (c.goal && (this.holds.rateHeld(c.persona) || this.isHeld(c.persona) || this.isMuted(c.persona)))) {
 					// A goal's round waits out the pause, and anything waits out the owner's; this tick does nothing for it.
 				} else if (!this.queue.isRunning(c.persona) && !this.queue.pending.get(c.persona)?.triggers.includes("continue")) {
 					// A goal's round goes in at message priority so the rate can stop it; a plain Continue is the owner's own.
@@ -2248,7 +1803,7 @@ export class Runtime {
 			}
 			if (Date.parse(c.until) > this.now() && this.personas.personas.has(c.persona)) continue;
 			finishLimit(this.house, c, "expired", undefined, this.now());
-			this.paused.delete(c.persona);
+			this.holds.rateEnded(c.persona);
 			this.log(`EVENT pause-ended ${c.persona}`);
 			this.bus.emitBots("approval.removed", c.persona, null, { id: c.id });
 			this.bus.emitBots("personas.changed", null, null, {});
@@ -2264,7 +1819,7 @@ export class Runtime {
 		if (c.kind === "continue") return this.answerContinue(c, decision);
 		if (decision === "reject") return { status: 400, body: { error: "a pause has one answer, keep going; it also ends by itself" } };
 		finishLimit(this.house, c, "approved", undefined, this.now());
-		this.paused.delete(c.persona);
+		this.holds.rateEnded(c.persona);
 		this.queue.resetWindow(c.persona);
 		this.log(`EVENT resumed ${c.persona}`);
 		this.bus.emitBots("approval.removed", c.persona, null, { id });
@@ -2278,7 +1833,7 @@ export class Runtime {
 		if (c.approved_at) return { status: 409, body: { error: "this run is already being continued" } };
 		if (decision === "reject") {
 			finishLimit(this.house, c, "dismissed", undefined, this.now());
-			patchRecord(this.house.runsDir(), c.run, c.run_started, { limit: { card: c.id, stopped: c.stopped, decision: "dismissed" } });
+			if (!patchRecord(this.house.runsDir(), c.run, c.run_started, { limit: { card: c.id, stopped: c.stopped, decision: "dismissed" } })) this.log(`WARN the record of run ${c.run} (started ${c.run_started}) was not found to mark its card dismissed`);
 			this.log(`EVENT continue-dismissed ${c.persona} ${c.run}`);
 			this.bus.emitBots("approval.removed", c.persona, c.run, { id: c.id });
 			return { status: 200, body: { ok: true } };
@@ -2313,7 +1868,7 @@ export class Runtime {
 		this.startFails.delete(key);
 		a.model = this.modelOf(a.run.worker?.parent ?? (buildId(key) !== undefined ? undefined : key)).name;
 		a.key = this.modelKeyNow(a.model);
-		if (a.key && a.key.length >= 8) this.keysSeen.add(a.key);
+		this.health.keyUsed(a.key);
 		this.active.set(key, a);
 		void this.watch(key);
 		try {
@@ -2340,7 +1895,7 @@ export class Runtime {
 		const later: { key: string; pending: Pending }[] = [];
 		try {
 			for (;;) {
-				const next = this.queue.next(this.now(), new Set(this.paused.keys()));
+				const next = this.queue.next(this.now(), this.holds.rateHeldKeys());
 				if (!next) return;
 				// Paused by the owner: nothing starts. What the files bring back (messages, worker requests, builds, cards) is let go
 				// and found again after the resume; a Run now or an upkeep is kept in its place.
@@ -2356,7 +1911,7 @@ export class Runtime {
 					continue;
 				}
 				// Its model (one other than the default) does not answer: it waits in its place, and the keys behind it start.
-				const down = this.otherModelDown(next.key);
+				const down = this.health.otherDown(next.key);
 				if (down) {
 					this.queue.finish(next.key);
 					later.push({ key: next.key, pending: next.pending });
@@ -2366,11 +1921,11 @@ export class Runtime {
 				}
 				this.modelHeld.delete(next.key);
 				if (next.kind === "limited") {
-					this.pauseForRate(next.key);
+					this.holds.pauseForRate(next.key);
 					continue;
 				}
 				// A spend cap reached: unattended work keeps its entry and its messages, and starts after the day (or month) turns.
-				const capped = this.spendHold(next.key, next.pending);
+				const capped = this.holds.spendHold(next.key, next.pending);
 				if (capped) {
 					this.queue.finish(next.key);
 					later.push({ key: next.key, pending: next.pending });
@@ -2420,7 +1975,7 @@ export class Runtime {
 		this.log(`ERROR dispatch ${key} (${f.n} in a row): ${first ? ((err as Error).stack ?? err) : msg}; holding it ${hold / 1000} s`);
 		if (f.n === START_FAILS_NOTICE) {
 			const who = workerId(key) !== undefined ? `Worker ${workerId(key)}` : key;
-			this.notice(`${who} could not start ${f.n} times in a row: ${escapeControls(this.scrubKeys(msg))}. Its messages stay in its inbox, and bots tries again less often (now every ${Math.round(hold / 60_000)} min).`, `start-failed-${key.replace(/[^a-z0-9_-]/gi, "-")}-${f.id}`, workerId(key) !== undefined ? undefined : key);
+			this.notice(`${who} could not start ${f.n} times in a row: ${escapeControls(this.health.scrubKeys(msg))}. Its messages stay in its inbox, and bots tries again less often (now every ${Math.round(hold / 60_000)} min).`, `start-failed-${key.replace(/[^a-z0-9_-]/gi, "-")}-${f.id}`, workerId(key) !== undefined ? undefined : key);
 		}
 	}
 
@@ -2574,7 +2129,7 @@ export class Runtime {
 			// The weekly review runs on its own, after what else woke the persona. Limited, only the review runs; the sweep
 			// brings the others back from the inbox.
 			const others = pending.triggers.filter((t) => t !== "reflect");
-			const limited = pending.priority !== "alex" && (this.paused.has(key) || this.queue.runsInWindow(key, this.now()) >= this.queue.rate(key));
+			const limited = pending.priority !== "alex" && (this.holds.rateHeld(key) || this.queue.runsInWindow(key, this.now()) >= this.queue.rate(key));
 			if (!others.length || limited) return this.startReflect(key, persona, conv);
 			this.queue.push(key, "reflect", pending.since);
 			pending = { ...pending, triggers: others };
@@ -2600,20 +2155,10 @@ export class Runtime {
 			if (r) this.bus.emitBots("message.created", key, null, { id: r.meta.id, from: r.meta.from, to: this.house.owner.id, rerouted_from: key });
 			else kept.push(m);
 		}
-		// What raised the entry's priority, then the owner's, then a task's message make the cut first: a task id sorts after every
-		// ulid, and a batch cut at max_messages_per_run must not leave out what the run was raised for. The batch itself stays in id order.
-		const rank = (m: Message) => (ownerActed(m, this.house.owner.id) ? 0 : m.meta.from === this.house.owner.id ? 1 : m.meta.from === "bots" && m.meta.plugin ? 2 : 3);
-		kept.sort((a, b) => rank(a) - rank(b));
-		// Muted after its failures: only the owner's own messages go in (Run now takes the normal batch); the rest stays in the inbox.
-		if (this.isMuted(key) && !pending.triggers.includes("manual")) for (const m of [...kept]) if (!this.ownersMessage(m)) kept.splice(kept.indexOf(m), 1);
 		const goalStart = this.goals.start(key, kept);
-		// Paused, only what the owner sent or already answered goes in, except that Run now takes the normal batch.
-		// A goal's first round is that message alone: the owner's own run, and the reply the judge reads is about the goal.
-		// An answer on a surface is taken alone, and first (rank): the run is untrusted, so an owner message typed right after pressing must not join it and lose its trust.
-		// A spoken request is taken alone for the same reason: it is a voice model's transcript, and his typed messages are trusted words.
-		const answer = kept.find(isUiAction) ?? kept.find(isVoice);
-		const batch = goalStart ? [goalStart.message] : answer ? [answer] : (this.paused.has(key) && !pending.triggers.includes("manual") ? kept.filter((m) => m.meta.from === this.house.owner.id || ownerActed(m, this.house.owner.id)) : kept).slice(0, this.config.maxMessagesPerRun).sort((a, b) => (a.meta.id < b.meta.id ? -1 : 1));
-		const waiting = kept.length - batch.length;
+		// Paused or muted, only what the holds let in goes in, except that Run now takes the normal batch (src/admission.ts).
+		const manual = pending.triggers.includes("manual");
+		const { batch, waiting } = selectBatch(kept, { owner: this.house.owner.id, paused: this.holds.rateHeld(key) && !manual, muted: this.isMuted(key) && !manual, max: this.config.maxMessagesPerRun, ...(goalStart ? { goal: goalStart.message } : {}) });
 		// Muted with nothing of the owner's left: a schedule's entry starts no empty run either.
 		if ((pending.triggers.every((t) => t === "message" || t === "alex") || (this.isMuted(key) && !pending.triggers.includes("manual"))) && !batch.length) {
 			this.queue.finish(key);
@@ -2656,7 +2201,7 @@ export class Runtime {
 			session: persona.session,
 			notes: known ? sessionNotes(this.house.owner, info, known) : [],
 			noSave: heldGated,
-			problems: this.problemsBrief(key, runId, now, batch),
+			problems: this.reviews.problemsBrief(key, runId, now, batch),
 			openQuestions: openTitles(this.house, key, now),
 		});
 		if (persona.mcp.length) await this.mcp.ensure(serversOf(persona.mcp), this.now());
@@ -2744,8 +2289,8 @@ export class Runtime {
 			}
 			// The authoritative check: an the owner message pushed on the same queue entry raises it to his priority and past
 			// the queue's own rate gate, and a goal's rounds must not ride along.
-			if (this.paused.has(key) || this.queue.runsInWindow(key, this.now()) >= this.queue.rate(key)) {
-				this.pauseForRate(key);
+			if (this.holds.rateHeld(key) || this.queue.runsInWindow(key, this.now()) >= this.queue.rate(key)) {
+				this.holds.pauseForRate(key);
 				return this.queue.finish(key);
 			}
 			// Muted: a goal's round is unattended work; it waits for the unmute (reconcileLimits queues it again then).
@@ -2825,7 +2370,7 @@ export class Runtime {
 		const c = found.card;
 		finishLimit(this.house, c, "continued", undefined, this.now());
 		// A goal's card is no answer to a stopped run: that run's record stays as it ended.
-		if (!c.goal) patchRecord(this.house.runsDir(), c.run, c.run_started, { limit: { card: c.id, stopped: c.stopped, decision: "continued" } });
+		if (!c.goal && !patchRecord(this.house.runsDir(), c.run, c.run_started, { limit: { card: c.id, stopped: c.stopped, decision: "continued" } })) this.log(`WARN the record of run ${c.run} (started ${c.run_started}) was not found to mark its card continued`);
 		this.bus.emitBots("approval.removed", c.persona, c.run, { id: c.id });
 	}
 
@@ -2985,7 +2530,7 @@ export class Runtime {
 		if (!fires.length) return this.queue.finish(key);
 		const now = this.now();
 		const runId = ulid(now);
-		const { archived, needed, since, repeat, problems } = this.prepareReview(key, persona, now, fires[0].meta.id, runId);
+		const { archived, needed, since, repeat, problems } = this.reviews.prepare(key, persona, now, fires[0].meta.id, runId);
 		if (!needed) {
 			// A quiet week: the fire is done with a note and nothing else changes, so no session or prompt head moves.
 			const ids = fires.map((m) => m.meta.id);
@@ -2996,7 +2541,7 @@ export class Runtime {
 			}
 			this.log(`EVENT reflect-skipped ${key} ${ids.join(" ")}`);
 			this.bus.emitBots("reflect.skipped", key, null, { messages: ids });
-			this.reviewNotice(ids[0], key);
+			this.reviews.notice(ids[0], key);
 			return this.queue.finish(key);
 		}
 		const prompt = reflectPrompt({ runId, owner: this.house.owner, persona: key, name: persona.name, now, digest: reflectDigest(this.house, key, now, this.config.memoryChars, archived, since, repeat, problems) });
@@ -3235,6 +2780,7 @@ export class Runtime {
 		this.aborted.delete(a.run.runId);
 		void this.browsers.close(a.run.runId);
 		this.boxes.endRun(a.run.runId);
+		this.tools.endRun(a.run.runId);
 		const now = this.now();
 		const after = Math.round((now - (a.abortedAt ?? a.run.deadline)) / 1000);
 		const was = why === "stopped" ? "it was stopped" : `it timed out after ${Math.round(a.timeoutMs / 1000)} s`;
@@ -3281,6 +2827,7 @@ export class Runtime {
 		// A run that cannot be finalized must not keep its browser or its place among the house's two.
 		void this.browsers.close(a.run.runId);
 		this.boxes.endRun(a.run.runId);
+		this.tools.endRun(a.run.runId);
 		const msg = (err as Error).message ?? String(err);
 		const why = `bots could not finish this run: ${msg}`;
 		const now = this.now();
@@ -3486,8 +3033,7 @@ export class Runtime {
 				notice: (text, nid, about) => this.notice(text, nid, about),
 				tell: (who, text, nid, kind) => {
 					if (this.house.exists(who, nid)) return;
-					this.house.write({ id: nid, from: "bots", to: who, thread: nid, hop: 0, created: new Date(this.now()).toISOString(), kind }, text);
-					this.bus.emitBots("message.created", who, null, { id: nid, from: "bots", to: who, kind });
+					this.deliver({ id: nid, from: "bots", to: who, thread: nid, hop: 0, created: new Date(this.now()).toISOString(), kind }, text);
 				},
 				exists: (who) => fs.existsSync(this.house.personaDir(who)),
 				recorded: (rec) => {
@@ -3551,8 +3097,7 @@ export class Runtime {
 		}
 		if (this.house.exists(w.parent, reportId)) return;
 		const body = reportBody(rec, report, folderFiles(dir));
-		this.house.write({ id: reportId, from: rec.persona, to: w.parent, thread: reportId, hop: w.hop, created: new Date(this.now()).toISOString(), kind: "worker-report" }, body);
-		this.bus.emitBots("message.created", w.parent, null, { id: reportId, from: rec.persona, to: w.parent, kind: "worker-report" });
+		this.deliver({ id: reportId, from: rec.persona, to: w.parent, thread: reportId, hop: w.hop, created: new Date(this.now()).toISOString(), kind: "worker-report" }, body);
 		this.log(`EVENT worker-report ${reportId} to ${w.parent}`);
 	}
 
@@ -3604,11 +3149,12 @@ export class Runtime {
 		// The run's browser dies with it, before any await that can throw. Not awaited: the close is bounded but slow, and this holds the persona's slot.
 		void this.browsers.close(a.run.runId);
 		this.boxes.endRun(a.run.runId);
+		this.tools.endRun(a.run.runId);
 		const last = await this.foldSteers(a.conv, a.run.runId, sub);
 		const latest = (await this.harness.snapshot(RunDoc, a.conv.id, context))?.current ?? a.run;
 		const entries = sub.entry ? await runEntries(a.conv, sub.entry, last.status === "done" ? last.answer : undefined, context) : [];
 		const { summary, tokens } = summarize(entries);
-		let end = settle(last, !!latest.timedOut, a.timeoutMs, !!latest.stopped, (t) => this.scrubKeys(t, a.key));
+		let end = settle(last, !!latest.timedOut, a.timeoutMs, !!latest.stopped, (t) => this.health.scrubKeys(t, a.key));
 		const now = this.now();
 		const rec = runningRecord(latest, this.house.root, a.conv.id);
 		const persona = rec.worker ? undefined : this.personas.personas.get(key);
@@ -3636,7 +3182,7 @@ export class Runtime {
 		if (up) rec.upkeep = { action: up.action, why: up.why, saved: savedNotes(entries), ...(done && "error" in done ? { error: done.error } : {}) };
 		if (latest.triggers.includes("reflect")) {
 			rec.reflect = reflectOutcome(entries);
-			this.reviewNotice(latest.messages[0], key);
+			this.reviews.notice(latest.messages[0], key);
 		}
 		if (rec.worker) {
 			if (process.env.BOTS_TEST_EXIT_BEFORE_REPORT) process.kill(process.pid, "SIGKILL");
@@ -3665,27 +3211,18 @@ export class Runtime {
 			this.notice(failureNotice(key, rec.id, end, a.timeoutMs, rec.consumed.length ? latest.senders : [], !!card, card && originLine(card.origin, this.displayName, this.house.owner.id), this.answeredTitle(key, latest)), `run-failed-${rec.id}`, key);
 		}
 		// A persona's own failed run counts toward its mute, as the scorecard counts a bad run: infra failures are left out.
-		if (persona && !up && !latest.triggers.includes("reflect") && isBad(rec) && !isInfra(rec)) this.noteFailed(key, rec.id, now);
+		if (persona && !up && !latest.triggers.includes("reflect") && isBad(rec) && !isInfra(rec)) this.holds.noteFailed(key, rec.id, now);
 		// Before `reported`: a crash from here finalizes again, and goalRunOver is a no-op for a round already moved on.
 		if (latest.goal) this.goals.runOver(latest, end.status, goalReply(entries, this.house.owner.id), a.conv.id, progress);
 		this.log(`EVENT run-end ${rec.id} ${key} ${end.status}${end.error ? ` ${end.error}` : ""}`);
 		// The key the refused run started with, not today's: a key written meanwhile is not held.
-		const other = a.model !== undefined && a.model !== this.defaultModel.name ? a.model : undefined;
-		if (refusal && other) {
-			// Another model's refusal holds that model's personas only; the probe keeps it (src/runtime.ts probeOthers).
-			const o = this.others.get(other) ?? { state: undefined };
-			this.others.set(other, o);
-			o.refused = { status: refusal, key: a.key, at: now };
-			this.setOther(other, o, refusedWhy(refusal));
-		} else if (refusal) this.refused = { status: refusal, key: a.key, at: now };
-		else if (end.status === "succeeded" && this.outageRefusal && !other) this.endRefusalOutage();
-		if (end.outcome === "model_error" || end.outcome === "no_model") void this.probeNow();
+		this.health.runEnded(a.model, a.key, refusal, end.status === "succeeded", end.outcome, now);
 		// What the run read, for the voice desk: a request spoken to a voice model carries that on to the next one.
 		this.bus.emitBots("run.finished", key, rec.id, { status: rec.status, error: rec.error, session_id: null, summary: rec.summary, tainted: latest.tainted === true || latest.browsed === true, browsed: latest.browsed === true });
 		const known = persona?.session === "continuous" ? this.known(persona, now) : undefined;
 		// A session that keeps failing while the model answers others is started over, without a save turn.
 		const failures = known && !up && !refusal && BROKEN.includes(end.outcome) ? ((await this.harness.snapshot(ConvDoc, a.conv.id, context))?.failures ?? 0) + 1 : 0;
-		const restart = failures >= BROKEN_RUNS && (await this.modelUp(a.model));
+		const restart = failures >= BROKEN_RUNS && (await this.health.up(a.model));
 		const upkeepNow = await a.conv.commit(async (tx) => {
 			const doc = await tx.doc(RunDoc, a.conv.id);
 			if (doc.current?.runId !== latest.runId) return false;
@@ -3796,7 +3333,7 @@ export class Runtime {
 		const refused = (error: string) => ({ status: 409, body: { error } });
 		let rec: RunRecord | undefined;
 		for (const d of days(this.house.runsDir()).slice(0, 8)) {
-			rec = readDay(this.house.runsDir(), d).find((r) => r.id === id);
+			rec = readRunRecord(this.house.runsDir(), d, id);
 			if (rec) break;
 		}
 		if (!rec) return { status: 404, body: { error: `no run ${id}` } };
@@ -3846,129 +3383,6 @@ export class Runtime {
 		return true;
 	}
 
-	/**
-	 * Everything a weekly review does before its digest, no model involved, each step on its own: a failure loses that
-	 * step and never the review. Archives the idle skills, decides whether the week gave the review something
-	 * (`needed`), writes the persona's scorecard line (once per fire, so a rerun after a crash keeps the first) and builds the
-	 * digest's "Since your last review" section from it. A quiet week still gets its line.
-	 */
-	private prepareReview(key: string, persona: Persona, now: number, fireId: string, runId: string): { archived: string[]; needed: boolean; since: string; repeat: string; problems: string } {
-		const weekly = persona.reflect === "weekly";
-		const archived = weekly ? this.archiveSkills(key, now, fireId) : [];
-		this.archiveMemory(key, "review");
-		let needed = true;
-		try {
-			needed = reflectNeeded(this.house, key, now, this.config.memoryChars).length > 0;
-		} catch (err) {
-			this.log(`EVENT review-step-failed ${key} needed: ${(err as Error).message}`);
-		}
-		let line: Outcome | undefined;
-		if (weekly)
-			try {
-				const id = `outcome_${fireId}`;
-				line = readOutcomes(this.house, { records: 400 }).find((o) => o.id === id);
-				if (!line) {
-					line = computeOutcome(this.house, { id, persona: key, week: this.weekOf(fireId, now), now, held: needed, reviewRun: runId });
-					logOutcome(this.house, line);
-				}
-			} catch (err) {
-				line = undefined;
-				this.log(`EVENT review-step-failed ${key} outcome: ${(err as Error).message}`);
-			}
-		let since = "";
-		if (line && needed)
-			try {
-				since = sinceSection(this.house, key, now, line);
-			} catch (err) {
-				this.log(`EVENT review-step-failed ${key} since: ${(err as Error).message}`);
-			}
-		let repeat = "";
-		if (line && needed)
-			try {
-				repeat = repeatSection(line.repeats, this.house.owner);
-			} catch (err) {
-				this.log(`EVENT review-step-failed ${key} repeat: ${(err as Error).message}`);
-			}
-		// The problems, with the probation rows the scorecard line already computed: not a second count.
-		let problems = "";
-		if (needed)
-			try {
-				problems = problemsSection(foldProblems(readRecord(this.house, key)), line?.probation ?? [], now, this.house.owner);
-			} catch (err) {
-				this.log(`EVENT review-step-failed ${key} problems: ${(err as Error).message}`);
-			}
-		return { archived, needed, since, repeat, problems };
-	}
-
-	/** The week stamp of a review fire: the UTC stamp of the base reflect_at fire, the same for every persona. */
-	private weekOf(fireId: string, now: number): string {
-		const due = fireDueOf(fireId);
-		return utcStamp(baseFireTime(this.config.reflectAt, Number.isNaN(due) ? now : due));
-	}
-
-	/**
-	 * One notice to the owner per week, naming every persona whose week was worse and so was its week before. The reviews are
-	 * staggered, so a notice sent at the first finish would leave out the personas whose line comes later: this returns
-	 * until every persona with `reflect: weekly` has its line for the week, and the finish or quiet skip that completes the
-	 * set sends it. Backstop, so a persona whose fire never comes (added mid-week, fired recently) cannot hold it back
-	 * forever: it is also sent when the persona finishing is the last weekly persona in id order, or when 24 hours have
-	 * passed since the week's base stamp. The notice id is the week, so a later look says nothing again.
-	 */
-	private reviewNotice(fireId: string | undefined, key: string): void {
-		try {
-			if (!fireId) return;
-			const now = this.now();
-			this.sendReviewNotice(this.weekOf(fireId, now), key, now);
-		} catch (err) {
-			this.log(`EVENT review-notice-failed: ${(err as Error).message}`);
-		}
-	}
-
-	/**
-	 * The 24-hour backstop of the weekly notice, from the schedule pass: if the last persona's fire never comes, no review
-	 * finishes to look. At most every ten minutes, and the ledger is read only once the week is a day old and unsent.
-	 */
-	private reviewBackstop(now: number): void {
-		if (now - this.reviewChecked < REVIEW_BACKSTOP_EVERY_MS) return;
-		this.reviewChecked = now;
-		try {
-			const week = utcStamp(baseFireTime(this.config.reflectAt, now));
-			if (now - stampTime(week) < DAY_MS || this.reviewBackstopWeek === week) return;
-			this.sendReviewNotice(week, "", now);
-			// After the look, so one that failed is made again.
-			this.reviewBackstopWeek = week;
-		} catch (err) {
-			this.log(`EVENT review-notice-failed: ${(err as Error).message}`);
-		}
-	}
-
-	/** Sends the week's notice when it is due and not sent; `key` is the persona finishing, empty for the backstop alone. */
-	private sendReviewNotice(week: string, key: string, now: number): void {
-		const nid = `review-${week}`;
-		if (this.house.exists(this.house.owner.id, nid)) return;
-		const lines = readOutcomes(this.house, { records: 400 });
-		const weekly = [...this.personas.personas.values()].filter((p) => p.reflect === "weekly").map((p) => p.id).sort();
-		const have = new Set(lines.filter((o) => o.week === week).map((o) => o.persona));
-		if (!reviewNoticeDue({ weekly, have, finishing: key, week, now })) return;
-		const rows = worseTwice(lines, week);
-		if (rows.length) this.notice(reviewNoticeText(week, rows, (p) => this.displayName(p)), nid);
-	}
-
-	/** The archiving step of a weekly review, no model involved. A failure costs a week's archiving, never the review. */
-	private archiveSkills(persona: string, now: number, fireId: string): string[] {
-		try {
-			const { moved, names } = archiveDue(this.house, persona, now, fireId);
-			for (const c of moved) {
-				this.log(`EVENT skill-archived ${persona} ${c.name}`);
-				this.skillChanged(c);
-			}
-			return names;
-		} catch (err) {
-			this.log(`EVENT skill-archive-failed ${persona}: ${(err as Error).message}`);
-			return [];
-		}
-	}
-
 	/** The owner restores an archived skill, logged by alex. Undefined when done, else why not, with its status. */
 	restoreSkill(persona: string, name: string): { status: number; error: string } | undefined {
 		const text = archivedText(this.house, persona, name);
@@ -3981,24 +3395,6 @@ export class Runtime {
 		this.log(`EVENT skill-restored ${persona} ${name} by ${this.house.owner.id}`);
 		this.skillChanged(change);
 		return undefined;
-	}
-
-	/**
-	 * What a run on the owner's Not right sees of the persona's problems. First the evidence bots knows by itself: a reply written
-	 * after a skill attempt, by a run that read the skill, gets a `later not right` line on that attempt (also for a persona
-	 * whose feedback run may not save); it changes no state and the brief does not show it. Then the brief, which buildPrompt shows only to a persona that may save. A bad file never fails the run.
-	 */
-	private problemsBrief(key: string, runId: string, now: number, batch: Message[]): string {
-		const ids = batch.filter((m) => isFeedback(m, this.house.owner.id)).map((m) => m.meta.id);
-		if (!ids.length) return "";
-		try {
-			const written = markEvidence(this.house, key, { feedback: ids, run: runId, at: new Date(now).toISOString(), model: this.modelOf(key).ref.modelId });
-			for (const problem of new Set(written.map((l) => (l as { problem: string }).problem))) this.bus.emitBots("problem.changed", key, runId, { problem, kinds: ["outcome"] });
-			return problemsBrief(foldProblems(readRecord(this.house, key)));
-		} catch (err) {
-			this.log(`EVENT problems-brief-failed ${key}: ${(err as Error).message}`);
-			return "";
-		}
 	}
 
 	/** A skill was saved or deleted: the web page refreshes the persona's skills and the activity. */
@@ -4020,12 +3416,8 @@ export class Runtime {
 		const id = castMessageId(persona, now);
 		if (this.house.exists(ADMIN, id)) return { status: 200, body: { ok: true, id, already: true } };
 		if (!row.flagged) return { status: 409, body: { error: `nothing is flagged for ${persona}` } };
-		this.house.write({ id, from: "bots", to: ADMIN, thread: id, hop: 0, created: new Date(now).toISOString(), kind: "cast" }, `${castMessageText(row, now, this.house.owner)}\n`);
-		this.markSeen(id);
+		this.deliver({ id, from: "bots", to: ADMIN, thread: id, hop: 0, created: new Date(now).toISOString(), kind: "cast" }, `${castMessageText(row, now, this.house.owner)}\n`, { trigger: "message" });
 		this.log(`EVENT cast-ask ${persona} ${id}`);
-		this.bus.emitBots("message.created", ADMIN, null, { id, from: "bots", to: ADMIN, thread: id, kind: "cast" });
-		this.queue.push(ADMIN, "message", now);
-		this.kick();
 		return { status: 201, body: { ok: true, id } };
 	}
 
@@ -4066,14 +3458,10 @@ export class Runtime {
 		if (!this.house.isPersona(meta.from)) return { status: 409, body: { error: `${meta.from} is gone, so it could not answer` } };
 		if (!this.house.isPersona(to)) return { status: 409, body: { error: `${to} is gone` } };
 		const sent: Meta = { id, from: meta.from, to, thread: meta.thread, hop: 0, created: meta.created, kind: meta.kind === "worker-report" ? "worker-report" : "message", ...(meta.attachments ? { attachments: meta.attachments } : {}) };
-		this.house.write(sent, m.body);
-		mark();
-		this.markSeen(id);
-		this.bus.emitBots("message.created", to, null, { id, from: sent.from, to, thread: sent.thread, kind: sent.kind ?? null });
-		this.bus.emitBots("messages.read", sent.from, null, { count: 1 });
 		const loadError = this.personas.errors.get(to);
-		if (loadError === undefined) this.queue.push(to, "message", this.now());
-		this.kick();
+		this.deliver(sent, m.body, loadError === undefined ? { trigger: "message" } : {});
+		mark();
+		this.bus.emitBots("messages.read", sent.from, null, { count: 1 });
 		const body: Record<string, unknown> = { ok: true, id, to };
 		if (loadError !== undefined) body.warning = `${to} has an error in persona.md: ${loadError}; the message waits until it loads`;
 		return { status: 200, body };
@@ -4084,6 +3472,37 @@ export class Runtime {
 		this.seen.add(id);
 	}
 
+	/** A message already in an inbox, told to the pages once: the sweep does not announce it again. */
+	private announce(m: Pick<Meta, "id" | "from" | "to" | "thread" | "kind" | "run">): void {
+		this.markSeen(m.id);
+		this.bus.emitBots("message.created", m.to, null, { id: m.id, from: m.from, to: m.to, thread: m.thread, kind: m.kind ?? null, ...(m.run ? { run: m.run } : {}) });
+	}
+
+	/**
+	 * A message bots writes into an inbox: the file, the event the pages hear (so the sweep does not announce it again), the queue entry
+	 * when `trigger` is given, then a kick. Returns the file's path.
+	 */
+	deliver(meta: Meta, body: string, opts: { trigger?: Trigger; priority?: Priority } = {}): string {
+		const file = this.house.write(meta, body);
+		this.announce(meta);
+		if (opts.trigger) this.queue.push(meta.to, opts.trigger, this.now(), opts.priority);
+		this.kick();
+		return file;
+	}
+
+	/**
+	 * The owner's own message to a persona from the page: delivered as any, but a run going takes it now (steer), before the kick; otherwise,
+	 * when `queue` (its persona.md loads), it raises the persona's entry to his priority.
+	 */
+	async deliverSteered(meta: Meta, body: string, queue: boolean): Promise<{ path: string; steered: boolean }> {
+		const file = this.house.write(meta, body);
+		this.announce(meta);
+		const steered = queue && (await this.steer({ meta, body, path: file }));
+		if (queue && !steered) this.queue.push(meta.to, "alex", this.now());
+		this.kick();
+		return { path: file, steered };
+	}
+
 	/** For a worker's queue key, who spawned it and with what brief (GET /api/status). */
 	workerInfo(key: string): { worker: { id: string; parent: string; brief: string } } | undefined {
 		const id = workerId(key);
@@ -4091,40 +3510,51 @@ export class Runtime {
 		return r ? { worker: { id: r.id, parent: r.from, brief: r.brief } } : undefined;
 	}
 
-	/** Pending approvals: persona proposals and MCP cards, as the approvals list shows them. */
+	/** Every card waiting, as the Approvals page draws it, in its order (src/cards.ts). */
 	async approvals(): Promise<unknown[]> {
-		return this.cardList(await Promise.all(this.answerableLimits().map((c) => this.limitView(c))));
+		return drawCards(listCards(this.cardKinds(), this.log), this.log, true);
 	}
 
 	/** What waits on the owner on the Approvals page, as plugins read it (HouseEnv.waiting): each card's id, kind and persona, in the list's order. */
 	waiting(): PluginWaiting[] {
-		const out: PluginWaiting[] = [];
-		for (const c of this.cardList(this.answerableLimits().map((l) => limitJson(l, this.displayName, this.house.owner.id))) as { id?: unknown; kind?: unknown; persona?: unknown; from?: unknown; state?: unknown }[]) {
-			// A browser card already sent waits for a persona, not the owner (needsApproval in web/lib/status.ts).
-			if (c.kind === "browser" && c.state !== "waiting" && c.state !== "later") continue;
-			// Most cards name their persona `persona`; the ones a persona asks of the house (an app, a setting, a port) name it `from`.
-			const persona = typeof c.persona === "string" ? c.persona : c.from;
-			if (typeof c.id === "string" && typeof c.kind === "string" && typeof persona === "string") out.push({ id: c.id, kind: c.kind, persona });
-		}
-		return out;
+		return listCards(this.cardKinds(), this.log)
+			.filter((l) => l.kind.waits?.(l.card) ?? true)
+			.map((l) => ({ id: l.card.id, kind: l.kind.kind, persona: l.persona }));
 	}
 
-	/** The Approvals list with the limit cards given: the one order both the page and the plugins read. */
-	private cardList(limits: unknown[]): unknown[] {
-		// A browser card a run is waiting on comes first, before every other kind: it has about three minutes, and the run holds a slot and a
-		// browser until he answers. The rest keep their order: script cards first, oldest first, so a card arriving later never moves a script
-		// card, and its enabled Install, under the pointer of someone about to click. (A waiting card that appears or ends does move the list.)
-		const browser = this.browserCards.list().flatMap((c) => {
-			try {
-				return [browserCardJson(c, this.displayName, this.house.owner.id, this.now(), this.browserCards.canSend(c.persona))];
-			} catch (err) {
-				// One card that cannot be drawn must not take the list down.
-				this.log(`WARN browser card ${c.id} cannot be listed: ${(err as Error).message}`);
-				return [];
-			}
-		});
-		const scripts = readPendingScriptCards(this.house).map((c) => scriptCardJson(this.house, c, this.displayName, this.now(), this.config));
-		return [...browser.filter((c) => c.state === "waiting"), ...scripts, ...readPending(this.house).map((p) => toJson(this.house, p, this.queue.isRunning(p.target))), ...readPendingCards(this.house).map((c) => cardJson(c, this.displayName, this.house.owner.id)), ...browser.filter((c) => c.state !== "waiting"), ...readPendingAbout(this.house).map((c) => aboutCardJson(c, this.displayName, this.house.owner.id)), ...readPendingApps(this.house).map((c) => appCardJson(c, this.displayName)), ...readPendingSettings(this.house).map((c) => settingsCardJson(c, this.displayName)), ...readPendingGit(this.house).map((c) => gitCardJson(c, this.displayName)), ...readPendingPorts(this.house).map((c) => portCardJson(c, this.displayName)), ...limits, ...readPendingNotes(this.house).map((c) => noteJson(c, this.displayName, this.house.owner.id))];
+	/**
+	 * Every kind of card, in the Approvals page's order. A browser card a run is waiting on comes first, before every other kind
+	 * (CardKind.first): it has about three minutes, and the run holds a slot and a browser until he answers. The rest keep this order:
+	 * script cards first, oldest first, so a card arriving later never moves a script card, and its enabled Install, under the pointer
+	 * of someone about to click. (A waiting card that appears or ends does move the list.)
+	 */
+	private cardKinds(): CardKind[] {
+		if (this.kinds) return this.kinds;
+		const name = this.displayName;
+		const emit = (type: string, persona: string | null, run: string | null, data: unknown) => this.bus.emitBots(type, persona, run, data);
+		const tell = (t: string, nid: string) => this.tell(ADMIN, t, nid);
+		const mcpApp = (n: string) => {
+			const c = this.broker.get(n);
+			return c?.type === "mcp" ? { url: c.url } : undefined;
+		};
+		const app = appCardKind({ ...this.appCardEnv(), name, emit, tell, app: mcpApp });
+		const git = gitCardKind({ ...this.gitCardEnv(), name, emit, tell, connection: (n) => this.broker.get(n), tokenSet: (n) => this.broker.store.has(n, "secret") });
+		const port = portCardKind({ house: this.house, now: this.now, log: this.log, name, emit, tell: (persona, t, nid) => this.tell(persona, t, nid), share: (persona, p) => this.workspaces.share(this.house, persona, p) });
+		const settings = settingsCardKind({ ...this.settingsAnswerEnv(), name });
+		const limit = limitKind({ house: this.house, name, view: (c) => this.limitView(c), answer: (id, decision) => this.answerLimit(id, decision) });
+		const note = noteKind({ house: this.house, now: this.now, log: this.log, name, changed: (c) => emit("approval.removed", c.persona, c.run || null, { id: c.id }), archive: (p) => this.archiveMemory(p, "keep") });
+		this.kinds = [this.scriptCards.kind(), this.proposals.kind(), this.mcpCards.kind(), this.browserCards.kind(), aboutCardKind(this.aboutEnv()), app, settings, git, port, limit, note];
+		return this.kinds;
+	}
+
+	/** A card was added: the owner's notice, if its kind has one, and the event the page and the decision log hear. */
+	private cardAdded(kind: string, c: { id: string }): void {
+		const k = this.cardKinds().find((x) => x.kind === kind);
+		if (!k) throw new Error(`no card kind ${kind}`);
+		const who = k.who(c);
+		const said = k.notice?.(c);
+		if (said) this.notice(said.text, said.id, who.persona);
+		this.bus.emitBots("approval.added", who.persona, who.run || null, { id: c.id, kind });
 	}
 
 	/** The standing grants, newest first, as the Approvals page lists them. */
@@ -4159,7 +3589,7 @@ export class Runtime {
 				return { status: 500, body: { error: `nothing was undone: the decision log could not be written (${String((err as Error).message).slice(0, 200)})` } };
 			}
 			await this.mcp.ensure([u.server]);
-			const r = await this.mcp.callDirect(u.server, inv.tool, inv.args, this.cardAbort.signal, { persona: u.persona, ...(u.run ? { run: u.run } : {}), via: "ui" });
+			const r = await this.mcp.callDirect(u.server, inv.tool, inv.args, this.mcpCards.abort.signal, { persona: u.persona, ...(u.run ? { run: u.run } : {}), via: "ui" });
 			recordDecision(this.house, line(r.isError ? UNDO_FAILED : UNDO_WENT), this.now());
 			this.log(`EVENT grant-undo ${id} ${u.server}/${inv.tool} ${r.isError ? "failed" : "ok"}`);
 			this.bus.emitBots("grant.changed", u.persona, null, { use: id });
@@ -4200,19 +3630,14 @@ export class Runtime {
 		const picksUp = latest === c.run;
 		const restartsFresh = !picksUp && persona?.session === "fresh";
 		const untrusted = restartsFresh || !(c.trusted && persona?.session === c.session);
-		const rec = readDay(this.house.runsDir(), localDate(Date.parse(c.run_started))).find((r) => r.id === c.run);
+		const rec = readRunRecord(this.house.runsDir(), recordDate(c.run_started), c.run);
 		return limitJson(c, this.displayName, this.house.owner.id, { picksUp, toolCalls: rec?.tool_calls ?? 0, asksForGated: untrusted && !!persona && this.gate.holdsGated(persona) });
 	}
 
 	/** How the owner is shown someone: a persona's display name, else its id; alex is "you", as on the web page. */
 	readonly displayName = (id: string): string => (id === this.house.owner.id ? "you" : (this.personas.personas.get(id)?.name ?? id));
 	approvalCount(): number {
-		return readPending(this.house).length + readPendingCards(this.house).length + readPendingAbout(this.house).length + readPendingApps(this.house).length + readPendingGit(this.house).length + readPendingNotes(this.house).length + readPendingScriptCards(this.house).length + this.answerableLimits().length + this.browserCards.count();
-	}
-
-	/** Pending limit cards the owner can still answer: a retry is answered already, and only waits for its slot. */
-	private answerableLimits(): LimitCard[] {
-		return readPendingLimits(this.house).filter((c) => !(c.kind === "continue" && (c.retry || c.goal)));
+		return countCards(this.cardKinds());
 	}
 
 	/** A message from bots to a persona about its proposal (the admin), when it still exists. */
@@ -4221,130 +3646,21 @@ export class Runtime {
 		this.house.notice(who, text, id);
 	}
 
-	/** The proposal is stale: the admin hears, the card goes, and the owner is told what to do. */
-	private stale(p: Proposal, why: string): { status: number; body: unknown } {
-		finishProposal(this.house, p, "stale", why, this.now());
-		this.tell(p.from, `Your proposal ${p.id} was not applied: ${why}. Read it again and propose anew if the change still matters.`, `stale-${p.id}`);
-		// One the owner approved and then lost to a change (a delete held for a running persona): he is told, once, since his page showed it as approved.
-		if (p.approved_at) this.notice(`The ${p.action === "delete" ? "deletion of" : "change to"} ${this.displayName(p.target)} you approved (proposal ${p.id}) was not applied: ${escapeControls(why)}. Ask admin to propose it again if you still want it.`, `stale-alex-${p.id}`, p.target);
-		this.bus.emitBots("approval.removed", ADMIN, p.run, { id: p.id });
-		return { status: 409, body: { error: `${p.target} changed since admin proposed this; ask admin to propose again` } };
-	}
-
 	/**
-	 * The owner's answer to any card. An MCP card and a held note write their own decision line, before what the answer does; every other
-	 * kind gets one here once the answer is taken, naming the persona and run the card was listed with.
+	 * The owner's answer to any card, by the kind its id names. A kind that writes its own decision lines (an MCP card, a held note)
+	 * writes them before what the answer does; every other kind gets one here once the answer is taken, naming the persona and run
+	 * the card is listed under.
 	 */
 	async answerApproval(id: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
-		if (/^(mcp|note)_/.test(id)) return this.answerOne(id, body);
-		let listed: { persona?: unknown; target?: unknown; run?: unknown; kind?: unknown } | undefined;
-		try {
-			listed = ((await this.approvals()) as { id?: unknown }[]).find((a) => a.id === id) as typeof listed;
-		} catch {}
-		const out = await this.answerOne(id, body);
-		if (out.status < 300 && listed) {
-			const str = (v: unknown) => (typeof v === "string" ? v : "");
-			recordDecision(this.house, { kind: "answered", source: "card", persona: str(listed.persona) || str(listed.target), run: str(listed.run), op: `${str(listed.kind) || "a"} card`, outcome: body.decision === "once" ? "approved" : "rejected", by: this.house.owner.id, reason: "", card: id }, this.now());
-		}
-		return out;
-	}
-
-	/** The owner's answer to a proposal: `once` (with the hash it was shown) applies it, `reject` drops it. */
-	private async answerOne(id: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
 		const decision = String(body.decision ?? "");
 		if (decision !== "once" && decision !== "reject") return { status: 400, body: { error: "decision must be once or reject" } };
-		if (/^mcp_[0-9A-Z]{26}$/.test(id)) return this.answerCard(id, decision, body);
-		if (/^limit_[0-9A-Z]{26}$/.test(id)) return this.answerLimit(id, decision);
-		if (CARD_ID.test(id)) return this.browserCards.answer(id, decision, body);
-		if (/^about_[0-9A-Z]{26}$/.test(id)) return answerAbout(this.aboutEnv(), id, decision, body);
-		if (/^note_[0-9A-Z]{26}$/.test(id))
-			return answerNote({ house: this.house, now: this.now, log: this.log, changed: (c) => this.bus.emitBots("approval.removed", c.persona, c.run || null, { id: c.id }), archive: (p) => this.archiveMemory(p, "keep") }, id, decision, body);
-		if (/^script_[0-9A-Z]{26}$/.test(id)) return this.answerScriptCard(id, decision, body);
-		if (PORT_CARD_ID.test(id))
-			return answerPort(
-				{
-					house: this.house,
-					now: this.now,
-					log: this.log,
-					emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data),
-					tell: (persona, t, nid) => this.tell(persona, t, nid),
-					share: (persona, port) => this.workspaces.share(this.house, persona, port),
-				},
-				id,
-				decision,
-				body,
-			);
-		// A settings card is staged from the Settings page's own route (POST /api/settings/card), never approved here.
-		if (/^set_[0-9A-Z]{26}$/.test(id)) {
-			if (decision === "once") return { status: 409, body: { error: "press Stage it on the card: a settings change is staged from your own device, then applied on the Settings page" } };
-			return answerSettings(this.settingsAnswerEnv(), id, "reject", body);
-		}
-		if (/^app_[0-9A-Z]{26}$/.test(id))
-			return answerApp(
-				{
-					...this.appCardEnv(),
-					emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data),
-					tell: (t, nid) => this.tell(ADMIN, t, nid),
-					app: (name) => {
-						const c = this.broker.get(name);
-						return c?.type === "mcp" ? { url: c.url } : undefined;
-					},
-				},
-				id,
-				decision,
-				body,
-			);
-		if (GIT_CARD_ID.test(id))
-			return answerGit(
-				{
-					...this.gitCardEnv(),
-					emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data),
-					tell: (t, nid) => this.tell(ADMIN, t, nid),
-					connection: (name) => this.broker.get(name),
-					tokenSet: (name) => this.broker.store.has(name, "secret"),
-				},
-				id,
-				decision,
-				body,
-			);
-		const found = /^prop_[0-9A-Z]{26}$/.test(id) ? readProposal(this.house, id) : undefined;
-		if (!found || found.done) return { status: 404, body: { error: `no pending approval ${id}` } };
-		const p = found.p;
-		if (decision === "reject") {
-			const message = typeof body.message === "string" && body.message.trim() ? body.message.trim() : undefined;
-			const tail = message ? `: ${escapeControls(message.trim().replace(/\.+$/, ""))}` : "";
-			finishProposal(this.house, p, "rejected", message, this.now());
-			this.tell(p.from, `${cap(this.house.owner.name)} rejected your proposal ${id} for ${proposalFile(p)}${tail}.`, `rejected-${id}`);
-			this.bus.emitBots("approval.removed", ADMIN, p.run, { id });
-			return { status: 200, body: { ok: true } };
-		}
-		if (typeof body.hash !== "string") return { status: 400, body: { error: "approving a proposal needs its hash" } };
-		if (body.hash !== p.hash) return { status: 409, body: { error: `the proposal for ${p.target} is not the one you saw; reload the page and look again` } };
-		// Answered already: a second approve while the first applies must not see the half-done result and call it stale.
-		if (p.approved_at) return { status: 409, body: { error: `the proposal for ${p.target} is already approved and being applied` } };
-		const target = path.join(this.house.personaDir(p.target), "persona.md");
-		let now: string | null = null;
-		try {
-			now = fs.readFileSync(target, "utf8");
-		} catch {}
-		if (p.action === "write") {
-			if (now !== p.content && now !== p.base) return this.stale(p, `${proposalFile(p)} changed since this was proposed`);
-			// The owner's answer is recorded before the file changes, so recovery acts on his answer, never on file state.
-			p.approved_at = localIso(this.now());
-			writePending(this.house, p);
-			this.applyWrite(p);
-			return { status: 200, body: { ok: true } };
-		}
-		if (now === null) return this.stale(p, `${proposalFile(p)} is gone`);
-		if (now !== p.base) return this.stale(p, `personas/${p.target}/persona.md changed since this was proposed`);
-		p.approved_at = localIso(this.now());
-		writePending(this.house, p);
-		if (this.queue.isRunning(p.target)) {
-			this.bus.emitBots("approval.changed", ADMIN, p.run, { id });
-			return { status: 202, body: { ok: true, deferred: true, message: `approved; ${p.target} is deleted when its current run ends` } };
-		}
-		const archived = await this.applyDelete(p);
-		return { status: 200, body: { ok: true, archived_to: archived } };
+		const kind = kindOf(this.cardKinds(), id);
+		if (!kind) return { status: 404, body: { error: `no pending approval ${id}` } };
+		if (kind.logs === "all") return kind.answer(id, decision, body);
+		const listed = listCards([kind], this.log).find((l) => l.card.id === id);
+		const out = await kind.answer(id, decision, body);
+		if (out.status < 300 && listed) recordDecision(this.house, { kind: "answered", source: "card", persona: listed.persona, run: listed.run, op: `${kind.kind} card`, outcome: decision === "once" ? "approved" : "rejected", by: this.house.owner.id, reason: "", card: id }, this.now());
+		return out;
 	}
 
 	/** What a settings card reads: the plugin settings the Settings page writes, offered ones among them, and the house's personas. */
@@ -4386,351 +3702,7 @@ export class Runtime {
 	}
 
 	private aboutEnv(): AboutEnv {
-		return { house: this.house, now: this.now, log: this.log, notice: (t, id, about) => this.notice(t, id, about), emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data), kick: () => this.kick(), name: this.displayName };
-	}
-
-	/** When an approved script card added each job (persona/job), from the answered cards: read once, then kept up to date. */
-	private jobsAdded?: Map<string, number>;
-	private jobAddedAt(): Map<string, number> {
-		if (!this.jobsAdded) {
-			this.jobsAdded = new Map();
-			// A pending card with an answer counts too: a crash after the job went in, before the card was finished. A partial ending (script installed, job not added) is stored as approved but added no job, as the live path in completeScriptCard says.
-			for (const c of [...readDoneScriptCards(this.house), ...readPendingScriptCards(this.house)]) if (c.job && c.approved_at && (c.decision === undefined || c.decision === "approved") && (c.ending === undefined || c.ending.outcome === "installed")) this.jobsAdded.set(`${c.persona}/${c.job.id}`, Date.parse(c.approved_at));
-		}
-		return this.jobsAdded;
-	}
-
-	/** Test hook for the crash tests, off unless set: killed right after this step of an approval. */
-	private scriptExit(step: string): void {
-		if (process.env.BOTS_TEST_SCRIPT_EXIT === step) process.kill(process.pid, "SIGKILL");
-	}
-
-	/** Tells the persona how its card ended, as a `mcp-result` from bots in the thread of whoever asked. */
-	private tellScript(c: ScriptCard, e: Ending): void {
-		const id = `script-result-${c.id}`;
-		if (!fs.existsSync(this.house.personaDir(c.persona)) || this.house.exists(c.persona, id)) return;
-		const thread = c.origin.thread && TOKEN.test(c.origin.thread) ? c.origin.thread : id;
-		const origin = { from: c.origin.from, thread: c.origin.thread, quote: c.origin.quote, card: c.id, tool: `script/${c.name}`, outcome: e.outcome , ...viaOutcome(c.origin) };
-		this.house.write({ id, from: "bots", to: c.persona, thread, hop: c.origin.hop, created: new Date(this.now()).toISOString(), kind: "mcp-result", origin }, truncateBytes(e.message, 16 * 1024));
-		this.bus.emitBots("message.created", c.persona, null, { id, from: "bots", to: c.persona, kind: "mcp-result" });
-		this.kick();
-	}
-
-	/** The ending goes on the pending card first, so a kill between the steps below finishes this ending and no other. */
-	private endScriptCard(c: ScriptCard, e: Ending): void {
-		c.ending = e;
-		writeScriptCard(this.house, c);
-		this.finishEnding(c);
-	}
-
-	private finishEnding(c: ScriptCard): void {
-		const e = c.ending!;
-		this.tellScript(c, e);
-		if (e.alex) this.notice(e.alex, `script-end-${c.id}`, c.persona);
-		this.scriptExit("told");
-		finishScriptCard(this.house, c, e.decision, e.note, this.now());
-		this.bus.emitBots("approval.removed", c.persona, c.run, { id: c.id });
-		this.log(`EVENT script-card-end ${c.id} ${c.name} ${e.outcome}`);
-		this.kick();
-	}
-
-	/** The card went stale before anything was installed: the persona hears why, the owner hears, nothing runs. */
-	private staleScript(c: ScriptCard, why: string): { status: number; body: unknown } {
-		this.endScriptCard(c, { decision: "stale", outcome: "stale", note: why, message: `Script ${c.name} was not installed: ${escapeControls(why)}.`, alex: `${this.displayName(c.persona)}'s script ${c.name} was not installed: ${truncateBytes(escapeControls(why), 500)}` });
-		return { status: 409, body: { error: `this card is out of date: ${why}` } };
-	}
-
-	/**
-	 * The owner's answer to a script card. Synchronous from his answer to the card being finished, so nothing else in the process can
-	 * see it half done; a crash leaves approved_at or the ending for the sweep. Approving executes nothing.
-	 */
-	private answerScriptCard(id: string, decision: string, body: Record<string, unknown>): { status: number; body: unknown } {
-		const found = readScriptCard(this.house, id);
-		if (!found) return { status: 404, body: { error: `no pending approval ${id}` } };
-		const c = found.card;
-		// Answering again the way it was answered is idempotent.
-		if (found.done) return (decision === "once" && c.decision === "approved" && body.hash === c.hash) || (decision === "reject" && (c.decision === "rejected" || c.decision === "stale")) ? { status: 200, body: { ok: true, already: true } } : { status: 404, body: { error: `no pending approval ${id}` } };
-		if (c.ending) return { status: 409, body: { error: "this script card is already answered" } };
-		if (decision === "reject") {
-			if (c.approved_at) return { status: 409, body: { error: "this script is already approved" } };
-			// Dismissing a card that went stale is not a refusal: the persona hears it went stale, and may propose again.
-			const why = staleReason(this.house, c, this.config);
-			if (why) {
-				this.staleScript(c, why);
-				return { status: 200, body: { ok: true, stale: true } };
-			}
-			const note = typeof body.message === "string" && body.message.trim() ? escapeControls(body.message.trim()) : undefined;
-			this.endScriptCard(c, { decision: "rejected", outcome: "refused", note, message: note ? `${cap(this.house.owner.name)} refused script ${c.name} and gave this reason: ${note}` : `${cap(this.house.owner.name)} refused script ${c.name} and gave no reason.` });
-			return { status: 200, body: { ok: true } };
-		}
-		if (typeof body.hash !== "string") return { status: 400, body: { error: "approving a script needs its hash" } };
-		if (body.hash !== c.hash) return { status: 409, body: { error: "this is not the card you saw; reload the page and look again" } };
-		if (!c.approved_at) {
-			const why = staleReason(this.house, c, this.config);
-			if (why) return this.staleScript(c, why);
-			try {
-				c.persona_after = personaAfter(this.house, c, this.config);
-			} catch (err) {
-				return this.staleScript(c, `the job can no longer be added: ${(err as Error).message}`);
-			}
-			c.approved_at = localIso(this.now());
-			writeScriptCard(this.house, c);
-			this.scriptExit("approved");
-		}
-		return this.completeScriptCard(c);
-	}
-
-	/** Installs an approved card and finishes it. Safe to run again after a crash: each step looks at what is on disk first. */
-	private completeScriptCard(c: ScriptCard): { status: number; body: unknown } {
-		const r = applyScriptCard(this.house, c, this.config, (s) => scriptProblem(this.house.root, s), (step) => this.scriptExit(step));
-		if (r.outcome === "stale") return this.staleScript(c, r.note ?? "it changed");
-		if (r.outcome === "failed") {
-			const why = r.note ?? "the install failed";
-			this.endScriptCard(c, { decision: "failed", outcome: "failed", note: why, message: `Script ${c.name} was approved but ${escapeControls(why)}.`, alex: `${this.displayName(c.persona)}'s script ${c.name} was approved but ${truncateBytes(escapeControls(why), 500)}` });
-			return { status: 500, body: { error: why } };
-		}
-		const job = c.job ? (r.note ? ` ${r.note}.` : ` Job ${c.job.id} is added to your persona.md on cron ${c.job.cron}; it starts at its next fire.`) : "";
-		if (c.job && r.outcome === "installed" && c.approved_at) this.jobAddedAt().set(`${c.persona}/${c.job.id}`, Date.parse(c.approved_at));
-		this.endScriptCard(c, {
-			decision: "approved",
-			outcome: r.outcome,
-			note: r.note,
-			message: `Script ${c.name} is installed at scripts/${c.name} (sha256 ${c.sha256}).${job} It runs only at a job's cron fire.`,
-			...(r.note ? { alex: `${this.displayName(c.persona)}'s script ${c.name} is installed, but ${truncateBytes(escapeControls(r.note), 500)}` } : {}),
-		});
-		return { status: 200, body: { ok: true, installed: true, ...(r.note ? { note: r.note } : {}) } };
-	}
-
-	/** Finishes what the last process left. A card nobody answered is left alone: only the owner answers it. */
-	private reconcileScriptCards(): void {
-		for (const c of readPendingScriptCards(this.house)) {
-			try {
-				if (c.ending) this.finishEnding(c);
-				else if (c.approved_at) this.completeScriptCard(c);
-			} catch (err) {
-				this.log(`ERROR script card ${c.id}: ${(err as Error).message}`);
-			}
-		}
-	}
-
-	/**
-	 * Why a card can no longer run, or undefined: the persona lost the tool (a bots.mcp or bots.connections change), or for a
-	 * connection card the operation is gone or was edited since the card was made (its hash covers the definition and base URL).
-	 */
-	private cardStale(c: McpCard): string | undefined {
-		if (c.via === "connection") {
-			if (!this.personas.personas.get(c.persona)?.connections[c.server]?.includes(c.tool)) return `${c.persona} no longer has ${c.server}/${c.tool}`;
-			const def = this.broker.config.connections.get(c.server);
-			const op = def?.type === "api" ? def.operations[c.tool] : undefined;
-			if (def?.type !== "api" || !op) return `${c.server}/${c.tool} is not defined now`;
-			return defHash(def, op) === c.def_hash ? undefined : `the definition of ${c.server}/${c.tool} changed since this card was made`;
-		}
-		return entriesGive(this.personas.personas.get(c.persona)?.mcp ?? [], c.server, c.tool) ? undefined : `${c.persona} no longer has ${c.server}/${c.tool}`;
-	}
-
-	/** Tells the persona how its card ended: a `mcp-result` from bots, in the thread of whoever asked. */
-	private tellCard(c: McpCard, outcome: "done" | "failed" | "refused" | "stale" | "interrupted", text: string): void {
-		const id = `mcp-result-${c.id}`;
-		if (!fs.existsSync(this.house.personaDir(c.persona)) || this.house.exists(c.persona, id)) return;
-		const thread = c.origin.thread && TOKEN.test(c.origin.thread) ? c.origin.thread : id;
-		const args = truncateBytes(JSON.stringify(c.args), 4096);
-		const origin = { from: c.origin.from, thread: c.origin.thread, quote: c.origin.quote, card: c.id, tool: `${c.server}/${c.tool}`, outcome , ...viaOutcome(c.origin) };
-		this.house.write({ id, from: "bots", to: c.persona, thread, hop: c.origin.hop, created: new Date(this.now()).toISOString(), kind: "mcp-result", origin }, truncateBytes(`${c.server}/${c.tool} with ${args}:\n\n${text}`, 16 * 1024));
-		this.bus.emitBots("message.created", c.persona, null, { id, from: "bots", to: c.persona, kind: "mcp-result" });
-		this.kick();
-	}
-
-	/** The owner hears when a call he approved did not plainly succeed; a success stays quiet. */
-	private cardFailed(c: McpCard, outcome: "failed" | "interrupted" | "stale", why: string): void {
-		const what = outcome === "failed" ? "failed" : outcome === "interrupted" ? "may or may not have run" : "did not run";
-		this.notice(`${this.displayName(c.persona)}'s approved call to ${c.server}/${c.tool} ${what}: ${truncateBytes(escapeControls(why), 500)}`, `card-end-${c.id}`, c.persona);
-	}
-
-	/** The card went stale before it ran: the persona hears why, nothing runs. */
-	private staleCard(c: McpCard, why: string): { status: number; body: unknown } {
-		recordDecision(this.house, { ...this.cardDecision(c), kind: "answered", outcome: "stale", by: "bots", reason: why }, this.now());
-		finishCard(this.house, c, "stale", why, this.now());
-		this.tellCard(c, "stale", why);
-		this.cardFailed(c, "stale", why);
-		this.bus.emitBots("approval.removed", c.persona, c.run, { id: c.id });
-		return { status: 409, body: { error: `this card is out of date: ${why}` } };
-	}
-
-	/** The fields of a decision line about an MCP card. */
-	private cardDecision(c: McpCard) {
-		return { source: "card" as const, persona: c.persona, run: c.run, op: `${c.server}/${c.tool}`, card: c.id, args: c.args };
-	}
-
-	/** The owner's answer to an MCP card: `once` (with the hash it was shown) runs exactly that call in the background. */
-	private async answerCard(id: string, decision: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
-		const found = readCard(this.house, id);
-		if (!found || found.done) return { status: 404, body: { error: `no pending approval ${id}` } };
-		const c = found.card;
-		if (this.cardsInFlight.has(id) || c.approved_at) return { status: 409, body: { error: "this call is already approved" } };
-		if (decision === "reject") {
-			const message = typeof body.message === "string" && body.message.trim() ? escapeControls(body.message.trim()) : undefined;
-			recordDecision(this.house, { ...this.cardDecision(c), kind: "answered", outcome: "rejected", by: this.house.owner.id, reason: message ?? "" }, this.now());
-			finishCard(this.house, c, "rejected", message, this.now());
-			this.tellCard(c, "refused", message ? `${cap(this.house.owner.name)}'s reason: ${message}` : "No reason was given.");
-			this.bus.emitBots("approval.removed", c.persona, c.run, { id });
-			return { status: 200, body: { ok: true } };
-		}
-		if (this.restartHold) return { status: 409, body: { error: RESTART_HOLD_SAID } };
-		if (typeof body.hash !== "string") return { status: 400, body: { error: "approving a card needs its hash" } };
-		if (body.hash !== c.hash) return { status: 409, body: { error: "this is not the card you saw; reload the page and look again" } };
-		if (c.unknown && body.unknown !== true) return { status: 400, body: { error: `what this call runs could not be read (${c.unknown}); approve it only as an explicit unknown` } };
-		// "Always allow": the arguments to pin are checked before anything is approved, so a bad list approves nothing.
-		const always = isObj(body.always) ? body.always : undefined;
-		if (body.always !== undefined && !always) return { status: 400, body: { error: "always must be an object with keys" } };
-		if (always && c.unknown) return { status: 400, body: { error: "a call whose workflow could not be read cannot be allowed always" } };
-		const grantRefused = always ? grantProblem(this.house, c, always.keys, always.deny) : undefined;
-		if (grantRefused) return { status: 400, body: { error: grantRefused } };
-		// Held from here: the re-check below waits on the server, and a second answer or the sweep must not get past it.
-		this.cardsInFlight.add(id);
-		let written = false;
-		try {
-			const gone = this.cardStale(c);
-			if (gone) return this.staleCard(c, gone);
-			if (c.details) {
-				await this.mcp.ensure([c.server]);
-				const { details } = await readDetails(this.mcp, c.server, c.tool, c.args);
-				if (!details) return { status: 409, body: { error: "the workflow cannot be read now, so it cannot be shown to be unchanged; try again" } };
-				if (details.updatedAt !== c.details.updatedAt || details.version !== c.details.version) return this.staleCard(c, `the workflow changed since this card was made (${c.details.version} at ${c.details.updatedAt} to ${details.version} at ${details.updatedAt})`);
-			}
-			// The restart began while the re-check waited: the call is not carried out, the card stays as it was.
-			if (this.restartHold) return { status: 409, body: { error: RESTART_HOLD_SAID } };
-			// The decision line goes first: the approval is what lets the call run, and the broker's audit line comes only after its answer.
-			recordDecision(this.house, { ...this.cardDecision(c), kind: "answered", outcome: "approved", by: this.house.owner.id, reason: always ? "and allowed from now on" : "" }, this.now());
-			c.approved_at = localIso(this.now());
-			writeCard(this.house, c);
-			written = true;
-		} finally {
-			// Only a written answer keeps the id: a write that threw leaves the card as it is on disk, to answer again.
-			if (!written) this.cardsInFlight.delete(id);
-		}
-		// The grant is written once the approval is: a failure to write it leaves this one approved call, and says so.
-		let grant: Grant | undefined;
-		if (always)
-			try {
-				grant = addGrant(this.house, c, always.keys as string[], this.now(), always.deny as Record<string, unknown[]> | undefined);
-				recordDecision(this.house, { ...this.cardDecision(c), kind: "grant-added", source: "grant", grant: grant.id, by: this.house.owner.id, reason: Object.keys(grant.pinned).length ? `with ${Object.keys(grant.pinned).join(", ")} pinned` : "with nothing pinned" }, this.now());
-				this.log(`EVENT grant-added ${grant.id} ${c.persona} ${c.server}/${c.tool} pinned ${Object.keys(grant.pinned).join(",") || "-"}`);
-				this.bus.emitBots("grant.changed", c.persona, null, { id: grant.id });
-			} catch (err) {
-				this.log(`ERROR writing the grant for card ${c.id}: ${(err as Error).message}`);
-			}
-		this.runCard(c);
-		return { status: 202, body: { ok: true, running: true, ...(always ? { grant: grant?.id ?? null } : {}) } };
-	}
-
-	/**
-	 * Makes an approved card's call, once: `started_at` is written first, so a crash after it reports the outcome unknown
-	 * instead of running it again. The caller holds the card in cardsInFlight.
-	 */
-	private runCard(c: McpCard): void {
-		const run = (async () => {
-			try {
-				c.started_at = localIso(this.now());
-				writeCard(this.house, c);
-				// A connection card goes through the broker, as a card: the same audit line with the card's id.
-				const r =
-					c.via === "connection"
-						? await this.broker.callApi(c.server, c.tool, c.args, { persona: c.persona, run: c.run, via: "card", card: c.id, signal: this.cardAbort.signal })
-						: (await this.mcp.ensure([c.server]), await this.mcp.callDirect(c.server, c.tool, c.args, this.cardAbort.signal, { persona: c.persona, run: c.run, card: c.id, via: "card" }));
-				// Stopping: left started, so the next process says the outcome is unknown.
-				if (this.closing) return;
-				// A call that never reported back may have run: the persona is told to check first.
-				const outcome = r.unknown ? "interrupted" : r.isError ? "failed" : "done";
-				// Held in memory first: if the answer cannot be filed or told, the sweep retries it with the true outcome.
-				this.cardOutcomes.set(c.id, { card: c, outcome, text: r.text, filed: false, told: false });
-				this.settleCard(c.id);
-			} catch (err) {
-				this.log(`ERROR running card ${c.id}: ${(err as Error).message}`);
-			} finally {
-				this.cardsInFlight.delete(c.id);
-			}
-		})();
-		this.cardRuns.add(run);
-		void run.finally(() => this.cardRuns.delete(run));
-	}
-
-	/**
-	 * Files and tells the outcome this process holds for a card whose call has run, each step once: a step that throws
-	 * stays undone and the sweep calls this again. The call itself is never made again.
-	 */
-	private settleCard(id: string): void {
-		const o = this.cardOutcomes.get(id);
-		if (!o) return;
-		const c = o.card;
-		try {
-			if (!o.filed) {
-				finishCard(this.house, c, o.outcome === "interrupted" ? "interrupted" : "approved", o.outcome === "interrupted" ? "the call did not report back" : o.outcome === "failed" ? "the call failed" : undefined, this.now());
-				o.filed = true;
-			}
-			if (!o.told) {
-				this.tellCard(c, o.outcome, o.text);
-				if (o.outcome !== "done") this.cardFailed(c, o.outcome, o.text);
-				o.told = true;
-			}
-			this.bus.emitBots("approval.removed", c.persona, c.run, { id: c.id });
-			this.log(`EVENT mcp-card-done ${c.id} ${o.outcome === "done" ? "ok" : o.outcome}`);
-			this.cardOutcomes.delete(id);
-		} catch (err) {
-			this.log(`ERROR finishing card ${c.id}: ${(err as Error).message}; trying again on the next sweep`);
-		}
-	}
-
-	/** Cards with an answer that this process is not working on: an approved one left unstarted runs, one left mid-call is reported. */
-	private reconcileCards(): void {
-		if (!this.closing) for (const id of [...this.cardOutcomes.keys()]) this.settleCard(id);
-		for (const c of readPendingCards(this.house)) {
-			if (!c.approved_at || this.cardsInFlight.has(c.id) || this.cardOutcomes.has(c.id)) continue;
-			if (c.started_at) {
-				// Only the first pass can see a call the last process left: later ones hold every running call in flight.
-				if (this.reconciled) continue;
-				finishCard(this.house, c, "interrupted", "the runtime stopped during the call", this.now());
-				this.tellCard(c, "interrupted", "The runtime stopped during this call; it is unknown whether it ran.");
-				this.cardFailed(c, "interrupted", "The runtime stopped during this call; it is unknown whether it ran.");
-				this.bus.emitBots("approval.removed", c.persona, c.run, { id: c.id });
-			} else if (this.cardStale(c)) this.staleCard(c, this.cardStale(c)!);
-			else if (this.restartHold) continue;
-			else {
-				this.cardsInFlight.add(c.id);
-				this.runCard(c);
-			}
-		}
-		this.reconciled = true;
-	}
-
-	/** Writes an approved proposal's persona.md (unless it already holds it) and finishes the proposal. */
-	private applyWrite(p: Proposal): void {
-		const target = path.join(this.house.personaDir(p.target), "persona.md");
-		let now: string | null = null;
-		try {
-			now = fs.readFileSync(target, "utf8");
-		} catch {}
-		// An import's skills go first: a crash between them and persona.md leaves the proposal approved, and recovery writes both again.
-		if (p.skills?.length) {
-			this.house.ensurePersona(p.target);
-			for (const s of p.skills) {
-				const old = skillText(this.house, p.target, s.name);
-				const after = writeSkill(this.house, p.target, s.name, s.summary, s.body);
-				if (old !== after) logChange(this.house, { id: `skill_${p.id}_${s.name}`, at: new Date(this.now()).toISOString(), persona: p.target, name: s.name, action: old === undefined ? "created" : "updated", by: this.house.owner.id, diff: skillDiff(old ?? "", after) });
-			}
-		}
-		if (now !== p.content) {
-			this.house.ensurePersona(p.target);
-			markPersonaWrite(this.house, p.target, p.content);
-			writeAtomic(target, p.content);
-		}
-		this.approved(p, `${cap(this.house.owner.name)} approved your proposal ${p.id}: ${proposalFile(p)} is written and loads within a few seconds.`);
-		this.kick();
-	}
-
-	private approved(p: Proposal, told: string): void {
-		finishProposal(this.house, p, "approved", undefined, this.now());
-		this.tell(p.from, told, `approved-${p.id}`);
-		this.bus.emitBots("approval.removed", ADMIN, p.run, { id: p.id });
+		return { house: this.house, now: this.now, log: this.log, notice: (t, id, about) => this.notice(t, id, about), emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data), kick: () => this.kick(), name: this.displayName, deliver: (meta, body) => this.deliver(meta, body) };
 	}
 
 	/** Moves the persona's directory to the archive first (files are the truth), then archives its conversation. Returns the archive path, relative to the house. */
@@ -4743,23 +3715,6 @@ export class Runtime {
 		forgetNoticed(this.house.runsDir(), t);
 		await this.archiveIndex(t);
 		return path.relative(this.house.root, dest);
-	}
-
-	private async applyDelete(p: Proposal): Promise<string> {
-		const t = p.target;
-		const archived = await this.archivePersona(t);
-		const names = naming(this.house, t);
-		const still =
-			names.length === 0
-				? ""
-				: names.length === 1
-					? ` ${names[0]}'s persona.md still names ${t}; propose a change to it if that should go too.`
-					: ` ${names.join(", ")} still name ${t} in their persona.md; propose a change to each if that should go too.`;
-		p.archived = archived;
-		this.approved(p, `${cap(this.house.owner.name)} approved your proposal ${p.id}: ${t} is deleted and its directory is in ${archived}.${still}`);
-		this.log(`EVENT deleted ${t} to ${archived}`);
-		this.kick();
-		return archived;
 	}
 
 	/** Why the owner cannot delete this persona from its setup page, or undefined when he can. The same checks as a delete proposal. */
@@ -4778,65 +3733,45 @@ export class Runtime {
 		return tool === "shell" || tool === "build" ? hostUnavailable(tool, this.host) : undefined;
 	}
 
-	/** What the Setup page's tool switches need to know now. */
-	private toggleEnv(): ToggleEnv {
-		return {
-			house: this.house,
-			mcpCheck: () => this.mcpCheck(),
-			limits: this.config,
-			name: this.displayName,
-			release: (plugin, optIn, id) => this.houses.release(plugin, optIn, id),
-			waiting: (id) => readPending(this.house).filter((p) => p.target === id).length + readPendingScriptCards(this.house).filter((c) => c.persona === id).length,
-			unavailable: (tool: string) => {
-				if (tool === "shell" || tool === "build") return ownerUnavailable(tool, this.host);
-				if (tool === "browser") {
-					const a = this.browsers.availability();
-					return a.state === "not_ready" ? a.why : undefined;
-				}
-				return this.plugins.catalog.get(tool)?.available();
-			},
-			notHere: (tool: string) => (tool === "shell" || tool === "build" ? ownerUnavailable(tool, this.host) : undefined),
-			workspaceFirst: () => this.boxes.availability().state === "ready",
-		};
+	/** The Setup and Settings pages' reads and writes (src/setup-host.ts). */
+	toolsSetup(p: Persona) {
+		return this.setup.toolsSetup(p);
 	}
-
-	/** The tools section of a persona's setup JSON: every tool it holds is a switch, fixed, or set by Admin. */
-	async toolsSetup(p: Persona) {
-		const info: ConvInfo = { kind: "persona", persona: p.id, mcpDeferred: await this.mcpDeferred(p) };
-		return viewTools(this.toggleEnv(), p.id, this.tools.toolNames(info, p), CONNECTION_CALL);
-	}
-
-	private runsOnEnv(): RunsOnEnv {
-		return { house: this.house, mcpCheck: () => this.mcpCheck(), limits: this.config, name: this.displayName, availability: () => this.boxes.availability(), notHere: () => ownerUnavailable("shell", this.host) };
-	}
-
-	/** The "Where it works" row of a persona's setup JSON, or undefined for a persona with no shell; see runs-on.ts. */
 	runsOnSetup(p: Persona) {
-		return runsOnView(this.runsOnEnv(), p);
+		return this.setup.runsOnSetup(p);
 	}
-
-	/** The owner moves a persona's shell between a container and this Mac from the Setup page. Synchronous from the read to the sweep. */
 	setRunsOn(id: string, body: Record<string, unknown> | undefined): { status: number; body: Record<string, unknown> } {
-		return changeRunsOn(this.runsOnEnv(), id, body, { ulid, now: this.now, log: this.log, afterWrite: () => this.sweep() });
+		return this.setup.setRunsOn(id, body);
 	}
-
-	private workspaceEnv(): WorkspaceEnv {
-		return { house: this.house, workspaces: this.workspaces, jobs: this.bgJobs, log: this.log, name: this.displayName };
-	}
-
-	/** The Workspace card of a persona's setup JSON; see workspace-settings.ts. */
 	workspaceSetup(p: Persona) {
-		return workspaceView(this.workspaceEnv(), p);
+		return this.setup.workspaceSetup(p);
 	}
-
-	/** The owner's settings, Stop, Close a port or Delete on a persona's Workspace card. */
 	workspaceAction(id: string, body: Record<string, unknown>): Promise<{ status: number; body: unknown }> {
-		return workspaceAction(this.workspaceEnv(), this.personas.personas.get(id), id, body);
+		return this.setup.workspaceAction(id, body);
 	}
-
-	/** The Setup page's forms for a persona's schedule, limits, conversation and instructions; see persona-settings.ts. */
 	personaSettingsSetup(p: Persona) {
-		return personaSettingsView({ ...this.runsOnEnv(), models: this.modelOptions() }, p);
+		return this.setup.personaSettingsSetup(p);
+	}
+	setPersonaSettings(id: string, body: Record<string, unknown> | undefined): { status: number; body: Record<string, unknown> } {
+		return this.setup.setPersonaSettings(id, body);
+	}
+	memoryEditSetup(p: Persona) {
+		return this.setup.memoryEditSetup(p);
+	}
+	setMemory(id: string, body: Record<string, unknown> | undefined): { status: number; body: Record<string, unknown> } {
+		return this.setup.setMemory(id, body);
+	}
+	settingsSetup() {
+		return this.setup.settingsSetup();
+	}
+	setTool(id: string, body: Record<string, unknown> | undefined): { status: number; body: Record<string, unknown> } {
+		return this.setup.setTool(id, body);
+	}
+	setGrant(id: string, body: Record<string, unknown> | undefined): { status: number; body: Record<string, unknown> } {
+		return this.setup.setGrant(id, body);
+	}
+	grantRows(server: string): GrantRow[] {
+		return this.setup.grantRows(server);
 	}
 
 	/** The house's model entries as the Setup page offers them: the default first. Empty for a runtime given no model settings. */
@@ -4844,38 +3779,6 @@ export class Runtime {
 		const def = this.defaultModel.settings;
 		if (!def) return [];
 		return [...this.runModels.values()].map((m) => ({ name: m.name, id: m.ref.modelId, provider: m.settings ? (providerFor(m.settings.kind)?.label ?? m.settings.kind) : "", default: m === this.defaultModel }));
-	}
-
-	/** The owner changes a persona's schedule, limits, conversation or instructions from the Setup page. Synchronous from the read to the sweep. */
-	setPersonaSettings(id: string, body: Record<string, unknown> | undefined): { status: number; body: Record<string, unknown> } {
-		return changePersonaSettings(this.runsOnEnv(), id, body, { log: this.log, afterWrite: () => this.sweep() });
-	}
-
-	/** The Setup page's memory form for a persona: memory.md as it is and its hash; see memory-edit.ts. */
-	memoryEditSetup(p: Persona) {
-		return memoryEditView(this.house, p.id, this.config.memoryChars, this.displayName(p.id));
-	}
-
-	/** The owner replaces a persona's memory.md from the Setup page; then what is due moves to its archive, as after a Keep. */
-	setMemory(id: string, body: Record<string, unknown> | undefined): { status: number; body: Record<string, unknown> } {
-		return setMemoryText(
-			{
-				house: this.house,
-				now: this.now,
-				maxChars: this.config.memoryChars,
-				name: this.displayName,
-				exists: (p) => this.personas.personas.has(p),
-				running: (p) => this.queue.isRunning(p) || this.active.has(p),
-				openWork: (t) => this.houses.holds(t),
-				log: this.log,
-				changed: (c) => {
-					this.bus.emitBots("memory.changed", c.persona, null, { id: c.id, review: false, shrink: c.shrink === true, edited: true });
-					return this.archiveMemory(c.persona, "edit")?.moved?.length ?? 0;
-				},
-			},
-			id,
-			body,
-		);
 	}
 
 	/**
@@ -4891,7 +3794,7 @@ export class Runtime {
 				...[...this.queue.pending.keys()].map((k) => `${who(k)} is waiting to run`),
 				...[...this.builds.keys()].map(() => "a build is running"),
 				...[...this.jobs.running.keys()].map((k) => `the script ${k} is running`),
-				...(this.cardRuns.size || this.cardsInFlight.size || this.undoing.size ? ["an approved call is being carried out"] : []),
+				...(this.mcpCards.busy() || this.undoing.size ? ["an approved call is being carried out"] : []),
 			]),
 		];
 	}
@@ -4900,29 +3803,6 @@ export class Runtime {
 	holdForRestart(on: boolean): void {
 		this.restartHold = on;
 		if (!on) this.kick();
-	}
-
-	/** The Settings page: the model, the plugins and a little of this computer, as this process runs them. Reads only; the plugins' own checks run now. */
-	settingsSetup() {
-		const personas = [...this.personas.personas.values()].map((p) => ({ id: p.id, name: this.displayName(p.id), tools: p.tools, helperTools: p.workers?.tools ?? [] }));
-		return settingsView({
-			model: this.opts.modelChoice?.settings,
-			modelState: this.model,
-			sessionCompactTokens: this.config.sessionCompactTokens,
-			plugins: this.plugins,
-			pluginsKey: pluginsKey(this.config),
-			listed: (this.config.plugins ?? []).map((p) => realOr(p)),
-			off: (this.config.pluginsOff ?? []).map((p) => realOr(p)),
-			bundled: bundledOn(this.config).map((p) => realOr(p)),
-			kept: keptOn(this.config).map((p) => realOr(p)),
-			personas,
-			repoPlugins: path.resolve(import.meta.dirname, "..", "plugins"),
-			sha: this.sha,
-			house: this.house.root,
-			startedAt: localIso(this.startedAt),
-			secrets: this.broker.store.kind === "keychain" ? "keychain" : this.broker.store.kind === "file" ? "file" : "memory",
-			home: (this.opts.env ?? process.env).HOME ?? "/",
-		});
 	}
 
 	private checking?: Promise<{ at: number; body: Record<string, unknown> }>;
@@ -4943,33 +3823,9 @@ export class Runtime {
 			const differs = found.ok ? this.model !== true : typeof this.model !== "string";
 			if (differs) void this.probeNow();
 			const at = this.now();
-			return { at, body: checkView(found, s, localIso(at), found.ok ? this.heldRefusal() : undefined) };
+			return { at, body: checkView(found, s, localIso(at), found.ok ? this.health.heldRefusal() : undefined) };
 		})());
 		return { ...(await asking).body, cached: false };
-	}
-
-	/** The reason runs wait while a refusal is held that a probe would still hold (see probeNow), else undefined. */
-	private heldRefusal(): string | undefined {
-		const r = this.refused;
-		if (!r) return undefined;
-		if (r.status === 401 && this.modelKeyNow() === r.key) return refusedWhy(401);
-		if (r.status === 402 && this.now() - r.at < PAYMENT_HOLD_MS) return refusedWhy(402);
-		return undefined;
-	}
-
-	/** The owner turns one `bots.tools` opt-in on or off from the Setup page; see tool-toggles.ts. Synchronous from the read to the sweep. */
-	setTool(id: string, body: Record<string, unknown> | undefined): { status: number; body: Record<string, unknown> } {
-		return changeTool(this.toggleEnv(), id, body, { ulid, now: this.now, log: this.log, afterWrite: () => this.sweep() });
-	}
-
-	/** The owner gives an MCP app to a persona, or takes it away, from the Apps page; see app-grants.ts. Synchronous from the read to the sweep. */
-	setGrant(id: string, body: Record<string, unknown> | undefined): { status: number; body: Record<string, unknown> } {
-		return changeGrant(this.toggleEnv(), id, body, (n) => this.broker.get(n)?.type === "mcp", { ulid, now: this.now, log: this.log, afterWrite: () => this.sweep() });
-	}
-
-	/** Each persona's row under an MCP app on the Apps page: whether it holds it, and what giving it would say first. */
-	grantRows(server: string): GrantRow[] {
-		return appGrantRows(this.toggleEnv(), server, [...this.personas.personas.keys(), ...this.personas.errors.keys()].sort());
 	}
 
 	/** The owner deletes a persona himself: no proposal, the same archive and cleanup as an approved one. `confirm` must be its id. */
@@ -5041,26 +3897,10 @@ export class Runtime {
 			}
 		});
 		// Only an answer the owner gave (approved_at) is carried out; file state alone never counts as one.
-		await step("proposals", async () => {
-			for (const p of readPending(this.house)) {
-				if (!p.approved_at) continue;
-				let now: string | null = null;
-				try {
-					now = fs.readFileSync(path.join(this.house.personaDir(p.target), "persona.md"), "utf8");
-				} catch {}
-				if (p.action === "write") {
-					if (now === p.content || now === p.base) this.applyWrite(p);
-					else this.stale(p, `${proposalFile(p)} changed since this was proposed`);
-				} else if (!this.queue.isRunning(p.target)) {
-					if (!fs.existsSync(this.house.personaDir(p.target))) this.approved(p, `${cap(this.house.owner.name)} approved your proposal ${p.id}: ${p.target} is deleted.`);
-					else if (now !== p.base) this.stale(p, `personas/${p.target}/persona.md changed since this was approved`);
-					else await this.applyDelete(p);
-				}
-			}
-		});
-		await step("cards", () => this.reconcileCards());
+		await step("proposals", () => this.proposals.reconcile());
+		await step("cards", () => this.mcpCards.reconcile());
 		await step("goals", () => this.goals.reconcile());
-		await step("script cards", () => this.reconcileScriptCards());
+		await step("script cards", () => this.scriptCards.reconcile());
 		await step("limits", () => this.reconcileLimits());
 		await step("about cards", () => reconcileAbout(this.aboutEnv()));
 		await step("browser cards", () => this.browserCards.reconcile((persona) => this.active.get(persona)?.run.messages, (persona) => this.active.get(persona)?.run.runId));
@@ -5080,7 +3920,7 @@ export class Runtime {
 	prunedTranscript(rec: RunRecord): string | undefined {
 		if (rec.conversation_id === undefined || rec.build) return undefined;
 		const text = keptTranscript(this.house.runsDir(), rec.id);
-		return text === undefined ? undefined : this.scrubKeys(text);
+		return text === undefined ? undefined : this.health.scrubKeys(text);
 	}
 
 	/** The run's transcript from its conversation; undefined for a record without one (an opencode run) or whose session was pruned. */
@@ -5096,7 +3936,7 @@ export class Runtime {
 		const end = rec.status === "running" ? undefined : rec.last_answer !== undefined ? (rec.last_answer ?? undefined) : s.status === "done" ? s.answer : undefined;
 		const entries = await runEntries(conv, s.entry, end as EntryId | undefined, context);
 		// The session keeps a failed turn's error as the server sent it, and a proxy may have echoed the key into it.
-		return toTranscript(entries, rec.status === "running" ? undefined : (rec.outcome ?? rec.status), (t) => this.scrubKeys(t));
+		return toTranscript(entries, rec.status === "running" ? undefined : (rec.outcome ?? rec.status), (t) => this.health.scrubKeys(t));
 	}
 
 	async close(): Promise<void> {
@@ -5105,12 +3945,11 @@ export class Runtime {
 		this.closing = true;
 		if (this.timer) clearInterval(this.timer);
 		if (this.watchdog) clearInterval(this.watchdog);
-		clearTimeout(this.probeTimer);
+		this.health.stop();
 		for (const w of this.watchers) w.close();
 		while (this.ticking) await this.ticking;
 		await this.jobs.close();
-		this.cardAbort.abort();
-		await Promise.all(this.cardRuns);
+		await this.mcpCards.close();
 		await this.goals.close();
 		await this.browsers.closeAll();
 		await this.boxes.closeAll();
@@ -5123,6 +3962,7 @@ export class Runtime {
 		await this.harness.close(context);
 		await this.mcp.close();
 		await this.proxy.close();
-		clearPluginPaths(this.pluginDirs);
+		clearPluginPaths(this.house.root, this.pluginDirs);
+		this.unsetLog();
 	}
 }

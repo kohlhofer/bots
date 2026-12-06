@@ -16,11 +16,11 @@ import { listScripts, scriptProblem } from "../jobs.ts";
 import { shellPathProblem } from "../shell-box.ts";
 import type { McpCard } from "../approval.ts";
 import type { ScriptCard } from "../script-card.ts";
-import { check, checkDelete, file, MAX_PENDING, proposedNotice, readPending, readProposal, sendersWarning, sha256, what, writePending, type Proposal } from "../proposal.ts";
+import { check, checkDelete, file, MAX_PENDING, proposedNotice, readPending, readProposal, sendersWarning, what, writePending, type Proposal } from "../proposal.ts";
 import { localIso } from "../records.ts";
 import { proposeApp, type AppCardEnv } from "../app-card.ts";
 import { proposeSettings, settingsNow, settingsText, type SettingsCardEnv } from "../settings-card.ts";
-import { escapeControls } from "../text.ts";
+import { escapeControls, sha256 } from "../text.ts";
 import type { BrowserEnv } from "./browser.ts";
 import { caller, text, type ToolEnv } from "./common.ts";
 

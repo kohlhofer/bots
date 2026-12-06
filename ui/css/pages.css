@@ -571,20 +571,31 @@ textarea.app-in { resize: vertical; font-family: var(--mono); font-size: 13px; }
 .prop:first-of-type { border-top: 0; padding-top: 6px; }
 .prop .title { display: flex; align-items: center; gap: 12px; font-size: 17px; font-weight: 650; }
 .prop .title .verb { color: var(--accent); }
-.card-fold { border-top: 1px solid var(--rule); }
-.card-fold:first-of-type { border-top: 0; }
-.card-fold > summary { list-style: none; cursor: pointer; padding: 14px 0; }
-.card-fold > summary::-webkit-details-marker { display: none; }
-.card-line { display: flex; align-items: center; gap: 12px; font-weight: 600; }
+/* A card that waits on the owner: raised off the sheet, its answer always on it, the rest folded under Show details. The body's own
+   section lays its children straight into the card's grid, so Show details sits on the row of the answer buttons. */
+.ask {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 14px;
+  margin: 0 0 14px; padding: 14px 18px 14px; border-radius: 16px; background: var(--bg);
+  box-shadow: 0 0 0 1px var(--rule), var(--shadow);
+}
+.ask > .prop { display: contents; }
+.ask > .prop > *, .ask-head { grid-column: 1 / -1; }
+.ask > .prop > .title { display: none; }
+.ask > .prop > .actions { grid-column: 1; margin: 12px 0 0; }
+.ask-more { grid-column: 2; align-self: end; margin-top: 12px; padding: 7px 2px; color: var(--muted); font-size: 13px; font-weight: 500; white-space: nowrap; }
+.ask-more:hover { color: var(--fg); }
+.ask-more::after { content: ""; display: inline-block; width: 5px; height: 5px; margin: 0 0 2px 7px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); transition: transform .2s; }
+.ask.open .ask-more::after { transform: translateY(2px) rotate(-135deg); }
+.ask:not(.open) > .prop > :not(.actions), .ask:not(.open) > .prop > .actions > a.link { display: none; }
+.ask-head { display: flex; align-items: center; gap: 12px; font-weight: 600; cursor: pointer; }
+.ask.open .ask-head { margin-bottom: 6px; }
 .card-what { flex: 1; min-width: 0; overflow-wrap: anywhere; display: flex; flex-direction: column; gap: 2px; }
 .card-hint { color: var(--muted); font-size: 14px; font-weight: 400; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .card-when { color: var(--muted); font-size: 13px; font-weight: 400; white-space: nowrap; }
-.card-line::after { content: ""; width: 7px; height: 7px; flex: none; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s; }
-.card-fold[open] > summary .card-line::after { transform: rotate(45deg); }
-.card-fold > .prop { border-top: 0; padding-top: 0; }
-.card-fold > .prop > .title { display: none; }
+.ask + .grants { margin-top: 18px; }
 .chat-cards { margin: 0 0 18px; padding: 6px 16px 2px; border-radius: 14px; background: var(--tint); }
 .chat-cards-h { display: flex; justify-content: space-between; gap: 12px; font-size: 14px; color: var(--muted); padding-top: 8px; }
+.chat-cards .ask { margin: 10px 0; }
 .prop .facts { color: var(--muted); font-size: 14px; margin: 6px 0 10px; display: flex; flex-wrap: wrap; gap: 2px 14px; }
 .prop .reason { margin: 0 0 10px; }
 .prop h3 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 16px 0 4px; }
@@ -779,6 +790,9 @@ button.switch:disabled { opacity: .45; cursor: default; }
   /* Disclosures: the chevron swings, and what opens unfolds from just above. */
   .set-block > summary::before, .change > summary::before { transition: transform .5s var(--spring); }
   details[open] > :not(summary) { animation: unfold .45s var(--ease-out); }
+  .ask.open > .prop > :not(.actions) { animation: unfold .45s var(--ease-out); }
+  .ask { transition: box-shadow .25s var(--ease-out); }
+  .ask:hover { box-shadow: 0 0 0 1px var(--rule), 0 2px 4px rgb(60 40 20 / .06), 0 8px 22px -6px rgb(60 40 20 / .14); }
 
   /* A dialog lands on a soft scrim. */
   .dlg-scrim { animation: fade-in .25s ease-out; }

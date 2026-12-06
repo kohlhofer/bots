@@ -3,6 +3,7 @@
 // container is started and no network is used but loopback; the real one is test/workspace-real.test.ts, opt-in.
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
@@ -14,6 +15,8 @@ import { CONNECT, listed, outside, real, script, spec, values } from "./shell-ri
 import { wsRig } from "./ws-rig.ts";
 import { LEGACY_OWNER } from "../src/owner.ts";
 
+/** The persona's slots that are taken now (private state, read for the waits below instead of a sleep). */
+const taken = (ws: unknown, persona = "kb") => ((ws as { live: Map<string, { slots: unknown[] }> }).live.get(persona)?.slots ?? []).filter(Boolean).length;
 const runs = (dir: string) => calls(dir).filter((a) => a[0] === "run" && a.some((x) => x.endsWith(":/run/s.sock")));
 
 test("a workspace keeps /ws between commands, in one VM, with its home and temp folder there, each command on its own slot's proxy", async (t) => {
@@ -24,9 +27,10 @@ test("a workspace keeps /ws between commands, in one VM, with its home and temp 
 	const b = await ws.run(house, "kb", spec(), "cat f", 20_000);
 	assert.equal(b.stdout, "kept");
 	assert.equal(runs(dir).length, 1, "one VM for both");
-	// Two at once get two slots, so two proxies.
+	// Two at once get two slots, so two proxies. Which two depends on when the guest freed the slots of a and b, so only that they differ.
 	const [x, y] = await Promise.all([ws.run(house, "kb", spec(), "sleep 0.3; echo $HTTPS_PROXY", 20_000), ws.run(house, "kb", spec(), "sleep 0.3; echo $HTTPS_PROXY", 20_000)]);
-	assert.deepEqual([x.stdout, y.stdout].sort(), [`http://127.0.0.1:${proxyBase}`, `http://127.0.0.1:${proxyBase + 1}`]);
+	const slots = Array.from({ length: SLOTS }, (_, i) => `http://127.0.0.1:${proxyBase + i}`);
+	assert.ok(slots.includes(x.stdout) && slots.includes(y.stdout) && x.stdout !== y.stdout, JSON.stringify([x, y]));
 	// The volume is made once, with its cap and labels, and given to the owner by a run that has only CAP_CHOWN and no socket.
 	const vol = ws.volumeName("kb");
 	assert.equal(vol, `bots-ws-${boxes.house}-kb`);
@@ -77,7 +81,7 @@ test("a timeout kills the command, what it printed comes back, and the next comm
 	assert.equal(slow.exit_code, null);
 	assert.equal(slow.stdout, "started");
 	// The guest frees the slot when it has killed the command, well before the host's 10 s fallback.
-	await new Promise((r) => setTimeout(r, 300));
+	await until(() => taken(ws) === 0, 5000, "the slot freed by the guest");
 	const next = await ws.run(house, "kb", spec(), "echo $HTTPS_PROXY", 20_000);
 	assert.equal(next.stdout, `http://127.0.0.1:${proxyBase}`, "slot 0 again");
 	// The killed command's process group is gone: asked until it is, for up to 10 s, since a loaded machine reaps late.
@@ -90,19 +94,35 @@ test("a timeout kills the command, what it printed comes back, and the next comm
 });
 
 test("an abort ends the command; more commands than slots are refused with a sentence, not queued", async (t) => {
-	const { house, ws } = await wsRig(t);
+	const { house, ws, root } = await wsRig(t);
 	const ac = new AbortController();
 	const p = ws.run(house, "kb", spec(), "sleep 30", 20_000, ac.signal);
 	setTimeout(() => ac.abort(), 300);
 	assert.equal((await p).exit_code, null);
 	// Its slot comes back when the guest says so, a moment after.
-	await new Promise((r) => setTimeout(r, 300));
-	const all = Array.from({ length: SLOTS }, () => ws.run(house, "kb", spec(), "sleep 1; echo ok", 20_000));
-	await until(() => ws.running("kb"));
-	await new Promise((r) => setTimeout(r, 200));
+	await until(() => taken(ws) === 0, 5000, "the slot freed by the guest");
+	// Each holds its slot until the test lets it go.
+	const all = Array.from({ length: SLOTS }, () => ws.run(house, "kb", spec(), "while [ ! -f go ]; do sleep 0.05; done; echo ok", 30_000));
+	await until(() => taken(ws) === SLOTS, 15_000, "every slot taken");
 	const over = await ws.run(house, "kb", spec(), "echo over", 20_000);
 	assert.match(over.stderr, /^Not run: 8 commands are already running in this workspace/);
+	fs.writeFileSync(path.join(root, "go"), "");
 	assert.ok((await Promise.all(all)).every((r) => r.stdout === "ok"));
+});
+
+test("a slot whose ports could not both open leaves neither open: the next command in it runs", async (t) => {
+	const { house, ws, proxyBase, connBase } = await wsRig(t);
+	await ws.run(house, "kb", spec(), "true", 20_000);
+	await until(() => taken(ws) === 0, 5000, "the slot freed by the guest");
+	// Something else holds slot 0's connections port: its proxy port opens, this one does not.
+	const squat = net.createServer();
+	await new Promise<void>((r) => squat.listen(connBase, "127.0.0.1", r));
+	const refused = await ws.run(house, "kb", spec(), "echo never", 20_000);
+	assert.match(refused.stderr, /^Not run: the command's proxy could not listen: .*EADDRINUSE/);
+	await new Promise((r) => squat.close(r));
+	await until(() => taken(ws) === 0, 5000, "the slot freed by the guest");
+	const next = await ws.run(house, "kb", spec(), "echo $HTTPS_PROXY", 20_000);
+	assert.equal(next.stdout, `http://127.0.0.1:${proxyBase}`, JSON.stringify(next));
 });
 
 test("with no command for the idle time the VM is removed and the volume stays; the next command starts a new VM on the same folder", async (t) => {
@@ -119,6 +139,25 @@ test("with no command for the idle time the VM is removed and the volume stays; 
 	assert.equal(await ws.removeVolume("kb"), true);
 	assert.ok(!ws.running("kb"));
 	assert.ok(!fs.existsSync(path.join(dir, `v-${ws.volumeName("kb")}`)));
+});
+
+test("a stopped VM is running until it is removed, and the next command waits for that, so two VMs never hold the volume", async (t) => {
+	const { house, dir, ws } = await wsRig(t);
+	await ws.run(house, "kb", spec(), "true", 20_000);
+	const first = values(runs(dir)[0], "--name")[0];
+	// A container that ignores delete and kill: its removal goes down the whole ladder, many calls long.
+	fs.writeFileSync(path.join(dir, "stuck"), "");
+	const stopped = ws.stop("kb");
+	assert.ok(ws.running("kb"), "still running while it is removed");
+	const next = ws.run(house, "kb", spec(), "echo again", 20_000);
+	await stopped;
+	assert.ok(!ws.running("kb"));
+	fs.rmSync(path.join(dir, "stuck"));
+	assert.equal((await next).stdout, "again");
+	const all = calls(dir);
+	const lastRemoval = all.findLastIndex((c) => (c[0] === "delete" || c[0] === "kill") && c.at(-1) === first);
+	const second = all.findIndex((c) => c[0] === "run" && c.some((x) => x.endsWith(":/run/s.sock")) && values(c, "--name")[0] !== first);
+	assert.ok(lastRemoval >= 0 && second > lastRemoval, `the second VM started after the first was removed (${lastRemoval} < ${second})`);
 });
 
 test("the guest exiting ends its commands with a sentence, and the next command starts a new VM", async (t) => {

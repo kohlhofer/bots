@@ -7,6 +7,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { Op } from "./config-edit.ts";
 import { providers } from "./providers.ts";
 import type { PluginSetting } from "./plugin-api.ts";
+import { isKeyFileName, KEY_FILE_RULE } from "./secret-file.ts";
 import { formatDuration, type Config } from "./config.ts";
 
 /** `optional`: left out of bots.yaml means none (a cap), and an empty field on the page takes it out. */
@@ -76,7 +77,7 @@ export function settingProblem(f: PluginSetting, v: unknown, personas: readonly 
 		}
 		if ((u.protocol !== "http:" && u.protocol !== "https:") || u.username || u.password || u.search || u.hash) return `${f.label} must be an http or https address with no user name, password, query or fragment.`;
 	}
-	if (f.kind === "key_file" && (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(v.trim()) || ["token", "connections.json", "store.key"].includes(v.trim().toLowerCase()))) return `${f.label} must be a plain file name in ~/.config/bots/, not token, connections.json or store.key.`;
+	if (f.kind === "key_file" && !isKeyFileName(v.trim())) return `${f.label} must be ${KEY_FILE_RULE}.`;
 	return undefined;
 }
 

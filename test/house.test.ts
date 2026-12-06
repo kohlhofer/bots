@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import YAML from "yaml";
-import { confine, House, parse, render, split, type Meta } from "../src/house.ts";
+import { confine, House, parse, render, split, ulid, type Meta } from "../src/house.ts";
 
 function house() {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-"));
@@ -157,4 +157,46 @@ test("a message from one persona to another carries the run that sent it through
 	assert.deepEqual(old.meta, { id: sent.id, from: "chief", to: "ops", thread: sent.thread, hop: 1, created: sent.created, kind: "message" });
 	assert.equal(old.body, "Weather?\n");
 	assert.equal(parse(render({ ...sent, run: undefined as never }, "x"), "x", "ops").meta.run, undefined, "absent when not stamped");
+});
+
+test("ulid: ids made in one millisecond sort in the order made; another millisecond starts fresh", () => {
+	const t = Date.parse("2026-12-05T12:00:00Z");
+	const ids = Array.from({ length: 500 }, () => ulid(t));
+	assert.deepEqual([...ids].sort(), ids, "in order");
+	assert.equal(new Set(ids).size, ids.length, "all different");
+	assert.ok(ids.every((id) => id.slice(0, 10) === ids[0].slice(0, 10)), "one time part");
+	const earlier = ulid(t - 1);
+	assert.ok(earlier < ids[0], "an earlier time sorts first, whatever came before it");
+	const later = ulid(t + 1);
+	assert.ok(later > ids.at(-1)!);
+	assert.match(later, /^[0-9A-HJKMNP-TV-Z]{26}$/);
+});
+
+test("scan parses a message once while its file is unchanged, again once it is rewritten, and its callers get their own meta", () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-scan-"));
+	fs.mkdirSync(path.join(root, "personas", "ops", "inbox"), { recursive: true });
+	const house = new House(root);
+	const meta: Meta = { id: "01SCAN", from: "chief", to: "ops", thread: "01SCAN", hop: 0, created: "2026-12-05T10:00:00Z", kind: "message" };
+	house.write(meta, "first\n");
+	const reads: string[] = [];
+	const real = fs.readFileSync;
+	(fs as { readFileSync: unknown }).readFileSync = ((p: fs.PathOrFileDescriptor, ...rest: unknown[]) => {
+		if (String(p).endsWith(".md")) reads.push(String(p));
+		return (real as (...a: unknown[]) => unknown)(p, ...rest);
+	}) as typeof fs.readFileSync;
+	try {
+		const a = house.scan("ops").messages;
+		a[0].meta.note = "changed by a caller";
+		const b = house.scan("ops").messages;
+		assert.equal(reads.length, 1, "read once");
+		assert.equal(b[0].body, "first\n");
+		assert.equal(b[0].meta.note, undefined, "a caller's change stays its own");
+		house.write(meta, "second\n");
+		assert.equal(house.scan("ops").messages[0].body, "second\n");
+		assert.equal(reads.length, 2, "read again after the rewrite");
+		fs.rmSync(path.join(house.inbox("ops"), "01SCAN.md"));
+		assert.deepEqual(house.scan("ops").messages, []);
+	} finally {
+		(fs as { readFileSync: unknown }).readFileSync = real;
+	}
 });

@@ -72,7 +72,9 @@ else {
 }
 function guest(sock, name) {
 	const spec = fs.existsSync(path.join(dir, "spec.json")) ? JSON.parse(fs.readFileSync(path.join(dir, "spec.json"), "utf8")) : {};
-	fs.writeFileSync(path.join(dir, "sock-" + name), sock);
+	// Written then renamed: a test that sees the file reads the whole path, never an empty one (which net.connect takes as port 0).
+	fs.writeFileSync(path.join(dir, ".sock-" + name), sock);
+	fs.renameSync(path.join(dir, ".sock-" + name), path.join(dir, "sock-" + name));
 	const http2 = require("node:http2");
 	const c = net.connect(sock);
 	c.on("error", () => process.exit(1));

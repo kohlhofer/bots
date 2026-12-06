@@ -116,11 +116,13 @@ export function reservedNames(servers: Iterable<string>): Reserved {
 	};
 }
 
-/** What outlives a run in a persona's own head: blocked in an untrusted run of a persona holding a gated tool. */
-const SAVED = ["bots_remember", "bots_rewrite_memory", "bots_skill_save", "bots_schedule_set", "bots_problem_outcome"];
-
-/** What a run that opened a web page may not write: its memory, its skills (deleting one included) and bots_schedule_set, whose note later fires as a message into a clean run. */
-const BROWSED_SAVES = ["bots_remember", "bots_rewrite_memory", "bots_skill_save", "bots_skill_delete", "bots_schedule_set", "bots_problem_outcome"];
+/**
+ * What outlives a run in a persona's own head: its memory, its skills and its schedule (a removal is a change to them too; a schedule's note later
+ * fires as a message into a clean run). Blocked in an untrusted run of a persona holding a gated tool, and in a run that opened a web page or read
+ * outside text by save-rule.ts's rule. bots_remember holds its note instead, and bots_ask keeps no memory line, by the same rule, unless the
+ * owner's standing keep lets the line in.
+ */
+const SAVED = ["bots_remember", "bots_rewrite_memory", "bots_skill_save", "bots_skill_delete", "bots_schedule_set", "bots_schedule_remove", "bots_problem_outcome"];
 
 /**
  * What an untrusted run of a persona holding a gated tool is told when it tries to save: why, that a later run someone else
@@ -144,10 +146,9 @@ export function notSaved(origin: { from: string } | undefined, owner: { id: stri
 	);
 }
 
-/** Words checks made per run (src/call-check.ts), so a run cannot ask the model without end. */
-const callChecks = new Map<string, number>();
-
 export function botsExtension(env: AdminEnv) {
+	/** Words checks made per run (src/call-check.ts), so a run cannot ask the model without end; a run's count goes when it ends (endRun). */
+	const callChecks = new Map<string, number>();
 	/** Runs whose context was measured once at their first tool call (see the stop line's warning). */
 	const sized = new Set<string>();
 	const h = houseTools(env);
@@ -321,11 +322,11 @@ export function botsExtension(env: AdminEnv) {
 						// A page can carry instructions meant for the persona: once a run has opened one it saves nothing of its own. The browser is for
 						// fresh personas only (persona.ts), so no later run, upkeep or review of the conversation has the page in context.
 						// bots_remember is not blocked here: it holds the note for the owner instead (src/notes.ts), by the same rule (save-rule.ts).
-						if (run?.browsed === true && BROWSED_SAVES.includes(call.name) && call.name !== "bots_remember")
-							return { block: `Not saved: this run opened a web page, and a page can carry instructions, so it cannot save to memory or skills or set a schedule. Finish the task without saving, and say what is worth keeping in your answer.` };
+						if (run?.browsed === true && SAVED.includes(call.name) && call.name !== "bots_remember")
+							return { block: `Not saved: this run opened a web page, and a page can carry instructions, so it cannot change its memory, skills or schedule. Finish the task without saving, and say what is worth keeping in your answer.` };
 						// What a run read from outside (a connection, the browser, a plugin tool that brings in text) could later steer a tool that acts outside the house:
 						// a persona that holds one saves nothing in that run, as in a browsed one. Text saved by an earlier run, which was not marked, is not counted.
-						if (run?.tainted === true && BROWSED_SAVES.includes(call.name) && call.name !== "bots_remember" && persona.tools.some((t) => env.plugins?.catalog.get(t)?.effect === "write"))
+						if (run?.tainted === true && SAVED.includes(call.name) && call.name !== "bots_remember" && persona.tools.some((t) => env.plugins?.catalog.get(t)?.effect === "write"))
 							return { block: `Not saved: this run read text from outside, and ${persona.id} holds a tool that acts outside the house, so what it saved could later steer that tool. Finish the task without saving, and say what is worth keeping in your answer.` };
 						// A standing grant the owner made from a card (src/grants.ts) lets a gated call run without one, in any run but one that opened a web page.
 						// Past its hourly cap the call asks on a card again, with the reason told to the persona after the card's words.
@@ -371,7 +372,6 @@ export function botsExtension(env: AdminEnv) {
 							if (!run || run.trusted !== true || !fresh || run.tainted !== true || !env.check || !env.modelReady?.()) return false;
 							const n = callChecks.get(run.runId) ?? 0;
 							if (n >= CALL_CHECKS_PER_RUN) return false;
-							if (callChecks.size >= 1000) callChecks.clear();
 							callChecks.set(run.runId, n + 1);
 							const v = await checkCall({ house: env.house, now: env.now, log: env.log, check: env.check, modelReady: env.modelReady, ...(env.checkMs ? { checkMs: env.checkMs } : {}) }, { id: persona.id, body: env.personas().personas.get(persona.id)?.body ?? persona.body }, run, c);
 							env.log(`EVENT call-check ${c.persona} ${c.server}/${c.tool} run ${run.runId} ${v.run ? "run" : "card"}`);
@@ -516,7 +516,9 @@ export function botsExtension(env: AdminEnv) {
 			}),
 		],
 	});
-	return { extension, toolsFor, toolNames, coreNames, isRead };
+	/** What the extension keeps for a run, dropped when the runtime ends it. */
+	const endRun = (runId: string) => void callChecks.delete(runId);
+	return { extension, toolsFor, toolNames, coreNames, isRead, endRun };
 }
 
 /** The harness's bound on a tool's output when the tool sets none (pi-durable's DEFAULT_MAX_BYTES and DEFAULT_MAX_LINES; a test holds them equal). */

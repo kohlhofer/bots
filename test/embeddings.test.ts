@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { parseEmbeddingsBlock } from "../plugins/embeddings/config.ts";
+import { embeddingKey, parseEmbeddingsBlock } from "../plugins/embeddings/config.ts";
 import { Embedder } from "../plugins/embeddings/index.ts";
 import { bundledOn } from "../src/plugin.ts";
 import { Recall } from "../src/recall.ts";
@@ -23,7 +23,8 @@ test("the embeddings block: the id is enough and takes the model's server and ke
 		[{ id: "x", base_url: "http://a/v1/embeddings" }, /server's root/],
 		[{ id: "x", base_url: "http://u:p@a/v1" }, /user name or password/],
 		[{ id: "x", key_file: "../token" }, /file name in ~\/\.config\/bots/],
-		[{ id: "x", key_file: "token" }, /not a model's key/],
+		[{ id: "x", key_file: "token" }, /not a \.json file and not token/],
+		[{ id: "x", key_file: "signin-chatgpt.json" }, /not a \.json file/],
 		[{ id: "x", batch: 0 }, /batch must be a whole number/],
 		[{ id: "x", colour: "red" }, /unknown field `embeddings\.colour`/],
 		["x", /embeddings must be a mapping/],
@@ -115,4 +116,14 @@ test("recall with the embedder: a search by meaning finds the backup disk for st
 	assert.deepEqual((await r.find("storage", "ops")).map((x) => x.label), ["ops's memory"]);
 	e.close();
 	r.close();
+});
+
+test("embeddingKey reads the key file through the owner's checks: a link is not followed", () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-embkey-"));
+	fs.mkdirSync(path.join(home, ".config", "bots"), { recursive: true });
+	fs.writeFileSync(path.join(home, ".config", "bots", "k"), " sk-1\n", { mode: 0o600 });
+	assert.equal(embeddingKey({ keyFile: "k" }, { HOME: home }), "sk-1");
+	fs.symlinkSync(path.join(home, ".config", "bots", "k"), path.join(home, ".config", "bots", "linked"));
+	assert.equal(embeddingKey({ keyFile: "linked" }, { HOME: home }), undefined);
+	assert.equal(embeddingKey({ keyFile: "missing" }, { HOME: home }), undefined);
 });

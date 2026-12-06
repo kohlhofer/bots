@@ -143,3 +143,21 @@ test("a restart mid-run continues the run without a second submission", async ()
 	assert.ok(logs.some((l) => l.includes(`recovered ${rec.id}`)));
 	assert.ok(fs.existsSync(path.join(house.inbox("ops"), "done", `${id}.md`)));
 });
+
+test("deliver writes the message, queues it when asked, and tells the pages once: the sweep does not announce it again", async () => {
+	const house = makeHouse({ ops: persona("Ops."), chief: persona("Chief.") });
+	const { rt } = await openRuntime(house);
+	const told: string[] = [];
+	rt.bus.subscribe((e) => {
+		if (e.type === "message.created") told.push((e.data as { id: string }).id);
+	});
+	const meta = (id: string, to: string) => ({ id, from: "bots", to, thread: id, hop: 0, created: new Date().toISOString(), kind: "notice" as const });
+	rt.deliver(meta("01DELIVERQUEUED0000000000A", "ops"), "queued\n", { trigger: "message" });
+	rt.deliver(meta("01DELIVERFILED00000000000B", "chief"), "filed\n");
+	assert.deepEqual(delivered(house, "ops").map((m) => m.meta.id), ["01DELIVERQUEUED0000000000A"]);
+	assert.deepEqual(delivered(house, "chief").map((m) => m.meta.id), ["01DELIVERFILED00000000000B"]);
+	assert.ok(rt.queue.isPending("ops") || rt.queue.isRunning("ops"), "a trigger queues it");
+	rt.sweep();
+	assert.deepEqual(told, ["01DELIVERQUEUED0000000000A", "01DELIVERFILED00000000000B"], "each told once");
+	await rt.close();
+});

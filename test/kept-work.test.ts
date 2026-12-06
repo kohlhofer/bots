@@ -10,7 +10,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { CallToolRequestSchema, ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
-import { RUN_STOP_TOKENS, STOP_TEXT } from "../src/budget.ts";
+import { LEGACY_BUDGET, STOP_TEXT } from "../src/budget.ts";
 import { readClass } from "../src/clear.ts";
 import type { Connector, McpConfig } from "../src/mcp.ts";
 import { loadAll } from "../src/persona.ts";
@@ -65,7 +65,7 @@ const server: Connector = async () => {
 // write_file is a save tool, blocked only at the hard line: this run is stopped on reads past the stop line.
 test("a run that read n8n until its context filled and wrote nothing ends failed, context_full, with one notice", async () => {
 	const house = makeHouse({ p: persona("P.", "  mcp: [n8n/get_data_table_rows]\n") });
-	message(house, "p", "x".repeat((RUN_STOP_TOKENS - 9000) * 4));
+	message(house, "p", "x".repeat((LEGACY_BUDGET.stop - 9000) * 4));
 	const read = (i: number) => fauxToolCall("n8n_get_data_table_rows", {}, { id: `r${i}` });
 	const { rt } = await openRuntime(
 		house,
@@ -88,7 +88,7 @@ test("a run that read n8n until its context filled and wrote nothing ends failed
 
 // Only a plain persona run is failed for it: a goal round's reply goes to the judge, and a worker's deliverable is its report.
 test("a goal round that filled its context and only read stays succeeded: the judge reads its reply", async () => {
-	const house = makeHouse({ ops: persona("Ops.", "", "z".repeat(RUN_STOP_TOKENS * 4)) });
+	const house = makeHouse({ ops: persona("Ops.", "", "z".repeat(LEGACY_BUDGET.stop * 4)) });
 	let judged = false;
 	const model = async (ctx: { messages: unknown[] }) => {
 		if (JSON.stringify(ctx.messages).includes("You judge whether a persona")) {
@@ -127,7 +127,7 @@ test("a worker that filled its context and only read stays succeeded: its report
 });
 
 test("a task's run that filled its context is retried by the board and not told to the owner each time: its blocked notice is the one", async () => {
-	const house = makeHouse({ ops: persona("Tasker.", "  session: fresh\n  tools: [tasks]\n", "z".repeat(RUN_STOP_TOKENS * 4)) });
+	const house = makeHouse({ ops: persona("Tasker.", "  session: fresh\n  tools: [tasks]\n", "z".repeat(LEGACY_BUDGET.stop * 4)) });
 	const board = new TaskBoard(boardHost(house));
 	const made = board.create({ id: "AAA", creator: "alex", depth: 0, title: "Read it", body: "do it", assignee: "ops" });
 	assert.ok(made.ok);

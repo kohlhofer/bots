@@ -8,9 +8,10 @@ import { findAll, fire, pageText } from "../test/legacy-dom.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
-/** setTimeout calls of a second or more (the page's polls) wait in a queue; shorter ones (React's, the test's own settling) run. */
+/** setTimeout calls of a second or more (the page's polls) wait in a queue, and clearTimeout takes them out; shorter ones (React's, the test's own settling) run. */
 export function holdTimers() {
 	const real = globalThis.setTimeout;
+	const realClear = globalThis.clearTimeout;
 	const queue = new Map<number, () => unknown>();
 	const delays: number[] = [];
 	let next = 1;
@@ -20,6 +21,7 @@ export function holdTimers() {
 		queue.set(next, f);
 		return next++;
 	});
+	vi.stubGlobal("clearTimeout", (id: unknown) => { if (!queue.delete(id as number)) realClear(id as any); });
 	return {
 		delays,
 		pending: () => queue.size,

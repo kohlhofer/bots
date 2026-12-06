@@ -10,9 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import type { PluginMail, PluginOwnMessage, PluginPersona } from "../../src/plugin-api.ts";
-import { PERSONA, TOKEN, ulid, writeAtomic } from "../../src/house.ts";
-import { localDate } from "../../src/records.ts";
-import { chars, escapeControls, hasHidden, quote, truncateBytes } from "../../src/text.ts";
+import { chars, escapeControls, hasHidden, localDate, PERSONA, quote, TOKEN, truncateBytes, ulid, writeAtomic } from "../../src/plugin-util.ts";
 
 /** The most a task's text may hold: a message's limit. */
 const MAX_TEXT = 32 * 1024;

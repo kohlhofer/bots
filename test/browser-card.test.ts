@@ -7,9 +7,9 @@ import path from "node:path";
 import { test } from "node:test";
 import { domainToUnicode } from "node:url";
 import { ADDRESS_MAX, allowanceKey, ALLOWED_MS, ANSWERS, BrowserCards, browserCardJson, CARD_MARGIN_MS, CARD_VALUES_MAX, CARD_WAIT_MS, cardNotices, endOf, MAX_CARDS_PER_DAY, MAX_CARDS_PER_RUN, MAX_WAITING, PRESENT_MS, present, reasonText, sendsHash, shownForm, tooLong, transition, ulidMs, VALUE_MAX, waitFor, wakeBody, wakeId, type BrowserCard, type CardField, type FileInput } from "../src/browser-card.ts";
-import { sha } from "../src/browser-veto.ts";
-import { appendCommit, markNotSent, readCommits } from "../src/browser-trust.ts";
+import { appendCommit, markNotSent, readCommits } from "../src/browser-commits.ts";
 import { makeHouse, persona } from "./helpers.ts";
+import { sha256 } from "../src/text.ts";
 
 const FIELDS: CardField[] = [
 	{ label: "Name", name: "name", type: "text", value: "Ana Silva", hidden: false, by: "persona" },
@@ -17,7 +17,7 @@ const FIELDS: CardField[] = [
 	{ label: "Newsletter", name: "news", type: "checkbox", value: "yes", hidden: false, by: "page" },
 	{ label: "csrf", name: "csrf", type: "hidden", value: "t0k3n", hidden: true, by: "page" },
 ];
-const KEY = { persona: "ops", site: "tasca.pt", control: { role: "button", label: "Reserve" }, method: "POST", to: "https://www.tasca.pt/reservar", fields: FIELDS.map((f) => ({ name: f.name, sha: sha(f.value), hidden: f.hidden })) };
+const KEY = { persona: "ops", site: "tasca.pt", control: { role: "button", label: "Reserve" }, method: "POST", to: "https://www.tasca.pt/reservar", fields: FIELDS.map((f) => ({ name: f.name, sha: sha256(f.value), hidden: f.hidden })) };
 const ORIGIN = { from: "alex", hop: 0, quote: "Book a table for two at Tasca" };
 
 function setup(over: { now?: number } = {}) {
@@ -41,8 +41,8 @@ test("the key is equal for the same step read again and differs on every value, 
 	const k = allowanceKey(KEY);
 	assert.equal(allowanceKey({ ...KEY, fields: [...KEY.fields] }), k);
 	const f = (i: number, patch: object) => KEY.fields.map((x, n) => (n === i ? { ...x, ...patch } : x));
-	assert.notEqual(allowanceKey({ ...KEY, fields: f(0, { sha: sha("Ana Costa") }) }), k, "a visible value");
-	assert.notEqual(allowanceKey({ ...KEY, fields: f(3, { sha: sha("rotated") }) }), k, "a hidden value: a card sends every value");
+	assert.notEqual(allowanceKey({ ...KEY, fields: f(0, { sha: sha256("Ana Costa") }) }), k, "a visible value");
+	assert.notEqual(allowanceKey({ ...KEY, fields: f(3, { sha: sha256("rotated") }) }), k, "a hidden value: a card sends every value");
 	assert.notEqual(allowanceKey({ ...KEY, fields: [KEY.fields[1], KEY.fields[0], ...KEY.fields.slice(2)] }), k, "the order");
 	assert.notEqual(allowanceKey({ ...KEY, method: "GET" }), k);
 	assert.notEqual(allowanceKey({ ...KEY, to: "https://www.tasca.pt/reservar/2" }), k, "the address");

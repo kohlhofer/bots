@@ -6,8 +6,10 @@
 // (src/limits.ts): it is the house's own, and only the owner ends it.
 import fs from "node:fs";
 import path from "node:path";
-import { writeAtomic, type House } from "./house.ts";
+import type { House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { localIso } from "./records.ts";
+import { isObj } from "./text.ts";
 
 /** Failed runs within MUTE_WINDOW_MS that mute a persona. */
 export const MUTE_FAILURES = 5;
@@ -22,7 +24,6 @@ export const emptyMute = (): MuteState => ({ failures: {}, muted: {} });
 export const muteFile = (house: House) => path.join(house.runsDir(), "failure-mute.json");
 
 const isStamp = (v: unknown): v is string => typeof v === "string" && Number.isFinite(Date.parse(v));
-const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
 /** The state on file. No file is nothing muted; a file that does not parse is nothing muted too, and `bad` says so for the log. */
 export function readMute(house: House): { state: MuteState; bad?: string } {
@@ -35,12 +36,12 @@ export function readMute(house: House): { state: MuteState; bad?: string } {
 	}
 	try {
 		const v = JSON.parse(text) as unknown;
-		if (!isObject(v)) throw new Error("not an object");
+		if (!isObj(v)) throw new Error("not an object");
 		const state = emptyMute();
-		for (const [id, list] of Object.entries(isObject(v.failures) ? v.failures : {}))
-			if (Array.isArray(list)) state.failures[id] = list.filter((f): f is { run: string; at: string } => isObject(f) && typeof f.run === "string" && isStamp(f.at));
-		for (const [id, m] of Object.entries(isObject(v.muted) ? v.muted : {}))
-			if (isObject(m) && isStamp(m.at)) state.muted[id] = { at: m.at, runs: Array.isArray(m.runs) ? m.runs.filter((r): r is string => typeof r === "string") : [] };
+		for (const [id, list] of Object.entries(isObj(v.failures) ? v.failures : {}))
+			if (Array.isArray(list)) state.failures[id] = list.filter((f): f is { run: string; at: string } => isObj(f) && typeof f.run === "string" && isStamp(f.at));
+		for (const [id, m] of Object.entries(isObj(v.muted) ? v.muted : {}))
+			if (isObj(m) && isStamp(m.at)) state.muted[id] = { at: m.at, runs: Array.isArray(m.runs) ? m.runs.filter((r): r is string => typeof r === "string") : [] };
 		return { state };
 	} catch (err) {
 		return { state: emptyMute(), bad: (err as Error).message };

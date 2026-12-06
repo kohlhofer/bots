@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { goalReply } from "../src/goals.ts";
-import { ownerWords } from "../src/browser-trust.ts";
+import { ownerWords } from "../src/browser-words.ts";
 import { checkDelete, readPending } from "../src/proposal.ts";
 import { sweepUploads } from "../src/attachments.ts";
 import { aboutCardHash, writeAboutCard, readAbout, type AboutCard } from "../src/about.ts";

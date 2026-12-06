@@ -288,14 +288,24 @@ test("the folders of the plugins that are loaded are places no shell reads or wr
 	const plugin = path.join(dir, "p");
 	assert.equal(shellPathProblem(house.root, plugin), undefined);
 	const paths = [plugin];
-	setPluginPaths(paths);
+	const other = makeHouse({});
+	const theirs = path.join(dir, "theirs");
+	fs.mkdirSync(theirs);
+	setPluginPaths(house.root, paths);
+	// A second house in the same process keeps its own plugin folders and does not replace the first's.
+	setPluginPaths(other.root, [theirs]);
 	try {
 		assert.match(shellPathProblem(house.root, path.join(plugin, "sub"))!, /is in a plugin's folder/);
 		assert.match(shellPathProblem(house.root, dir)!, /holds a plugin's folder/);
 		assert.equal(shellPathProblem(house.root, path.join(dir, "elsewhere")), "does not exist");
 		assert.ok(shellBox(house.root, "a", undefined, dir).policy.denyWrite.includes(plugin));
+		assert.ok(!shellBox(house.root, "a", undefined, dir).policy.denyWrite.includes(theirs));
+		assert.equal(shellPathProblem(house.root, theirs), undefined);
+		assert.match(shellPathProblem(other.root, theirs)!, /is in a plugin's folder/);
+		assert.equal(shellPathProblem(other.root, plugin), undefined);
 	} finally {
-		clearPluginPaths(paths);
+		clearPluginPaths(house.root, paths);
+		clearPluginPaths(other.root, [theirs]);
 	}
 	assert.equal(shellPathProblem(house.root, plugin), undefined);
 });

@@ -7,13 +7,16 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { loadPlugins, pluginSpecs } from "../src/plugin.ts";
+import { keptOn, loadPlugins, pluginSpecs } from "../src/plugin.ts";
 import { specFor, stableDir } from "../src/plugin-folder.ts";
-import { keptOn, TASKS_DIR, tasksOn } from "../src/tasks-plugin.ts";
+import { realOr } from "../src/shell-box.ts";
 import { listen } from "../src/web.ts";
-import { boardIn, LOCAL_TOOLS, makeHouse, openRuntime, persona } from "./helpers.ts";
+import { boardIn, LOCAL_TOOLS, makeHouse, openRuntime, persona, TASKS_DIR } from "./helpers.ts";
 
 const TASKER = persona("Tasker.", "  tools: [tasks]\n");
+
+/** Whether the tasks plugin loaded. */
+const tasksOn = (plugins: { readonly report: readonly { readonly state: string; readonly path?: string }[] }): boolean => plugins.report.some((r) => r.state === "loaded" && r.path !== undefined && realOr(r.path) === realOr(TASKS_DIR));
 
 test("a house with a task in runs/tasks/ keeps the plugin on with nothing in bots.yaml; plugins_off still turns it off", () => {
 	const house = makeHouse({ ops: TASKER });

@@ -23,9 +23,11 @@ const ALLOWED = new Map<string, number>([
 	["about.ts", 3], // Trust
 	["persona.ts", 4], // Job.to
 	["script-card.ts", 3], // CardJob.to
-	["browser-trust.ts", 2], // the checker's JSON key, its prompt
-	["runtime.ts", 16], // queue priorities and upkeep why, and the spend caps telling the owner's own work by its priority and trigger
-	["web.ts", 4], // schedules source, upkeep why, queue priorities
+	["browser-check.ts", 2], // the checker's JSON key, its prompt
+	["runtime.ts", 13], // queue priorities and upkeep why
+	["holds.ts", 4], // the spend caps telling the owner's own work by its priority and trigger
+	["web-messages.ts", 1], // queue priorities
+	["web-personas.ts", 2], // schedules source, upkeep why
 	["tools/build.ts", 1], // run priority
 	["tools/spawn.ts", 1], // run priority
 ]);

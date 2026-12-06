@@ -4,7 +4,7 @@
 // seconds and sends it as a subprotocol. The upgrade is checked like a state-changing request, because a WebSocket is not bound by the same-origin
 // rule: the Host is one the house allows, the Origin is this page's own (loopback, or https at an allowed host), the path is exactly the plugin's
 // socket, and anything else is destroyed. A plugin gets a socket that is already checked; it writes no check of its own.
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import type http from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
@@ -12,6 +12,7 @@ import type { Asset } from "./ui-files.ts";
 import { checkActionArgs, checkPluginView, isBad } from "./block.ts";
 import type { Active } from "./plugin.ts";
 import type { PluginPage, PluginReply, PluginService, PluginSocket, ServiceEnv } from "./plugin-api.ts";
+import { sha256 } from "./text.ts";
 
 export const TICKET_MS = 30_000;
 const MAX_TICKETS = 8;
@@ -218,12 +219,12 @@ export class PluginWeb {
 		if (run.tickets.size >= MAX_TICKETS) return undefined;
 		const ticket = randomBytes(24).toString("base64url");
 		const ms = this.opts.ticketMs ?? TICKET_MS;
-		run.tickets.set(hash(ticket), now + ms);
+		run.tickets.set(sha256(ticket), now + ms);
 		return { ticket, expires_in: ms / 1000 };
 	}
 
 	private spend(run: Running, ticket: string): boolean {
-		const key = hash(ticket);
+		const key = sha256(ticket);
 		const until = run.tickets.get(key);
 		run.tickets.delete(key);
 		return until !== undefined && until > this.now();
@@ -360,4 +361,3 @@ export function holdsPiece(text: string, secret: string): boolean {
 	return false;
 }
 
-const hash = (s: string) => createHash("sha256").update(s).digest("hex");

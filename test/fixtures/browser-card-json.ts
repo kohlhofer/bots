@@ -1,7 +1,7 @@
 // The server's JSON for a browser card, for the page's tests (web/approvals/Approvals.test.tsx), which run in Vitest and cannot load the
 // server's modules: reads [{over, now}] on stdin, writes the cards as browserCardJson draws them, owner alex, on stdout.
 import { browserCardJson, type BrowserCard } from "../../src/browser-card.ts";
-import { sha as sha256 } from "../../src/browser-veto.ts";
+import { sha256 } from "../../src/text.ts";
 
 const cardOf = (over: Partial<BrowserCard> = {}): BrowserCard => ({
 	id: "browser_01ARZ3NDEKTSV4RRFFQ69G5FAV", persona: "ops", run: "r1", boot: "b", state: "later", host: "www.tasca.pt", site: "tasca.pt", site_ascii: "tasca.pt", page: "https://www.tasca.pt/", control: { role: "button", label: "Reserve" },

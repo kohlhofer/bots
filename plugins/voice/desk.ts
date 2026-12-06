@@ -10,7 +10,7 @@
 // A hand-off is found by the run that sent it: bots_send stamps the message with the run's id and announces it at once with message.created, so what a run
 // sent to another persona is known when it ends, and no file is read to find it.
 import type { PluginEvent, PluginMessage } from "../../src/plugin-api.ts";
-import { hasHidden } from "../../src/text.ts";
+import { hasHidden } from "../../src/plugin-util.ts";
 
 /** Requests that may wait for an answer at once, and in an hour, for the whole house (not for a page or a session). */
 export const MAX_OPEN = 3;

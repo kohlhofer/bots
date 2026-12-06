@@ -11,9 +11,10 @@ import { check } from "../src/proposal.ts";
 import type { Runtime } from "../src/runtime.ts";
 import { askedLine } from "../src/approval.ts";
 import { runOrigin } from "../src/gate.ts";
-import { checkScriptText, MAX_PENDING_SCRIPT_CARDS, REFUSAL_COOLDOWN_MS, scriptCardJson, readPendingScriptCards, readScriptCard, scriptCardHash, sha256, withJob, writeScriptCard, type ScriptCard } from "../src/script-card.ts";
+import { checkScriptText, MAX_PENDING_SCRIPT_CARDS, REFUSAL_COOLDOWN_MS, scriptCardJson, readPendingScriptCards, readScriptCard, scriptCardHash, withJob, writeScriptCard, type ScriptCard } from "../src/script-card.ts";
 import { DEFAULT_LIMITS } from "../src/config.ts";
 import { ALEX, callTools, delivered, makeHouse, message, openRuntime, persona, until } from "./helpers.ts";
+import { sha256 } from "../src/text.ts";
 
 const SCRIPT = "#!/bin/sh\necho ok\n";
 const OPTIN = "  tools: [script_propose]\n";

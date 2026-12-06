@@ -6,9 +6,8 @@ import { test } from "node:test";
 import { readCandidate } from "../src/config-apply.ts";
 import { changeLabels, changedKeys, deepKeys, pageKey, pluginFields } from "../src/settings-fields.ts";
 import { loadPlugins } from "../src/plugin.ts";
-import { TASKS_DIR } from "../src/tasks-plugin.ts";
 import { FIXTURES, rig } from "./settings-rig.ts";
-import { makeHouse, persona } from "./helpers.ts";
+import { makeHouse, persona, TASKS_DIR } from "./helpers.ts";
 
 const DIAL = path.join(FIXTURES, "dial");
 const BASE = `# the house\nconcurrency: 1\nhop_limit: 4\nplugins: [${DIAL}, ${TASKS_DIR}]\ndial:\n  name: one  # who\n  secret: s\n`;

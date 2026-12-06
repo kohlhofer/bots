@@ -24,7 +24,8 @@ import os from "node:os";
 import { House, ulid } from "../src/house.ts";
 import { ensureToken, tokenPath } from "../src/config.ts";
 import { localDate, readDay } from "../src/records.ts";
-import { readPendingScriptCards, readScriptCard, scriptCardHash, sha256, writeScriptCard, type ScriptCard } from "../src/script-card.ts";
+import { readPendingScriptCards, readScriptCard, scriptCardHash, writeScriptCard, type ScriptCard } from "../src/script-card.ts";
+import { sha256 } from "../src/text.ts";
 
 const scenario = process.argv[2] ?? "none";
 const target = process.argv[3] ?? "example";

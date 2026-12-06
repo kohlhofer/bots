@@ -4,7 +4,8 @@
 // does not read the file and runs as if nothing were paused.
 import fs from "node:fs";
 import path from "node:path";
-import { writeAtomic, type House } from "./house.ts";
+import type { House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { CATCH_UP_MS } from "./own-schedule.ts";
 
 /** The key the whole house's pause is kept under in `resumed`; persona ids cannot hold a `*`. */

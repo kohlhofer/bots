@@ -64,6 +64,46 @@ describe("an address", () => {
 	});
 });
 
+describe("a plugin's part of an address", () => {
+	const PAGE = { plugin: "p", id: "x", label: "Xpage", module: "x.js", styles: [] };
+	/** The page with one plugin page listed, its host's loads replaced: each load of a page waits for the test, or fails. */
+	async function withLoads(load: () => Promise<void>) {
+		const s = await shellPage();
+		s.S.pages = [PAGE];
+		const late = await s.mod("late");
+		late.setPluginHost({ ...late.pluginHost(), loadPage: load, loadSections: async () => {} });
+		return { ...s, late };
+	}
+
+	test("a plugin page whose load fails throws nothing, as at the start: the page is drawn, and the next address draws too", async () => {
+		const s = await withLoads(async () => { throw new Error("boom"); });
+		await s.go("#/plugin/p/x");
+		expect(s.root.querySelector("main")).not.toBeNull();
+		await s.go("#/feed");
+		expect(s.root.querySelector("main")).not.toBeNull();
+	});
+
+	test("a load that ends after the owner moved on draws nothing: the newer address draws", async () => {
+		let finish = () => {};
+		const s = await withLoads(() => new Promise<void>((r) => { finish = r; }));
+		await s.go("#/plugin/p/x");
+		await s.go("#/feed");
+		const b = document.createElement("button");
+		b.id = "later";
+		document.body.append(b);
+		s.late.focusOnRender("later");
+		await act(async () => { finish(); });
+		await settle();
+		expect(document.activeElement, "the old load did not draw, so the focus waits for the next draw").not.toBe(b);
+		// The edge: the load of the address still shown draws when it ends.
+		await s.go("#/plugin/p/x");
+		s.late.focusOnRender("later");
+		await act(async () => { finish(); });
+		await settle();
+		expect(document.activeElement).toBe(b);
+	});
+});
+
 describe("leaving and forgetting", () => {
 	test("closing the tab empties every secret field, and Forget token empties them, drops the token and the browser's copy", async () => {
 		const s = await shellPage();

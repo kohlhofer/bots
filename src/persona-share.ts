@@ -9,11 +9,11 @@ import YAML from "yaml";
 import { type LimitDefaults } from "./config.ts";
 import { PERSONA, split, ulid, type House } from "./house.ts";
 import { ADMIN, optInNames, parsePersona, RESERVED, RETIRED, type McpCheck } from "./persona.ts";
-import { check, MAX_PENDING, readPending, sha256, yamlNodes, type Proposal } from "./proposal.ts";
+import { check, MAX_PENDING, readPending, yamlNodes, type Proposal } from "./proposal.ts";
 import { localIso } from "./records.ts";
 import { checkSkill, listSkills, MAX_SKILLS, parseSkill, readSkill, type Skill } from "./skills.ts";
 import { CREDENTIALS } from "./surface.ts";
-import { escapeControls, hasHidden } from "./text.ts";
+import { escapeControls, hasHidden, sha256 } from "./text.ts";
 import { makeZip, readZip } from "./zip.ts";
 
 /** At most this many names in a shared folder, and this many bytes of the files read. */

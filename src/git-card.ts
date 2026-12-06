@@ -12,12 +12,14 @@ import type { Context } from "@earendil-works/chord/context";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
 import { readCardFile } from "./approval.ts";
 import { CONN_NAME, type Connection } from "./connections.ts";
-import { ulid, writeAtomic, type House } from "./house.ts";
+import { ulid, type House } from "./house.ts";
+import { writeAtomic } from "./fsx.ts";
 import { cap } from "./owner.ts";
 import { ADMIN } from "./persona.ts";
 import { localIso } from "./records.ts";
 import { escapeControls, hasHidden } from "./text.ts";
 import { dropAnswered } from "./pending-cards.ts";
+import type { CardKind } from "./cards.ts";
 
 export const MAX_PENDING_GIT = 5;
 export const GIT_CARD_ID = /^git_[0-9A-Z]{26}$/;
@@ -233,3 +235,14 @@ export function gitCardJson(c: GitCard, name: (id: string) => string) {
 
 /** The owner's notice that a card waits. */
 export const gitCardNotice = (c: GitCard, name: (id: string) => string) => `${cap(name(c.persona))} asks for the git connection ${c.name} (${gitReach(c.url)}): ${c.why}`;
+
+/** The git card as one kind of card (src/cards.ts). */
+export const gitCardKind = (env: Parameters<typeof answerGit>[0] & { name(id: string): string }): CardKind<GitCard> => ({
+	kind: "git",
+	id: GIT_CARD_ID,
+	pending: () => readPendingGit(env.house),
+	json: (c) => gitCardJson(c, env.name),
+	who: (c) => ({ persona: c.persona, run: c.run }),
+	notice: (c) => ({ text: gitCardNotice(c, env.name), id: `git-card-${c.id}` }),
+	answer: (id, decision, body) => answerGit(env, id, decision, body),
+});

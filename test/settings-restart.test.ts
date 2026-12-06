@@ -6,19 +6,20 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { readCard, writeCard } from "../src/approval.ts";
-import { readCandidate, readMarker, sha, writeCandidate } from "../src/config-apply.ts";
+import { readCandidate, readMarker, writeCandidate } from "../src/config-apply.ts";
 import { until, sleep } from "./helpers.ts";
 import { judgePlugins } from "../src/plugin-cli.ts";
 import { runPluginsJson } from "../src/settings-write.ts";
 import type { Detected } from "../src/supervisor.ts";
 import { rig, type Rig } from "./settings-rig.ts";
+import { sha256 } from "../src/text.ts";
 
 const F1 = "# the house\nconcurrency: 2  # runs at once\nhop_limit: 4\n";
 
 /** Stages F1 (or `text`) over the house's bots.yaml and returns the body the page would send. */
 function stage(r: Rig, text = F1) {
 	writeCandidate(r.root, text, r.sha(), ["concurrency"], new Date(r.clock.t).toISOString());
-	return { version: r.sha(), candidate: sha(text) };
+	return { version: r.sha(), candidate: sha256(text) };
 }
 const restart = (r: Rig, body: unknown, o?: Parameters<Rig["call"]>[3]) => r.call("POST", "/api/settings/restart", body, o);
 
@@ -69,11 +70,11 @@ test("supervised: it writes bots.yaml byte for byte, keeps the previous file, le
 		const before = r.yaml();
 		const a = await restart(r, body);
 		assert.equal(a.status, 202);
-		assert.deepEqual(a.body, { restarting: true, via: "launchd", written_sha: sha(F1) });
+		assert.deepEqual(a.body, { restarting: true, via: "launchd", written_sha: sha256(F1) });
 		assert.equal(a.headers["cache-control"], "no-store");
 		assert.equal(r.yaml(), F1);
 		assert.equal(fs.readFileSync(path.join(r.root, "bots.yaml.previous"), "utf8"), before);
-		assert.equal(readMarker(r.root)?.written_sha, sha(F1));
+		assert.equal(readMarker(r.root)?.written_sha, sha256(F1));
 		assert.equal(readMarker(r.root)?.starts, 0);
 		assert.equal(readCandidate(r.root), undefined);
 		await until(() => r.restarts.length === 1, 2000, "the restart");
@@ -125,7 +126,7 @@ test("the two minutes are counted from when bots reported up, not from when the 
 	}
 });
 
-type Internals = { tick: () => Promise<void>; dispatch: () => Promise<void>; restartHold: boolean; cardsInFlight: Set<string>; cardStale: () => undefined; reconcileCards: () => void; mcp: { ensure: () => Promise<void>; callDirect: () => Promise<unknown> } };
+type Internals = { tick: () => Promise<void>; dispatch: () => Promise<void>; restartHold: boolean; mcpCards: { inFlight: Set<string>; stale: () => undefined; reconcile: () => void }; mcp: { ensure: () => Promise<void>; callDirect: () => Promise<unknown> } };
 
 test("while the restart checks, a queued message starts no run and an approval carries out no call; both go on when the hold ends", async () => {
 	let release!: (v: { ok: false; error: string }) => void;
@@ -133,7 +134,7 @@ test("while the restart checks, a queued message starts no run and an approval c
 	const r = await rig({ personas: { ops: "---\ndescription: Ops.\nbots:\n  budget: 20\n---\nYou answer briefly.\n" }, hooks: { pluginsJson: () => gate } });
 	const inner = r.rt as unknown as Internals;
 	const calls: string[] = [];
-	inner.cardStale = () => undefined;
+	inner.mcpCards.stale = () => undefined;
 	inner.mcp.ensure = async () => {};
 	inner.mcp.callDirect = async () => (calls.push("call"), { text: "ok", isError: false, unknown: false });
 	const card = (id: string, extra: object = {}) => {
@@ -167,15 +168,15 @@ test("while the restart checks, a queued message starts no run and an approval c
 		assert.equal(answer.status, 409);
 		assert.match((answer.body as { error: string }).error, /bots is about to restart/);
 		assert.equal(readCard(r.house, c1.id)?.card.approved_at, undefined, "not approved: the card is as it was");
-		assert.equal(inner.cardsInFlight.size, 0);
+		assert.equal(inner.mcpCards.inFlight.size, 0);
 		// A card approved before and not yet started is not started by the sweep either.
-		inner.reconcileCards();
-		assert.equal(inner.cardsInFlight.has(c2.id), false);
+		inner.mcpCards.reconcile();
+		assert.equal(inner.mcpCards.inFlight.has(c2.id), false);
 		assert.deepEqual(calls, [], "no call was made");
 		// A card in flight counts as busy for a restart.
-		inner.cardsInFlight.add("mcp_x");
+		inner.mcpCards.inFlight.add("mcp_x");
 		assert.match(r.rt.busyWith().join(), /approved call/);
-		inner.cardsInFlight.delete("mcp_x");
+		inner.mcpCards.inFlight.delete("mcp_x");
 		release({ ok: false, error: "boom" });
 		assert.equal((await pending).status, 422);
 		assert.equal(inner.restartHold, false);
@@ -183,7 +184,7 @@ test("while the restart checks, a queued message starts no run and an approval c
 		const again = await r.rt.answerApproval(c1.id, { decision: "once", hash: c1.hash });
 		assert.equal(again.status, 202, JSON.stringify(again.body));
 		await until(() => calls.length >= 1, 5000, "the approved call");
-		inner.reconcileCards();
+		inner.mcpCards.reconcile();
 		await until(() => calls.length === 2, 5000, "the call approved before");
 	} finally {
 		release({ ok: false, error: "x" });
