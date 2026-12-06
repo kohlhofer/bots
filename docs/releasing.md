@@ -88,11 +88,12 @@ Run these on the tree you are about to publish, not on the history.
    S=$(mktemp -d); mkdir -p "$S/home"
    HOME="$S/home" BOTS_SERVICE_LABEL=local.bots-release BOTS_PORT=<free port> BOTS_KEYCHAIN_SERVICE=bots-release-check \
      bash install/install.sh --from-dir . --no-open
-   HOME="$S/home" BOTS_SERVICE_LABEL=local.bots-release "$S/home/.local/bin/bots" service status
+   HOME="$S/home" BOTS_SERVICE_LABEL=local.bots-release BOTS_PORT=<the same port> "$S/home/.local/bin/bots" service status
+   HOME="$S/home" "$S/home/.local/bin/bots" version
    HOME="$S/home" BOTS_SERVICE_LABEL=local.bots-release "$S/home/.local/bin/bots" service uninstall
    ```
 
-   It must end with bots answering on the port, and `bots version` naming the new tag.
+   It must end with bots answering on the port, and `bots version` naming the new tag. Give `service status` the port too: without `BOTS_PORT` it asks the default port, 7766, where the copy you run every day may answer in place of the scratch one.
 6. Look again at the copyright holder in `NOTICE`, and retake `docs/images/home.png` and `home-dark.png` when Home has changed (a scratch house, an owner named Sam, notices dismissed, 1280 by 800 at 2x, scaled to 1600 wide).
 
 ## Publishing

@@ -33,7 +33,7 @@ export type Effect = "read" | "write";
  * 13: what a day in the house made and what waits on the owner: PluginRunRecord.summary, build and browsed, PluginPersona.capped and muted, HouseEnv.waiting
  * and HouseEnv.reports, and the HouseHooks.report that answers it. 14: src/plugin-util.ts, the core's helpers a plugin of this repo imports.
  */
-export const PLUGIN_API = 14;
+export const PLUGIN_API = 15;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };

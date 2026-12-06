@@ -141,7 +141,8 @@ test("HouseEnv.runs reads the records of runs started from a time on", async () 
 });
 
 test("the runtime sends the digest to the owner once its cron has fired since the last one, and notes the time on a first start", async () => {
-	const house = makeHouse({ web: persona("Web.", "  schedule: [\"0 7 * * *\"]\n") }, "digest: {at: \"* * * * *\"}\n");
+	// A schedule that cannot fire while the test runs (only on Feb 29): a daily one fired at the runtime's start in the minutes after its time.
+	const house = makeHouse({ web: persona("Web.", "  schedule: [\"0 7 29 2 *\"]\n") }, "digest: {at: \"* * * * *\"}\n");
 	const dir = path.join(house.runsDir(), "digest");
 	const start = async () => {
 		const { rt } = await openRuntime(house, [], { plugins: await loadPlugins([path.join(import.meta.dirname, "..", "plugins", "digest")], house.root) });
@@ -160,7 +161,7 @@ test("the runtime sends the digest to the owner once its cron has fired since th
 	assert.equal(sent.length, 1);
 	assert.equal(sent[0].meta.kind, "notice");
 	assert.match(sent[0].body, /^The week in the house, /);
-	assert.match(sent[0].body, /Schedules that have not fired in 7 days:\n- web: 0 7 \* \* \*/);
+	assert.match(sent[0].body, /Schedules that have not fired in 7 days:\n- web: 0 7 29 2 \*/);
 });
 
 test("the daily notice: a first start notes the time, a quiet day sends nothing, a day with work sends once even when sent again after a restart", async () => {

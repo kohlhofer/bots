@@ -2,8 +2,8 @@
 // say) as tabs, then the chosen board's columns, the task view, and the new-task form. A React component drawn with the page's own React
 // (`h` is createElement, so no build step); what it shows comes from the plugin's own routes (/api/plugins/tasks/...), read again on the
 // plugin's `changed` event. The chosen board is kept in this browser; a task opened by its link shows its own board. The page's address is
-// #/board, and #/board/<task id> opens a task over it.
-import { Avatar, confirm, h, Icon, Markdown, Page, plural, Time, useApi, useCall, useEscape, useHouse, usePage, useRef, useState, who } from "/ui/app/sdk-v1.js";
+// #/board, and #/board/<task id> opens a task in a side panel over it.
+import { Avatar, confirm, h, Icon, Markdown, Page, Panel, plural, Time, useApi, useCall, useHouse, usePage, useRef, useState, who } from "/ui/app/sdk-v1.js";
 
 export const sdk = 1;
 // The page wants the whole width of the column: the columns scroll sideways.
@@ -59,7 +59,6 @@ export default function Board() {
   const tasks = read.data ? read.data.tasks : [];
   const boards = read.data ? read.data.boards : [];
   const open = page.path[0] || null;
-  useEscape(!!open, () => { location.hash = page.href(); });
 
   const typed = key => draft[key] || "";
   const type = (key, value) => setDraft(d => ({ ...d, [key]: value }));
@@ -179,14 +178,12 @@ export default function Board() {
       h("span", { className: "tt" }, t.title),
       h("span", { className: "foot" }, h(Avatar, { id: person, size: "sm" }), h("span", { className: "meta" + (hot(t) ? " hot" : "") }, stateLine(owner.id, t))));
   };
-  // The task in a full view over the board. Its address is the page's with the task's id, so a link from a chat opens it too.
-  const modal = t => h("div", { className: "tk-modal", role: "dialog", "aria-modal": "true", "aria-label": t.title, "data-keep-scroll": "" },
-    h("div", { className: "in" },
-      h("div", { className: "top-row" },
-        h("span", { className: hot(t) ? "hot" : "" }, (BOARD.find(b => b[0] === t.state) || [0, t.state])[1] + " · " + stateLine(owner.id, t)),
-        h("a", { className: "link", href: page.href() }, "Close")),
-      h("h1", null, t.title),
-      detail(t)));
+  // The task in a side panel over the board. Its address is the page's with the task's id, so a link from a chat opens it too; the scrim,
+  // the close button and Escape go back to the board.
+  const panel = t => h(Panel, { label: t.title, onClose: () => { location.hash = page.href(); },
+    top: h("span", { className: hot(t) ? "hot" : "" }, (BOARD.find(b => b[0] === t.state) || [0, t.state])[1] + " · " + stateLine(owner.id, t)) },
+    h("h1", { className: "tk-title" }, t.title),
+    detail(t));
   function newForm() {
     if (!takesTasks.length) return h("div", { className: "tk-form" }, h("div", { className: "empty" }, "No persona can take tasks yet. Ask Admin to give one the tasks tool."));
     const assignee = takesTasks.some(p => p.id === draft.newFor) ? draft.newFor : takesTasks[0].id;
@@ -238,5 +235,5 @@ export default function Board() {
     !mine.length && !boardNew ? h("div", { className: "empty" }, loaded ? (many ? "Nothing on this board yet. Start one with New task." : "No tasks yet. Start one with New task.") : read.error ? null : "Loading…") : null,
     open && loaded && !linked ? h("div", { className: "empty" }, "No such task.") : null,
     mine.length ? h("div", { className: "kb" }, BOARD.map(column)) : null,
-    linked ? modal(linked) : null);
+    linked ? panel(linked) : null);
 }

@@ -2,6 +2,12 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.10
+
+- The Board's columns are lanes as tall as the page, each scrolling on its own, so the board scrolls sideways from anywhere and its scrollbar sits at the bottom of the page.
+- A task opens in a side panel over the board instead of covering the whole page, and no longer jumps as it opens. Close it with the X, a click on the board, or Escape.
+- Plugins get API 15: `Panel` in the page SDK, a side panel over the page.
+
 ## 0.7.9
 
 A review release: security fixes, steadier state files and a faster search, with much of the inside rebuilt.

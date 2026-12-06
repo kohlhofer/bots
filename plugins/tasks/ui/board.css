@@ -1,25 +1,29 @@
-/* The Board (plugins/tasks/ui/board.js): the boards as tabs, columns by state, flat cards, a full-view task. Drawn with the page's own variables. */
-.kb { display: flex; gap: 20px; align-items: flex-start; overflow-x: auto; padding-bottom: 16px; scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
-.kb-col { flex: 0 0 272px; min-width: 0; scroll-snap-align: start; }
-.kb-col h2 { display: flex; justify-content: space-between; margin: 0 2px 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
+/* The Board (plugins/tasks/ui/board.js): the boards as tabs, columns by state as lanes, raised cards, a task in the side panel. Drawn with the page's own variables. */
+.kb { display: flex; gap: 12px; align-items: stretch; overflow-x: auto; padding-bottom: 12px; scroll-snap-type: x proximity; overscroll-behavior-x: contain; }
+/* A column is a lane as tall as the board, so the board reads as one surface and scrolls sideways from anywhere on it. */
+.kb-col { flex: 0 0 280px; min-width: 0; scroll-snap-align: start; display: flex; flex-direction: column; background: var(--tint); border-radius: 16px; padding: 10px 8px 8px; }
+.kb-col h2 { display: flex; justify-content: space-between; margin: 2px 6px 10px; font-size: 13px; font-weight: 600; color: var(--muted); }
 .kb-col h2 .n { font-variant-numeric: tabular-nums; color: var(--faint); font-weight: 400; }
 .kb-col.hot h2 { color: var(--accent); }
 .kb-stack { display: flex; flex-direction: column; gap: 8px; }
-.kb-empty { color: var(--faint); font-size: 13px; padding: 2px; }
-.kb-more { color: var(--faint); font-size: 13px; padding: 4px 2px; }
-.tk-card { display: block; background: var(--tint); border-radius: 14px; padding: 12px 14px 11px; text-decoration: none; }
-.tk-card:hover { background: var(--tint-2); }
+/* On a wide screen the board fills the sheet under its bar: the lanes scroll on their own and the sideways scroll sits at the sheet's foot. */
+@media (min-width: 761px) {
+  .col:has(> main.board) { overflow: hidden; }
+  main.board { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; padding-bottom: 16px; }
+  main.board .kb { flex: 1 0 320px; min-height: 320px; }
+  main.board .kb-stack { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; margin: 0 -4px; padding: 0 4px 4px; }
+}
+.kb-empty { color: var(--faint); font-size: 13px; padding: 2px 6px; }
+.kb-more { color: var(--faint); font-size: 13px; padding: 4px 6px; }
+.tk-card { display: block; background: var(--bg); border-radius: 12px; padding: 12px 14px 11px; text-decoration: none; box-shadow: var(--shadow); }
+.tk-card:hover { box-shadow: 0 0 0 1px var(--rule), var(--shadow); }
 .tk-card.on { box-shadow: 0 0 0 2px var(--fg) inset; }
 .tk-card .tt { display: block; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 .tk-card .foot { display: flex; align-items: center; gap: 8px; margin-top: 10px; font-size: 13px; color: var(--muted); min-width: 0; }
 .tk-card .foot .meta { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tk-card .foot .meta.hot { color: var(--accent); }
 .tk-card.cold .tt { color: var(--muted); font-weight: 500; }
-.tk-modal { position: fixed; inset: 0; z-index: 40; background: var(--bg); overflow-y: auto; overscroll-behavior: contain; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
-.tk-modal .in { max-width: 720px; margin: 0 auto; padding: 20px 24px 80px; }
-.tk-modal .top-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; font-size: 13px; color: var(--muted); margin-bottom: 18px; }
-.tk-modal .top-row .hot { color: var(--accent); }
-.tk-modal h1 { font-size: 28px; line-height: 1.2; margin: 0 0 4px; letter-spacing: -.015em; overflow-wrap: anywhere; }
+.tk-title { font-size: 24px; line-height: 1.25; margin: 0 0 4px; letter-spacing: -.012em; overflow-wrap: anywhere; }
 .tk-detail { padding: 8px 0 8px; }
 .tk-detail .tk-facts, .tk-facts { display: flex; flex-wrap: wrap; gap: 2px 14px; font-size: 13px; color: var(--muted); margin-top: 8px; }
 .tk-thread { display: flex; flex-direction: column; gap: 8px; margin-top: 6px; }

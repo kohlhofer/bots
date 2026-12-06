@@ -21,8 +21,8 @@ import { SettingsNav } from "../settings/Settings.tsx";
 
 export function Shell() {
 	const frame = useFrame();
-	// Each new address settles its page into the sheet (web/ui/motion.ts).
-	usePageEnter(frame && frame.signedIn ? JSON.stringify(frame.r) : "");
+	// Each new page settles into the sheet (web/ui/motion.ts). A plugin page's own path (a task opened on the Board) is the same page.
+	usePageEnter(frame && frame.signedIn ? JSON.stringify({ ...frame.r, path: undefined }) : "");
 	if (!frame) return null;
 	if (!frame.signedIn) return <Gate msg={frame.msg} signIn={frame.signIn} />;
 	const { r, pane, menuOpen, setMenu } = frame;

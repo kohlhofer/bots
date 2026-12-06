@@ -1,10 +1,11 @@
 // The Board, the tasks plugin's page written with the SDK (plugins/tasks/ui/board.js), over the real page: its module imported through the
 // host, drawn as a component at its alias #/board from what its route answers, a task opened at #/board/<id>, Escape, the boards' tabs, the
-// comment thread, and one task made for a double click (ported from test/ui-board.test.ts).
+// comment thread, and one task made for a double click (ported from test/ui-board.test.ts). An open task is the SDK's side panel, drawn into
+// the document's body outside the sheet, so it is looked for in the document.
 import fs from "node:fs";
 import path from "node:path";
 import { act } from "react";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { persona, settle, shellPage, words } from "../test/page.ts";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -35,11 +36,14 @@ describe("the Board", () => {
 		await view(s, "#/board");
 		expect([...s.root.querySelectorAll("section.kb-col h2")].map((h) => words(h).replace(/\s*\d+$/, ""))).toEqual(["Waiting on another task", "Ready", "Under way", "In review", "Blocked", "Done", "Cancelled"]);
 		expect(cards(s).find((a) => words(a).startsWith("Task t 0"))!.getAttribute("href"), "the page's address with the task's id, encoded").toBe("#/board/t%200");
-		expect(s.root.querySelector(".tk-modal")).toBeNull();
+		expect(document.querySelector(".side-panel")).toBeNull();
 		await view(s, "#/board/t%202");
-		const modal = s.root.querySelector(".tk-modal")!;
-		expect(modal.getAttribute("aria-label")).toBe("Task t 2");
-		expect(modal.hasAttribute("data-keep-scroll")).toBe(true);
+		const panel = document.querySelector(".side-panel")!;
+		expect(panel.getAttribute("aria-label")).toBe("Task t 2");
+		expect(panel.getAttribute("role")).toBe("dialog");
+		expect(panel.hasAttribute("data-keep-scroll")).toBe(true);
+		expect(panel.closest(".col"), "drawn outside the sheet, so the page's arrival never moves it").toBeNull();
+		expect(document.activeElement, "the panel takes the focus").toBe(panel);
 		expect(s.board.wide).toBe(true);
 		expect(s.root.querySelector("main.plugin-page.board.wide"), "its main takes the whole column").not.toBeNull();
 	});
@@ -57,7 +61,7 @@ describe("the Board", () => {
 		await act(async () => { tabs()[0].click(); });
 		await view(s, "#/board/b");
 		expect(words(s.root.querySelector(".bar h1")), "a task opened by its link shows its own board").toBe("Garden");
-		expect(s.root.querySelector('select[aria-label="Board"]'), "an open task can move to another board").not.toBeNull();
+		expect(document.querySelector('select[aria-label="Board"]'), "an open task can move to another board").not.toBeNull();
 	});
 
 	test("Escape closes an open task and goes back to the board", async () => {
@@ -68,6 +72,40 @@ describe("the Board", () => {
 		expect(location.hash).toBe("#/board");
 	});
 
+	test("the panel's close button and its scrim go back to the board, and nothing of the panel is left", async () => {
+		const s = await boardPage({ tasks: [task("t1", "ready")], boards: [{ id: "main", name: "Main" }] });
+		for (const press of [() => (document.querySelector('.side-panel button[aria-label="Close"]') as HTMLButtonElement).click(), () => (document.querySelector(".side-scrim") as HTMLElement).click()]) {
+			await view(s, "#/board/t1");
+			expect(document.querySelector(".side-panel")).not.toBeNull();
+			await act(async () => { press(); });
+			await settle(4);
+			expect(location.hash).toBe("#/board");
+			expect(document.querySelector(".side-panel, .side-scrim")).toBeNull();
+		}
+	});
+
+	test("opening and closing a task does not settle the board into the sheet again; another page does", async () => {
+		const animate = vi.fn();
+		const had = Element.prototype.animate;
+		Element.prototype.animate = animate as never;
+		// jsdom has neither: motion runs only where the page can animate and the reader has not asked for less.
+		window.matchMedia = (() => ({ matches: false })) as never;
+		try {
+			const s = await boardPage({ tasks: [task("t1", "ready")], boards: [{ id: "main", name: "Main" }] });
+			await view(s, "#/board");
+			const onMain = () => animate.mock.contexts.filter((el) => (el as Element).matches(".col > main")).length;
+			const before = onMain();
+			await view(s, "#/board/t1");
+			await view(s, "#/board");
+			expect(onMain(), "the same page: its own path changed").toBe(before);
+			await view(s, "#/activity");
+			expect(onMain()).toBeGreaterThan(before);
+		} finally {
+			Element.prototype.animate = had;
+			delete (window as Any).matchMedia;
+		}
+	});
+
 	test("an open task takes your comment; the thread sets yours apart and folds all but the newest four", async () => {
 		const c = (i: number, by: string) => ({ id: "c" + i, at: "2026-11-13T10:0" + i + ":00", by, text: "note " + i });
 		const s = await boardPage({ boards: [{ id: "main", name: "Main" }], tasks: [
@@ -76,13 +114,13 @@ describe("the Board", () => {
 			task("d", "done"),
 		] });
 		await view(s, "#/board/a");
-		const boxes = () => [...s.root.querySelectorAll(".tk-modal textarea")].map((n) => n.getAttribute("placeholder"));
+		const boxes = () => [...document.querySelectorAll(".side-panel textarea")].map((n) => n.getAttribute("placeholder"));
 		expect(boxes()).toEqual(["A comment for Ops"]);
-		expect(words(s.root.querySelector(".tk-modal"))).toMatch(/Ops sees it before the task can be closed\./);
-		expect([...s.root.querySelectorAll(".tk-comment")].map((n) => n.className)).toEqual(["tk-comment", "tk-comment", "tk-comment mine", "tk-comment"]);
-		const more = [...s.root.querySelectorAll(".tk-modal button")].find((b) => /Show 2 earlier comments/.test(b.textContent!)) as HTMLButtonElement;
+		expect(words(document.querySelector(".side-panel"))).toMatch(/Ops sees it before the task can be closed\./);
+		expect([...document.querySelectorAll(".tk-comment")].map((n) => n.className)).toEqual(["tk-comment", "tk-comment", "tk-comment mine", "tk-comment"]);
+		const more = [...document.querySelectorAll(".side-panel button")].find((b) => /Show 2 earlier comments/.test(b.textContent!)) as HTMLButtonElement;
 		await act(async () => { more.click(); });
-		expect(s.root.querySelectorAll(".tk-comment").length).toBe(6);
+		expect(document.querySelectorAll(".tk-comment").length).toBe(6);
 		for (const [id, why] of [["b", "a blocked task takes an answer"], ["d", "a done task takes nothing"]]) {
 			await view(s, "#/board/" + id);
 			expect(boxes().some((p) => p!.startsWith("A comment")), why).toBe(false);

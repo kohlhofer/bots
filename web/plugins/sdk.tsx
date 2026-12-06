@@ -3,6 +3,7 @@
 // cache and its parts, so a plugin's page draws and updates like the core's. ui/app/sdk-v1.js is a static file (web/public/) that hands out
 // this object, which the bundle puts on globalThis before any plugin module is imported: one React, one cache. Version 1 only ever adds.
 import { Component, createContext, createElement, Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ErrorInfo, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { queryClient } from "../data/cache.ts";
 import { usePersonas } from "../data/queries.ts";
@@ -140,6 +141,27 @@ export function Page({ title, line, acts, className, children }: { title: ReactN
 		createElement("main", { className: "plugin-page" + (className ? " " + className : "") }, children));
 }
 
+/**
+ * A side panel over the page: one thing opened from it (a task on the Board), sliding in from the right on a scrim. It is drawn into the
+ * document's body, outside the sheet, so the page's own motion never moves it. The scrim, the close button and Escape call `onClose`;
+ * `top` is a line beside the close button. API 15.
+ */
+export function Panel({ label, top, onClose, children }: { label: string; top?: ReactNode; onClose: () => void; children?: ReactNode }) {
+	const box = useRef<HTMLElement>(null);
+	useShellEscape(true, 2, onClose);
+	// The panel takes the focus when it opens, so Tab and a screen reader start inside it.
+	useEffect(() => { box.current?.focus({ preventScroll: true }); }, []);
+	return createPortal(
+		createElement(Fragment, null,
+			createElement("div", { className: "side-scrim", "aria-hidden": "true", onClick: onClose }),
+			createElement("aside", { className: "side-panel", role: "dialog", "aria-modal": "true", "aria-label": label, tabIndex: -1, ref: box, "data-keep-scroll": "" },
+				createElement("div", { className: "side-head" },
+					createElement("div", { className: "side-top" }, top),
+					createElement("button", { type: "button", className: "iconbtn", "aria-label": "Close", title: "Close (Esc)", onClick: onClose }, createElement(Icon, { name: "x", size: 18 }))),
+				createElement("div", { className: "side-body" }, children))),
+		document.body);
+}
+
 /** A declarative view's Card (the same parts as a view page: docs/plugins.md, Declarative pages), its Buttons running the plugin's actions. */
 export function ViewCard({ view }: { view: PluginView }) {
 	const p = usePage();
@@ -155,7 +177,7 @@ export const SDK_V1 = Object.freeze({
 	// Where the page is and what it reads.
 	usePage, useApi, useCall, useEvent, useSocket, useHouse, useEscape, confirm, closeConfirm, refreshApps, signal, tools,
 	// How the page names and draws things.
-	who, hue, plural, Page, Bar, Avatar, Icon, Markdown, Time, ViewCard,
+	who, hue, plural, Page, Panel, Bar, Avatar, Icon, Markdown, Time, ViewCard,
 });
 
 /** A page's component that throws is its own trouble: the page says so in one line, and the rest of the shell goes on. */
