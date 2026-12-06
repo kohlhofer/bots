@@ -80,6 +80,11 @@ export function route(work: string, req: PluginRequest): PluginReply {
 		if (parts[2] === "review") return out(b.review(id, host.owner.id, body.verdict, body.note));
 		if (parts[2] === "board") return out(b.moveTask(id, body.board));
 		if (parts[2] === "cancel") return out(b.cancel(id));
+		if (parts[2] === "reopen") return out(b.reopenTask(id, body.note));
+		if (parts[2] === "delete") {
+			const o = b.deleteTask(id);
+			return o.ok ? { body: { deleted: true } } : fail(o.status, o.error);
+		}
 		return fail(404, "no such route");
 	}
 	if (parts.length === 1 && parts[0] === "boards") {

@@ -1,8 +1,9 @@
 // The Board, the tasks plugin's page, written with the page SDK (docs/plugins.md, Pages written with the SDK): the boards (one per project,
 // say) as tabs, then the chosen board's columns, the task view, and the new-task form. A React component drawn with the page's own React
 // (`h` is createElement, so no build step); what it shows comes from the plugin's own routes (/api/plugins/tasks/...), read again on the
-// plugin's `changed` event. The chosen board is kept in this browser; a task opened by its link shows its own board. The page's address is
-// #/board, and #/board/<task id> opens a task in a side panel over it.
+// plugin's `changed` event. The boards' tabs, Boards and New task sit in the page's bar. The chosen board is kept in this browser; a task
+// opened by its link shows its own board. The page's address is #/board, and #/board/<task id> opens a task in a side panel over it; New
+// task and Boards open side panels of their own.
 import { Avatar, confirm, h, Icon, Markdown, Page, Panel, plural, Time, useApi, useCall, useHouse, usePage, useRef, useState, who } from "/ui/app/sdk-v1.js";
 
 export const sdk = 1;
@@ -48,8 +49,7 @@ export default function Board() {
   const read = useApi("tasks");
   const call = useCall();
   const [chosen, setChosen] = useState(readChosen);
-  const [boardNew, setBoardNew] = useState(false);
-  const [boardForm, setBoardForm] = useState(null);    // null, "new" or "rename": the one-line form under the tabs
+  const [side, setSide] = useState(null);              // null, "new" (New task) or "boards" (Boards): the side panel open over the board
   const [err, setErr] = useState(null);                // {id, text}: a failed action, shown where it was taken
   const [busy, setBusy] = useState(null);              // the task id (or "new", "board") with a request in flight: its buttons disabled
   const flight = useRef(null);                         // the same, read at once: a second click in the same moment finds it set
@@ -62,7 +62,10 @@ export default function Board() {
 
   const typed = key => draft[key] || "";
   const type = (key, value) => setDraft(d => ({ ...d, [key]: value }));
-  const choose = id => { setChosen(id); keepChosen(id); setBoardForm(null); setErr(null); };
+  const choose = id => { setChosen(id); keepChosen(id); setErr(null); };
+  // One side panel at a time: opening New task or Boards closes an open task, and closing goes back to the board.
+  const openSide = which => { if (page.path.length) location.hash = page.href(); setErr(null); setSide(which); };
+  const closeSide = () => { setSide(null); setErr(null); };
   const boardName = id => (boards.find(b => b.id === id) || { name: "Main" }).name;
   // A task opened by its link shows on its own board.
   const linked = open ? tasks.find(t => t.id === open) : null;
@@ -86,29 +89,33 @@ export default function Board() {
   const clear = key => () => setDraft(d => { const n = { ...d }; delete n[key]; return n; });
 
   // ---- boards ----
+  // The boards as tabs in the bar, each with how many of its tasks wait for you; one board needs none.
   function tabs() {
+    if (boards.length < 2) return null;
     const waiting = id => tasks.filter(t => (t.board || "main") === id && hot(t)).length;
-    return h("div", { className: "kb-boards" },
-      h("nav", { className: "set-tabs", "aria-label": "Boards" },
-        boards.map(b => h("button", { key: b.id, className: "set-tab" + (b.id === board ? " on" : ""), "aria-current": b.id === board ? "page" : undefined, onClick: () => { if (page.path.length) location.hash = page.href(); choose(b.id); } },
-          b.name, waiting(b.id) ? h("span", { className: "count" }, waiting(b.id)) : null))),
-      h("button", { className: "link", "aria-expanded": boardForm === "new", onClick: () => { setBoardForm(boardForm === "new" ? null : "new"); setErr(null); type("boardName", ""); } }, "New board"),
-      h("button", { className: "link", onClick: () => { setBoardForm(boardForm === "rename" ? null : "rename"); setErr(null); type("boardName", boardName(board)); } }, "Rename"),
-      board !== "main" ? h("button", { className: "link", onClick: () => confirm({ title: "Delete the board " + boardName(board) + "?", body: "Only a board with no open task can go. Its done and cancelled tasks move to " + boardName("main") + ".", confirm: "Delete board", cancel: "Keep it", danger: true,
-        run: async () => { await call("boards/" + encodeURIComponent(board) + "/delete", { body: {} }); choose("main"); } }) }, "Delete") : null);
+    return h("nav", { className: "set-tabs kb-tabs", "aria-label": "Boards" },
+      boards.map(b => h("button", { key: b.id, className: "set-tab" + (b.id === board ? " on" : ""), "aria-current": b.id === board ? "page" : undefined, onClick: () => { if (page.path.length) location.hash = page.href(); choose(b.id); } },
+        b.name, waiting(b.id) ? h("span", { className: "count" }, waiting(b.id)) : null)));
   }
-  function nameForm() {
-    if (!boardForm) return null;
-    const isNew = boardForm === "new";
-    const submit = () => (isNew
-      ? post("board", "boards", { name: typed("boardName") }, b => { setBoardForm(null); type("boardName", ""); if (b && b.id) choose(b.id); })
-      : post("board", "boards/" + encodeURIComponent(board), { name: typed("boardName") }, () => { setBoardForm(null); type("boardName", ""); }));
-    return h("div", { className: "tk-form kb-board-form" },
-      h("input", { type: "text", maxLength: 60, placeholder: isNew ? "Name, like a project" : "Name", "aria-label": "Board name", "data-key": "board-name", value: typed("boardName"), onChange: e => type("boardName", e.target.value), onKeyDown: e => { if (e.key === "Enter") submit(); } }),
-      h("div", { className: "actions" },
-        h("button", { className: "btn primary", disabled: busy === "board", onClick: submit }, isNew ? "Make board" : "Rename board"),
-        h("button", { className: "link", onClick: () => { setBoardForm(null); setErr(null); } }, "Close")),
-      errLine("board"));
+  // Boards, in a side panel: make one, rename the one shown, delete it.
+  function boardsPanel() {
+    const make = () => post("board", "boards", { name: typed("boardName") }, b => { type("boardName", ""); if (b && b.id) { choose(b.id); closeSide(); } });
+    const rename = () => post("rename", "boards/" + encodeURIComponent(board), { name: typed("boardRename") || boardName(board) }, clear("boardRename"));
+    const field = (key, label, value, onEnter) => h("input", { type: "text", maxLength: 60, placeholder: label, "aria-label": label, "data-key": key, value, onChange: e => type(key, e.target.value), onKeyDown: e => { if (e.key === "Enter") onEnter(); } });
+    return h(Panel, { label: "Boards", onClose: closeSide },
+      h("h1", { className: "tk-title" }, "Boards"),
+      h("p", { className: "muted" }, "A board for each project keeps its tasks apart. The tabs in the bar switch between them."),
+      h("div", { className: "about-h" }, "New board"),
+      h("div", { className: "tk-form" }, field("boardName", "Name, like a project", typed("boardName"), make),
+        h("div", { className: "actions" }, h("button", { className: "btn primary", disabled: busy === "board", onClick: make }, "Make board")),
+        errLine("board")),
+      h("div", { className: "about-h" }, "This board, " + boardName(board)),
+      h("div", { className: "tk-form" }, field("boardRename", "Name", draft.boardRename === undefined ? boardName(board) : draft.boardRename, rename),
+        h("div", { className: "actions" },
+          h("button", { className: "btn", disabled: busy === "rename", onClick: rename }, "Rename"),
+          board !== "main" ? h("button", { className: "link", onClick: () => confirm({ title: "Delete the board " + boardName(board) + "?", body: "Only a board with no open task can go. Its done and cancelled tasks move to " + boardName("main") + ".", confirm: "Delete board", cancel: "Keep it", danger: true,
+            run: async () => { await call("boards/" + encodeURIComponent(board) + "/delete", { body: {} }); choose("main"); } }) }, "Delete board") : h("span", { className: "faint" }, "The first board stays.")),
+        errLine("rename")));
   }
 
   // ---- a task ----
@@ -137,12 +144,23 @@ export default function Board() {
           h("button", { className: "btn", disabled: busy === t.id, onClick: () => act(t, "comment", { text: typed(key) }, clear(key)) }, "Comment"),
           h("span", { className: "faint" }, commentReach(t)))));
     }
+    // A done or cancelled task: take it up again with a note on what to change, or delete it.
+    if (t.state === "done" || t.state === "cancelled") {
+      const key = "reopen:" + t.id;
+      out.push(h("div", { key: "reopen" }, area(key, t.state === "done" ? "What to change or add (optional)" : "A note for " + who(t.assignee) + " (optional)"),
+        h("div", { className: "actions" },
+          h("button", { className: "btn primary", disabled: busy === t.id, onClick: () => act(t, "reopen", { note: typed(key) }, clear(key)) }, "Reopen"),
+          h("span", { className: "faint" }, who(t.assignee) + " takes it up again" + (t.result ? ", with its last result." : ".")))));
+    }
     const canAssign = t.state === "todo" || t.state === "ready" || t.state === "blocked";
     const cancelable = t.state !== "done" && t.state !== "cancelled";
-    if (canAssign || cancelable || boards.length > 1) out.push(h("div", { key: "more", className: "actions" },
+    const deletable = !cancelable;
+    if (canAssign || cancelable || deletable || boards.length > 1) out.push(h("div", { key: "more", className: "actions" },
       canAssign ? picker("Assign to", t.assignee, takesTasks.map(p => [p.id, who(p.id)]), v => act(t, "assign", { assignee: v })) : null,
       boards.length > 1 ? picker("Board", t.board || "main", boards.map(b => [b.id, b.name]), v => act(t, "board", { board: v })) : null,
-      cancelable ? h("button", { className: "link", title: "A run already going ends its turn and finds it cancelled.", disabled: busy === t.id, onClick: () => confirm({ title: "Cancel this task?", body: "A run already on it finishes its turn first.", confirm: "Cancel task", cancel: "Keep it", danger: true, run: () => act(t, "cancel", {}) }) }, "Cancel task") : null));
+      cancelable ? h("button", { className: "link", title: "A run already going ends its turn and finds it cancelled.", disabled: busy === t.id, onClick: () => confirm({ title: "Cancel this task?", body: "A run already on it finishes its turn first.", confirm: "Cancel task", cancel: "Keep it", danger: true, run: () => act(t, "cancel", {}) }) }, "Cancel task") : null,
+      deletable ? h("button", { className: "link", disabled: busy === t.id, onClick: () => confirm({ title: "Delete this task?", body: "It leaves the board for good, with its comments and result.", confirm: "Delete task", cancel: "Keep it", danger: true,
+        run: async () => { await call("tasks/" + encodeURIComponent(t.id) + "/delete", { body: {} }); location.hash = page.href(); } }) }, "Delete task") : null));
     out.push(h("div", { key: "err" }, errLine(t.id)));
     return out;
   }
@@ -184,24 +202,37 @@ export default function Board() {
     top: h("span", { className: hot(t) ? "hot" : "" }, (BOARD.find(b => b[0] === t.state) || [0, t.state])[1] + " · " + stateLine(owner.id, t)) },
     h("h1", { className: "tk-title" }, t.title),
     detail(t));
-  function newForm() {
-    if (!takesTasks.length) return h("div", { className: "tk-form" }, h("div", { className: "empty" }, "No persona can take tasks yet. Ask Admin to give one the tasks tool."));
-    const assignee = takesTasks.some(p => p.id === draft.newFor) ? draft.newFor : takesTasks[0].id;
-    const reviewer = draft.newReviewer || "";
-    const openTasks = tasks.filter(t => t.state !== "done" && t.state !== "cancelled");
-    const done = () => { setBoardNew(false); setDraft(d => ({ ...d, newTitle: "", newBody: "" })); setDeps([]); };
-    return h("div", { className: "tk-form" },
-      h("input", { type: "text", maxLength: 120, placeholder: "Title", "aria-label": "Title", "data-key": "new-title", value: typed("newTitle"), onChange: e => type("newTitle", e.target.value) }),
-      area("newBody", "What to do, with files by path and what to deliver", 4),
-      h("div", { className: "actions" },
-        picker("For", assignee, takesTasks.map(p => [p.id, who(p.id)]), v => type("newFor", v)),
-        picker("Review by", reviewer, [["", "no review"], [owner.id, "you"], ...takesTasks.map(p => [p.id, who(p.id)])], v => type("newReviewer", v))),
-      openTasks.length ? h("div", { className: "tk-deps" }, h("div", { className: "faint" }, "Start after"),
-        openTasks.map(t => h("label", { key: t.id }, h("input", { type: "checkbox", checked: deps.includes(t.id), onChange: e => setDeps(d => (e.target.checked ? [...d, t.id] : d.filter(x => x !== t.id))) }), " ", t.title))) : null,
-      h("div", { className: "actions" },
-        h("button", { className: "btn primary", disabled: busy === "new", onClick: () => post("new", "tasks", { title: typed("newTitle"), body: typed("newBody"), assignee, reviewer: reviewer || undefined, depends_on: deps, board }, done) }, "Create task"),
-        h("button", { className: "link", onClick: () => { setBoardNew(false); setErr(null); } }, "Close")),
-      errLine("new"));
+  // New task, in a side panel. Only a bot holding the Tasks tool can take one, so only those are offered, and the panel says how to add one.
+  function newPanel() {
+    const others = personas.filter(p => p.id !== "admin" && !p.tools.includes("tasks"));
+    const setupLink = p => h("a", { key: p.id, href: "#/p/" + encodeURIComponent(p.id) + "/setup/tools" }, who(p.id));
+    const how = others.length
+      ? h("p", { className: "muted tk-who" }, "Only bots with the Tasks tool can take a task, so only they are listed. To add one, turn the tool on in its Setup: ",
+        others.flatMap((p, i) => (i ? [", ", setupLink(p)] : [setupLink(p)])), ".")
+      : null;
+    const body = () => {
+      if (!takesTasks.length) return h("div", { className: "tk-form" }, h("p", { className: "muted" }, "No bot can take a task yet: only bots with the Tasks tool can. Turn it on in a bot's Setup, under Tools."), how);
+      const assignee = takesTasks.some(p => p.id === draft.newFor) ? draft.newFor : takesTasks[0].id;
+      const reviewer = draft.newReviewer || "";
+      const openTasks = tasks.filter(t => t.state !== "done" && t.state !== "cancelled");
+      const done = () => { closeSide(); setDraft(d => ({ ...d, newTitle: "", newBody: "" })); setDeps([]); };
+      return h("div", { className: "tk-form" },
+        h("input", { type: "text", maxLength: 120, placeholder: "Title", "aria-label": "Title", "data-key": "new-title", value: typed("newTitle"), onChange: e => type("newTitle", e.target.value) }),
+        area("newBody", "What to do, with files by path and what to deliver", 5),
+        h("div", { className: "actions" },
+          picker("For", assignee, takesTasks.map(p => [p.id, who(p.id)]), v => type("newFor", v)),
+          picker("Review by", reviewer, [["", "no review"], [owner.id, "you"], ...takesTasks.map(p => [p.id, who(p.id)])], v => type("newReviewer", v))),
+        how,
+        openTasks.length ? h("div", { className: "tk-deps" }, h("div", { className: "faint" }, "Start after"),
+          openTasks.map(t => h("label", { key: t.id }, h("input", { type: "checkbox", checked: deps.includes(t.id), onChange: e => setDeps(d => (e.target.checked ? [...d, t.id] : d.filter(x => x !== t.id))) }), " ", t.title))) : null,
+        h("div", { className: "actions" },
+          h("button", { className: "btn primary", disabled: busy === "new", onClick: () => post("new", "tasks", { title: typed("newTitle"), body: typed("newBody"), assignee, reviewer: reviewer || undefined, depends_on: deps, board }, done) }, "Create task"),
+          h("button", { className: "link", onClick: closeSide }, "Cancel")),
+        errLine("new"));
+    };
+    return h(Panel, { label: "New task", onClose: closeSide, top: boards.length > 1 ? "On " + boardName(board) : null },
+      h("h1", { className: "tk-title" }, "New task"),
+      body());
   }
 
   // ---- the page ----
@@ -213,8 +244,15 @@ export default function Board() {
     const cold = state === "done" || state === "cancelled";
     // Ready and Under way always show, so the board reads as a board; the rest appear when they hold something.
     if (!here.length && state !== "ready" && state !== "running") return null;
+    // Done and Cancelled can be cleared at once; a task an open task still depends on stays, and the dialog says so.
+    const clearAll = () => confirm({ title: "Delete " + plural(here.length, (state === "done" ? "done" : "cancelled") + " task") + "?", body: "They leave " + boardName(board) + " for good, with their comments and results.", confirm: "Delete all", cancel: "Keep them", danger: true,
+      run: async () => {
+        const kept = [];
+        for (const t of here) await call("tasks/" + encodeURIComponent(t.id) + "/delete", { body: {} }).catch(e => kept.push(t.title + ": " + e.message));
+        if (kept.length) throw new Error(plural(kept.length, "task") + " stayed. " + kept.join(" "));
+      } });
     return h("section", { key: state, className: "kb-col" + (!cold && state === "blocked" && here.length ? " hot" : "") },
-      h("h2", null, label, h("span", { className: "n" }, here.length)),
+      h("h2", null, label, h("span", { className: "n" }, cold && here.length ? h("button", { className: "link kb-clear", onClick: clearAll }, "Delete all") : null, here.length)),
       h("div", { className: "kb-stack" },
         here.slice(0, cold ? COLD_SHOWN : here.length).map(card),
         here.length > COLD_SHOWN && cold ? h("div", { className: "kb-more" }, plural(here.length - COLD_SHOWN, "older task") + " not shown") : null,
@@ -223,17 +261,17 @@ export default function Board() {
   const many = boards.length > 1;
   const loaded = read.ready;
   return h(Page, {
-    title: many ? boardName(board) : "Board",
+    title: "Board",
     line: h("span", null, counts ? plural(counts, "task waits", "tasks wait") + " for you." : mine.length ? "Tasks by state, newest first." : "Nothing on the board."),
-    acts: h("button", { className: "link", "aria-expanded": boardNew, onClick: () => { setBoardNew(!boardNew); setErr(null); } }, "New task"),
+    acts: h("div", { className: "kb-acts" },
+      loaded ? tabs() : null,
+      h("button", { className: "link", "aria-expanded": side === "boards", onClick: () => (side === "boards" ? closeSide() : openSide("boards")) }, many ? "Boards" : "New board"),
+      h("button", { className: "btn primary kb-new", "aria-expanded": side === "new", onClick: () => openSide("new") }, h(Icon, { name: "compose", size: 16 }), "New task")),
     className: "board wide",
   },
     read.error ? h("div", { className: "error-line" }, "Could not load the board: " + read.error) : null,
-    loaded ? tabs() : null,
-    nameForm(),
-    boardNew ? h("div", { style: { maxWidth: 820 } }, newForm()) : null,
-    !mine.length && !boardNew ? h("div", { className: "empty" }, loaded ? (many ? "Nothing on this board yet. Start one with New task." : "No tasks yet. Start one with New task.") : read.error ? null : "Loading…") : null,
+    !mine.length ? h("div", { className: "empty" }, loaded ? (many ? "Nothing on " + boardName(board) + " yet. Start one with New task." : "No tasks yet. Start one with New task.") : read.error ? null : "Loading…") : null,
     open && loaded && !linked ? h("div", { className: "empty" }, "No such task.") : null,
     mine.length ? h("div", { className: "kb" }, BOARD.map(column)) : null,
-    linked ? panel(linked) : null);
+    linked ? panel(linked) : side === "new" ? newPanel() : side === "boards" ? boardsPanel() : null);
 }

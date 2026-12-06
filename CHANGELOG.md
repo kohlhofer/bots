@@ -2,6 +2,13 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.11
+
+- New task opens in a side panel, like a task. It says that only bots with the Tasks tool can take a task, and links the Setup of each bot that lacks it.
+- New task is the Board's main button, and the boards' tabs sit in the top bar beside Boards, a side panel to make, rename or delete a board.
+- A done or cancelled task can be reopened with a note on what to change. Its bot takes it up again with its last result in hand.
+- Finished tasks can be deleted, one by one or with Delete all on the Done and Cancelled lanes.
+
 ## 0.7.10
 
 - The Board's columns are lanes as tall as the page, each scrolling on its own, so the board scrolls sideways from anywhere and its scrollbar sits at the bottom of the page.

@@ -143,6 +143,8 @@ function recentComments(t: Task): string[] {
  */
 function dispatchBody(t: Task): string {
 	const lines = [t.title, "", ...t.body.trimEnd().split("\n").map((l) => (l ? `  ${l}` : l))];
+	// A task sent back (a round of changes, or the owner reopened it) shows what was delivered last, indented as the body is.
+	if (t.result) lines.push("", "Your last result:", "", ...truncateBytes(t.result.trimEnd(), 8 * 1024).split("\n").map((l) => (l ? `  ${l}` : l)));
 	const comments = recentComments(t);
 	if (comments.length) lines.push("", "Comments on this task:", ...comments);
 	return `${lines.join("\n")}\n`;
@@ -746,6 +748,50 @@ export class TaskBoard {
 		// An unreadable file is not a moved-on task: leave the message until it reads again.
 		if (!t) return !TOKEN.test(ref.id) || !fs.existsSync(path.join(this.dir(), `${ref.id}.json`));
 		return t.message !== m.id;
+	}
+
+	/**
+	 * The owner takes a done or cancelled task up again: back to ready (todo while a task it depends on is not done; a cancelled or
+	 * deleted one is dropped) with fresh attempts and rounds, its last result kept for the assignee to build on, and the owner's note,
+	 * if any, as a comment the next run reads.
+	 */
+	reopenTask(id: string, note: unknown): Outcome {
+		return this.act(id, undefined, () => true, (t, at) => {
+			if (!TERMINAL.includes(t.state)) return no(409, `task ${t.id} is ${t.state}, not done or cancelled`);
+			const given = typeof note === "string" && note.trim() !== "";
+			if (given) {
+				const bad = badText("note", note);
+				if (bad) return no(400, bad);
+				if (t.comments.length >= MAX_COMMENTS) return no(409, `task ${t.id} has ${MAX_COMMENTS} comments`);
+				this.comment(t, this.host.owner.id, String(note), at);
+			}
+			t.depends_on = t.depends_on.filter((d) => { const dep = this.read(d); return !!dep && dep.state !== "cancelled"; });
+			t.state = t.depends_on.every((d) => this.read(d)?.state === "done") ? "ready" : "todo";
+			t.tries = 0;
+			t.reviews = 0;
+			delete t.finished;
+			delete t.block;
+			delete t.question;
+			delete t.message;
+			delete t.unseen;
+			delete t.review_lost;
+		});
+	}
+
+	/**
+	 * The owner removes a done or cancelled task for good: its file goes. An open task is cancelled first, one an open task depends on
+	 * stays (that task would wait on it for ever), and so does one whose messages are not all sent yet.
+	 */
+	deleteTask(id: string): { ok: true } | Refusal {
+		const t = typeof id === "string" ? this.read(id) : undefined;
+		if (!t) return no(404, `no task ${escapeControls(String(id).slice(0, 64))}`);
+		if (!TERMINAL.includes(t.state)) return no(409, `task ${t.id} is ${t.state}; cancel it first`);
+		if (t.outbox.length) return no(409, `task ${t.id} still has messages to send; try again in a moment`);
+		const waiting = this.readAll().filter((o) => !TERMINAL.includes(o.state) && o.depends_on.includes(t.id));
+		if (waiting.length) return no(409, `${waiting.map((o) => JSON.stringify(o.title)).join(", ")} ${waiting.length === 1 ? "depends" : "depend"} on it`);
+		fs.rmSync(path.join(this.dir(), `${t.id}.json`), { force: true });
+		this.log(`EVENT task ${t.id} deleted`);
+		return { ok: true };
 	}
 
 	cancel(id: string): Outcome {

@@ -874,3 +874,51 @@ test("task_wait parks a task on other tasks; it comes back with fresh tries when
 	assert.equal(done.ok, false);
 	if (!done.ok) assert.match(done.error, /done already/);
 });
+
+test("the owner reopens a done or cancelled task with a note, and the next dispatch carries the note and the last result", () => {
+	const house = cast();
+	const b = boardOn(house);
+	make(b, "AAA");
+	b.pass();
+	assert.ok(b.complete("AAA", "ops", "first draft", "o1", [msgOf(b, "AAA")]).ok);
+	assert.equal(b.reopenTask("BBB", "x").ok, false, "no such task");
+	make(b, "BBB");
+	assert.equal(b.reopenTask("BBB", "").ok, false, "an open task is not reopened");
+	assert.ok(b.reopenTask("AAA", "make it shorter").ok);
+	let t = b.read("AAA")!;
+	assert.equal(t.state, "ready");
+	assert.equal(t.finished, undefined);
+	assert.equal(t.tries, 0);
+	assert.equal(t.comments.at(-1)!.by, "alex");
+	b.pass();
+	t = b.read("AAA")!;
+	assert.equal(t.state, "running");
+	const d = dispatches(house, "ops", "AAA").at(-1)!;
+	assert.equal(d.meta.id, "task-AAA-2", "a reopened task is a new dispatch with its own id");
+	assert.match(d.body, /Your last result:\n\n {2}first draft/);
+	assert.match(d.body, /make it shorter/);
+	// A cancelled task reopens without a note; a dependency since cancelled is dropped, an unfinished one holds it back.
+	make(b, "CCC");
+	make(b, "DDD", { depends_on: ["CCC", "BBB"] });
+	assert.ok(b.cancel("CCC").ok && b.cancel("DDD").ok);
+	assert.ok(b.reopenTask("DDD", undefined).ok);
+	assert.deepEqual(b.read("DDD")!.depends_on, ["BBB"]);
+	assert.equal(b.read("DDD")!.state, "todo");
+});
+
+test("the owner deletes a finished task, never an open one or one an open task waits on", () => {
+	const house = cast();
+	const b = boardOn(house);
+	make(b, "AAA");
+	make(b, "BBB", { depends_on: ["AAA"] });
+	assert.equal(b.deleteTask("AAA").ok, false, "an open task is cancelled first");
+	assert.ok(b.cancel("AAA").ok);
+	const refused = b.deleteTask("AAA");
+	assert.ok(!refused.ok && /"T BBB" depends on it/.test(refused.error), "an open task still names it");
+	assert.ok(b.cancel("BBB").ok);
+	assert.ok(b.deleteTask("AAA").ok);
+	assert.equal(fs.existsSync(file(house, "AAA")), false);
+	assert.equal(b.read("AAA"), undefined);
+	assert.equal(b.deleteTask("AAA").ok, false, "gone");
+	assert.equal(b.deleteTask("../x").ok, false, "a bad id");
+});

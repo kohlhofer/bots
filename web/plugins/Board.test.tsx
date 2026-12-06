@@ -34,7 +34,7 @@ describe("the Board", () => {
 		const states = ["todo", "ready", "running", "review", "blocked", "done", "cancelled"];
 		const s = await boardPage({ tasks: states.map((st, i) => task("t " + i, st)), boards: [{ id: "main", name: "Main" }] });
 		await view(s, "#/board");
-		expect([...s.root.querySelectorAll("section.kb-col h2")].map((h) => words(h).replace(/\s*\d+$/, ""))).toEqual(["Waiting on another task", "Ready", "Under way", "In review", "Blocked", "Done", "Cancelled"]);
+		expect([...s.root.querySelectorAll("section.kb-col h2")].map((h) => words(h).replace(/\s*(Delete all\s*)?\d+$/, ""))).toEqual(["Waiting on another task", "Ready", "Under way", "In review", "Blocked", "Done", "Cancelled"]);
 		expect(cards(s).find((a) => words(a).startsWith("Task t 0"))!.getAttribute("href"), "the page's address with the task's id, encoded").toBe("#/board/t%200");
 		expect(document.querySelector(".side-panel")).toBeNull();
 		await view(s, "#/board/t%202");
@@ -55,12 +55,12 @@ describe("the Board", () => {
 		expect(tabs().map((b) => words(b))).toEqual(["Main", "Garden 1"]);
 		await act(async () => { tabs()[1].click(); });
 		await settle(4);
-		expect(words(s.root.querySelector(".bar h1"))).toBe("Garden");
+		expect(s.root.querySelector('.bar button.set-tab[aria-current="page"]')!.textContent, "the tabs sit in the bar").toBe("Garden1");
 		expect(cards(s).map((a) => words(a).slice(0, 6)).sort()).toEqual(["Task b", "Task c"]);
 		expect(localStorage.getItem("bots.board")).toBe("g1");
 		await act(async () => { tabs()[0].click(); });
 		await view(s, "#/board/b");
-		expect(words(s.root.querySelector(".bar h1")), "a task opened by its link shows its own board").toBe("Garden");
+		expect(s.root.querySelector('.bar button.set-tab[aria-current="page"]')!.textContent, "a task opened by its link shows its own board").toBe("Garden1");
 		expect(document.querySelector('select[aria-label="Board"]'), "an open task can move to another board").not.toBeNull();
 	});
 
@@ -132,25 +132,91 @@ describe("the Board", () => {
 		await view(s, "#/board");
 		const reads = () => s.calls.filter((c: Any) => c.path === "/api/plugins/tasks/tasks" && c.method === "GET").length;
 		await act(async () => { ([...s.root.querySelectorAll(".bar button")].find((b) => b.textContent === "New task") as HTMLButtonElement).click(); });
-		const title = s.root.querySelector('input[aria-label="Title"]') as HTMLInputElement;
+		expect(document.querySelector(".side-panel")!.getAttribute("aria-label"), "New task opens a side panel").toBe("New task");
+		const title = document.querySelector('input[aria-label="Title"]') as HTMLInputElement;
 		await act(async () => {
 			const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
 			set.call(title, "Water the plants");
 			title.dispatchEvent(new Event("input", { bubbles: true }));
 		});
 		const before = reads();
-		const create = [...s.root.querySelectorAll("button")].find((b) => b.textContent === "Create task") as HTMLButtonElement;
+		const create = [...document.querySelectorAll(".side-panel button")].find((b) => b.textContent === "Create task") as HTMLButtonElement;
 		await act(async () => { create.click(); create.click(); });
 		await settle(6);
 		const made = s.posts.filter((c) => c.path === "/api/plugins/tasks/tasks");
 		expect(made).toHaveLength(1);
 		expect(made[0].body).toMatchObject({ title: "Water the plants", assignee: "ops", board: "main", depends_on: [] });
 		expect(reads(), "a change reads the board again").toBeGreaterThan(before);
+		expect(document.querySelector(".side-panel"), "a task made closes the panel").toBeNull();
+	});
+
+	test("New task says only bots with the Tasks tool can take one, links the others' Setup, and closes an open task first", async () => {
+		const s = await boardPage({ tasks: [task("t1", "ready")], boards: [{ id: "main", name: "Main" }] });
+		s.S.personas = [...s.S.personas, persona({ id: "web", name: "web", bots: { tools: [], runs_per_hour: 6, turns: 20, timeout_secs: 600, workers: null } })];
+		await view(s, "#/board/t1");
+		await act(async () => { ([...s.root.querySelectorAll(".bar button")].find((b) => b.textContent === "New task") as HTMLButtonElement).click(); });
+		await settle(4);
+		expect(location.hash, "the open task closes").toBe("#/board");
+		const panel = document.querySelector(".side-panel")!;
+		expect(panel.getAttribute("aria-label")).toBe("New task");
+		expect(words(panel)).toMatch(/Only bots with the Tasks tool can take a task, so only they are listed\./);
+		expect([...panel.querySelectorAll(".tk-who a")].map((a) => a.getAttribute("href"))).toEqual(["#/p/web/setup/tools"]);
+		expect([...panel.querySelectorAll('select[aria-label="For"] option')].map((o) => o.getAttribute("value")), "only a bot with the tool is offered").toEqual(["ops"]);
+	});
+
+	test("Boards in the bar opens a side panel that makes a board and shows it", async () => {
+		const s = await boardPage({ tasks: [task("t1", "ready")], boards: [{ id: "main", name: "Main" }] });
+		s.on("POST", "/api/plugins/tasks/boards", () => ({ id: "g1", name: "Garden" }));
+		await view(s, "#/board");
+		await act(async () => { ([...s.root.querySelectorAll(".bar button")].find((b) => b.textContent === "New board") as HTMLButtonElement).click(); });
+		const name = document.querySelector('.side-panel input[aria-label="Name, like a project"]') as HTMLInputElement;
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(name, "Garden");
+			name.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		await act(async () => { ([...document.querySelectorAll(".side-panel button")].find((b) => b.textContent === "Make board") as HTMLButtonElement).click(); });
+		await settle(6);
+		expect(s.calls.find((c: Any) => c.path === "/api/plugins/tasks/boards" && c.method === "POST")!.body).toEqual({ name: "Garden" });
+		expect(localStorage.getItem("bots.board"), "the new board is the one shown").toBe("g1");
+		expect(document.querySelector(".side-panel")).toBeNull();
 	});
 
 	test("the page imports only the SDK, by its URL, and reads only its own routes", () => {
 		const src = fs.readFileSync(BOARD_JS, "utf8");
 		expect(src.match(/^import .* from "(.*)";$/gm)).toEqual([expect.stringContaining('from "/ui/app/sdk-v1.js"')]);
 		expect(src).not.toMatch(/\/api\/(tasks|boards)/);
+	});
+
+	test("a done task opens with Reopen and Delete task; Reopen sends the note, Delete asks first and closes the panel", async () => {
+		const s = await boardPage({ tasks: [task("t1", "done", { result: "the draft" })], boards: [{ id: "main", name: "Main" }] });
+		s.on("POST", "/api/plugins/tasks/tasks/t1/reopen", () => task("t1", "ready"));
+		s.on("POST", "/api/plugins/tasks/tasks/t1/delete", () => ({ deleted: true }));
+		await view(s, "#/board/t1");
+		const panel = document.querySelector(".side-panel")!;
+		const note = panel.querySelector('textarea[aria-label="What to change or add (optional)"]') as HTMLTextAreaElement;
+		await act(async () => {
+			Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(note, "shorter please");
+			note.dispatchEvent(new Event("input", { bubbles: true }));
+		});
+		const button = (text: string) => [...document.querySelectorAll(".side-panel button")].find((b) => b.textContent === text) as HTMLButtonElement;
+		await act(async () => { button("Reopen").click(); });
+		await settle(4);
+		expect(s.calls.find((c: Any) => c.path === "/api/plugins/tasks/tasks/t1/reopen")!.body).toEqual({ note: "shorter please" });
+		await act(async () => { button("Delete task").click(); });
+		expect(s.calls.some((c: Any) => c.path.endsWith("/delete")), "nothing is deleted before the dialog").toBe(false);
+		await act(async () => { (document.getElementById("dlg-go") as HTMLButtonElement).click(); });
+		await settle(6);
+		expect(s.calls.some((c: Any) => c.path === "/api/plugins/tasks/tasks/t1/delete" && c.method === "POST")).toBe(true);
+		expect(location.hash).toBe("#/board");
+	});
+
+	test("an open task has no Reopen or Delete task, and the Done lane offers Delete all", async () => {
+		const s = await boardPage({ tasks: [task("t1", "ready"), task("t2", "done"), task("t3", "done")], boards: [{ id: "main", name: "Main" }] });
+		await view(s, "#/board/t1");
+		const labels = [...document.querySelectorAll(".side-panel button")].map((b) => b.textContent);
+		expect(labels).not.toContain("Reopen");
+		expect(labels).not.toContain("Delete task");
+		expect(labels).toContain("Cancel task");
+		expect([...s.root.querySelectorAll(".kb-clear")].length, "only the Done lane has tasks to clear").toBe(1);
 	});
 });
