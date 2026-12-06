@@ -1,15 +1,17 @@
 // The skill tools: a persona saves, reads and deletes its own playbooks (src/skills.ts). Exactly once across a crash:
 // the change's id and the file as it was are memoized before the write, so a rerun writes the same text again and
-// logs the change once.
+// logs the change once. A run that may not save (save-rule.ts) holds the change for the owner's Keep (src/held-saves.ts).
 import type { Context } from "@earendil-works/chord/context";
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { obj, str } from "@earendil-works/pi-schema";
 import { ulid } from "../house.ts";
-import { ARCHIVE_DAYS, archiveDeleted, archivedText, checkSkill, listSkills, logChange, logSkillUse, MAX_SKILLS, readChanges, readSkill, removeArchived, removeSkill, skillDiff, skillText, SKILL_NAME, writeSkill, type SkillChange } from "../skills.ts";
+import { ARCHIVE_DAYS, archiveDeleted, archivedText, checkSkill, listSkills, logChange, logSkillUse, MAX_SKILLS, readChanges, readSkill, removeArchived, removeSkill, renderSkill, skillDiff, skillText, SKILL_NAME, writeSkill, type SkillChange } from "../skills.ts";
+import { holdSave } from "../held-saves.ts";
 import { readRecord } from "../problems.ts";
 import { writeReceipt, type Receipt } from "../receipts.ts";
 import { caller, personaOf, text, type ToolEnv } from "./common.ts";
 import { hasFields, problemParams, recordAttempt } from "./problems.ts";
+import { BROWSED_REFUSAL, saveRuleOf } from "./save-rule.ts";
 
 const pause = async (context: Context) => {
 	// Test hook for the rerun test: hold after the change is written and logged, before the result is committed.
@@ -74,6 +76,14 @@ export function skillTools(env: ToolEnv) {
 			const f = await fixed(env, api, context, me, n);
 			if (f.old === null && listSkills(env.house, me).filter((s) => s.name !== n).length >= MAX_SKILLS)
 				return text(`Not saved: you have ${MAX_SKILLS} skills; delete or merge one first.${yours(env, me)}`);
+			// Held for the owner's Keep, with the text it would write; a problem given with it is not recorded, as for a held note.
+			const held = saveRuleOf(env, c.run, me);
+			if (held === "browsed") return text(BROWSED_REFUSAL);
+			if (held) {
+				const would = renderSkill(String(summary).trim(), String(content).replace(/\r\n/g, "\n"));
+				if (would === f.old) return text(`Skill ${n} is unchanged.`);
+				return text(await holdSave(env, api, context, { persona: me, run: c.run, what: "skill", name: n, action: f.old === null ? "created" : "updated", before: f.old, after: would, why: held }));
+			}
 			const after = writeSkill(env.house, me, n, String(summary), String(content));
 			removeArchived(env.house, me, n);
 			const fields = { problem, why, expect };
@@ -144,6 +154,9 @@ export function skillTools(env: ToolEnv) {
 			if (!SKILL_NAME.test(n)) return text(`Not deleted: no skill ${JSON.stringify(n.slice(0, 60))}.${yours(env, me)}`);
 			const f = await fixed(env, api, context, me, n);
 			if (f.old === null) return text(`Not deleted: no skill ${n}.${yours(env, me)}`);
+			const held = saveRuleOf(env, c.run, me);
+			if (held === "browsed") return text(BROWSED_REFUSAL);
+			if (held) return text(await holdSave(env, api, context, { persona: me, run: c.run, what: "skill", name: n, action: "deleted", before: f.old, after: null, why: held }));
 			// A weekly review's deletion is kept in the archive, where the owner can restore it.
 			const review = c.run?.triggers.includes("reflect") === true;
 			if (review) archiveDeleted(env.house, me, n, f.old);

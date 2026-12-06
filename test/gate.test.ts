@@ -12,6 +12,7 @@ import { CallToolRequestSchema, ErrorCode, ListToolsRequestSchema, McpError } fr
 import { askedLine, canonical, cardJson, cardNotice, readCard, readPendingCards, writeCard, type McpCard } from "../src/approval.ts";
 import { connectionsOf } from "../src/connections.ts";
 import { appendFeedback } from "../src/feedback.ts";
+import { readPendingSaves } from "../src/held-saves.ts";
 import { readPendingNotes } from "../src/notes.ts";
 import { readGrants } from "../src/grants.ts";
 import { gate, isTrusted, runOrigin } from "../src/gate.ts";
@@ -319,14 +320,14 @@ test("bots_ask in an untrusted run of a persona holding a gated tool asks Alex a
 	assert.match(h.memory("desk"), /asked Alex: and now\?/, "a run Alex started keeps it");
 });
 
-test("an untrusted run of a persona holding a gated tool saves nothing; a trusted run and a persona with only reads do", async () => {
+test("an untrusted run of a persona holding a gated tool saves nothing itself; a trusted run and a persona with only reads do", async () => {
 	const f = fake();
 	const h = makeHouse({ desk: FRESH, reader: persona("R.", "  mcp: [n8n/search_workflows]\n"), chief: persona("C.") });
 	const saves: [string, Record<string, string>][] = [
 		["bots_remember", { note: "from chief" }],
 		["bots_rewrite_memory", { content: "from chief" }],
 		["bots_skill_save", { name: "x", summary: "s", content: "c" }],
-		["bots_schedule_set", { id: "later", note: "from chief", when: "2030-01-01 09:00" }],
+		["bots_schedule_set", { id: "later", note: "from chief", when: "0 9 * * 1" }],
 		["bots_problem_outcome", { problem: "p1", result: "helped", seen: "from chief" }],
 		["bots_remember", { note: "with fields", problem: "A thing", why: "w", expect: "e" }],
 		["bots_skill_save", { name: "y", summary: "s", content: "c", problem: "A thing", why: "w", expect: "e" }],
@@ -337,19 +338,25 @@ test("an untrusted run of a persona holding a gated tool saves nothing; a truste
 			assert.match(x.text, /^Held for Alex: Alex did not start this run alone, so the note waits on Alex's Approvals page/, x.name);
 			continue;
 		}
-		assert.match(x.text, /Not saved: this run may not write memory or set schedules\. Finish the task without saving\./, x.name);
+		if (x.name === "bots_skill_save" || x.name === "bots_schedule_set") {
+			assert.match(x.text, /^Held for Alex: Alex did not start this run alone, so the change to your (skill|schedule) \w+ waits on Alex's Approvals page/, x.name);
+			continue;
+		}
+		assert.match(x.text, /Not saved: this run may not rewrite memory or record an outcome\. Finish the task without it\./, x.name);
 		assert.match(x.text, /Why: chief started it, not Alex, and you hold a tool that acts outside the house/, `${x.name} says why`);
 		assert.match(x.text, /do not promise to save it in a later run/, `${x.name} says a later run fares no better`);
 		assert.match(x.text, /ask alex with bots_ask, giving what you would save word for word/, `${x.name} names the way through`);
 		assert.match(x.text, /chief is waiting: tell them with bots_send that it was not saved, why/, x.name);
 	}
 	assert.deepEqual(readPendingNotes(h).map((n) => [n.persona, n.line, n.why, n.origin.from]), [["desk", "from chief", "untrusted", "chief"], ["desk", "with fields", "untrusted", "chief"]], "each note waits for the owner's Keep");
-	const cron = await callTools(h, "desk", [["bots_skill_save", { name: "z", summary: "s", content: "from a schedule" }]], "bots", rtOpts(f));
+	const cron = await callTools(h, "desk", [["bots_rewrite_memory", { content: "from a schedule" }]], "bots", rtOpts(f));
 	assert.match(cron[0].text, /Why: Alex did not start it \(a schedule, a notice or an answer on a page did\)/);
 	assert.doesNotMatch(cron[0].text, /bots_send/, "no one waits on a scheduled run");
 	assert.ok(!h.memory("desk").includes("from chief"));
 	assert.equal(fs.existsSync(problemsFile(h, "desk")), false, "a save that carries problem, why and expect in an untrusted run leaves no record");
-	assert.equal(fs.existsSync(path.join(h.personaDir("desk"), "schedule.json")), false, "its note would render into every later run's prompt");
+	assert.equal(fs.existsSync(path.join(h.personaDir("desk"), "schedule.json")), false, "its note would render into every later run's prompt until Alex keeps it");
+	assert.equal(fs.existsSync(path.join(h.personaDir("desk"), "skills", "x.md")), false);
+	assert.deepEqual(readPendingSaves(h).map((c) => [c.what, c.name, c.why]), [["skill", "x", "untrusted"], ["schedule", "later", "untrusted"], ["skill", "y", "untrusted"]], "each change waits for the owner's Keep");
 	assert.match((await callTools(h, "desk", [["bots_remember", { note: "from alex" }]], "alex", rtOpts(f)))[0].text, /Saved to memory/);
 	assert.match((await callTools(h, "reader", [["bots_remember", { note: "ok" }]], "chief", rtOpts(f)))[0].text, /Saved to memory/);
 });

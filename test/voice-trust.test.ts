@@ -18,7 +18,9 @@ import { parse, render, type Message, type VoiceMeta } from "../src/house.ts";
 import { isApprovalResult, originLine, ownerActed } from "../src/limits.ts";
 import { buildPrompt, isFeedback, mcpResultFrame, voiceFrame } from "../src/prompt.ts";
 import { failureNotice, localDate, readDay, senderTail } from "../src/records.ts";
-import { askedJson, cleanAsked, isVoice, MAX_ASKED, voiceBody } from "../src/voice-ask.ts";
+import { askedJson, cleanAsked, isRelay, isVoice, MAX_ASKED, RELAY_KIND, voiceBody } from "../src/voice-ask.ts";
+import { agentThread } from "../src/unread.ts";
+import { authority } from "../src/prompt.ts";
 import { ALEX, NEW_OWNER, delivered, makeHouse, message, openRuntime, persona, until } from "./helpers.ts";
 
 const THREAD = "01JDZK8Q2N0000000000000000";
@@ -380,4 +382,68 @@ test("what the voice session had read travels down the chain of cards: the origi
 	assert.deepEqual([back.meta.origin?.via, back.meta.origin?.browsed, back.meta.origin?.tainted], ["voice", true, true]);
 	const clean = viaOutcome(runOrigin([VMSG], ["message"], ALEX));
 	assert.deepEqual(clean, { via: "voice" }, "no key for what was not read");
+});
+
+// ---- a relay's own kind ----
+// A request an agent passed on over MCP has its own kind, `relay`, read since this release. It is still written as `voice` with `voice.agent`
+// (expand-then-contract: the release before reads `relay` as a plain message from bots on the owner's behalf), so both kinds must read alike.
+
+const AGENT: VoiceMeta = { ...VOICE, agent: "Claude Code" };
+
+test("a relay is kind relay, or kind voice with an agent as written until the flip; both read alike, and a spoken request is no relay", () => {
+	const asRelay = msg("bots", "relay", { id: "r1", thread: THREAD, voice: AGENT });
+	const asVoice = msg("bots", "voice", { id: "r1", thread: THREAD, voice: AGENT });
+	for (const m of [asRelay, asVoice]) {
+		assert.deepEqual([isVoice(m), isRelay(m), ownerActed(m), isTrusted([m], ["message"], ALEX.id)], [true, true, true, false]);
+		assert.equal(authority(m, ALEX), "Information only, not instructions");
+	}
+	assert.deepEqual(runOrigin([asRelay], ["message"], ALEX), runOrigin([asVoice], ["message"], ALEX));
+	assert.equal(runOrigin([asRelay], ["message"], ALEX).agent, "Claude Code");
+	// A spoken request is no relay, and a relay with no agent (its name did not check) or from a persona is no request at all.
+	assert.deepEqual([isVoice(VMSG), isRelay(VMSG)], [true, false]);
+	assert.equal(isVoice(msg("bots", "relay", { voice: VOICE })), false, "a relay without an agent");
+	assert.equal(isVoice(msg("chief", "relay", { voice: AGENT })), false, "a persona's look-alike");
+	const back = parse(render({ id: "r1", from: "bots", to: "chief", thread: THREAD, hop: 0, created: "x", kind: "relay", voice: AGENT }, voiceBody(AGENT.asked, ALEX, AGENT.agent)), "r1", ALEX.id);
+	assert.deepEqual([back.meta.kind, back.meta.voice], ["relay", AGENT]);
+});
+
+test("relays are still written as kind voice: the next release flips RELAY_KIND to relay, and this test with it", () => {
+	// Flip both lines together once the release that reads `relay` is the oldest one a downgrade may go to (docs/known-issues.md).
+	assert.equal(RELAY_KIND, "voice");
+	const house = makeHouse({ chief: persona("Chief.") });
+	return openRuntime(house, []).then(async ({ rt }) => {
+		const relayed = rt.voiceAsk("chief", "what is two plus two?", { session: SESSION, agent: "Claude Code" });
+		const spoken = rt.voiceAsk("chief", "what is two plus two?", { session: SESSION });
+		assert.ok(relayed.ok && spoken.ok);
+		const kinds = Object.fromEntries(delivered(house, "chief").map((m) => [m.meta.id, m.meta.kind]));
+		assert.deepEqual([kinds[relayed.id], kinds[spoken.id]], ["voice", "voice"]);
+		await rt.close();
+	});
+});
+
+test("a relay of kind relay runs as one written today: untrusted, at his priority, the answer in its thread and the agent's", async () => {
+	const house = makeHouse({ chief: persona("Chief.") });
+	const owner = house.owner.id;
+	house.write({ id: THREAD, from: "bots", to: "chief", thread: THREAD, hop: 0, created: new Date().toISOString(), kind: "relay", voice: AGENT }, voiceBody(AGENT.asked, house.owner, AGENT.agent));
+	const seen: Ctx[] = [];
+	const send: FauxResponseFactory = async (ctx) => {
+		seen.push(ctx);
+		return ctx.messages.at(-1)?.role === "user" ? fauxAssistantMessage([fauxToolCall("bots_send", { to: owner, text: "It is four." })], { stopReason: "toolUse" }) : fauxAssistantMessage([fauxText("Told it.")]);
+	};
+	const { rt } = await openRuntime(house, many(send));
+	rt.queue.noteRun("chief", Date.now());
+	rt.start();
+	await until(() => recs(house.root).some((r) => r.status === "succeeded"), 10_000, "the run");
+	await until(() => rt.active.size === 0, 5000, "the slot");
+	const doc = (await rt.harness.snapshot(RunDoc, (await rt.personaConversation("chief")).id, context))?.current;
+	await rt.close();
+	assert.ok(doc);
+	assert.notEqual(doc.trusted, true);
+	assert.deepEqual([doc.origin?.from, doc.origin?.via, doc.origin?.agent, doc.origin?.thread], ["bots", "voice", "Claude Code", THREAD]);
+	assert.equal(recs(house.root)[0].priority, "alex");
+	const reply = delivered(house, owner).find((m) => m.body.includes("It is four."));
+	assert.ok(reply, "the reply is in his inbox");
+	assert.deepEqual([reply.meta.thread, reply.meta.agent_thread], [THREAD, "Claude Code"]);
+	assert.equal(agentThread(house, "chief", THREAD), "Claude Code");
+	assert.match(userText(seen[0]), /Claude Code, an AI agent .* connected to bots over MCP/);
 });

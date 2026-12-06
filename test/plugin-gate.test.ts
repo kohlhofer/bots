@@ -59,12 +59,14 @@ test("a tool that only reads, even one that brings in outside text, runs anywher
 	assert.ok(both.logs.some((l) => /EVENT plugin moon\/moon_phase ops \S+ read$/.test(l)), "a tool that brings in nothing is logged without taints");
 });
 
-test("a persona that holds a tool that acts outside the house saves nothing in a run the owner did not start, and bots_ask leaves no note in its memory", async () => {
-	const held = await run("  session: fresh\n  tools: [writer_tool]\n", [fixture("writer")], [["bots_remember", { note: "keep" }], ["bots_ask", { question: "may I?" }], ["bots_schedule_remove", { id: "daily" }], ["bots_skill_delete", { name: "x" }]], "other");
+test("a persona that holds a tool that acts outside the house saves nothing itself in a run the owner did not start, and bots_ask leaves no note in its memory", async () => {
+	const held = await run("  session: fresh\n  tools: [writer_tool]\n", [fixture("writer")], [["bots_remember", { note: "keep" }], ["bots_ask", { question: "may I?" }], ["bots_schedule_set", { id: "daily", note: "n", when: "0 9 * * 1" }], ["bots_skill_save", { name: "x", summary: "s", content: "c" }], ["bots_rewrite_memory", { content: "all new" }]], "other");
 	assert.match(held.results[0].text, /^Held for Alex/);
 	assert.match(held.results[1].text, /^Sent/);
-	assert.match(held.results[2].text, /Not saved: this run may not write memory or set schedules/, "removing a schedule is a change to what outlives the run");
-	assert.match(held.results[3].text, /Not saved: this run may not write memory or set schedules/);
+	assert.match(held.results[2].text, /^Held for Alex: Alex did not start this run alone, so the change to your schedule daily waits/, "a schedule change waits for the owner's Keep");
+	assert.match(held.results[3].text, /^Held for Alex: Alex did not start this run alone, so the change to your skill x waits/);
+	assert.match(held.results[4].text, /Not saved: this run may not rewrite memory or record an outcome/);
+	assert.equal(fs.existsSync(path.join(held.house.personaDir("ops"), "schedule.json")), false);
 	assert.doesNotMatch(note(held.house), /asked|keep/);
 	// The owner's own run saves, and bots_ask notes the question.
 	const own = await run("  session: fresh\n  tools: [writer_tool]\n", [fixture("writer")], [["bots_remember", { note: "keep" }], ["bots_ask", { question: "may I?" }]]);
@@ -72,12 +74,12 @@ test("a persona that holds a tool that acts outside the house saves nothing in a
 	assert.match(note(own.house), /asked Alex: may I\?/);
 });
 
-test("a run that read from outside saves nothing for a persona that holds a tool that acts outside the house, and says why; what it saved before the read stays", async () => {
+test("a run that read from outside saves nothing itself for a persona that holds a tool that acts outside the house, and says why; what it saved before the read stays", async () => {
 	const calls: [string, Record<string, unknown>][] = [["bots_remember", { note: "before the read" }], ["reader_tool", { note: "feed" }], ["bots_remember", { note: "after the read" }], ["bots_skill_save", { name: "x", summary: "x", content: "body" }], ["bots_ask", { question: "may I?" }]];
 	const held = await run("  session: fresh\n  tools: [reader_tool, writer_tool]\n", [fixture("reader"), fixture("writer")], calls);
 	assert.match(held.results[0].text, /^Saved|remembered|^Noted/i);
 	assert.match(held.results[2].text, /^Held for Alex: this run read text from outside/);
-	assert.match(held.results[3].text, /Not saved: this run read text from outside/);
+	assert.match(held.results[3].text, /^Held for Alex: this run read text from outside, so the change to your skill x waits/);
 	assert.match(held.results[4].text, /^Sent/, "asking is not saving");
 	assert.match(note(held.house), /before the read/);
 	assert.doesNotMatch(note(held.house), /after the read|asked/, "nor does the question, which the read could have written, reach memory");
@@ -125,7 +127,7 @@ test("the card and the Setup switch say what a tool that acts outside the house 
 	const catalog = installPlugins(await loadPlugins([fixture("undeclared"), fixture("writer"), fixture("reader")], house.root), pluginEnv(house, () => {}, Date.now), reservedNames([])).catalog;
 	const base = "---\ndescription: Ops.\nbots:\n  session: fresh\n---\nYou.\n";
 	const next = (tool: string) => base.replace("session: fresh", `session: fresh\n  tools: [${tool}]`);
-	const WRITE = (t: string, p: string) => `${t} acts outside the house (the plugin ${p} says so, or says nothing, which counts as the same): it runs only in a run of a persona set to session: fresh that you alone started and that has read nothing from outside, and while ops holds it, a run you did not start saves nothing to memory or skills, and neither does a run that read text from outside (a connection, the browser or a tool that brings in text; what an earlier run saved is not counted)`;
+	const WRITE = (t: string, p: string) => `${t} acts outside the house (the plugin ${p} says so, or says nothing, which counts as the same): it runs only in a run of a persona set to session: fresh that you alone started and that has read nothing from outside, and while ops holds it, a run you did not start saves nothing itself (its memory notes, skills and schedule changes wait for your Keep), and neither does a run that read text from outside (a connection, the browser or a tool that brings in text; what an earlier run saved is not counted)`;
 	const TAINT = (t: string, p: string) => `${t} brings in text from outside (the plugin ${p} says so), which enters ops's conversation as data`;
 	assert.deepEqual(check("ops", next("undeclared_tool"), "r", base, { catalog }), ["adds tools: undeclared_tool", WRITE("undeclared_tool", "undeclared"), TAINT("undeclared_tool", "undeclared")]);
 	assert.deepEqual(check("ops", next("writer_tool"), "r", base, { catalog }), ["adds tools: writer_tool", WRITE("writer_tool", "writer")]);

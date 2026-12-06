@@ -8,6 +8,7 @@ import { parseBlock, type Block } from "./block.ts";
 import { loadOwner, RESERVED, type Owner } from "./owner.ts";
 import { writeAtomic } from "./fsx.ts";
 import { isObj } from "./text.ts";
+import type { PluginHeader } from "./plugin-api.ts";
 
 // Plugins import it from here (plugins/tasks); src/fsx.ts is its home.
 export { writeAtomic };
@@ -204,6 +205,38 @@ export function parseVoice(raw: unknown): VoiceMeta | undefined {
 	return { session: raw.session, asked: raw.asked, ...(raw.tainted === true ? { tainted: true as const } : {}), ...(raw.browsed === true ? { browsed: true as const } : {}), ...(isStr(raw.agent) && AGENT_NAME.test(raw.agent) ? { agent: raw.agent } : {}) };
 }
 
+/** The headers parse reads itself: a plugin's old header is never one of these. */
+export const CORE_HEADERS: ReadonlySet<string> = new Set(["id", "from", "to", "thread", "hop", "created", "kind", "rerouted_from", "passed_on", "run", "note", "schedule", "about", "attachments", "plugin", "data", "authors", "owned", "origin", "surface", "block", "ui", "voice", "receipt", "agent_thread"]);
+
+/**
+ * The old headers plugins read as their messages (Plugin.headers), by name: a message written before its feature was a plugin's. A reader is
+ * pure, so one stays for the process; a plugin that comes with bots has its readers here while it is off too (src/plugin.ts readBundledHeaders).
+ */
+const oldHeaders = new Map<string, { plugin: string; kinds: ReadonlySet<string>; read: PluginHeader["read"] }>();
+
+/** Reads these headers as `plugin`'s messages of `kinds` from now on. */
+export function readHeaders(plugin: string, kinds: readonly string[], headers: readonly PluginHeader[]): void {
+	for (const h of headers) oldHeaders.set(h.name, { plugin, kinds: new Set(kinds), read: h.read });
+}
+
+/** The plugin message an old header makes of a message of this kind, or undefined when none does: what a reader gives that does not check is dropped. */
+function oldHeader(raw: Record<string, unknown>, kind: string): { plugin: string; data: Record<string, unknown>; authors: string[] } | undefined {
+	for (const [name, h] of oldHeaders) {
+		if (raw[name] === undefined || raw[name] === null || !h.kinds.has(kind)) continue;
+		let got: ReturnType<PluginHeader["read"]>;
+		try {
+			got = h.read(raw[name], kind);
+		} catch {
+			continue;
+		}
+		if (!got || !isObj(got.data) || JSON.stringify(got.data).length > MAX_PLUGIN_DATA) continue;
+		const authors = got.authors ?? [];
+		if (!Array.isArray(authors) || !authors.every((a) => typeof a === "string" && TOKEN.test(a))) continue;
+		return { plugin: h.plugin, data: { ...got.data }, authors: [...new Set(authors)] };
+	}
+	return undefined;
+}
+
 /** The retired Rust daemon's message parse, with its defaults: id = file stem, hop 0, thread = id, to = the inbox owner. */
 export function parse(text: string, stem: string, owner: string): { meta: Meta; body: string } {
 	const { yaml, body } = split(text);
@@ -228,13 +261,13 @@ export function parse(text: string, stem: string, owner: string): { meta: Meta; 
 	if (raw.data && typeof raw.data === "object" && !Array.isArray(raw.data) && JSON.stringify(raw.data).length <= MAX_PLUGIN_DATA) meta.data = raw.data as Record<string, unknown>;
 	if (Array.isArray(raw.authors) && raw.authors.every((a: unknown) => typeof a === "string" && TOKEN.test(a))) meta.authors = raw.authors as string[];
 	if (raw.owned === true) meta.owned = true;
-	// A task's message written before tasks were a plugin: its `task` header is the tasks plugin's data now.
-	const t = raw.task as Record<string, unknown> | undefined;
-	if (!meta.plugin && (meta.kind === "task" || meta.kind === "task-review") && t && typeof t === "object" && typeof t.id === "string" && TOKEN.test(t.id) && Number.isInteger(t.attempt) && typeof t.creator === "string") {
-		const commenters = Array.isArray(t.commenters) && t.commenters.every((c) => typeof c === "string") ? (t.commenters as string[]) : [];
-		meta.plugin = "tasks";
-		meta.data = { id: t.id, attempt: t.attempt, creator: t.creator, ...(typeof t.assignee === "string" ? { assignee: t.assignee } : {}), ...(commenters.length ? { commenters } : {}) };
-		meta.authors = [...new Set([t.creator, ...(meta.kind === "task-review" ? (typeof t.assignee === "string" ? [t.assignee] : []) : commenters)])];
+	if (!meta.plugin && meta.kind) {
+		const old = oldHeader(raw, meta.kind);
+		if (old) {
+			meta.plugin = old.plugin;
+			meta.data = old.data;
+			if (old.authors.length) meta.authors = old.authors;
+		}
 	}
 	const o = raw.origin as Record<string, unknown> | undefined;
 	if (o && typeof o === "object" && ["from", "quote", "card", "tool", "outcome"].every((k) => typeof o[k] === "string"))

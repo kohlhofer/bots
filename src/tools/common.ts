@@ -1,6 +1,7 @@
 // What every bots tool shares: the house, the settings, the loaded personas, and who is calling (from the
 // conversation's ConvDoc and the run's RunDoc, both committed before the run's first request).
 import type { NoteCard } from "../notes.ts";
+import type { SaveCard } from "../held-saves.ts";
 import type { Context } from "@earendil-works/chord/context";
 import type { ContextEdit, ContextView, DocumentReader, JsonObject } from "@earendil-works/pi-durable";
 import type { ConversationId } from "@earendil-works/pi-durable";
@@ -84,6 +85,8 @@ export type ToolEnv = {
 	sent?(meta: Meta): void;
 	/** A note was held for the owner's Keep (src/notes.ts). */
 	noteAdded?(c: NoteCard): void;
+	/** A skill or schedule change was held for the owner's Keep (src/held-saves.ts). */
+	saveAdded?(c: SaveCard): void;
 	/** A persona proposed a line for About you (the runtime notifies the owner). */
 	aboutAdded?(c: AboutCard): void;
 };

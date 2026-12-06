@@ -8,6 +8,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { parse, TOKEN, type House, type Message, type Meta } from "./house.ts";
+import { isRelay } from "./voice-ask.ts";
 
 /** Whether opening this persona's conversation reads the message: it sent it, or it is a notice about the persona. */
 export function readsWith(meta: Pick<Meta, "from" | "about">, persona: string): boolean {
@@ -50,7 +51,7 @@ function inBox(house: House, persona: string, id: string): Message | undefined {
 export function agentOf(house: House, persona: string, thread: string): string | undefined {
 	if (!TOKEN.test(thread)) return undefined;
 	const first = inBox(house, persona, thread);
-	return first && first.meta.kind === "voice" && first.meta.from === "bots" ? first.meta.voice?.agent : undefined;
+	return first && isRelay(first) ? first.meta.voice!.agent : undefined;
 }
 
 /**

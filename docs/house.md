@@ -35,8 +35,8 @@ One tool call returns at most 50 KB or 2,000 lines to the model (Pi Durable's bo
 | File | Written by |
 | --- | --- |
 | `personas/<id>/persona.md` | The owner, or an approved admin proposal or import |
-| `personas/<id>/schedule.json` | `bots_schedule_set` and `bots_schedule_remove`; the owner's Undo on a receipt |
-| `personas/<id>/skills/<name>.md` | `bots_skill_save` and `bots_skill_delete`; the owner deletes from the web page, imports with `skill import`, approves a persona import that brings skills, and presses Undo on a receipt |
+| `personas/<id>/schedule.json` | `bots_schedule_set` and `bots_schedule_remove`; the owner's Undo on a receipt and Keep on a held change |
+| `personas/<id>/skills/<name>.md` | `bots_skill_save` and `bots_skill_delete`; the owner deletes from the web page, imports with `skill import`, approves a persona import that brings skills, presses Undo on a receipt and keeps a held change |
 | `runs/receipts/<id>.json` | the skill and schedule tools: one per change a persona made to itself, with what was there before and after, and the owner's Undo on it; swept after 14 days (see [Receipts](learning.md#receipts)) |
 | `runs/YYYY-MM-DD/<run>.json` | the runtime, in the record shape of the daemon bots replaced plus `runtime`, `conversation_id`, `submission_id`; the folder is the date `started` was written with (a local time with its offset), so a record is found again after the time zone changed |
 | `runs/skill-changes.jsonl`, `runs/skill-use.jsonl`, `runs/feedback.jsonl` | the skill tools, the owner's deletes and restores, and archiving; `bots_skill_read`; the owner's Good and Not right |
@@ -54,6 +54,7 @@ One tool call returns at most 50 KB or 2,000 lines to the model (Pi Durable's bo
 | `runs/proposals/limit/{pending,done}/` | rate cards, continue cards (a goal's rounds among them) and their answers |
 | `runs/proposals/about/{pending,done}/` | About you cards and their answers |
 | `runs/proposals/browser/{pending,done}/` | browser cards (a form the owner's words do not cover) and their answers |
+| `runs/proposals/saves/{pending,done}/` | a persona's held skill and schedule changes and the owner's answers ([Connections](connections.md#held-skill-and-schedule-changes)) |
 | `about-<owner id>.md` | the owner on the About you tab of Settings, and a line the owner approves on a card |
 | `runs/workers/<id>.json` | `bots_spawn` |
 | `runs/builds/<id>.json`, `.log`; `builds/` | `build` and the build phases (the clone and each build's worktree) |

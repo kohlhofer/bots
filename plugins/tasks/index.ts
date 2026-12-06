@@ -1,6 +1,6 @@
 // Tasks and the Board, a plugin: personas hand each other work as tasks, and the owner sorts the tasks onto boards, one per project.
 // It is the reference for a plugin that adds a house feature rather than a tool (docs/plugins.md, Extend the house):
-// - an opt-in, `tasks`, that gives seven tools (tools.ts) as one name in bots.tools;
+// - an opt-in, `tasks`, that gives eight tools (tools.ts) as one name in bots.tools;
 // - house hooks (house()): each sweep dispatches ready tasks as messages of its own kinds, `task` and `task-review`, through its mail; a
 //   message the board has moved past never starts a run; the end of a run settles its task before the run's record is final; a task's
 //   run is retried by the task's attempts, not a Continue card; the frame above a task's message tells the persona how to end it;
@@ -9,6 +9,7 @@
 // The board itself (board.ts) keeps every task in <house>/runs/tasks/<id>.json and is crash safe on its own: docs/tasks.md.
 import type { HouseEnv, Plugin, PluginOwnMessage, PluginReply, PluginReport, PluginRequest } from "../../src/plugin-api.ts";
 import { escapeControls } from "../../src/plugin-util.ts";
+import { taskHeader } from "./headers.ts";
 import { holdsTask, MAX_ATTEMPTS, TaskBoard, taskJson, type Outcome, type Task, type TaskRef } from "./board.ts";
 import { TASK_TOOLS, taskTools } from "./tools.ts";
 import { chatView, homeView, type ViewHost } from "./views.ts";
@@ -106,9 +107,10 @@ export function route(work: string, req: PluginRequest): PluginReply {
 
 const plugin: Plugin = {
 	name: "tasks",
-	api: 10,
+	api: 16,
 	description: "Tasks and the Board: personas hand each other work, the owner sorts it onto boards, one per project.",
 	kinds: ["task", "task-review"],
+	headers: [taskHeader],
 	config: {
 		key: "tasks_daily",
 		settings: [{ label: "Tasks a day", kind: "int", min: 0, default: DAILY, help: "Tasks one persona may make in a day. Yours do not count." }],
@@ -123,7 +125,7 @@ const plugin: Plugin = {
 			name: "tasks",
 			label: "Tasks",
 			line: "Makes and works on tasks on the Board",
-			guide: "tasks: a board of tasks for personas: task_create, task_complete, task_wait, task_block, task_comment, task_review and task_list.",
+			guide: "tasks: a board of tasks for personas: task_create, task_complete, task_wait, task_block, task_comment, task_review, task_reopen and task_list.",
 			tools: [...TASK_TOOLS],
 		},
 	],

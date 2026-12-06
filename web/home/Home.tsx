@@ -253,7 +253,7 @@ function ApprovalItem({ a }: { a: Approval }) {
 			<div>
 				<div className="head"><span className="name">{who(a.persona)}</span><span>needs your approval</span><Time at={a.asked_at} /></div>
 				<div>{approvalLine(a)}</div>
-				<div className="muted clamp c1">{a.kind === "mcp" || a.kind === "script" || a.kind === "browser" ? a.asked : a.kind === "limit" ? a.summary : a.kind === "note" ? a.line : a.reason}</div>
+				<div className="muted clamp c1">{a.kind === "mcp" || a.kind === "script" || a.kind === "browser" ? a.asked : a.kind === "limit" ? a.summary : a.kind === "note" ? a.line : a.kind === "save" ? (a.what === "skill" ? "skill " : "schedule ") + a.name : a.reason}</div>
 			</div>
 		</a>
 	);

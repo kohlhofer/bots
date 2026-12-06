@@ -423,3 +423,16 @@ test("a house a newer bots marked with a higher data format does not start, keep
 	assert.equal(yamlOf(h.root), F1, "not a config error: the file the page wrote stays");
 	assert.equal(fs.existsSync(path.join(h.root, "runs", "lock")) && fs.readFileSync(path.join(h.root, "runs", "lock"), "utf8").includes(String(process.pid)), false, "the lock is released");
 });
+
+test("a bots.yaml that already shares a key file between the model and a plugin on another server still starts, and says so once", async () => {
+	const yaml = "model:\n  base_url: http://127.0.0.1:9/v1\n  id: m\n  key_file: house_key\nvoice:\n  id: rt\n  base_url: https://voice.example.com/v1\n  key_file: house_key\n  persona: ops\n";
+	const h = makeHouse({}, yaml);
+	const lines: string[] = [];
+	const s = await startUp(h.root, { supervisor: () => ({ state: "none" }), env: { HOME: fs.mkdtempSync(path.join(os.tmpdir(), "pibots-up-home-")), BOTS_PORT: String(await freePort()) }, token: "t".repeat(64), runtime: { log: (l) => lines.push(l), mcp: { config: { file: "(test)", servers: new Map(), skipped: [] } }, connections: { config: { file: "(test)", connections: new Map(), invalid: new Map() }, secrets: memoryStore() }, browser: { cli: [] }, container: { cli: [] }, host: { os: "darwin", arch: "arm64" } } }, () => {});
+	try {
+		assert.deepEqual(lines.filter((l) => l.includes("both name the key file")), ["WARN voice.key_file and the model both name the key file house_key, so its key would go to two servers. A key file holds one server's key: save each one's key in a file of its own."]);
+		assert.ok(lines.some((l) => l.startsWith("EVENT listening")));
+	} finally {
+		await s.stop("test");
+	}
+});

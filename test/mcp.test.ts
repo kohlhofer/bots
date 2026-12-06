@@ -157,7 +157,7 @@ test("bots.mcp takes a glob in the tool part only, and a proposal spells out wha
 
 	const fresh = check("ops", doc("  session: fresh\n  mcp: [n8n/search_*]\n"), "r", doc(""), { servers, tools });
 	assert.ok(fresh.some((x) => x.includes("(asks you first unless you started the run yourself: search_and_destroy;")), JSON.stringify(fresh));
-	assert.ok(w.some((x) => x === "holding a glob, ops cannot save skills in a run you did not start, and its memory notes there wait for your Keep"), "a read-only glob still counts as gated");
+	assert.ok(w.some((x) => x === "holding a glob, ops waits for your Keep for its memory notes, skills and schedule changes from a run you did not start"), "a read-only glob still counts as gated");
 	assert.ok(!check("ops", doc("  mcp: [n8n, n8n/search_*]\n"), "r", doc("  mcp: [n8n]\n"), { servers, tools }).some((x) => x.startsWith("holding a glob")), "it held a gated tool already");
 
 	const kept = doc("  mcp: [n8n/search_*]\n");

@@ -2,6 +2,17 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.12
+
+- Drag a card on the Board onto Cancelled to cancel it, or a done, cancelled or blocked card onto Ready to take it up again.
+- Filter the Board to one bot's tasks from the bar.
+- A bot that reviewed and approved a task can send it back with a note (`task_reopen`). Each time counts as a round of changes, and you get a notice.
+- A skill or schedule change from a scheduled run, or one another bot started, waits on Approvals for your Keep instead of being refused. A run that opened a web page still cannot make one, and Keep its notes never applies them without asking.
+- A key file can no longer be shared between a plugin and a model on another server, or between two plugins, so one service's key is never sent to another.
+- A browser card file that cannot be read is moved aside and reported, as other cards are.
+- Plugins get API 16: `headers`, for a plugin to read an old message header as its own message. The tasks plugin now reads its pre-plugin task messages this way.
+- Groundwork for giving agents' MCP requests their own message kind, `relay`: this release reads it, the next writes it.
+
 ## 0.7.11
 
 - New task opens in a side panel, like a task. It says that only bots with the Tasks tool can take a task, and links the Setup of each bot that lacks it.

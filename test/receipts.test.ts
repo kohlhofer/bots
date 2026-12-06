@@ -178,6 +178,6 @@ test("a schedule change whose receipt was written before a crash is made again e
 	redoSchedule(house, r);
 	redoSchedule(house, r);
 	assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).entries, [changed, b], "in its place, once");
-	redoSchedule(house, { ...r, action: "removed", after: null });
+	redoSchedule(house, { ...r, after: null });
 	assert.deepEqual(JSON.parse(fs.readFileSync(file, "utf8")).entries, [b]);
 });

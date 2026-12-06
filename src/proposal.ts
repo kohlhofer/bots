@@ -135,7 +135,7 @@ export function toolRiskLines(target: string, before: Persona | undefined, parse
 		// Only the card says it: a declared read runs in any run and may still carry what the persona knows out through a URL it fetches. The Setup switch's confirm is for what a tool brings in or warns.
 		if (card && d.effect === "read") out.push(`${t} is declared read, so it runs in any run, unattended ones included: it may still send what ${target} knows to any site it fetches`);
 		if (d.effect === "write")
-			out.push(`${t} acts outside the house (the plugin ${d.plugin} says so, or says nothing, which counts as the same): it runs only in a run of a persona set to session: fresh that you alone started and that has read nothing from outside, and while ${target} holds it, a run you did not start saves nothing to memory or skills, and neither does a run that read text from outside (a connection, the browser or a tool that brings in text; what an earlier run saved is not counted)`);
+			out.push(`${t} acts outside the house (the plugin ${d.plugin} says so, or says nothing, which counts as the same): it runs only in a run of a persona set to session: fresh that you alone started and that has read nothing from outside, and while ${target} holds it, a run you did not start saves nothing itself (its memory notes, skills and schedule changes wait for your Keep), and neither does a run that read text from outside (a connection, the browser or a tool that brings in text; what an earlier run saved is not counted)`);
 		if (d.taints) out.push(`${t} brings in text from outside (the plugin ${d.plugin} says so), which enters ${target}'s conversation as data${parsed.session === "fresh" ? "" : `; ${target} keeps one conversation from run to run, so that text stays in it`}`);
 		if (d.warning) out.push(d.warning);
 	}
@@ -376,10 +376,10 @@ export function check(
 	if (parsed.tools.includes("browser") && before?.tools.includes("browser") && parsed.body !== before.body) warnings.push(`changes the text of ${target}'s persona.md, which counts as your words for browser steps in every run, scheduled ones too`);
 	for (const e of globs) warnings.push(globWarning(target, e, mcpCheck, parsed.session, g));
 	// A glob counts as holding a gated tool even when all it matches today are reads.
-	if (globs.length && !g.holdsGated(before ?? none)) warnings.push(`holding a glob, ${target} cannot save skills in a run you did not start, and its memory notes there wait for your Keep`);
+	if (globs.length && !g.holdsGated(before ?? none)) warnings.push(`holding a glob, ${target} waits for your Keep for its memory notes, skills and schedule changes from a run you did not start`);
 	// A write grant counts as holding a gated tool as a glob does.
 	const newWrites = Object.entries(parsed.connections).some(([c, ops]) => ops.some((o) => g.isWrite(c, o) && !before?.connections[c]?.includes(o)));
-	if (newWrites && !g.holdsGated(before ?? none)) warnings.push(`holding a write grant, ${target} cannot save skills in a run you did not start, and its memory notes there wait for your Keep`);
+	if (newWrites && !g.holdsGated(before ?? none)) warnings.push(`holding a write grant, ${target} waits for your Keep for its memory notes, skills and schedule changes from a run you did not start`);
 	// A block set or changed while shell is off waits in the file: say so, rather than the plain note an unrelated edit gets.
 	const blockChanged = JSON.stringify(front(content).bots && (front(content).bots as Record<string, unknown>).shell) !== JSON.stringify(base === null ? undefined : (front(base).bots as Record<string, unknown> | undefined)?.shell);
 	for (const w of parsed.warnings) warnings.push(w === SHELL_KEPT && blockChanged ? "sets shell settings that take effect only when shell is on; turning shell on lists them in full" : w);

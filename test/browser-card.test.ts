@@ -10,6 +10,7 @@ import { ADDRESS_MAX, allowanceKey, ALLOWED_MS, ANSWERS, BrowserCards, browserCa
 import { appendCommit, markNotSent, readCommits } from "../src/browser-commits.ts";
 import { makeHouse, persona } from "./helpers.ts";
 import { sha256 } from "../src/text.ts";
+import { setHouseLog, setQuarantineReport } from "../src/house-log.ts";
 
 const FIELDS: CardField[] = [
 	{ label: "Name", name: "name", type: "text", value: "Ana Silva", hidden: false, by: "persona" },
@@ -605,7 +606,8 @@ test("a settle that cannot write the end does not leave the card pressing: it en
 test("a card file that is not a whole card is skipped with one WARN, never listed, read, answered or swept: a file without a form, with a field of the wrong type, of an unknown state, or named for another id", () => {
 	const logs: string[] = [];
 	const s = setup();
-	const cards = new BrowserCards({ house: s.house, boot: "boot-1", now: () => s.t.now, notice: () => {}, emit: () => {}, kick: () => {}, name, log: (l) => void logs.push(l) });
+	const unset = setHouseLog(s.house.root, (l) => void logs.push(l));
+	const cards = new BrowserCards({ house: s.house, boot: "boot-1", now: () => s.t.now, notice: () => {}, emit: () => {}, kick: () => {}, name, log: () => {} });
 	const good = s.file({ key: "good" });
 	const dir = path.join(s.house.runsDir(), "proposals", "browser", "pending");
 	const bad: [string, (c: Record<string, unknown>) => unknown][] = [
@@ -637,8 +639,9 @@ test("a card file that is not a whole card is skipped with one WARN, never liste
 		assert.equal(cards.answer(id, "reject", {}).status, 404, id);
 		assert.equal(cards.wokenBy("ops", [wakeId(id)]), undefined);
 	}
-	assert.equal(logs.filter((l) => /^WARN browser card browser_/.test(l)).length, ids.length, "one WARN for each, however often the folder is read");
+	assert.equal(logs.filter((l) => /^WARN skipped .*browser_\w+\.json: it (is not a browser card|has an id that does not match its file name), so it is not shown$/.test(l)).length, ids.length, "one WARN for each, however often the folder is read");
 	assert.equal(cards.count(), 1);
+	unset();
 });
 
 test("Send on a card whose persona is gone or has no browser any more is a 409 with that sentence and the row says it cannot be sent; Refuse still works", () => {
@@ -699,8 +702,10 @@ test("the count is the cards he can answer: later and waiting, not a card he sen
 	assert.equal(s.cards.count(), 0);
 });
 
-test("a card file that does not read, or that is not named like a card, is skipped; the count leaves out an allowed card", () => {
+test("a card file that does not parse is moved aside and told once, one not named like a card is skipped, and the rest still read; the count leaves out an allowed card", () => {
 	const { cards, file, house } = setup();
+	const told: string[] = [];
+	const unset = setQuarantineReport(house.root, (from, to, why) => void told.push(`${path.basename(from)} ${path.basename(to)} ${why}`));
 	const dir = path.join(house.runsDir(), "proposals", "browser", "pending");
 	fs.mkdirSync(dir, { recursive: true });
 	fs.writeFileSync(path.join(dir, "browser_NOTACARD.json"), "{}");
@@ -708,6 +713,13 @@ test("a card file that does not read, or that is not named like a card, is skipp
 	fs.writeFileSync(path.join(dir, "notes.txt"), "x");
 	const c = file();
 	assert.deepEqual(cards.list().map((x) => x.id), [c.id]);
+	assert.deepEqual(cards.list().map((x) => x.id), [c.id], "read again");
+	assert.equal(told.length, 1, "told once");
+	assert.match(told[0], /^browser_01ARZ3NDEKTSV4RRFFQ69G5FAV\.json browser_01ARZ3NDEKTSV4RRFFQ69G5FAV\.json\.corrupt-\S+ it is not JSON$/);
+	const names = fs.readdirSync(dir);
+	assert.ok(!names.includes("browser_01ARZ3NDEKTSV4RRFFQ69G5FAV.json") && names.some((n) => n.startsWith("browser_01ARZ3NDEKTSV4RRFFQ69G5FAV.json.corrupt-")), "kept beside under a new name");
+	assert.ok(names.includes("browser_NOTACARD.json"), "a file not named like a card is left alone");
+	unset();
 	assert.equal(cards.count(), 1);
 	cards.answer(c.id, "once", { hash: c.hash, sends: sendsHash(c) });
 	assert.equal(cards.count(), 0, "an allowed card is not a card waiting on him");

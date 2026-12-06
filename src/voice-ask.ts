@@ -1,4 +1,4 @@
-// A spoken request as a message a persona reads: written by the runtime (Runtime.voiceAsk) from bots, kind `voice`, never from the owner.
+// A spoken request as a message a persona reads: written by the runtime (Runtime.voiceAsk) from bots, kind `voice` (an agent's, kind `relay`), never from the owner.
 // A voice model wrote the request from speech: it may be misheard, it may repeat room audio or text that reached the voice model from a run that
 // read the web, and it is not the owner's words. So it is untrusted like an answer on a surface (gate.ts isTrusted: only the owner's own messages
 // are trusted), it grants nothing, and the owner's priority is all it borrows (limits.ts ownerActed: he is waiting for the answer).
@@ -11,8 +11,22 @@ export const MAX_ASKED = 1000;
 /** Characters of an agent's request kept: an agent writes, and a request may carry a plan or an error to look at. */
 export const MAX_AGENT_ASKED = 16000;
 
-/** A voice message from bots: only the runtime writes this kind, so a persona's own message of that kind, or one without `voice`, is not one. */
-export const isVoice = (m: Message): boolean => m.meta.kind === "voice" && m.meta.from === "bots" && !!m.meta.voice;
+/**
+ * The kind a request an agent passed on over MCP is written as (plugins/mcp-server, ServiceEnv.relay with `agent`). It has its own kind,
+ * `relay`, and this release reads both, but keeps writing `voice` (with `voice.agent`, which is how a relay of that kind is told from a spoken
+ * request) so the release before it, which reads `relay` as a plain message from bots on the owner's behalf, still reads every relay after a
+ * downgrade. The next release sets this to "relay" (docs/known-issues.md); test/voice-trust.test.ts guards the flip.
+ */
+export const RELAY_KIND: "voice" | "relay" = "voice";
+
+/**
+ * A spoken or relayed request from bots: only the runtime writes these kinds, so a persona's own message of one, or one without `voice`, is
+ * not one. A `relay` without `voice.agent` (a name that did not check) is not one either: it reads as a plain message from bots.
+ */
+export const isVoice = (m: Message): boolean => m.meta.from === "bots" && !!m.meta.voice && (m.meta.kind === "voice" || (m.meta.kind === "relay" && !!m.meta.voice.agent));
+
+/** A request an agent passed on over MCP: kind `relay`, or kind `voice` with `voice.agent` as written until RELAY_KIND flips. */
+export const isRelay = (m: Message): boolean => isVoice(m) && !!m.meta.voice!.agent;
 
 /** The request as stored: one line, hidden characters (bidi and control marks, which speech has none of) made spaces, at most MAX_ASKED characters. */
 export const cleanAsked = (s: string): string => clip([...s].map((c) => (hasHidden(c) ? " " : c)).join("").replace(/\s+/g, " ").trim(), MAX_ASKED);

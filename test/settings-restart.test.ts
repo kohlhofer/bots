@@ -329,6 +329,22 @@ test("refused with 409 and nothing written: too soon, not idle, a job running, t
 	}
 });
 
+test("a staged candidate that names a plugin's key file for the model on another server is refused before anything is written", async () => {
+	const r = await rig();
+	try {
+		const text = "# the house\nconcurrency: 1  # runs at once\nhop_limit: 4\nmodel:\n  base_url: https://elsewhere.example/v1\n  id: m\n  key_file: emb_key\nembeddings:\n  id: e\n  base_url: https://emb.example.com/v1\n  key_file: emb_key\n";
+		const body = stage(r, text);
+		r.age();
+		const a = await restart(r, body);
+		assert.equal(a.status, 422);
+		assert.match(a.body.error, /^bots\.yaml would not start: embeddings\.key_file and the model both name the key file emb_key, so its key would go to two servers\. .* file of its own\. Nothing was written\.$/);
+		assert.equal(r.yaml(), "# the house\nconcurrency: 1  # runs at once\nhop_limit: 4\n");
+		assert.equal(r.restarts.length, 0);
+	} finally {
+		await r.close();
+	}
+});
+
 test("a candidate that fails the start's checks never touches bots.yaml: 422 with the parser's words", async () => {
 	const r = await rig();
 	try {

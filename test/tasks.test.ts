@@ -416,9 +416,9 @@ test("a persona without the opt-in has today's tools and house section; the admi
 	const pers = (id: string) => rt.personas.personas.get(id);
 	const names = (id: string) => tools.toolNames({ kind: "persona", persona: id }, pers(id));
 	const plain = names("plain");
-	const TASK = ["task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_list"];
+	const TASK = ["task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_reopen", "task_list"];
 	assert.ok(plain.every((n) => !n.startsWith("task_")), "no task tools without the opt-in");
-	assert.deepEqual(names("tasker"), [...plain, ...TASK], "the opt-in adds exactly the six tools after today's list");
+	assert.deepEqual(names("tasker"), [...plain, ...TASK], "the opt-in adds exactly its tools after today's list");
 	assert.ok(names("admin").every((n) => !n.startsWith("task_")), "the admin gets none, even listing the opt-in");
 	const worker = tools.toolNames({ kind: "worker", worker: "w", parent: "lead" }, pers("lead"));
 	assert.ok(worker.every((n) => !n.startsWith("task_")), "workers get none");
@@ -904,6 +904,87 @@ test("the owner reopens a done or cancelled task with a note, and the next dispa
 	assert.ok(b.reopenTask("DDD", undefined).ok);
 	assert.deepEqual(b.read("DDD")!.depends_on, ["BBB"]);
 	assert.equal(b.read("DDD")!.state, "todo");
+});
+
+/** A task with a persona reviewer, taken through one dispatch and approved by it. */
+function approvedBy(b: TaskBoard, id: string, reviewer = "audit") {
+	make(b, id, { reviewer });
+	b.pass();
+	assert.ok(b.complete(id, "ops", "first draft", `c-${id}`, [msgOf(b, id)]).ok);
+	assert.ok(b.review(id, reviewer, "approve", "fine", `a-${id}`, [msgOf(b, id)]).ok);
+	assert.equal(b.read(id)!.approved, reviewer);
+}
+
+test("a reviewer reopens a done task it approved with a note: the owner is told, the next dispatch carries it, a rerun is a no-op", () => {
+	const house = cast();
+	const b = boardOn(house);
+	approvedBy(b, "AAA");
+	const notices = () => delivered(house, "alex").filter((m) => /reopened task AAA/.test(m.body));
+	assert.equal(b.reviewerReopen("AAA", "chief", "more", "x1").ok, false, "only its reviewer, not its creator");
+	assert.equal(b.reviewerReopen("AAA", "audit", "", "x2").ok, false, "the note is required");
+	const out = b.reviewerReopen("AAA", "audit", "add the sources", "op-r");
+	assert.ok(out.ok && !out.again);
+	let t = b.read("AAA")!;
+	assert.equal(t.state, "ready");
+	assert.equal(t.reviews, 1, "a round of changes, counted");
+	assert.equal(t.approved, undefined);
+	assert.equal(t.finished, undefined);
+	assert.equal(notices().length, 1);
+	assert.match(notices()[0].body, /add the sources/);
+	const rerun = b.reviewerReopen("AAA", "audit", "add the sources", "op-r");
+	assert.ok(rerun.ok && rerun.again, "a rerun after a crash finds its own write");
+	assert.equal(b.read("AAA")!.comments.filter((c) => c.text === "add the sources").length, 1);
+	assert.equal(notices().length, 1, "and tells the owner once");
+	b.pass();
+	t = b.read("AAA")!;
+	assert.equal(t.state, "running");
+	const d = dispatches(house, "ops", "AAA").at(-1)!;
+	assert.equal(d.meta.id, "task-AAA-2");
+	assert.match(d.body, /Your last result:\n\n {2}first draft/);
+	assert.match(d.body, /- audit, .*: add the sources/);
+});
+
+test("a reviewer cannot reopen a cancelled task, one the owner approved, or one past the cap of rounds", () => {
+	const house = cast();
+	const b = boardOn(house);
+	make(b, "AAA", { reviewer: "audit" });
+	assert.ok(b.cancel("AAA").ok);
+	assert.match((b.reviewerReopen("AAA", "audit", "again", "o1") as { error: string }).error, /cancelled, not done/);
+	make(b, "BBB", { reviewer: "audit" });
+	b.pass();
+	assert.ok(b.complete("BBB", "ops", "r", "o2", [msgOf(b, "BBB")]).ok);
+	assert.ok(b.review("BBB", "alex", "approve", "", undefined).ok);
+	assert.match((b.reviewerReopen("BBB", "audit", "again", "o3") as { error: string }).error, /you did not approve task BBB/);
+	assert.equal(b.read("BBB")!.state, "done");
+	// Four rounds of changes, approved, then a reopen is the fifth: blocked for the owner, never a fresh count.
+	make(b, "CCC", { reviewer: "audit" });
+	for (let round = 1; round < MAX_REVIEWS; round++) {
+		b.pass();
+		b.complete("CCC", "ops", "again", `c${round}`, [msgOf(b, "CCC")]);
+		assert.ok(b.review("CCC", "audit", "changes", `no ${round}`, `r${round}`, [msgOf(b, "CCC")]).ok);
+	}
+	b.pass();
+	b.complete("CCC", "ops", "last", "c-last", [msgOf(b, "CCC")]);
+	assert.ok(b.review("CCC", "audit", "approve", "ok", "r-last", [msgOf(b, "CCC")]).ok);
+	assert.ok(b.reviewerReopen("CCC", "audit", "one more thing", "o4").ok);
+	const t = b.read("CCC")!;
+	assert.equal(t.state, "blocked");
+	assert.equal(t.block, "reviews");
+	assert.equal(t.reviews, MAX_REVIEWS);
+	assert.equal(delivered(house, "alex").filter((m) => /reopened task CCC .* is blocked/s.test(m.body)).length, 1);
+	assert.ok(b.review("CCC", "alex", "approve", "", undefined).ok, "the owner decides it");
+});
+
+test("task_reopen: the reviewer's tool reopens what it approved; anyone else gets the answer an unknown id gets", async () => {
+	const house = cast();
+	const b = boardOn(house);
+	approvedBy(b, "AAA");
+	const [stranger] = await callTools(house, "stranger", [["task_reopen", { id: "AAA", note: "redo" }]]);
+	assert.match(stranger.text, /^Not reopened: no task AAA of yours/);
+	const [r] = await callTools(house, "audit", [["task_reopen", { id: "AAA", note: "cite the sources" }]]);
+	assert.equal(r.text, "Task AAA goes back to ops with your note. Nothing more to do on it.");
+	assert.equal(b.read("AAA")!.state, "ready");
+	assert.equal(b.read("AAA")!.comments.at(-1)!.text, "cite the sources");
 });
 
 test("the owner deletes a finished task, never an open one or one an open task waits on", () => {

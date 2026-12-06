@@ -4,13 +4,13 @@
 import type { Message } from "./house.ts";
 import { ownerActed } from "./limits.ts";
 import { isUiAction } from "./surface.ts";
-import { isVoice } from "./voice-ask.ts";
+import { isRelay, isVoice } from "./voice-ask.ts";
 
 /** What holds a persona back now. `paused`: a rate card, or the owner's Run now lifts it (false). `muted`: its failures muted it. */
 export type HoldState = { owner: string; paused: boolean; muted: boolean };
 
 /** What a muted persona still takes: the owner's own message, or what he did (a card's outcome, his answer on a surface, his spoken request), never an agent's request. */
-export const ownersMessage = (m: Message, owner: string): boolean => m.meta.from === owner || (ownerActed(m) && !m.meta.voice?.agent);
+export const ownersMessage = (m: Message, owner: string): boolean => m.meta.from === owner || (ownerActed(m) && !isRelay(m));
 
 /** What a paused persona still takes: what the owner sent or already answered, an agent's spoken request among it. */
 const pauseLets = (m: Message, owner: string): boolean => m.meta.from === owner || ownerActed(m);

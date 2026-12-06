@@ -3,7 +3,7 @@
 // (`h` is createElement, so no build step); what it shows comes from the plugin's own routes (/api/plugins/tasks/...), read again on the
 // plugin's `changed` event. The boards' tabs, Boards and New task sit in the page's bar. The chosen board is kept in this browser; a task
 // opened by its link shows its own board. The page's address is #/board, and #/board/<task id> opens a task in a side panel over it; New
-// task and Boards open side panels of their own.
+// task and Boards open side panels of their own. A card dragged onto a lane does what the task's panel would there, and nothing else.
 import { Avatar, confirm, h, Icon, Markdown, Page, Panel, plural, Time, useApi, useCall, useHouse, usePage, useRef, useState, who } from "/ui/app/sdk-v1.js";
 
 export const sdk = 1;
@@ -14,8 +14,26 @@ const BOARD = [["todo", "Waiting on another task"], ["ready", "Ready"], ["runnin
 const BLOCK_WHY = { question: "It needs your answer.", attempts: "It ended without being finished, three times.", reviews: "Too many rounds of changes.", dependency: "A task it depends on was cancelled.", assignee: "Its assignee is gone or lost the tasks tool.", stopped: "You stopped its run." };
 const BLOCK_ACT = { question: "Answer", dependency: "Go without it", attempts: "Try again", stopped: "Try again" };
 const BOARD_KEY = "bots.board";
+const BOT_KEY = "bots.board.bot";
 const COLD_SHOWN = 12;
 const COMMENTS_SHOWN = 4;
+// A phone drags nothing: a touch scrolls the board, and the panel's buttons do the rest, as they do for the keyboard.
+const PHONE = "(max-width: 760px)";
+const onPhone = () => typeof matchMedia === "function" && matchMedia(PHONE).matches;
+
+/**
+ * What dropping a card on a lane does: one of the owner's own actions on the task, or null where a drop is not allowed. Onto Cancelled
+ * an open task is cancelled; onto Ready a done or cancelled one is reopened, and a blocked one goes on as its panel's button would, or
+ * opens its panel when it needs words (an answer).
+ */
+export function dropAction(t, lane) {
+  const closed = t.state === "done" || t.state === "cancelled";
+  if (lane === "cancelled") return closed ? null : "cancel";
+  if (lane !== "ready") return null;
+  if (closed) return "reopen";
+  if (t.state === "blocked" && BLOCK_ACT[t.block]) return t.block === "question" ? "open" : "answer";
+  return null;
+}
 
 /** What waits on the owner: a blocked task, or one in review that is the owner's to decide. */
 export const needsYou = (owner, t) => t.state === "blocked" || (t.state === "review" && (t.reviewer === owner || !t.message));
@@ -35,8 +53,10 @@ function stateLine(owner, t) {
   return who(t.assignee);
 }
 
-const readChosen = () => { try { return localStorage.getItem(BOARD_KEY) || "main"; } catch { return "main"; } };
-const keepChosen = id => { try { localStorage.setItem(BOARD_KEY, id); } catch { /* private mode */ } };
+const readKept = (key, none) => () => { try { return localStorage.getItem(key) || none; } catch { return none; } };
+const keep = (key, id) => { try { localStorage.setItem(key, id); } catch { /* private mode */ } };
+const readChosen = readKept(BOARD_KEY, "main");
+const keepChosen = id => keep(BOARD_KEY, id);
 
 /** A select inside the page's picker, with its chevron. */
 const picker = (label, value, options, onChange) => h("label", { className: "picker" }, label,
@@ -49,6 +69,7 @@ export default function Board() {
   const read = useApi("tasks");
   const call = useCall();
   const [chosen, setChosen] = useState(readChosen);
+  const [bot, setBot] = useState(readKept(BOT_KEY, ""));  // the bot the lanes are filtered to, "" for all
   const [side, setSide] = useState(null);              // null, "new" (New task) or "boards" (Boards): the side panel open over the board
   const [err, setErr] = useState(null);                // {id, text}: a failed action, shown where it was taken
   const [busy, setBusy] = useState(null);              // the task id (or "new", "board") with a request in flight: its buttons disabled
@@ -56,6 +77,8 @@ export default function Board() {
   const [draft, setDraft] = useState({});              // typed text
   const [deps, setDeps] = useState([]);                // dependencies ticked in the new-task form
   const [shownAll, setShownAll] = useState([]);        // tasks whose earlier comments are open
+  const [dragging, setDragging] = useState(null);      // the id of the card being dragged
+  const [over, setOver] = useState(null);              // the lane it is over, when that lane takes it
   const tasks = read.data ? read.data.tasks : [];
   const boards = read.data ? read.data.boards : [];
   const open = page.path[0] || null;
@@ -119,6 +142,7 @@ export default function Board() {
   }
 
   // ---- a task ----
+  const cancelTask = t => confirm({ title: "Cancel this task?", body: "A run already on it finishes its turn first.", confirm: "Cancel task", cancel: "Keep it", danger: true, run: () => act(t, "cancel", {}) });
   function actions(t) {
     const out = [];
     // A lost assignee has one way on: someone else. Out of review rounds, the owner decides the result.
@@ -158,7 +182,7 @@ export default function Board() {
     if (canAssign || cancelable || deletable || boards.length > 1) out.push(h("div", { key: "more", className: "actions" },
       canAssign ? picker("Assign to", t.assignee, takesTasks.map(p => [p.id, who(p.id)]), v => act(t, "assign", { assignee: v })) : null,
       boards.length > 1 ? picker("Board", t.board || "main", boards.map(b => [b.id, b.name]), v => act(t, "board", { board: v })) : null,
-      cancelable ? h("button", { className: "link", title: "A run already going ends its turn and finds it cancelled.", disabled: busy === t.id, onClick: () => confirm({ title: "Cancel this task?", body: "A run already on it finishes its turn first.", confirm: "Cancel task", cancel: "Keep it", danger: true, run: () => act(t, "cancel", {}) }) }, "Cancel task") : null,
+      cancelable ? h("button", { className: "link", title: "A run already going ends its turn and finds it cancelled.", disabled: busy === t.id, onClick: () => cancelTask(t) }, "Cancel task") : null,
       deletable ? h("button", { className: "link", disabled: busy === t.id, onClick: () => confirm({ title: "Delete this task?", body: "It leaves the board for good, with its comments and result.", confirm: "Delete task", cancel: "Keep it", danger: true,
         run: async () => { await call("tasks/" + encodeURIComponent(t.id) + "/delete", { body: {} }); location.hash = page.href(); } }) }, "Delete task") : null));
     out.push(h("div", { key: "err" }, errLine(t.id)));
@@ -190,9 +214,17 @@ export default function Board() {
       comments.length ? [h("div", { key: "ch", className: "about-h" }, "Comments"), h("div", { key: "c" }, thread(t, comments))] : null,
       actions(t));
   }
+  // A card drags (not on a phone); the drag only marks which, and a lane's drop does the rest.
+  const phone = onPhone();
+  const endDrag = () => { setDragging(null); setOver(null); };
+  const drags = t => (phone ? {} : {
+    draggable: true,
+    onDragStart: e => { if (e.dataTransfer) { e.dataTransfer.setData("text/plain", t.id); e.dataTransfer.effectAllowed = "move"; } setErr(null); setDragging(t.id); },
+    onDragEnd: endDrag,
+  });
   const card = t => {
     const person = t.state === "review" && t.reviewer ? t.reviewer : t.assignee;
-    return h("a", { key: t.id, className: "tk-card" + (open === t.id ? " on" : "") + (t.state === "done" || t.state === "cancelled" ? " cold" : ""), href: page.href(t.id) },
+    return h("a", { key: t.id, className: "tk-card" + (open === t.id ? " on" : "") + (t.state === "done" || t.state === "cancelled" ? " cold" : "") + (dragging === t.id ? " dragging" : ""), href: page.href(t.id), ...drags(t) },
       h("span", { className: "tt" }, t.title),
       h("span", { className: "foot" }, h(Avatar, { id: person, size: "sm" }), h("span", { className: "meta" + (hot(t) ? " hot" : "") }, stateLine(owner.id, t))));
   };
@@ -236,14 +268,41 @@ export default function Board() {
   }
 
   // ---- the page ----
-  const mine = tasks.filter(t => (t.board || "main") === board);
+  const dragged = dragging ? tasks.find(t => t.id === dragging) : null;
+  function drop(t, what) {
+    endDrag();
+    if (what === "cancel") cancelTask(t);
+    else if (what === "open") location.hash = page.href(t.id);
+    else post("drop", "tasks/" + encodeURIComponent(t.id) + "/" + what, {});
+  }
+  // A lane that takes the dragged card says so, and more while the card is over it; one that does not stays as it is.
+  const dropping = state => {
+    const what = dragged ? dropAction(dragged, state) : null;
+    if (!what) return {};
+    return {
+      onDragOver: e => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "move"; if (over !== state) setOver(state); },
+      onDragLeave: e => { if (!e.currentTarget.contains(e.relatedTarget)) setOver(o => (o === state ? null : o)); },
+      onDrop: e => { e.preventDefault(); drop(dragged, what); },
+    };
+  };
+  const onBoard = tasks.filter(t => (t.board || "main") === board);
+  // Filtered to one bot, the lanes hold the tasks it is assigned or reviews. The choice is kept in the browser; a board where that bot
+  // has no task, or with fewer than two assignees, shows them all.
+  const assignees = [...new Set(onBoard.map(t => t.assignee))].sort((a, b) => who(a).localeCompare(who(b)));
+  const only = assignees.length > 1 && assignees.includes(bot) ? bot : "";
+  const mine = only ? onBoard.filter(t => t.assignee === only || t.reviewer === only) : onBoard;
+  const chooseBot = id => { setBot(id); keep(BOT_KEY, id); };
+  const botPicker = () => (assignees.length < 2 ? null : h("label", { className: "picker kb-bot" },
+    h("select", { "aria-label": "Show the tasks of", value: only, onChange: e => chooseBot(e.target.value) }, [["", "All bots"], ...assignees.map(id => [id, who(id)])].map(([v, text]) => h("option", { key: v, value: v }, text))),
+    h("span", { className: "chev" }, h(Icon, { name: "chev", size: 14 }))));
   const newest = (a, b) => (a.id < b.id ? 1 : -1);
   const counts = mine.filter(hot).length;
   const column = ([state, label]) => {
     const here = mine.filter(t => t.state === state).sort(newest);
     const cold = state === "done" || state === "cancelled";
-    // Ready and Under way always show, so the board reads as a board; the rest appear when they hold something.
-    if (!here.length && state !== "ready" && state !== "running") return null;
+    const takes = !!dragged && !!dropAction(dragged, state);
+    // Ready and Under way always show, so the board reads as a board; the rest appear when they hold something, or take the card dragged.
+    if (!here.length && state !== "ready" && state !== "running" && !takes) return null;
     // Done and Cancelled can be cleared at once; a task an open task still depends on stays, and the dialog says so.
     const clearAll = () => confirm({ title: "Delete " + plural(here.length, (state === "done" ? "done" : "cancelled") + " task") + "?", body: "They leave " + boardName(board) + " for good, with their comments and results.", confirm: "Delete all", cancel: "Keep them", danger: true,
       run: async () => {
@@ -251,7 +310,7 @@ export default function Board() {
         for (const t of here) await call("tasks/" + encodeURIComponent(t.id) + "/delete", { body: {} }).catch(e => kept.push(t.title + ": " + e.message));
         if (kept.length) throw new Error(plural(kept.length, "task") + " stayed. " + kept.join(" "));
       } });
-    return h("section", { key: state, className: "kb-col" + (!cold && state === "blocked" && here.length ? " hot" : "") },
+    return h("section", { key: state, "data-state": state, className: "kb-col" + (!cold && state === "blocked" && here.length ? " hot" : "") + (takes ? " kb-drop" : "") + (takes && over === state ? " over" : ""), ...dropping(state) },
       h("h2", null, label, h("span", { className: "n" }, cold && here.length ? h("button", { className: "link kb-clear", onClick: clearAll }, "Delete all") : null, here.length)),
       h("div", { className: "kb-stack" },
         here.slice(0, cold ? COLD_SHOWN : here.length).map(card),
@@ -265,11 +324,13 @@ export default function Board() {
     line: h("span", null, counts ? plural(counts, "task waits", "tasks wait") + " for you." : mine.length ? "Tasks by state, newest first." : "Nothing on the board."),
     acts: h("div", { className: "kb-acts" },
       loaded ? tabs() : null,
+      loaded ? botPicker() : null,
       h("button", { className: "link", "aria-expanded": side === "boards", onClick: () => (side === "boards" ? closeSide() : openSide("boards")) }, many ? "Boards" : "New board"),
       h("button", { className: "btn primary kb-new", "aria-expanded": side === "new", onClick: () => openSide("new") }, h(Icon, { name: "compose", size: 16 }), "New task")),
     className: "board wide",
   },
     read.error ? h("div", { className: "error-line" }, "Could not load the board: " + read.error) : null,
+    errLine("drop"),
     !mine.length ? h("div", { className: "empty" }, loaded ? (many ? "Nothing on " + boardName(board) + " yet. Start one with New task." : "No tasks yet. Start one with New task.") : read.error ? null : "Loading…") : null,
     open && loaded && !linked ? h("div", { className: "empty" }, "No such task.") : null,
     mine.length ? h("div", { className: "kb" }, BOARD.map(column)) : null,

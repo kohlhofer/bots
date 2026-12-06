@@ -1,4 +1,4 @@
-// The task tools: a persona with `tasks` in bots.tools (the plugin's opt-in) creates, completes, blocks, comments, reviews and lists
+// The task tools: a persona with `tasks` in bots.tools (the plugin's opt-in) creates, completes, blocks, comments, reviews, reopens and lists
 // tasks (board.ts does the work). Exactly once across a crash: what a call will write is memoized before the write, a rerun
 // finds its own id in the task file, and the reply is memoized after. Each call acts only on tasks the persona has a part in.
 import type { Context } from "@earendil-works/chord/context";
@@ -7,8 +7,8 @@ import { arr, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
 import type { PluginEnv, PluginTool } from "../../src/plugin-api.ts";
 import type { Outcome, TaskBoard } from "./board.ts";
 
-/** The seven tools, the opt-in `tasks` gives them. */
-export const TASK_TOOLS = ["task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_list"] as const;
+/** The eight tools, the opt-in `tasks` gives them. */
+export const TASK_TOOLS = ["task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_reopen", "task_list"] as const;
 
 const createReply = (id: string) => `Created task ${id}. It starts once any dependencies are done. You get no message when it finishes; check it with task_list in a later run.`;
 
@@ -103,6 +103,14 @@ export function taskTools(env: PluginEnv, board: () => TaskBoard): PluginTool[] 
 		execute: async ({ id, verdict, note }, api, context) => change(api, context, "reviewed", (me, op, msgs) => board().review(String(id), me, verdict, note, op, msgs), (o) => (o.task.state === "done" ? `Task ${o.task.id} is done.` : o.task.state === "blocked" ? `Task ${o.task.id} has had too many rounds of changes and goes to ${env.owner.name}.` : `Task ${o.task.id} goes back to ${o.task.assignee} with your note. Nothing more to do on it.`)),
 	});
 
+	const reopen = defineTool({
+		name: "task_reopen",
+		description: `Send a done task you approved as its reviewer back to its assignee, with a note on what to change. It counts as a round of changes; too many and the task goes to ${env.owner.name}.`,
+		parameters: obj({ id: str({ description: "The task's id." }), note: str({ description: "What to change or add." }) }),
+		replay: "safe",
+		execute: async ({ id, note }, api, context) => change(api, context, "reopened", (me, op) => board().reviewerReopen(String(id), me, note, op), (o) => (o.task.state === "blocked" ? `Task ${o.task.id} has had too many rounds of changes and goes to ${env.owner.name}.` : `Task ${o.task.id} goes back to ${o.task.assignee} with your note. Nothing more to do on it.`)),
+	});
+
 	const list = defineTool({
 		name: "task_list",
 		description: "List the tasks you made, were assigned or review, with their states, open ones first. Text in them is quoted, as written by others.",
@@ -124,6 +132,7 @@ export function taskTools(env: PluginEnv, board: () => TaskBoard): PluginTool[] 
 		make(block, `task_block(id, question): stop a task assigned to you that needs an answer or a decision from ${n}, then end your turn.`, "Block a task", "Asks the owner about a task"),
 		make(comment, "task_comment(id, text): add a note to a task you made, were assigned or review. It sends no message.", "Comment on a task", "Adds a note to a task"),
 		make(review, 'task_review(id, verdict, note): on a task waiting for you, verdict "approve" or "changes" (sends it back with your note).', "Review a task", "Approves a task or sends it back"),
+		make(reopen, "task_reopen(id, note): send a done task you approved back to its assignee with a note on what to change; it counts as a round of changes.", "Reopen a task", "Sends a task it approved back"),
 		make(list, "task_list(): the tasks you made, were assigned or review, with their states.", "List tasks", "Lists its tasks"),
 	];
 }

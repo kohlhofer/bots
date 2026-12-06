@@ -139,6 +139,17 @@ test("the feed shows a spoken request as 'asked by voice', from bots to the pers
 	expect(text).toMatch(/A voice model wrote this from speech/);
 });
 
+test("the feed names the agent of a relay, of kind relay or of kind voice as written until the flip; a relay with no agent gets no label", async () => {
+	const relay = (id: string, kind: string, voice?: object) => ({ id, from: "bots", to: "chief", kind, ...(voice ? { voice } : {}), body: `${id} passed on`, created: "2026-11-21T10:00:00" });
+	const s = await feed([relay("r1", "relay", { session: "s", asked: "x", agent: "Claude Code" }), relay("r2", "voice", { session: "s", asked: "x", agent: "Codex" }), relay("r3", "relay")]);
+	s.S.personas = [{ id: "chief", name: "Chief", description: "" }];
+	await at(s, "#/feed");
+	const text = words(main(s));
+	expect(text).toMatch(/asked by Claude Code/);
+	expect(text).toMatch(/asked by Codex/);
+	expect(text).not.toMatch(/asked by voice/);
+});
+
 describe("a message turned around at the hop limit", () => {
 	// The hop line says why it is with the owner; the note bots stored on it says the same in other words, so it is never shown beside it.
 	const turned = msg("t1", { from: "chief", rerouted_from: "ops", note: "STORED NOTE: rerouted after 4 hops" });

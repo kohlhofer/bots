@@ -238,7 +238,7 @@ test("toolNames: the lists are named, and the order every persona's prompt head 
 		"bots_show",
 		"read_file", "write_file", "edit_file", "list_files", "bots_spawn",
 		"oc", "kb_search", "vox", "check", "shell", "imagegen", "videogen", "build", "browser",
-		"build_status", "task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_list", "bots_script_propose",
+		"build_status", "task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_reopen", "task_list", "bots_script_propose",
 	]);
 	assert.deepEqual(tools.toolNames({ kind: "persona", persona: "admin" }, p("admin")), [...HOUSE, ...SURFACE, "bots_show", "bots_persona_read", "bots_persona_options", "bots_persona_propose", "bots_persona_delete", "bots_app_propose", "bots_git_propose", "bots_settings_read", "bots_settings_propose", "read_file", "list_files"]);
 	assert.deepEqual(tools.toolNames({ kind: "worker", worker: "w", parent: "full" }, p("full")), ["read_file", "write_file", "edit_file", "list_files", "oc"]);

@@ -219,4 +219,89 @@ describe("the Board", () => {
 		expect(labels).toContain("Cancel task");
 		expect([...s.root.querySelectorAll(".kb-clear")].length, "only the Done lane has tasks to clear").toBe(1);
 	});
+
+	test("the bar filters the lanes to one bot's tasks, as assignee or reviewer; the counts follow, the choice is kept, and one assignee shows no picker", async () => {
+		const s = await boardPage({ boards: [{ id: "main", name: "Main" }], tasks: [
+			task("a", "ready"), task("b", "ready", { assignee: "web" }), task("c", "review", { assignee: "web", reviewer: "ops" }), task("d", "done", { assignee: "web" }),
+		] });
+		await view(s, "#/board");
+		const pick = () => s.root.querySelector('.bar select[aria-label="Show the tasks of"]') as HTMLSelectElement;
+		const lanes = () => Object.fromEntries([...s.root.querySelectorAll("section.kb-col")].map((c) => [c.getAttribute("data-state"), c.querySelector("h2 .n")!.textContent!.replace("Delete all", "")]));
+		expect([...pick().options].map((o) => o.textContent)).toEqual(["All bots", "Ops", "web"]);
+		expect(lanes()).toEqual({ ready: "2", running: "0", review: "1", done: "1" });
+		await act(async () => {
+			pick().value = "ops";
+			pick().dispatchEvent(new Event("change", { bubbles: true }));
+		});
+		expect(cards(s).map((a) => a.getAttribute("href")).sort(), "its own task and the one it reviews").toEqual(["#/board/a", "#/board/c"]);
+		expect(lanes()).toEqual({ ready: "1", running: "0", review: "1" });
+		expect(localStorage.getItem("bots.board.bot")).toBe("ops");
+		s.set({ boards: [{ id: "main", name: "Main" }], tasks: [task("a", "ready"), task("e", "ready")] });
+		await view(s, "#/activity");
+		await view(s, "#/board");
+		expect(pick(), "one assignee: no picker").toBeNull();
+		expect(cards(s)).toHaveLength(2);
+	});
+
+	test("a card dragged onto a lane does the owner's own action there: Cancelled cancels after the dialog, Ready reopens or goes on, or opens a task that needs an answer", async () => {
+		const s = await boardPage({ boards: [{ id: "main", name: "Main" }], tasks: [
+			task("run", "running"), task("fin", "done", { result: "r" }), task("stuck", "blocked", { block: "attempts" }), task("ask", "blocked", { block: "question", question: "which?" }),
+		] });
+		await view(s, "#/board");
+		const posted = () => s.posts.map((c) => [c.path.replace("/api/plugins/tasks/tasks/", ""), c.body]);
+		expect(s.root.querySelector('section[data-state="cancelled"]'), "no Cancelled lane before a drag").toBeNull();
+		await drag(s, "run", "cancelled");
+		expect(s.calls.some((c: Any) => c.path.endsWith("/cancel")), "nothing is cancelled before the dialog").toBe(false);
+		await act(async () => { (document.getElementById("dlg-go") as HTMLButtonElement).click(); });
+		await settle(4);
+		await drag(s, "fin", "ready");
+		await drag(s, "stuck", "ready");
+		expect(posted()).toEqual([["run/cancel", {}], ["fin/reopen", {}], ["stuck/answer", {}]]);
+		await drag(s, "ask", "ready");
+		expect(location.hash, "an answer needs words: its panel opens instead").toBe("#/board/ask");
+		expect(posted()).toHaveLength(3);
+	});
+
+	test("a drop the panel does not offer is not taken: the lane is not marked and nothing is sent; a phone drags nothing", async () => {
+		const s = await boardPage({ boards: [{ id: "main", name: "Main" }], tasks: [task("run", "running"), task("rdy", "ready"), task("fin", "done"), task("lost", "blocked", { block: "assignee" })] });
+		await view(s, "#/board");
+		for (const [id, lane] of [["rdy", "done"], ["run", "ready"], ["fin", "cancelled"], ["lost", "ready"], ["fin", "running"]]) {
+			await act(async () => { fire(cardOf(s, id), "dragstart"); });
+			const section = s.root.querySelector(`section[data-state="${lane}"]`);
+			if (section) {
+				fire(section, "dragover");
+				expect(section.className, `${id} onto ${lane}`).not.toMatch(/kb-drop|over/);
+				await act(async () => { fire(section, "drop"); });
+			}
+			await act(async () => { fire(cardOf(s, id), "dragend"); });
+		}
+		await settle(4);
+		expect(s.posts).toEqual([]);
+		expect(document.getElementById("dlg-go")).toBeNull();
+		await act(async () => { fire(cardOf(s, "run"), "dragstart"); });
+		const cancelled = s.root.querySelector('section[data-state="cancelled"]')!;
+		await act(async () => { fire(cancelled, "dragover"); });
+		expect(cancelled.className, "a lane that takes it is marked while the card is over it").toMatch(/kb-drop over/);
+		await act(async () => { fire(cardOf(s, "run"), "dragend"); });
+		expect(cardOf(s, "rdy").getAttribute("draggable")).toBe("true");
+		window.matchMedia = ((q: string) => ({ matches: q === "(max-width: 760px)" })) as never;
+		try {
+			await view(s, "#/board/rdy");
+			await view(s, "#/board");
+			expect(cardOf(s, "rdy").hasAttribute("draggable"), "a phone keeps the panel's buttons").toBe(false);
+		} finally {
+			delete (window as Any).matchMedia;
+		}
+	});
 });
+
+const fire = (el: Element, type: string) => el.dispatchEvent(new Event(type, { bubbles: true, cancelable: true }));
+const cardOf = (s: Any, id: string) => s.root.querySelector(`a.tk-card[href="#/board/${id}"]`) as HTMLAnchorElement;
+/** Drags a card onto a lane, as the browser fires it: dragstart, dragover, drop, dragend. */
+async function drag(s: Any, id: string, lane: string) {
+	await act(async () => { fire(cardOf(s, id), "dragstart"); });
+	const section = s.root.querySelector(`section[data-state="${lane}"]`)!;
+	await act(async () => { fire(section, "dragover"); });
+	await act(async () => { fire(section, "drop"); fire(cardOf(s, id) ?? section, "dragend"); });
+	await settle(4);
+}

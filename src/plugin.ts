@@ -14,7 +14,7 @@ import { PLUGIN_API, type Effect, type Plugin, type PluginCaller, type PluginEnv
 import { CORE_KEYS } from "./config.ts";
 import { flatAssets, type Asset } from "./ui-files.ts";
 import type { Host } from "./platform.ts";
-import { confine, readConfined, split, statConfined, ulid, writeConfined, type House, type Message } from "./house.ts";
+import { confine, CORE_HEADERS, readConfined, readHeaders, split, statConfined, ulid, writeConfined, type House, type Message } from "./house.ts";
 import { CHECKOUT, expandHome, realOr, within } from "./shell-box.ts";
 import { TOOL_NAME } from "./persona.ts";
 import { hasHidden } from "./text.ts";
@@ -86,11 +86,12 @@ const COPIED = ["name", "description", "parameters", "replay", "prepareArguments
 /** Registration keys a plugin may not set: they would take the tool out of the model's and the gate's view. */
 const FORBIDDEN = ["callers", "deferred", "executionMode", "structuredOutputSchema"] as const;
 const TOOL_KEYS = new Set(["tool", "guide", "label", "line", "effect", "taints", "available", "workers", "minTimeoutMs", "warning"]);
-const PLUGIN_KEYS = new Set(["name", "description", "api", "tools", "optIns", "kinds", "house", "config", "start", "pages", "ui", "apps", "provider"]);
+const PLUGIN_KEYS = new Set(["name", "description", "api", "tools", "optIns", "kinds", "headers", "house", "config", "start", "pages", "ui", "apps", "provider"]);
 const OPT_IN_KEYS = new Set(["name", "label", "line", "guide", "tools", "warning"]);
 /** The message kinds the core writes or reads: a plugin's kinds are never one of these. */
-export const CORE_KINDS = new Set(["message", "notice", "goal", "mcp-result", "reflect", "schedule", "ui-action", "voice", "worker-report", "upkeep"]);
+export const CORE_KINDS = new Set(["message", "notice", "goal", "mcp-result", "reflect", "schedule", "ui-action", "voice", "relay", "worker-report", "upkeep"]);
 const KIND = /^[a-z][a-z0-9-]{0,31}$/;
+const HEADER = /^[a-z][a-z0-9_]{0,31}$/;
 /** Names of the views the page has of its own: a page's alias is never one. */
 const CORE_VIEWS = new Set(["home", "approvals", "bots", "p", "setup", "feed", "runs", "run", "search", "settings", "plugin", "signin", "review", "about", "apps"]);
 const CONFIG_KEY = /^[a-z][a-z0-9_]{0,31}$/;
@@ -102,9 +103,10 @@ const UI_FILE = /^[a-z0-9][a-z0-9-]*\.(css|js)$/;
  * a default part of a house. `claims`: keys it claims that are let be while it is off or not added (tasks_daily, which was the core's before
  * tasks were a plugin); the plugin checks the value when it loads. `gives`: names in bots.tools it gives, a warning on a persona that names one
  * without it rather than a refused start. `keptWhen`: a house that keeps it on with nothing in bots.yaml, from before it was a plugin
- * (`plugins_off:` still turns it off). test/plugin-bundled.test.ts holds each entry to the plugin's own declarations.
+ * (`plugins_off:` still turns it off). `headers`: old headers it reads as its messages (Plugin.headers), read while it is off too, so a
+ * message written before it was a plugin keeps its authors. test/plugin-bundled.test.ts holds each entry to the plugin's own declarations.
  */
-export type Bundled = { dir: string; key?: string; claims?: readonly string[]; gives?: readonly string[]; keptWhen?: (house: string) => boolean };
+export type Bundled = { dir: string; key?: string; claims?: readonly string[]; gives?: readonly string[]; headers?: readonly string[]; keptWhen?: (house: string) => boolean };
 export const BUNDLED: readonly Bundled[] = [
 	{ key: "voice", dir: path.join(CHECKOUT, "plugins", "voice") },
 	{ key: "composio", dir: path.join(CHECKOUT, "plugins", "composio") },
@@ -112,7 +114,7 @@ export const BUNDLED: readonly Bundled[] = [
 	{ key: "digest", dir: path.join(CHECKOUT, "plugins", "digest") },
 	{ key: "companion", dir: path.join(CHECKOUT, "plugins", "companion") },
 	// A house with a task in runs/tasks/ already, so a Board in use stays on across the update that made it a plugin.
-	{ dir: path.join(CHECKOUT, "plugins", "tasks"), claims: ["tasks_daily"], gives: ["tasks"], keptWhen: (house) => hasJson(path.join(house, "runs", "tasks")) },
+	{ dir: path.join(CHECKOUT, "plugins", "tasks"), claims: ["tasks_daily"], gives: ["tasks"], headers: ["task"], keptWhen: (house) => hasJson(path.join(house, "runs", "tasks")) },
 ];
 /** Keys a bundled plugin claims without being loaded by them. */
 export const SHIPPED_KEYS: ReadonlySet<string> = new Set(BUNDLED.flatMap((b) => b.claims ?? []));
@@ -124,6 +126,24 @@ function hasJson(dir: string): boolean {
 		return fs.readdirSync(dir).some((n) => n.endsWith(".json") && !n.startsWith("."));
 	} catch {
 		return false;
+	}
+}
+
+/**
+ * Reads the old headers of the bundled plugins that have them, on or off: their module is imported for `headers` and `kinds` and nothing else of
+ * it runs. A module that does not import is logged, and its old messages read as they are.
+ */
+export async function readBundledHeaders(log: (line: string) => void): Promise<void> {
+	for (const b of BUNDLED.filter((x) => x.headers?.length)) {
+		try {
+			const p = (await import(pathToFileURL(path.join(b.dir, "index.ts")).href)).default as Plugin;
+			const mine = (p.headers ?? []).filter((h) => b.headers!.includes(h.name));
+			const why = kindsProblem(p.kinds) ?? headersProblem(mine, p.kinds);
+			if (why) log(`WARN plugin ${p.name}: its old headers are not read: ${why}`);
+			else readHeaders(p.name, p.kinds ?? [], mine);
+		} catch (err) {
+			log(`WARN plugin ${b.dir}: its old headers are not read: ${firstLine(err)}`);
+		}
 	}
 }
 
@@ -264,7 +284,7 @@ export async function loadPlugins(specs: readonly string[], houseRoot: string, o
 		}
 		const extra = Object.keys(p).filter((k) => !PLUGIN_KEYS.has(k));
 		const bad = extra.length
-			? `a plugin takes name, description, api, tools, optIns, kinds, house, config, start, pages, ui, apps and provider, not ${extra.join(", ")}`
+			? `a plugin takes name, description, api, tools, optIns, kinds, headers, house, config, start, pages, ui, apps and provider, not ${extra.join(", ")}`
 			: typeof p.name !== "string" || !PLUGIN_NAME.test(p.name)
 				? "its name must be a-z, 0-9 and -, at most 32, starting with a letter"
 				: p.api !== undefined && (!Number.isInteger(p.api) || (p.api as number) < 1)
@@ -275,8 +295,8 @@ export async function loadPlugins(specs: readonly string[], houseRoot: string, o
 					? "a plugin gives tools, house hooks, a service (start), pages or a model provider: it has none"
 				: p.house !== undefined && typeof p.house !== "function"
 					? "house must be a function"
-				: (kindsProblem(p.kinds) ?? (p.optIns !== undefined && !Array.isArray(p.optIns) ? "optIns must be a list" : undefined) ?? (p.optIns as unknown[] | undefined)?.map(optInProblem).find(Boolean))
-					? (kindsProblem(p.kinds) ?? (p.optIns !== undefined && !Array.isArray(p.optIns) ? "optIns must be a list" : undefined) ?? (p.optIns as unknown[] | undefined)?.map(optInProblem).find(Boolean))
+				: (kindsProblem(p.kinds) ?? headersProblem(p.headers, p.kinds) ?? (p.optIns !== undefined && !Array.isArray(p.optIns) ? "optIns must be a list" : undefined) ?? (p.optIns as unknown[] | undefined)?.map(optInProblem).find(Boolean))
+					? (kindsProblem(p.kinds) ?? headersProblem(p.headers, p.kinds) ?? (p.optIns !== undefined && !Array.isArray(p.optIns) ? "optIns must be a list" : undefined) ?? (p.optIns as unknown[] | undefined)?.map(optInProblem).find(Boolean))
 					: p.provider !== undefined && !PROVIDER_PLUGINS.includes(p as Plugin)
 						? "a model provider must come with bots for now (src/providers.ts): the model is read before other plugins load"
 					: p.tools !== undefined && typeof p.tools !== "function"
@@ -305,6 +325,21 @@ function kindsProblem(k: unknown): string | undefined {
 	for (const x of k) {
 		if (typeof x !== "string" || !KIND.test(x)) return `kinds: ${String(x).slice(0, 40)} is not a kind: a-z, 0-9 and -, at most 32`;
 		if (CORE_KINDS.has(x)) return `kinds: ${x} is a kind of the core`;
+	}
+	return undefined;
+}
+
+/** The problem with a plugin's old `headers`, or undefined. */
+function headersProblem(h: unknown, kinds: unknown): string | undefined {
+	if (h === undefined) return undefined;
+	if (!Array.isArray(h)) return "headers must be a list";
+	if (h.length && !(Array.isArray(kinds) && kinds.length)) return "headers are read as the plugin's messages: it needs kinds";
+	for (const x of h as unknown[]) {
+		const r = x && typeof x === "object" ? (x as Record<string, unknown>) : {};
+		if (typeof r.name !== "string" || !HEADER.test(r.name)) return `headers: ${String(r.name).slice(0, 40)} is not a header name: a-z, 0-9 and _, at most 32`;
+		if (CORE_HEADERS.has(r.name)) return `headers: ${r.name} is a header the core reads`;
+		if (typeof r.read !== "function") return `headers: ${r.name} needs read(value, kind)`;
+		if ((h as { name?: unknown }[]).filter((y) => y?.name === r.name).length > 1) return `headers: ${r.name} is named twice`;
 	}
 	return undefined;
 }
@@ -570,6 +605,11 @@ export function installPlugins(loads: readonly PluginLoad[], env: PluginEnv, res
 			refuse(groupProblem);
 			continue;
 		}
+		const read = plugin.headers?.find((h) => out.active.some((a) => a.plugin.headers?.some((x) => x.name === h.name)));
+		if (read) {
+			refuse(`the header ${read.name} is read by ${out.active.find((a) => a.plugin.headers?.some((x) => x.name === read.name))!.name}, listed earlier`);
+			continue;
+		}
 		if (key !== undefined) {
 			claims.set(key, plugin.name);
 			entry.claims = key;
@@ -578,6 +618,7 @@ export function installPlugins(loads: readonly PluginLoad[], env: PluginEnv, res
 		if (pages.length) entry.pages = pages.map((pg) => pg.id);
 		if (plugin.start) entry.service = true;
 		out.active.push({ name: plugin.name, plugin, pages, files: load.ui ? pluginFiles(load.ui, plugin.name) : new Map(), config });
+		if (plugin.headers?.length) readHeaders(plugin.name, plugin.kinds ?? [], plugin.headers);
 		for (const { name, reg, declared } of installing) {
 			names.add(name);
 			out.tools.push({ name, plugin: plugin.name, tool: reg });

@@ -32,8 +32,9 @@ export type Effect = "read" | "write";
  * 11: PluginPersona.paused, the owner's pause. 12: ServiceEnv.personas, every persona with its name and the face the page draws for it, for a service that shows the house elsewhere.
  * 13: what a day in the house made and what waits on the owner: PluginRunRecord.summary, build and browsed, PluginPersona.capped and muted, HouseEnv.waiting
  * and HouseEnv.reports, and the HouseHooks.report that answers it. 14: src/plugin-util.ts, the core's helpers a plugin of this repo imports.
+ * 15: Panel in the page SDK. 16: Plugin.headers, a header its messages carried before they were a plugin's, read as its plugin message.
  */
-export const PLUGIN_API = 15;
+export const PLUGIN_API = 16;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -88,7 +89,7 @@ export type PluginTool = {
 	readonly line: string;
 	/** Undeclared: "write". */
 	readonly effect?: Effect;
-	/** Its results carry text a third party wrote (a web page, a mail, a feed). Undeclared: true. It marks the run, which stops later writes there; a tainted run of a persona that holds a `write` tool also saves nothing to memory, skills or schedules; for a persona that holds none, only a browsed run stops saves. */
+	/** Its results carry text a third party wrote (a web page, a mail, a feed). Undeclared: true. It marks the run, which stops later writes there; a tainted run of a persona that holds a `write` tool also saves nothing to memory, skills or schedules itself (a note, a skill or a schedule change waits for the owner's Keep); for a persona that holds none, only a browsed run stops saves. */
 	readonly taints?: boolean;
 	/** Why it cannot run on this computer now (a program that is not installed), or undefined. It still is offered to a persona that holds it. */
 	available?(): string | undefined;
@@ -230,7 +231,7 @@ export type ServiceEnv = PluginEnv & {
 	personas(): Promise<readonly PluginPersonaState[]>;
 	/** Whether text carries the page's bearer token or any 16 characters of it. The core already refuses such a socket frame or route reply; this is for what a plugin sends elsewhere. */
 	holdsToken(text: string): boolean;
-	/** Writes the request to the persona as a relayed request (kind voice) and wakes it at the owner's priority. A saved secret in it is replaced first. */
+	/** Writes the request to the persona as a relayed request (kind voice; with `agent`, RELAY_KIND in src/voice-ask.ts) and wakes it at the owner's priority. A saved secret in it is replaced first. */
 	relay(persona: string, request: string, opts: RelayOpts): { ok: true; id: string; thread: string } | { ok: false; error: string };
 };
 
@@ -391,7 +392,7 @@ export type PluginProvider = {
 };
 
 /**
- * One name in `bots.tools` that gives several of the plugin's tools, as `tasks` gives the seven task tools: the Setup page shows one switch for it,
+ * One name in `bots.tools` that gives several of the plugin's tools, as `tasks` gives the eight task tools: the Setup page shows one switch for it,
  * and its tools cannot be named alone. Each tool it lists keeps its own declarations (effect, taints, guide line).
  */
 export type PluginOptIn = {
@@ -487,6 +488,21 @@ export type PluginMail = {
 /** A message the house hooks are asked about: one the plugin wrote, as it reads back. */
 export type PluginOwnMessage = PluginMessage & { readonly hop: number; readonly data?: Readonly<Record<string, unknown>>; readonly authors?: readonly string[] };
 
+/**
+ * A header a plugin's messages carried before the feature was a plugin's (API 16): a message of one of its kinds with this header and no
+ * `plugin` is read as the plugin's message, with the `data` and `authors` `read` gives. Nothing on disk is rewritten.
+ */
+export type PluginHeader = {
+	/** The header's name in the message's front matter: a-z, 0-9 and _, never one the core reads. */
+	readonly name: string;
+	/**
+	 * The header's value and the message's kind (one of the plugin's) as its plugin message's `data` (at most 4 KB) and `authors` (whose words
+	 * the body carries), or undefined to read the message as it is. Pure and quick: it runs on every read of the message, while the plugin is
+	 * off too for a plugin that comes with bots. A throw, or authors that are not ids, reads the message as it is.
+	 */
+	read(value: unknown, kind: string): { readonly data: Readonly<Record<string, unknown>>; readonly authors?: readonly string[] } | undefined;
+};
+
 /** What `house(env)` gets: the tools' env, the plugin's parsed config, the personas, the house's limits, its own data folder, its mail and its events. */
 export type HouseEnv = PluginEnv & {
 	readonly config: unknown;
@@ -559,6 +575,8 @@ export type Plugin = {
 	readonly kinds?: readonly string[];
 	/** Called once when the house opens, before crash recovery and the first sweep: what it returns hooks the plugin into the house's loop. */
 	house?(env: HouseEnv): HouseHooks | undefined;
+	/** Old headers it reads as its messages (API 16). Needs `kinds`. */
+	readonly headers?: readonly PluginHeader[];
 	/** A source of models: bots.yaml model entries of its `kind`. Bundled plugins only for now: the model is resolved before other plugins load. */
 	readonly provider?: PluginProvider;
 	/** Called once at startup, with this house's env. A throw refuses the whole plugin. */

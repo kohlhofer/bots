@@ -28,6 +28,12 @@ test("admit: free, everything; paused, what the owner sent or acted on; muted, o
 	assert.deepEqual(admit([agentMsg(), schedule()], { ...free, paused: true }), [], "nothing of the owner's: nothing starts");
 });
 
+test("admit: a relay of kind relay is held as one of kind voice: a paused persona takes it, a muted one does not", () => {
+	const relay = msg("bots", { kind: "relay", voice: { session: "v", asked: "hi", agent: "claude" } });
+	assert.deepEqual(ids(admit([relay, agentMsg()], { ...free, paused: true })), ids([relay]));
+	assert.deepEqual(admit([relay], { ...free, muted: true }), [], "an agent's request, as spoken(\"claude\") is");
+});
+
 test("selectBatch: a surface's answer or a spoken request is taken alone, a goal's message alone, else the held cut at max in id order", () => {
 	const a = agentMsg();
 	const o = ownerMsg();

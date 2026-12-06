@@ -16,6 +16,7 @@ test("each bundled entry matches its plugin: its key and the keys it claims are 
 		if (b.key !== undefined) assert.equal(own, b.key, `${b.dir}: key`);
 		for (const k of b.claims ?? []) assert.equal(own, k, `${b.dir}: claims ${k}`);
 		for (const t of b.gives ?? []) assert.ok(p.optIns?.some((o) => o.name === t), `${b.dir}: gives ${t}`);
+		assert.deepEqual([...(b.headers ?? [])], (p.headers ?? []).map((h) => h.name), `${b.dir}: headers`);
 		assert.ok(b.key !== undefined || b.keptWhen, `${b.dir}: a bundled plugin is loaded by a key or kept by a house`);
 	}
 	assert.deepEqual([...SHIPPED_KEYS], ["tasks_daily"]);

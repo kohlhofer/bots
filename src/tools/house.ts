@@ -5,7 +5,8 @@ import type { Block } from "../block.ts";
 import { heldReason, holdNote, KEEPABLE, keepsNotes, recordAutoKept, type HeldWhy } from "../notes.ts";
 import type { RunState } from "../docs.ts";
 import { recordDecision } from "../decisions.ts";
-import { saveBlock } from "./save-rule.ts";
+import { BROWSED_REFUSAL, saveBlock, saveRuleOf } from "./save-rule.ts";
+import { holdSave } from "../held-saves.ts";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -252,6 +253,8 @@ function redone(env: ToolEnv, r: Receipt, verb: string): string {
 function prune(env: ToolEnv, me: string, entries: Entry[], now: number): Entry[] {
 	return entries.filter((e) => e.kind !== "once" || !(Date.parse(e.at) <= now) || !env.house.exists(me, fireId({ id: e.id, due: Date.parse(e.at) })));
 }
+/** Whether two entries fire the same and say the same, whatever their stamps. */
+const sameEntry = (a: Entry, b: Entry) => entryText({ ...a, created: "", updated: "" }) === entryText({ ...b, created: "", updated: "" });
 const whenText = (e: Entry) => (e.kind === "cron" ? e.cron : e.at);
 const describeSet = (e: Entry) => (e.kind === "cron" ? `recurring, cron ${e.cron}` : `one-time at ${e.at}`);
 
@@ -385,6 +388,10 @@ export function moreHouseTools(env: ToolEnv) {
 					const entry = { ...checked.entry, created: old?.created ?? stamp, updated: stamp } as Entry;
 					const next = old ? entries.map((e) => (e.id === entry.id ? entry : e)) : [...entries, entry];
 					const r: Receipt = { id: rid, at: localIso(now), persona: me, ...(c.run ? { run: c.run.runId } : {}), what: "schedule", name: entry.id, action: old ? "changed" : "set", before: entryText(old), after: entryText(entry) };
+					// A run that may not save holds the change for the owner's Keep (src/held-saves.ts) and writes nothing.
+					const held = saveRuleOf(env, c.run, me);
+					if (held === "browsed") return BROWSED_REFUSAL;
+					if (held) return old && sameEntry(old, entry) ? `Set ${entry.id}: ${describeSet(entry)}, as it was.` : holdSave(env, api, context, { persona: me, run: c.run, what: "schedule", name: entry.id, action: r.action, before: r.before, after: r.after, why: held });
 					if (r.before === r.after) {
 						writeScheduleFile(file, next);
 						return `Set ${entry.id}: ${describeSet(entry)}, as it was. Its note comes back to you as a message when it fires.`;
@@ -426,6 +433,9 @@ export function moreHouseTools(env: ToolEnv) {
 					const old = entries.find((e) => e.id === id);
 					if (!old) return entries.length ? `Not removed: no schedule ${id}. Yours: ${entries.map((e) => e.id).join(", ")}.` : "Not removed: you have no schedules.";
 					const r: Receipt = { id: rid, at: localIso(now), persona: me, ...(c.run ? { run: c.run.runId } : {}), what: "schedule", name: old.id, action: "removed", before: entryText(old), after: null };
+					const held = saveRuleOf(env, c.run, me);
+					if (held === "browsed") return BROWSED_REFUSAL;
+					if (held) return holdSave(env, api, context, { persona: me, run: c.run, what: "schedule", name: old.id, action: "removed", before: r.before, after: null, why: held });
 					saveReceipt(env.house, r);
 					writeScheduleFile(file, entries.filter((e) => e.id !== id));
 					scheduleReceipt(env, r, undefined);

@@ -42,7 +42,7 @@ function grantWarnings(env: ToggleEnv, id: string, server: string, before: Perso
 	const name = env.name(id);
 	const reads = def?.type === "mcp" ? def.reads : [];
 	const out = [`gives ${name} all of ${server}${def?.description ? ` (${def.description})` : ""}: ${reads.length ? `${reads.length} tool${reads.length === 1 ? "" : "s"} only read${reads.length === 1 ? "s" : ""}, and every other` : "every"} tool asks you first unless you start a fresh-session run. The credential stays with the house`];
-	if (!g.holdsGated(before)) out.push(`holding it, ${name} cannot save skills in a run you did not start, and its memory notes there wait for your Keep`);
+	if (!g.holdsGated(before)) out.push(`holding it, ${name} waits for your Keep for its memory notes, skills and schedule changes from a run you did not start`);
 	return out;
 }
 

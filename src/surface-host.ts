@@ -3,7 +3,7 @@
 // written from bots, kind ui-action, and the run it wakes has the origin {from: "bots", via: "surface"} (src/surface.ts); a request is
 // kind voice (src/voice-ask.ts). Neither raises a run's trust (docs/surfaces.md, docs/voice.md).
 import { AGENT_NAME, PERSONA, TOKEN, ulid, type House, type Meta, type UiMeta, type VoiceMeta } from "./house.ts";
-import { cleanAgentAsked, cleanAsked, voiceBody } from "./voice-ask.ts";
+import { cleanAgentAsked, cleanAsked, RELAY_KIND, voiceBody } from "./voice-ask.ts";
 import { actionBody, actionId, actionRecord, answered, checkValues, findMessage, isUiAction, openSurfaces, readSurface, shownBy, surfaceView, unfinishedAnswers, valuesFromUi, writeSurface, SURFACE_ID, type SurfaceFile, type Values } from "./surface.ts";
 import { pluginMessage } from "./plugin.ts";
 import type { PluginEnv, PluginPersonaState, ServiceEnv } from "./plugin-api.ts";
@@ -121,7 +121,7 @@ export class SurfaceHost {
 	}
 
 	/**
-	 * A request the owner spoke, passed on by the voice model: one message from bots to the persona, kind voice (src/voice-ask.ts). Like an answer on a surface it is
+	 * A request the owner spoke, passed on by the voice model: one message from bots to the persona, kind voice (an agent's: RELAY_KIND, src/voice-ask.ts). Like an answer on a surface it is
 	 * never his words and grants nothing, and the sweep wakes the persona at his priority. `thread` continues an earlier request's thread; none starts a new one.
 	 * `session` names the voice session, and `tainted` and `browsed` say that a reply the session spoke earlier came from a run that read outside text or browsed.
 	 * A saved secret in the request is replaced before anything is written.
@@ -140,7 +140,7 @@ export class SurfaceHost {
 		const at = new Date(this.env.now()).toISOString();
 		const voice: VoiceMeta = { session: opts.session, asked: text, ...(opts.tainted || opts.browsed ? { tainted: true as const } : {}), ...(opts.browsed ? { browsed: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) };
 		const thread = opts.thread ?? id;
-		this.env.deliver({ id, from: "bots", to: persona, thread, hop: 0, created: at, kind: "voice", voice }, voiceBody(text, this.env.house.owner, opts.agent));
+		this.env.deliver({ id, from: "bots", to: persona, thread, hop: 0, created: at, kind: opts.agent ? RELAY_KIND : "voice", voice }, voiceBody(text, this.env.house.owner, opts.agent));
 		this.env.log(opts.agent ? `EVENT agent-asked ${persona} ${id} by ${opts.agent}` : `EVENT voice-asked ${persona} ${id}`);
 		return { ok: true, id, thread };
 	}

@@ -58,18 +58,18 @@ test("not loaded: a persona that names tasks gets no task tools and is told it i
 	}
 });
 
-test("loaded: the opt-in tasks gives the seven tools, the Board is a sidebar page at #/board with a badge, and the routes answer", async () => {
+test("loaded: the opt-in tasks gives the eight tools, the Board is a sidebar page at #/board with a badge, and the routes answer", async () => {
 	const house = makeHouse({ ops: TASKER });
 	const plugins = await loadPlugins([TASKS_DIR], house.root);
 	assert.equal(plugins[0].state, "loaded");
 	const { rt } = await openRuntime(house, [], { plugins });
 	assert.ok(tasksOn(rt.plugins));
 	const report = rt.plugins.report.find((r) => r.name === "tasks")!;
-	assert.deepEqual(report.tools.find((t) => t.name === "tasks")?.gives, ["task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_list"]);
-	assert.ok(report.tools.filter((t) => t.in === "tasks").length === 7, "its seven tools come with the opt-in");
+	assert.deepEqual(report.tools.find((t) => t.name === "tasks")?.gives, ["task_create", "task_complete", "task_wait", "task_block", "task_comment", "task_review", "task_reopen", "task_list"]);
+	assert.ok(report.tools.filter((t) => t.in === "tasks").length === 8, "its eight tools come with the opt-in");
 	const card = (rt.settingsSetup() as unknown as { plugins: { items: { name: string; tools: { name: string; gives?: string[]; in?: string }[] }[] } }).plugins.items.find((i) => i.name === "tasks")!;
 	assert.deepEqual(card.tools.filter((t) => t.gives).map((t) => t.name), ["tasks"], "the Settings card shows the opt-in as one switch");
-	assert.equal(card.tools.filter((t) => t.in === "tasks").length, 7);
+	assert.equal(card.tools.filter((t) => t.in === "tasks").length, 8);
 	const port = await new Promise<number>((resolve) => {
 		const s = net.createServer().listen(0, "127.0.0.1", () => {
 			const p = (s.address() as net.AddressInfo).port;

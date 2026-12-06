@@ -102,8 +102,8 @@ export function noticeReceipt(house: House, r: Receipt): void {
 	writeAtomic(path.join(where, `${id}.md`), render(meta, receiptLine(r)));
 }
 
-/** Puts the schedule entry as the receipt's `after` says: a rerun of the tool after a crash makes the same change again. */
-export function redoSchedule(house: House, r: Receipt): void {
+/** Puts the schedule entry as the receipt's `after` says: a rerun of the tool after a crash makes the same change again, and a held change the owner keeps (src/held-saves.ts) is made. */
+export function redoSchedule(house: House, r: Pick<Receipt, "persona" | "name" | "after">): void {
 	const file = path.join(house.personaDir(r.persona), "schedule.json");
 	const entries = readScheduleFile(file).entries;
 	const after = r.after === null ? undefined : (JSON.parse(r.after) as Entry);

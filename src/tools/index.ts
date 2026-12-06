@@ -42,6 +42,7 @@ import { showTool } from "./show.ts";
 import { aboutTool } from "./about.ts";
 import { aboutSection, readAbout } from "../about.ts";
 import { docsTool } from "./manual.ts";
+import { BROWSED_REFUSAL } from "./save-rule.ts";
 
 // Test hook for the crash tests, off unless set: BOTS_TEST_TOOL_DELAY=bots_remember=30 holds that tool 30 s before it runs.
 const delays: Record<string, number> = Object.fromEntries(
@@ -123,9 +124,14 @@ export function reservedNames(servers: Iterable<string>): Reserved {
  * owner's standing keep lets the line in.
  */
 const SAVED = ["bots_remember", "bots_rewrite_memory", "bots_skill_save", "bots_skill_delete", "bots_schedule_set", "bots_schedule_remove", "bots_problem_outcome"];
+/**
+ * The saves the tool itself holds for the owner's Keep in such a run rather than being refused here: a note (src/notes.ts), and a change to a
+ * skill or the schedule (src/held-saves.ts). A run that opened a web page still has every one but the note refused.
+ */
+const HELD = ["bots_remember", "bots_skill_save", "bots_skill_delete", "bots_schedule_set", "bots_schedule_remove"];
 
 /**
- * What an untrusted run of a persona holding a gated tool is told when it tries to save: why, that a later run someone else
+ * What an untrusted run of a persona holding a gated tool is told when it tries to rewrite memory or record an outcome: why, that a later run someone else
  * starts is refused the same way, and the one way through (the owner asked in words, and a run he starts saves it).
  */
 export function notSaved(origin: { from: string } | undefined, owner: { id: string; name: string }): string {
@@ -138,10 +144,10 @@ export function notSaved(origin: { from: string } | undefined, owner: { id: stri
 				: `${owner.name} did not start it (a schedule, a notice or an answer on a page did)`;
 	const waiting = from && from !== "bots" && from !== owner.id ? ` ${from} is waiting: tell them with bots_send that it was not saved, why, and that ${owner.name} has been asked.` : "";
 	return (
-		`Not saved: this run may not write memory or set schedules. Finish the task without saving.` +
+		`Not saved: this run may not rewrite memory or record an outcome. Finish the task without it.` +
 		` Why: ${who}, and you hold a tool that acts outside the house, so what this run saved could later steer that tool.` +
 		` Every run ${owner.name} does not start alone is refused the same way, so do not promise to save it in a later run.` +
-		` If it is worth keeping, ask ${owner.id} with bots_ask, giving what you would save word for word (the note, the skill, or the schedule's id, time and note); a run ${owner.name} starts can save it.` +
+		` A note with bots_remember, a skill or a schedule change is held for ${owner.name}'s Keep instead. If more is worth keeping, ask ${owner.id} with bots_ask, giving what you would save word for word; a run ${owner.name} starts can save it.` +
 		waiting
 	);
 }
@@ -321,12 +327,14 @@ export function botsExtension(env: AdminEnv) {
 						const fresh = run?.session === "fresh" && persona.session === "fresh";
 						// A page can carry instructions meant for the persona: once a run has opened one it saves nothing of its own. The browser is for
 						// fresh personas only (persona.ts), so no later run, upkeep or review of the conversation has the page in context.
-						// bots_remember is not blocked here: it holds the note for the owner instead (src/notes.ts), by the same rule (save-rule.ts).
+						// bots_remember is not blocked here: it holds the note for the owner instead (src/notes.ts), by the same rule (save-rule.ts). Its
+						// skills and schedule stay refused: a note is one line the owner reads, and the page's words should not reach standing instructions.
 						if (run?.browsed === true && SAVED.includes(call.name) && call.name !== "bots_remember")
-							return { block: `Not saved: this run opened a web page, and a page can carry instructions, so it cannot change its memory, skills or schedule. Finish the task without saving, and say what is worth keeping in your answer.` };
+							return { block: BROWSED_REFUSAL };
 						// What a run read from outside (a connection, the browser, a plugin tool that brings in text) could later steer a tool that acts outside the house:
 						// a persona that holds one saves nothing in that run, as in a browsed one. Text saved by an earlier run, which was not marked, is not counted.
-						if (run?.tainted === true && SAVED.includes(call.name) && call.name !== "bots_remember" && persona.tools.some((t) => env.plugins?.catalog.get(t)?.effect === "write"))
+						// A skill or schedule change is held by its tool too (src/held-saves.ts), as a note is.
+						if (run?.tainted === true && SAVED.includes(call.name) && !HELD.includes(call.name) && persona.tools.some((t) => env.plugins?.catalog.get(t)?.effect === "write"))
 							return { block: `Not saved: this run read text from outside, and ${persona.id} holds a tool that acts outside the house, so what it saved could later steer that tool. Finish the task without saving, and say what is worth keeping in your answer.` };
 						// A standing grant the owner made from a card (src/grants.ts) lets a gated call run without one, in any run but one that opened a web page.
 						// Past its hourly cap the call asks on a card again, with the reason told to the persona after the card's words.
@@ -429,7 +437,7 @@ export function botsExtension(env: AdminEnv) {
 						// What the run started with or what persona.md says now: a gated tool dropped mid-run leaves what it read in the context.
 						// A run with no stamp (started before it existed) reads persona.md alone, as it always did.
 						const held = run?.heldGated === true || env.gate.holdsGated(persona);
-						if (SAVED.includes(call.name) && call.name !== "bots_remember" && !upkept && run?.trusted !== true && held)
+						if (SAVED.includes(call.name) && !HELD.includes(call.name) && !upkept && run?.trusted !== true && held)
 							return { block: notSaved(run?.origin, env.house.owner) };
 					}
 					// An upkeep's save turn is what a full context is waiting for, and its tools only save.

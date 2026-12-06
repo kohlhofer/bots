@@ -17,3 +17,13 @@ export function saveBlock(env: Pick<ToolEnv, "gate" | "plugins">, run: RunState 
 	if (!upkept && run?.trusted !== true && held) return "untrusted";
 	return undefined;
 }
+
+/** Why the calling persona's run may not write what outlives it itself, read from the loaded persona; undefined when it may, or when none is loaded. */
+export const saveRuleOf = (env: Pick<ToolEnv, "gate" | "plugins" | "personas">, run: RunState | undefined, me: string): HeldWhy | undefined => {
+	const persona = env.personas().personas.get(me);
+	return persona ? saveBlock(env, run, persona) : undefined;
+};
+
+/** What a run that opened a web page is told for a save other than a note: it is refused, not held. */
+export const BROWSED_REFUSAL =
+	"Not saved: this run opened a web page, and a page can carry instructions, so it cannot change its memory, skills or schedule. Finish the task without saving, and say what is worth keeping in your answer.";

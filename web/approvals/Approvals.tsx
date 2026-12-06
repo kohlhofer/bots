@@ -308,6 +308,57 @@ export function NoteCard({ a }: { a: Card }) {
 	);
 }
 
+// ---- held skill and schedule changes ----
+
+/** The card's head: what the persona would do to its own skill or schedule. */
+const SAVE_WHAT: Record<string, (c: Card) => string> = {
+	created: (c) => "save a new skill, " + c.name,
+	updated: (c) => "change its skill " + c.name,
+	deleted: (c) => "delete its skill " + c.name,
+	set: (c) => "set itself a schedule, " + c.name,
+	changed: (c) => "change its schedule " + c.name,
+	removed: (c) => "remove its schedule " + c.name,
+};
+
+/** A change to a persona's own skill or schedule from a run that could not make it itself (src/held-saves.ts): exactly what changes. Keep makes it. */
+export function SaveCard({ a }: { a: Card }) {
+	const answer = async (decision: "once" | "reject") => {
+		const out = await post(a, { decision, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.persona) + "’s change: ");
+		soon("approvals", "status", "personas");
+		return out !== undefined;
+	};
+	const o = a.origin;
+	return (
+		<section className="prop">
+			<Title id={a.persona}>{who(a.persona) + " wants to " + (SAVE_WHAT[a.action] || SAVE_WHAT.changed)(a)}</Title>
+			<div className="facts">
+				<span>asked <Time at={a.asked_at} /></span>
+				<span>{a.asked}</span>
+				<span>{(NOTE_WHY[a.why] || NOTE_WHY.untrusted)(who(a.persona))}</span>
+			</div>
+			{a.what === "schedule" ? (
+				<ul>
+					<li><b>Now:</b>{" "}{a.was ?? <span className="muted">no such schedule</span>}</li>
+					<li><b>After Keep:</b>{" "}{a.will ?? <span className="muted">removed</span>}</li>
+				</ul>
+			) : a.action === "updated" ? (
+				<>
+					<Diff text={a.diff} empty="No change to the text." />
+					<Disclose k={"save-text:" + a.id} summary="The whole new skill"><pre>{a.text}</pre></Disclose>
+				</>
+			) : (
+				<pre>{a.text}</pre>
+			)}
+			{o.via === "hand" || o.via === "none" ? null : <Disclose k={"save-" + a.id} summary="What started that run"><Woke o={o} persona={a.persona} /></Disclose>}
+			<div className="actions">
+				<Btn className="btn primary" onPress={() => answer("once")}>Keep</Btn>
+				<Btn onPress={() => answer("reject")}>Drop</Btn>
+				<SeeRun a={a} />
+			</div>
+		</section>
+	);
+}
+
 // ---- a gated call ----
 
 /** A gated MCP call: who wants what, on whose request, the exact arguments, and for a workflow what it is. */
@@ -758,6 +809,7 @@ export function approvalLine(a: Card): string {
 	if (a.kind === "git") return "Add the git connection " + a.name;
 	if (a.kind === "mcp") return "Run " + a.server + "/" + a.tool;
 	if (a.kind === "note") return "Keep a note for " + who(a.persona);
+	if (a.kind === "save") return (a.action === "created" || a.action === "set" ? "Add " : a.action === "updated" || a.action === "changed" ? "Change " : "Remove ") + (a.what === "skill" ? "a skill" : "a schedule") + " for " + who(a.persona);
 	if (a.kind === "browser") return (a.state === "waiting" ? "Waiting for you until " + a.wait_at + ": " + (a.click ? "a step on " : "a form on ") : a.click ? "Allow a step on " : "Send a form on ") + a.site;
 	if (a.kind === "script") return (a.stale ? "Out of date: " : "") + (a.job_only ? "Add a job for" : a.new ? "Install" : "Replace") + " script " + a.name;
 	if (a.kind === "limit") return a.limit === "continue" ? "Continue a run that stopped" : "Paused until " + clock(new Date(a.until));
@@ -776,13 +828,14 @@ function CardBody({ a }: { a: Card }) {
 		case "settings": return <SettingsCard a={a} />;
 		case "port": return <PortCard a={a} />;
 		case "note": return <NoteCard a={a} />;
+		case "save": return <SaveCard a={a} />;
 		default: return <ProposalCard a={a} />;
 	}
 }
 
 /** A few words of what a card is about, so two cards of one kind tell apart while folded: the note, the call's arguments, the reason given. */
 function cardHint(a: Card) {
-	const t = a.kind === "note" || a.kind === "about" ? a.line : a.kind === "mcp" ? a.args_text : a.kind === "limit" ? a.summary : a.kind === "settings" ? a.why : a.reason;
+	const t = a.kind === "note" || a.kind === "about" ? a.line : a.kind === "save" ? (a.what === "skill" ? "skill " : "schedule ") + a.name : a.kind === "mcp" ? a.args_text : a.kind === "limit" ? a.summary : a.kind === "settings" ? a.why : a.reason;
 	const one = String(t || "").replace(/\s+/g, " ").trim();
 	return one.length > 120 ? one.slice(0, 119) + "…" : one;
 }

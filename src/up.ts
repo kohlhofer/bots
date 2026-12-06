@@ -16,6 +16,7 @@ import { listen, type ListenOpts, type Web } from "./web.ts";
 import { copyOf, packageVersion, settleUpdate, takeRollback, type Copy } from "./release.ts";
 import { claimFormat } from "./data-format.ts";
 import { sha256 } from "./text.ts";
+import { keyFileClash, pluginFields } from "./settings-fields.ts";
 
 /** The exit status of a restart that Settings asked for: not 0 and not a failed start's 1, so a log tells them apart, and non-zero so a supervisor that restarts only on failure restarts it too. */
 export const RESTART_STATUS = 75;
@@ -150,6 +151,9 @@ async function startOnce(houseDir: string, house: string, opts: UpOpts, env: Nod
 		};
 		const rt = await Runtime.open({ config, models: houseModels(choice.settings ? config.models : undefined), model: modelRef(choice.settings), modelChoice: choice, probe: probeFor(choice, env), ...(others.size ? { probeOther } : {}), env, ...opts.runtime });
 		if (choice.warn) rt.log(`WARN ${choice.warn}`);
+		// The page and a staged change refuse this; a file that already does it still starts, and says so.
+		const clash = keyFileClash(config, pluginFields(rt.plugins.active));
+		if (clash) rt.log(`WARN ${clash}`);
 		web.attach(rt);
 		rt.start();
 		rt.log(`EVENT listening http://${config.bind}:${config.port}`);

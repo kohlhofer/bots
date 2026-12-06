@@ -91,6 +91,8 @@ export type Task = {
 	board?: string;
 	/** The owner's comments made while a run was already on the task, which that run has not seen: its next task_complete, task_wait or task_review is refused once with them. Old code ignores it. */
 	unseen?: string[];
+	/** Who approved a done task, its persona reviewer or the owner: a reviewer reopens (task_reopen) only what it approved itself. Old code ignores it. */
+	approved?: string;
 };
 
 /** The board every house has: where a task without a `board` is. */
@@ -695,6 +697,7 @@ export class TaskBoard {
 			if (verdict === "approve") {
 				t.state = "done";
 				t.finished = at;
+				t.approved = by;
 				delete t.message;
 				delete t.block;
 				delete t.question;
@@ -765,17 +768,48 @@ export class TaskBoard {
 				if (t.comments.length >= MAX_COMMENTS) return no(409, `task ${t.id} has ${MAX_COMMENTS} comments`);
 				this.comment(t, this.host.owner.id, String(note), at);
 			}
-			t.depends_on = t.depends_on.filter((d) => { const dep = this.read(d); return !!dep && dep.state !== "cancelled"; });
-			t.state = t.depends_on.every((d) => this.read(d)?.state === "done") ? "ready" : "todo";
-			t.tries = 0;
+			this.takeUp(t);
 			t.reviews = 0;
-			delete t.finished;
-			delete t.block;
-			delete t.question;
-			delete t.message;
-			delete t.unseen;
-			delete t.review_lost;
 		});
+	}
+
+	/**
+	 * A persona reviewer sends back a task it approved itself, the note saying what to change: a round of changes after the fact. It counts
+	 * against MAX_REVIEWS as `changes` does and never resets it, so two personas cannot bounce a task this way either; past the cap the task
+	 * blocks for the owner. The owner is told. A cancelled task, or one the owner approved, was his call and stays as it is.
+	 */
+	reviewerReopen(id: string, by: string, note: unknown, op: string): Outcome {
+		return this.act(id, op, (t) => t.reviewer === by, (t, at) => {
+			if (t.state !== "done") return no(409, `task ${t.id} is ${t.state}, not done`);
+			if (t.approved !== by) return no(409, `you did not approve task ${t.id}; ask ${this.host.owner.name} to reopen it`);
+			const bad = badText("note", note);
+			if (bad) return no(400, bad);
+			if (t.comments.length >= MAX_COMMENTS) return no(409, `task ${t.id} has ${MAX_COMMENTS} comments`);
+			this.comment(t, by, String(note), at, op);
+			t.reviews += 1;
+			if (t.reviews >= MAX_REVIEWS) {
+				delete t.finished;
+				delete t.approved;
+				this.setBlocked(t, "reviews", undefined, `${by} reopened task ${t.id} ${JSON.stringify(t.title)}, which makes ${t.reviews} rounds of changes, and it is blocked. Decide on the Board.`);
+				return;
+			}
+			this.takeUp(t);
+			this.notify(t, `${by} reopened task ${t.id} ${JSON.stringify(t.title)} for ${t.assignee}, saying:\n\n${quote(String(note))}`);
+		});
+	}
+
+	/** A done or cancelled task back to ready (todo while a task it depends on is unfinished; a cancelled or deleted one is dropped) with fresh tries. */
+	private takeUp(t: Task): void {
+		t.depends_on = t.depends_on.filter((d) => { const dep = this.read(d); return !!dep && dep.state !== "cancelled"; });
+		t.state = t.depends_on.every((d) => this.read(d)?.state === "done") ? "ready" : "todo";
+		t.tries = 0;
+		delete t.finished;
+		delete t.approved;
+		delete t.block;
+		delete t.question;
+		delete t.message;
+		delete t.unseen;
+		delete t.review_lost;
 	}
 
 	/**

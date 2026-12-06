@@ -39,8 +39,8 @@ test("every kind the runtime answers has its own name and ids no other kind clai
 	const { rt } = await openRuntime(makeHouse({ kb: persona("KB.") }));
 	try {
 		const kinds = (rt as unknown as { cardKinds(): CardKind[] }).cardKinds();
-		assert.deepEqual(kinds.map((k) => k.kind), ["script", "persona", "mcp", "browser", "about", "app", "settings", "git", "port", "limit", "note"]);
-		const sample = { script: "script", persona: "prop", mcp: "mcp", browser: "browser", about: "about", app: "app", settings: "set", git: "git", port: "port", limit: "limit", note: "note" } as Record<string, string>;
+		assert.deepEqual(kinds.map((k) => k.kind), ["script", "persona", "mcp", "browser", "about", "app", "settings", "git", "port", "limit", "note", "save"]);
+		const sample = { script: "script", persona: "prop", mcp: "mcp", browser: "browser", about: "about", app: "app", settings: "set", git: "git", port: "port", limit: "limit", note: "note", save: "save" } as Record<string, string>;
 		for (const k of kinds) assert.deepEqual(kinds.filter((o) => o.id.test(`${sample[k.kind]}_01ARZ3NDEKTSV4RRFFQ69G5FAV`)).map((o) => o.kind), [k.kind]);
 		assert.deepEqual(await rt.answerApproval("nope_01ARZ3NDEKTSV4RRFFQ69G5FAV", { decision: "reject" }), { status: 404, body: { error: "no pending approval nope_01ARZ3NDEKTSV4RRFFQ69G5FAV" } });
 		assert.equal((await rt.answerApproval("port_01ARZ3NDEKTSV4RRFFQ69G5FAV", { decision: "maybe" })).status, 400);

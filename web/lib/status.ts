@@ -129,7 +129,7 @@ export function firstLine(s: string | null | undefined) { return (s || "").split
 export const plural = (n: number, one: string, many?: string) => n + " " + (n === 1 ? one : many || one + "s");
 const KIND: Record<string, string> = { goal: "goal", question: "asks you", notice: "notice", "worker-report": "worker report", "build-report": "build report", "workspace-job": "background command", schedule: "schedule", feedback: "feedback", job: "script output", voice: "asked by voice" };
 /** What kind of message it is, in a few words, or nothing: a request an agent passed on over MCP names the agent. */
-export const kindLabel = (m: Message & { voice?: { agent?: unknown } }) => (m.kind === "voice" && m.voice && typeof m.voice.agent === "string" ? "asked by " + m.voice.agent : m.agent_thread && m.kind === "message" ? "for " + m.agent_thread : KIND[m.kind ?? ""]);
+export const kindLabel = (m: Message & { voice?: { agent?: unknown } }) => ((m.kind === "voice" || m.kind === "relay") && m.voice && typeof m.voice.agent === "string" ? "asked by " + m.voice.agent : m.agent_thread && m.kind === "message" ? "for " + m.agent_thread : KIND[m.kind ?? ""]);
 /** What counts as waiting on the owner: a browser card already sent waits for a persona, not the owner. */
 export function needsApproval(a: { kind?: string; state?: string }) { return !(a.kind === "browser" && a.state !== "waiting" && a.state !== "later"); }
 /** A count of tokens as the bar shows it: 12k. */

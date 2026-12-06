@@ -81,6 +81,41 @@ export function settingProblem(f: PluginSetting, v: unknown, personas: readonly 
 	return undefined;
 }
 
+/**
+ * A sentence when two settings of `cfg` name one key file in ~/.config/bots and its key would go to another server, else undefined. Models may
+ * share one (the entries of one provider do); a plugin's key_file may not be a model's, unless the plugin reaches that model's server (no server
+ * of its own is the house model's), nor another plugin's. Otherwise approving a changed file name would send one service's key to another.
+ */
+export function keyFileClash(cfg: Pick<Config, "model" | "models" | "extra">, plugged: readonly PluginField[]): string | undefined {
+	const at = (f: PluginField): unknown => f.path.reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), cfg.extra ?? {});
+	const root = (u: string) => {
+		try {
+			const url = new URL(u.trim());
+			return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+		} catch {
+			return u.trim();
+		}
+	};
+	const named = new Map<string, string>();
+	for (const f of plugged.filter((x) => x.kind === "key_file")) {
+		const v = at(f);
+		if (typeof v !== "string" || !v.trim()) continue;
+		const file = v.trim();
+		const s = plugged.find((x) => x.kind === "server" && x.plugin === f.plugin);
+		const own = s ? at(s) : undefined;
+		const server = typeof own === "string" && own.trim() ? own : cfg.model?.baseUrl;
+		const models = cfg.models.filter((m) => m.keyFile === file);
+		if (models.length) {
+			if (server !== undefined && models.some((m) => root(m.baseUrl) === root(server))) continue;
+			return `${f.id} and ${cfg.models.length > 1 ? `the model ${models[0].name}` : "the model"} both name the key file ${file}, so its key would go to two servers. A key file holds one server's key: save each one's key in a file of its own.`;
+		}
+		const other = named.get(file);
+		if (other) return `${f.id} and ${other} both name the key file ${file}. A key file holds one server's key: save each one's key in a file of its own.`;
+		named.set(file, f.id);
+	}
+	return undefined;
+}
+
 /** The keys of a model entry the page writes whatever its provider; a provider's own are its `fields`. */
 export const CORE_PAGE_MODEL_KEYS = ["id", "thinking", "context_window", "max_tokens", "images"] as const;
 /** Every key of a model entry the page may write, in the order it lists them: the server's keys of every provider, then the core's. */

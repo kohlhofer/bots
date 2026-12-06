@@ -445,6 +445,40 @@ describe("held notes", () => {
 	});
 });
 
+describe("held skill and schedule changes", () => {
+	const save = (over: Record<string, Any> = {}) => ({ kind: "save", id: "save_01J00000000000000000000000", persona: "frontdesk", run: "r1", what: "skill", name: "digest", action: "updated", why: "untrusted", asked: "Scheduled.", origin: { from: "bots", hop: 0, quote: "q", via: "schedule" }, hash: "hs1", asked_at: "2026-11-26T09:00:00+01:00", text: "---\nsummary: s\n---\n1. new step\n", diff: "@@ -1 +1 @@\n-1. old step\n+1. new step\n", ...over });
+
+	test("a held skill change shows its diff, why it was held and who asked; Keep sends its hash, Drop sends none; Home's line names it", async () => {
+		const p = await page();
+		const card = save();
+		const row = await rowOf(p, card);
+		const text = words(row);
+		expect(text).toMatch(/frontdesk wants to change its skill digest/);
+		expect(text).toMatch(/-1\. old step/);
+		expect(text).toMatch(/\+1\. new step/);
+		expect(text).toMatch(/You did not start that run alone\./);
+		expect(p.ap.approvalLine(card as Any)).toBe("Change a skill for frontdesk");
+		expect(buttonsOf(row)).toEqual(["Keep", "Drop"]);
+		p.s.on("POST", "/api/approvals/save_01J00000000000000000000000", () => ({ ok: true }));
+		await press(button(row, "Keep"));
+		await press(button(p.cards()[0], "Drop"));
+		expect(posts(p.s).map((c: Any) => c.body)).toEqual([{ decision: "once", hash: "hs1" }, { decision: "reject" }]);
+	});
+
+	test("a held schedule change shows the entry now and after Keep, and a new one says there is none yet", async () => {
+		const p = await page();
+		const changed = save({ what: "schedule", name: "daily", action: "changed", was: "recurring, cron 0 9 * * *: the morning round", will: "recurring, cron 0 7 * * *: the morning round", why: "tainted", text: undefined, diff: undefined });
+		const text = words(await rowOf(p, changed));
+		expect(text).toMatch(/frontdesk wants to change its schedule daily/);
+		expect(text).toMatch(/Now: recurring, cron 0 9 \* \* \*: the morning round/);
+		expect(text).toMatch(/After Keep: recurring, cron 0 7 \* \* \*: the morning round/);
+		expect(text).toMatch(/frontdesk had read text from outside in that run\./);
+		const added = save({ id: "save_01J00000000000000000000001", what: "schedule", name: "weekly", action: "set", was: null, will: "recurring, cron 0 9 * * 1: the digest" });
+		expect(words(await rowOf(p, added))).toMatch(/Now: no such schedule/);
+		expect(p.ap.approvalLine(added as Any)).toBe("Add a schedule for frontdesk");
+	});
+});
+
 describe("a script card", () => {
 	const script = (over: Record<string, Any> = {}) => ({ kind: "script", id: "script_01J00000000000000000000000", persona: "ops", run: "r1", name: "backup.sh", new: true, job_only: false, job: null, jobs_using: [], mentioned_by: [], content: "#!/bin/sh\necho hi\n", lines: 2, bytes: 18, sha256: "ab".repeat(32), why: "nightly backup", asked: "You asked.", origin: { from: "alex", hop: 0, quote: "q" }, hash: "hs", asked_at: "2026-11-26T09:00:00+01:00", ...over });
 	/** IntersectionObserver as the page would see it: the test says when the end of the script comes on screen. */

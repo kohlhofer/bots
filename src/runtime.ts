@@ -80,6 +80,7 @@ import { describeAttachment, MAX_INPUT_IMAGES, sweepUploads, VIEWABLE, workFile 
 import { workImage } from "./images.ts";
 import { alexDue, alexFireId, CATCH_UP_MS, due, fireId, forgetNoticed, loadOwn, noticeNewSchedules, writeAlexFire, writeFire, type Own } from "./own-schedule.ts";
 import { noteKind } from "./notes.ts";
+import { saveKind } from "./held-saves.ts";
 import { grantJson, readGrants, readUses, recentUses, revokeGrant } from "./grants.ts";
 import { inverseOf, readUndone, UNDO_FAILED, UNDO_STARTED, UNDO_WENT } from "./undo.ts";
 import { recordDecision, writeDecision } from "./decisions.ts";
@@ -121,7 +122,7 @@ import { processLog } from "./log.ts";
 import { CONTEXT_FULL, CONTEXT_PARTIAL, REPORTED, pluginRuns, reportedFailure, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, readRecord as readRunRecord, recordDate, recordPath, senderTail, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
 import { compactionMarker, toTranscript, type TxMessage } from "./transcript.ts";
 import { botsExtension, reservedNames } from "./tools/index.ts";
-import { claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginSpecs, startRefusal, unloadedRefusal, type Installed, type PluginLoad } from "./plugin.ts";
+import { claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginSpecs, readBundledHeaders, startRefusal, unloadedRefusal, type Installed, type PluginLoad } from "./plugin.ts";
 import type { PluginPersonaState, PluginWaiting, ServiceEnv } from "./plugin-api.ts";
 import { clearPluginPaths, setPluginPaths, shellPathProblem, within } from "./shell-box.ts";
 import { Houses } from "./plugin-house.ts";
@@ -788,6 +789,7 @@ export class Runtime {
 			memoryChanged: (c) => this.bus.emitBots("memory.changed", c.persona, c.run ?? null, { id: c.id, review: c.review === true, shrink: c.shrink === true, ...(c.action === "archived" ? { archived: true } : {}) }),
 			cardAdded: (c) => this.cardAdded("mcp", c),
 			noteAdded: (c) => this.cardAdded("note", c),
+			saveAdded: (c) => this.cardAdded("save", c),
 			aboutAdded: (c) => this.cardAdded("about", c),
 			scriptCardAdded: (c) => this.cardAdded("script", c),
 		});
@@ -803,6 +805,8 @@ export class Runtime {
 	/** Opens the storage and picks up whatever the last process left. Does not start the loops: call start(). */
 	static async open(opts: RuntimeOptions): Promise<Runtime> {
 		const plugins = opts.plugins ?? (await loadPlugins(pluginSpecs(opts.config), opts.config.house));
+		// Before anything reads a message: an old header is read as its plugin's message while the plugin is off too.
+		await readBundledHeaders(opts.log ?? processLog());
 		const rt = new Runtime({ ...opts, plugins });
 		await rt.init();
 		return rt;
@@ -3543,7 +3547,8 @@ export class Runtime {
 		const settings = settingsCardKind({ ...this.settingsAnswerEnv(), name });
 		const limit = limitKind({ house: this.house, name, view: (c) => this.limitView(c), answer: (id, decision) => this.answerLimit(id, decision) });
 		const note = noteKind({ house: this.house, now: this.now, log: this.log, name, changed: (c) => emit("approval.removed", c.persona, c.run || null, { id: c.id }), archive: (p) => this.archiveMemory(p, "keep") });
-		this.kinds = [this.scriptCards.kind(), this.proposals.kind(), this.mcpCards.kind(), this.browserCards.kind(), aboutCardKind(this.aboutEnv()), app, settings, git, port, limit, note];
+		const save = saveKind({ house: this.house, now: this.now, log: this.log, name, changed: (c) => emit("approval.removed", c.persona, c.run || null, { id: c.id }), skillChanged: (c) => this.skillChanged(c) });
+		this.kinds = [this.scriptCards.kind(), this.proposals.kind(), this.mcpCards.kind(), this.browserCards.kind(), aboutCardKind(this.aboutEnv()), app, settings, git, port, limit, note, save];
 		return this.kinds;
 	}
 

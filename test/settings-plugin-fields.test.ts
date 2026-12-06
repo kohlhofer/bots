@@ -4,7 +4,8 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { test } from "node:test";
 import { readCandidate } from "../src/config-apply.ts";
-import { changeLabels, changedKeys, deepKeys, pageKey, pluginFields } from "../src/settings-fields.ts";
+import { changeLabels, changedKeys, deepKeys, keyFileClash, pageKey, pluginFields } from "../src/settings-fields.ts";
+import { parseConfig } from "../src/config.ts";
 import { loadPlugins } from "../src/plugin.ts";
 import { FIXTURES, rig } from "./settings-rig.ts";
 import { makeHouse, persona, TASKS_DIR } from "./helpers.ts";
@@ -173,4 +174,40 @@ test("a plugin turned off is not offered, and one already loaded is shown as on"
 	} finally {
 		await off.close();
 	}
+});
+
+test("a key file holds one server's key: the page refuses a model and a plugin, or two plugins, sharing one for two servers", async () => {
+	const r = await rig({ yaml: MODEL.replace("id: m\n", "id: m\n  key_file: house_key\n"), plugins: [], personas: { ops: persona("Ops.", "") } });
+	try {
+		const on = await change(r, { "embeddings.id": "e", "embeddings.base_url": "https://emb.example.com/v1", "embeddings.key_file": "emb_key" });
+		assert.equal(on.status, 200, JSON.stringify(on.body));
+		// The model pointed at the plugin's key and another server: the key would leave for that server.
+		const steal = await r.call("POST", "/api/settings/model", { block: { base_url: "https://elsewhere.example/v1", id: "m", key_file: "emb_key" } });
+		assert.equal(steal.status, 400);
+		assert.match(steal.body.error, /^Not saved: embeddings\.key_file and the model both name the key file emb_key, so its key would go to two servers\./);
+		const reuse = await change(r, { "embeddings.key_file": "house_key" });
+		assert.equal(reuse.status, 400);
+		assert.match(reuse.body.error, /embeddings\.key_file and the model both name the key file house_key/);
+		const twice = await change(r, { "voice.id": "rt", "voice.persona": "ops", "voice.base_url": "https://voice.example.com/v1", "voice.key_file": "emb_key" });
+		assert.equal(twice.status, 400);
+		assert.match(twice.body.error, /(voice|embeddings)\.key_file and (voice|embeddings)\.key_file both name the key file emb_key/);
+		assert.match(readCandidate(r.root)!.text, /key_file: "?emb_key"?\n/, "the staged file is as it was");
+		assert.doesNotMatch(readCandidate(r.root)!.text, /elsewhere/);
+	} finally {
+		await r.close();
+	}
+});
+
+test("a plugin may name the model's key file for the model's own server, and models may share a key", async () => {
+	const r = await rig({ yaml: MODEL.replace("id: m\n", "id: m\n  key_file: house_key\n"), plugins: [] });
+	try {
+		const same = await change(r, { "embeddings.id": "e", "embeddings.base_url": "http://127.0.0.1:1234/v1/", "embeddings.key_file": "house_key" });
+		assert.equal(same.status, 200, JSON.stringify(same.body));
+		const none = await change(r, { "embeddings.base_url": null });
+		assert.equal(none.status, 200, JSON.stringify(none.body));
+	} finally {
+		await r.close();
+	}
+	const two = parseConfig("models:\n  - name: a\n    base_url: https://one.example/v1\n    id: m\n    key_file: shared\n  - name: b\n    base_url: https://two.example/v1\n    id: n\n    key_file: shared\ndefault_model: a\n", "/tmp/h", {});
+	assert.equal(keyFileClash(two, []), undefined);
 });

@@ -304,13 +304,13 @@ test("a proposal that grants connection operations lists each as a read or a wri
 	const w = check("dev", doc("{github: [get_issue, create_issue]}"), "r", base, { connections });
 	assert.deepEqual(w, [
 		"gives dev the connection github (GitHub REST): reads get_issue; writes create_issue, which need your approval unless you start a fresh-session run. The credential stays with the house",
-		"holding a write grant, dev cannot save skills in a run you did not start, and its memory notes there wait for your Keep",
+		"holding a write grant, dev waits for your Keep for its memory notes, skills and schedule changes from a run you did not start",
 	]);
 	// Only what is new is named, and an unchanged grant adds no line.
 	const more = check("dev", doc("{github: [get_issue, create_issue]}"), "r", doc("{github: [get_issue]}"), { connections });
 	assert.deepEqual(
 		more,
-		["gives dev the connection github (GitHub REST): writes create_issue, which need your approval unless you start a fresh-session run. The credential stays with the house", "holding a write grant, dev cannot save skills in a run you did not start, and its memory notes there wait for your Keep"],
+		["gives dev the connection github (GitHub REST): writes create_issue, which need your approval unless you start a fresh-session run. The credential stays with the house", "holding a write grant, dev waits for your Keep for its memory notes, skills and schedule changes from a run you did not start"],
 		"a read-only grant before did not hold a gated tool: this is the first write",
 	);
 	assert.deepEqual(check("dev", doc("{github: [get_issue]}").replace("You code.", "You code well."), "r", doc("{github: [get_issue]}"), { connections }), []);

@@ -14,7 +14,7 @@ import { formatDuration, parseConfig, readConfigText, resolveSpec, type Config }
 import { fingerprint, foldersOf, offers, resolveChoice, specFor, stableDir, type Folders } from "./plugin-folder.ts";
 import { tilde } from "./settings.ts";
 import { escapeControls, sha256 } from "./text.ts";
-import { limitValue, changeLabels, changeOps, changedKeys, CORE_PAGE_MODEL_KEYS, deepKeys, LIMITS, modelOps, pageKey, SWITCH_DROPS, switchOps, type ModelAt, type PluginField } from "./settings-fields.ts";
+import { limitValue, changeLabels, changeOps, changedKeys, CORE_PAGE_MODEL_KEYS, deepKeys, keyFileClash, LIMITS, modelOps, pageKey, SWITCH_DROPS, switchOps, type ModelAt, type PluginField } from "./settings-fields.ts";
 import { DEFAULT_KIND, PROVIDER_DIRS, providerFor, providers } from "./providers.ts";
 import { catalogModels } from "./catalog.ts";
 import { readSignIn, realLogin, signInFile, SignIns } from "./signin.ts";
@@ -257,6 +257,8 @@ export function settingsWrites(h: Helpers) {
 			const model = resolveModel(cfg);
 			// A start only warns about this; the page that wrote the file refuses it, and so does the route that applies it.
 			if (model.settings && keyOverPlainHttp(model.settings)) return `${KEY_OVER_HTTP}`;
+			const clash = keyFileClash(cfg, plugged(r));
+			if (clash) return clash.replace(/\.$/, "");
 		} catch (err) {
 			return plain((err as Error).message);
 		}
@@ -387,6 +389,8 @@ export function settingsWrites(h: Helpers) {
 		}
 		const model = resolveModel(cfg);
 		if (model.settings && keyOverPlainHttp(model.settings)) return { status: 400, body: { error: `Not saved: ${KEY_OVER_HTTP}. Use an https address, or leave the key file out.` } };
+		const clash = keyFileClash(cfg, plugged(r));
+		if (clash) return { status: 400, body: { error: `Not saved: ${clash}` } };
 		const same = JSON.stringify(cfg.plugins ?? null) === JSON.stringify(r.config.plugins ?? null) && JSON.stringify(cfg.pluginsOff ?? null) === JSON.stringify(r.config.pluginsOff ?? null);
 		const refused = same ? (startRefusal(cfg, r.personas.personas, r.plugins.catalog, CORE_OPT_INS) ?? claimsOf(cfg, r)) : undefined;
 		if (refused) return { status: 400, body: { error: refused } };

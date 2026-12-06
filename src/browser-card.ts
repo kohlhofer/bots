@@ -18,7 +18,7 @@
 // that run ends, when he takes it back, or 24 hours after he sent it if that run never started.
 import fs from "node:fs";
 import path from "node:path";
-import { askedLine, canonical } from "./approval.ts";
+import { askedLine, canonical, readCardFile } from "./approval.ts";
 import { readCommits } from "./browser-commits.ts";
 import { siteDomain } from "./site.ts";
 import { viaOutcome, type Origin } from "./gate.ts";
@@ -402,7 +402,8 @@ export function isCard(c: unknown): c is BrowserCard {
 	return true;
 }
 
-function readDir(dir: string, since?: number, bad?: (name: string) => void): BrowserCard[] {
+/** The cards of a folder: a file that does not parse is moved aside and one that is not a card skipped, each told once (readCardFile). */
+function readDir(dir: string, since?: number): BrowserCard[] {
 	let names: string[] = [];
 	try {
 		names = fs.readdirSync(dir);
@@ -413,13 +414,8 @@ function readDir(dir: string, since?: number, bad?: (name: string) => void): Bro
 	for (const n of names.sort()) {
 		if (n.startsWith(".") || !n.endsWith(".json") || !CARD_ID.test(n.slice(0, -5))) continue;
 		if (since !== undefined && ulidMs(n) < since) continue;
-		try {
-			const c = JSON.parse(fs.readFileSync(path.join(dir, n), "utf8")) as unknown;
-			if (isCard(c) && c.id === n.slice(0, -5)) out.push(c);
-			else bad?.(n);
-			} catch {
-			bad?.(n);
-			}
+		const c = readCardFile(path.join(dir, n), n.slice(0, -5), isCard, "a browser card");
+		if (c) out.push(c);
 	}
 	return out;
 }
@@ -470,19 +466,9 @@ export class BrowserCards {
 	/** Live waits of this process: the card's id, the run holding its page, and what ends the wait. */
 	protected waiters = new Map<string, { run: string; end(how: WaitEnd): void }>();
 	protected env: CardsEnv;
-/** Files already reported as not cards: the sweep reads the folder every 2 seconds, and says it once. */
-private reported = new Set<string>();
-constructor(env: CardsEnv) {
-this.env = env;
-}
-private readDir(dir: string, since?: number): BrowserCard[] {
-return readDir(dir, since, (n) => {
-	const key = path.join(dir, n);
-	if (this.reported.has(key)) return;
-	this.reported.add(key);
-	this.env.log(`WARN browser card ${n} is not a card (a field is missing or of the wrong type) and is skipped`);
-});
-}
+	constructor(env: CardsEnv) {
+		this.env = env;
+	}
 
 	/** Whether a card of this persona can still be sent: the persona is there and holds the browser. */
 	canSend(persona: string): boolean {
@@ -491,16 +477,14 @@ return readDir(dir, since, (n) => {
 	pending(): BrowserCard[] {
 		const d = dirs(this.env.house);
 		// done/ is authoritative: a pending file left beside its end (a crash while moving it) is removed.
-		return dropAnswered(this.readDir(d.pending), d);
+		return dropAnswered(readDir(d.pending), d);
 	}
 	/** A card by id: pending, else done. */
 	read(id: string): { card: BrowserCard; done: boolean } | undefined {
 		if (!CARD_ID.test(id)) return undefined;
 		for (const [dir, done] of [[dirs(this.env.house).done, true], [dirs(this.env.house).pending, false]] as const) {
-			try {
-				const card = JSON.parse(fs.readFileSync(path.join(dir, `${id}.json`), "utf8")) as unknown;
-				if (isCard(card) && card.id === id) return { card, done };
-				} catch {}
+			const card = readCardFile(path.join(dir, `${id}.json`), id, isCard, "a browser card");
+			if (card) return { card, done };
 		}
 		return undefined;
 	}
@@ -517,7 +501,7 @@ return readDir(dir, since, (n) => {
 	private recent(persona: string): BrowserCard[] {
 		const since = this.env.now() - 24 * 60 * 60_000;
 		const { pending, done } = dirs(this.env.house);
-		return [...this.readDir(pending), ...this.readDir(done, since)].filter((c) => c.persona === persona);
+		return [...readDir(pending), ...readDir(done, since)].filter((c) => c.persona === persona);
 	}
 	count(): number {
 		return this.pending().filter((c) => c.state === "waiting" || c.state === "later").length;
@@ -547,7 +531,7 @@ return readDir(dir, since, (n) => {
 	/** The newest answer of his to a card of this persona, epoch ms: by when he answered, not by how old the card is. */
 	answeredAt(persona: string): number | undefined {
 	const { pending, done } = dirs(this.env.house);
-	return [...this.readDir(pending), ...this.readDir(done)].filter((c) => c.persona === persona).reduce<number | undefined>((m, c) => (c.answered_ms !== undefined && (m === undefined || c.answered_ms > m) ? c.answered_ms : m), undefined);
+	return [...readDir(pending), ...readDir(done)].filter((c) => c.persona === persona).reduce<number | undefined>((m, c) => (c.answered_ms !== undefined && (m === undefined || c.answered_ms > m) ? c.answered_ms : m), undefined);
 	}
 	/** A run woken by his Allow: its batch holds the wake message of a card he allowed for this persona, which is still allowed for later. */
 	wokenBy(persona: string, messages: readonly string[]): BrowserCard | undefined {

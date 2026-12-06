@@ -20,7 +20,7 @@ export type Spend = { today: SpendLine; month: SpendLine };
 export type PersonaFull = Persona & { description?: string; warnings: string[]; schedule_errors?: string[]; runs_last_hour?: number; goal?: Goal | null; session?: { mode?: string; compacting?: boolean; upkeep?: { action?: string } | null; tokens?: number | null; window?: number | null; compact_at?: number | null } | null };
 export type Task = { id: string; title: string | null; verb: string; what: string; href?: string; label?: string };
 
-export type Approval = { id: string; kind: string; persona: string; asked_at: string; asked?: string; summary?: string; line?: string; reason?: string; run?: string; state?: string };
+export type Approval = { id: string; kind: string; persona: string; asked_at: string; asked?: string; summary?: string; line?: string; reason?: string; what?: string; name?: string; run?: string; state?: string };
 export type SurfaceRow = { id: string; persona: string; kind: string; created: string; title: string; message?: string; origin?: { browsed?: boolean; tainted?: boolean; by?: string } };
 
 type SentIn = { run: string; date: string };
