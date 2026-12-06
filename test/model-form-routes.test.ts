@@ -94,3 +94,21 @@ test("listModels reads ids, context and tool support, sorts them, sends the key 
 	assert.match((await listModels(base, "missing", env) as { why: string }).why, /missing or empty: paste the key first/);
 	assert.match((await listModels("http://127.0.0.1:9/v1", undefined, env) as { why: string }).why, /not reachable|did not answer/);
 });
+
+test("reads (List models, finding servers, a sign-in's status) leave the thirty changes in ten minutes alone; writes still stop at thirty", async () => {
+	const r = await rig({ hooks: { listModels: async () => ({ ok: true, models: [] }), detectFetch: (async () => new Response("{}", { status: 404 })) as typeof fetch } });
+	try {
+		for (let i = 0; i < 40; i++) {
+			assert.equal((await r.call("POST", "/api/settings/model/list", { base_url: "http://127.0.0.1:1234/v1", key_file: null })).status, 200, `list ${i}`);
+			assert.equal((await r.call("POST", "/api/settings/model/detect", {})).status, 200, `detect ${i}`);
+			assert.equal((await r.call("POST", "/api/settings/model/signin", { kind: "chatgpt", action: "status" })).status, 200, `status ${i}`);
+		}
+		for (let i = 0; i < 30; i++) assert.equal((await r.call("POST", "/api/settings/model/key", { file: "k", key: `k${i}` })).status, 200, `write ${i}`);
+		const over = await r.call("POST", "/api/settings/model/key", { file: "k", key: "k" });
+		assert.equal(over.status, 429);
+		assert.match(over.body.error, /Too many changes/);
+		assert.equal((await r.call("POST", "/api/settings/model/list", { base_url: "http://127.0.0.1:1234/v1", key_file: null })).status, 200, "a read still answers");
+	} finally {
+		await r.close();
+	}
+});

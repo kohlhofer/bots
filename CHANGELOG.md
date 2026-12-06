@@ -2,6 +2,10 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.14
+
+- Setting up a model no longer runs into "Too many changes in ten minutes. Try again later." List models, finding the model servers on this computer and waiting for Sign in with ChatGPT used to count as changes; now only saving does.
+
 ## 0.7.13
 
 A fix release from a survey of the places where bots keeps state without naming it: runs, cards, workspaces, voice, the page and the app.

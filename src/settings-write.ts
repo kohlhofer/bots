@@ -45,6 +45,8 @@ const BODY_MAX = 64 * 1024;
 const READ_MS = 10_000;
 const WINDOW_MS = 10 * 60_000;
 const MAX_WRITES = 30;
+/** Calls that only read (List models, finding local servers, a sign-in's status) have their own budget and skip the lock: the page polls a sign-in every two seconds. */
+const MAX_READS = 600;
 /** After the answer is sent, so it reaches the browser before the web server closes every connection. */
 const FLUSH_MS = 300;
 const CHECK_MS = 45_000;
@@ -156,6 +158,7 @@ export function settingsWrites(h: Helpers) {
 	let writing = false;
 	let restarting = false;
 	const at: number[] = [];
+	const readAt: number[] = [];
 	const startSha = hooks.startSha ?? currentSha(config.house);
 	// Read once: what supervises this process does not change while it runs, and the check on a Mac runs a program. An answer of "unknown" is only
 	// remembered for a minute (the page reads it on every load), and the restart route asks again when it is the one that is remembered.
@@ -168,9 +171,10 @@ export function settingsWrites(h: Helpers) {
 
 	/**
 	 * The guards every write shares, in order, then the handler with the parsed body. The handler's answer is `{status, body}`. Returns after the
-	 * answer is sent. 403 comes before anything that reads the request, as on the Apps routes.
+	 * answer is sent. 403 comes before anything that reads the request, as on the Apps routes. A body `reads` says changes nothing counts against
+	 * MAX_READS instead of MAX_WRITES and does not wait for the lock.
 	 */
-	async function guarded(r: SettingsHost, req: http.IncomingMessage, res: Res, keys: string[], run: (body: Body) => Promise<{ status: number; body: unknown }>): Promise<void> {
+	async function guarded(r: SettingsHost, req: http.IncomingMessage, res: Res, keys: string[], run: (body: Body) => Promise<{ status: number; body: unknown }>, reads?: (body: Body) => boolean): Promise<void> {
 		const reply = (status: number, body: unknown) => json(res, status, body, { "cache-control": "no-store" });
 		const refuse = (status: number, message: string, extra: Body = {}) => reply(status, { error: message, ...extra });
 		if (!fromOwnerDevice(config, req)) return refuse(403, `Settings are changed on the computer bots runs on, or from your own devices through Tailscale Serve. Open http://127.0.0.1:${config.port}/#/settings there.`);
@@ -181,6 +185,13 @@ export function settingsWrites(h: Helpers) {
 		const extra = got.filter((k) => !keys.includes(k));
 		if (extra.length) return refuse(400, `The body takes ${keys.map((k) => `"${k}"`).join(", ")}, not ${extra.map((k) => `"${k.slice(0, 40)}"`).join(", ")}.`);
 		const now = r.now();
+		if (reads?.(body)) {
+			while (readAt.length && readAt[0] <= now - WINDOW_MS) readAt.shift();
+			if (readAt.length >= MAX_READS) return refuse(429, "Too many requests in ten minutes. Try again later.");
+			readAt.push(now);
+			const out = await run(body);
+			return reply(out.status, out.body);
+		}
 		while (at.length && at[0] <= now - WINDOW_MS) at.shift();
 		if (writing || restarting || at.length >= MAX_WRITES) return refuse(429, writing || restarting ? "Another change is on its way. Try again in a moment." : "Too many changes in ten minutes. Try again later.");
 		writing = true;
@@ -828,7 +839,7 @@ export function settingsWrites(h: Helpers) {
 				if (keyOverPlainHttp({ baseUrl: base, keyFile })) return { status: 400, body: { error: KEY_OVER_HTTP } };
 				const out = await (hooks.listModels ?? listModels)(base, keyFile, { ...process.env, HOME: home });
 				return out.ok ? { status: 200, body: { models: out.models } } : { status: 409, body: { error: `Could not list the models: ${out.why}.` } };
-			});
+			}, () => true);
 			return true;
 		}
 		// POST /api/settings/model/signin {kind, action: "start" | "status" | "code" | "cancel" | "out", code?}: a provider's sign-in (Sign in with
@@ -858,7 +869,7 @@ export function settingsWrites(h: Helpers) {
 					default:
 						return { status: 400, body: { error: 'action must be "start", "status", "code", "cancel" or "out".' } };
 				}
-			});
+			}, (b) => b.action === "status");
 			return true;
 		}
 		// POST /api/settings/model/detect {}: which of the usual local model servers answer on this computer, and how many models each lists.
@@ -878,7 +889,7 @@ export function settingsWrites(h: Helpers) {
 					}),
 				);
 				return { status: 200, body: { found: found.filter(Boolean) } };
-			});
+			}, () => true);
 			return true;
 		}
 		if (route === "/api/settings/plugins/look") {
