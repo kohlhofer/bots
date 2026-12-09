@@ -81,12 +81,21 @@ export function settingProblem(f: PluginSetting, v: unknown, personas: readonly 
 	return undefined;
 }
 
+type KeyCfg = Pick<Config, "model" | "models" | "extra">;
+
 /**
  * A sentence when two settings of `cfg` name one key file in ~/.config/bots and its key would go to another server, else undefined. Models may
  * share one (the entries of one provider do); a plugin's key_file may not be a model's, unless the plugin reaches that model's server (no server
  * of its own is the house model's), nor another plugin's. Otherwise approving a changed file name would send one service's key to another.
+ * With `before` (bots.yaml as it is), a clash `before` already had, the same file between the same settings and servers, is let through: the
+ * change sends the key nowhere new, and a file written before this check existed must not block every other change from the page.
  */
-export function keyFileClash(cfg: Pick<Config, "model" | "models" | "extra">, plugged: readonly PluginField[]): string | undefined {
+export function keyFileClash(cfg: KeyCfg, plugged: readonly PluginField[], before?: KeyCfg): string | undefined {
+	const had = before ? new Set(clashes(before, plugged).map((c) => c.key)) : new Set<string>();
+	return clashes(cfg, plugged).find((c) => !had.has(c.key))?.said;
+}
+
+function clashes(cfg: KeyCfg, plugged: readonly PluginField[]): { key: string; said: string }[] {
 	const at = (f: PluginField): unknown => f.path.reduce<unknown>((o, k) => (o && typeof o === "object" ? (o as Record<string, unknown>)[k] : undefined), cfg.extra ?? {});
 	const root = (u: string) => {
 		try {
@@ -96,7 +105,8 @@ export function keyFileClash(cfg: Pick<Config, "model" | "models" | "extra">, pl
 			return u.trim();
 		}
 	};
-	const named = new Map<string, string>();
+	const out: { key: string; said: string }[] = [];
+	const named = new Map<string, { id: string; server: string }>();
 	for (const f of plugged.filter((x) => x.kind === "key_file")) {
 		const v = at(f);
 		if (typeof v !== "string" || !v.trim()) continue;
@@ -107,13 +117,19 @@ export function keyFileClash(cfg: Pick<Config, "model" | "models" | "extra">, pl
 		const models = cfg.models.filter((m) => m.keyFile === file);
 		if (models.length) {
 			if (server !== undefined && models.some((m) => root(m.baseUrl) === root(server))) continue;
-			return `${f.id} and ${cfg.models.length > 1 ? `the model ${models[0].name}` : "the model"} both name the key file ${file}, so its key would go to two servers. A key file holds one server's key: save each one's key in a file of its own.`;
+			const roots = [...new Set(models.map((m) => root(m.baseUrl)))].sort();
+			out.push({ key: JSON.stringify([f.id, file, server === undefined ? null : root(server), roots]), said: `${f.id} and ${cfg.models.length > 1 ? `the model ${models[0].name}` : "the model"} both name the key file ${file}, so its key would go to two servers. A key file holds one server's key: save each one's key in a file of its own.` });
+			continue;
 		}
+		const mine = server === undefined ? "" : root(server);
 		const other = named.get(file);
-		if (other) return `${f.id} and ${other} both name the key file ${file}. A key file holds one server's key: save each one's key in a file of its own.`;
-		named.set(file, f.id);
+		if (other) {
+			out.push({ key: JSON.stringify([other.id, other.server, f.id, mine, file]), said: `${f.id} and ${other.id} both name the key file ${file}. A key file holds one server's key: save each one's key in a file of its own.` });
+			continue;
+		}
+		named.set(file, { id: f.id, server: mine });
 	}
-	return undefined;
+	return out;
 }
 
 /** The keys of a model entry the page writes whatever its provider; a provider's own are its `fields`. */

@@ -268,6 +268,15 @@ export function settingsWrites(h: Helpers) {
 		return undefined;
 	}
 
+	/** bots.yaml as it is on disk, parsed, for what a change must not make worse; undefined when it does not parse. */
+	function asIs(): Config | undefined {
+		try {
+			return parseConfig(readConfigText(config.house), config.house, process.env);
+		} catch {
+			return undefined;
+		}
+	}
+
 	/** The checks a start makes on a candidate, by the functions a start uses: its config, its model, and the plugin refusal against what is loaded now. */
 	function validate(r: SettingsHost, text: string): string | undefined {
 		let cfg: Config;
@@ -276,7 +285,7 @@ export function settingsWrites(h: Helpers) {
 			const model = resolveModel(cfg);
 			// A start only warns about this; the page that wrote the file refuses it, and so does the route that applies it.
 			if (model.settings && keyOverPlainHttp(model.settings)) return `${KEY_OVER_HTTP}`;
-			const clash = keyFileClash(cfg, plugged(r));
+			const clash = keyFileClash(cfg, plugged(r), asIs());
 			if (clash) return clash.replace(/\.$/, "");
 		} catch (err) {
 			return plain((err as Error).message);
@@ -408,7 +417,7 @@ export function settingsWrites(h: Helpers) {
 		}
 		const model = resolveModel(cfg);
 		if (model.settings && keyOverPlainHttp(model.settings)) return { status: 400, body: { error: `Not saved: ${KEY_OVER_HTTP}. Use an https address, or leave the key file out.` } };
-		const clash = keyFileClash(cfg, plugged(r));
+		const clash = keyFileClash(cfg, plugged(r), asIs());
 		if (clash) return { status: 400, body: { error: `Not saved: ${clash}` } };
 		const same = JSON.stringify(cfg.plugins ?? null) === JSON.stringify(r.config.plugins ?? null) && JSON.stringify(cfg.pluginsOff ?? null) === JSON.stringify(r.config.pluginsOff ?? null);
 		const refused = same ? (startRefusal(cfg, r.personas.personas, r.plugins.catalog, CORE_OPT_INS) ?? claimsOf(cfg, r)) : undefined;

@@ -2,6 +2,10 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.15
+
+- A bots.yaml where a plugin and the model share a key file at two addresses (for example the voice at 127.0.0.1 and the model through Tailscale Serve) no longer blocks every change from Settings or an approval card with "its key would go to two servers". Only a change that would send that key to a new server is refused.
+
 ## 0.7.14
 
 - Setting up a model no longer runs into "Too many changes in ten minutes. Try again later." List models, finding the model servers on this computer and waiting for Sign in with ChatGPT used to count as changes; now only saving does.

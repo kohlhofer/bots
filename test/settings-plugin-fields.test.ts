@@ -211,3 +211,23 @@ test("a plugin may name the model's key file for the model's own server, and mod
 	const two = parseConfig("models:\n  - name: a\n    base_url: https://one.example/v1\n    id: m\n    key_file: shared\n  - name: b\n    base_url: https://two.example/v1\n    id: n\n    key_file: shared\ndefault_model: a\n", "/tmp/h", {});
 	assert.equal(keyFileClash(two, []), undefined);
 });
+
+test("a key file bots.yaml already shares between a plugin and the model on another address does not block other changes, and nothing may widen it", async () => {
+	// As a house set up before the check: the model through Tailscale Serve, the plugin at the same server's local address, one key file.
+	const yaml = "# the house\nconcurrency: 1\nmodel:\n  base_url: https://serve.example/v1\n  id: m\n  key_file: shared_key\nembeddings:\n  id: e\n  base_url: http://127.0.0.1:12345/v1\n  key_file: shared_key\n";
+	const r = await rig({ yaml, plugins: [] });
+	try {
+		const id = await r.call("POST", "/api/settings/model", { block: { base_url: "https://serve.example/v1", id: "m2", key_file: "shared_key" } });
+		assert.equal(id.status, 200, JSON.stringify(id.body));
+		assert.match(readCandidate(r.root)!.text, /id: "?m2"?\n/);
+		const limit = await change(r, { concurrency: 2 });
+		assert.equal(limit.status, 200, JSON.stringify(limit.body));
+		const moved = await r.call("POST", "/api/settings/model", { block: { base_url: "https://elsewhere.example/v1", id: "m2", key_file: "shared_key" } });
+		assert.equal(moved.status, 400, "the key would reach a server it did not before");
+		assert.match(moved.body.error, /both name the key file shared_key/);
+		const third = await change(r, { "embeddings.base_url": "https://emb.example.com/v1" });
+		assert.equal(third.status, 400);
+	} finally {
+		await r.close();
+	}
+});
