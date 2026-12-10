@@ -41,6 +41,8 @@ export type NoteCard = {
 	origin: Origin;
 	hash: string;
 	asked_at: string;
+	/** Keep pressed while the persona ran: the line goes in when its run ends (keepQueued), and the card leaves Approvals now. */
+	keep_queued?: { at: string; always: boolean };
 	decision?: string;
 	decided_at?: string;
 };
@@ -130,37 +132,69 @@ export const noteJson = (c: NoteCard, name: (id: string) => string, ownerId: str
 	asked_at: c.asked_at,
 });
 
+type AnswerEnv = { house: House; now(): number; log(line: string): void; changed?(c: NoteCard): void; archive?(persona: string): void; running?(persona: string): boolean; name?(id: string): string };
+
 /**
  * Keep appends the line to memory.md (once: a line already there is not added again); Drop ends the card. Nothing is told to the persona.
- * Keep waits while the persona runs, as the owner's memory edit does (src/memory-edit.ts): the run may rewrite memory.md from what it read
- * before (bots_rewrite_memory), which would take the kept line out again while the card says kept.
+ * While the persona runs, Keep is taken and the line waits until the run ends (keepQueued, from the sweep): the run may rewrite memory.md
+ * from what it read before (bots_rewrite_memory), which would take a line added now out again while the card says kept.
  */
-export function answerNote(env: { house: House; now(): number; log(line: string): void; changed?(c: NoteCard): void; archive?(persona: string): void; running?(persona: string): boolean; name?(id: string): string }, id: string, decision: string, body: Record<string, unknown>): { status: number; body: unknown } {
+export function answerNote(env: AnswerEnv, id: string, decision: string, body: Record<string, unknown>): { status: number; body: unknown } {
 	const found = readNote(env.house, id);
-	if (!found || found.done) return { status: 404, body: { error: `no pending approval ${id}` } };
+	if (!found || found.done || found.card.keep_queued) return { status: 404, body: { error: `no pending approval ${id}` } };
 	const c = found.card;
 	if (decision === "once") {
 		if (body.hash !== c.hash) return { status: 409, body: { error: "this is not the note you saw; reload the page and look again" } };
 		if (!fs.existsSync(env.house.personaDir(c.persona))) return finish(env, c, "stale", { status: 409, body: { error: `${c.persona} is gone` } });
-		if (env.running?.(c.persona)) return { status: 409, body: { error: `${env.name?.(c.persona) ?? c.persona} is running; keep the note when it finishes. It waits here.`, running: true } };
-		const file = path.join(env.house.personaDir(c.persona), "memory.md");
-		let old = "";
-		try {
-			old = fs.readFileSync(file, "utf8");
-		} catch {}
-		const already = old.split("\n").some((l) => isNoteLine(l, c.line));
-		decideNote(env.house, c, body.always === true && KEEPABLE.includes(c.why) ? "kept, and its notes from now on" : "kept", env.now(), env.house.owner.id);
-		if (!already) fs.appendFileSync(file, `${old && !old.endsWith("\n") ? "\n" : ""}- ${new Date(env.now()).toISOString()} ${c.line}\n`);
-		// Memory over its budget moves its oldest dated notes to the archive; the kept line, now the newest, stays.
-		if (!already) env.archive?.(c.persona);
-		// "Keep its notes from now on": the standing keep, for the reasons it covers.
-		if (body.always === true && KEEPABLE.includes(c.why)) setKeeps(env.house, c.persona, true, env.now());
-		env.log(`EVENT note-kept ${c.id} ${c.persona}${body.always === true ? " always" : ""}`);
-		return finish(env, c, "kept", { status: 200, body: { ok: true } });
+		const always = body.always === true && KEEPABLE.includes(c.why);
+		if (env.running?.(c.persona)) {
+			c.keep_queued = { at: localIso(env.now()), always };
+			writeAtomic(path.join(dirs(env.house).pending, `${c.id}.json`), JSON.stringify(c, null, 2));
+			env.log(`EVENT note-keep-queued ${c.id} ${c.persona}`);
+			env.changed?.(c);
+			return { status: 200, body: { ok: true, queued: true } };
+		}
+		return keepNow(env, c, always);
 	}
 	decideNote(env.house, c, "discarded", env.now(), env.house.owner.id);
 	env.log(`EVENT note-dropped ${c.id} ${c.persona}`);
 	return finish(env, c, "dropped", { status: 200, body: { ok: true } });
+}
+
+function keepNow(env: AnswerEnv, c: NoteCard, always: boolean): { status: number; body: unknown } {
+	const file = path.join(env.house.personaDir(c.persona), "memory.md");
+	let old = "";
+	try {
+		old = fs.readFileSync(file, "utf8");
+	} catch {}
+	const already = old.split("\n").some((l) => isNoteLine(l, c.line));
+	decideNote(env.house, c, always ? "kept, and its notes from now on" : "kept", env.now(), env.house.owner.id);
+	if (!already) fs.appendFileSync(file, `${old && !old.endsWith("\n") ? "\n" : ""}- ${new Date(env.now()).toISOString()} ${c.line}\n`);
+	// Memory over its budget moves its oldest dated notes to the archive; the kept line, now the newest, stays.
+	if (!already) env.archive?.(c.persona);
+	// "Keep its notes from now on": the standing keep, for the reasons it covers.
+	if (always) setKeeps(env.house, c.persona, true, env.now());
+	env.log(`EVENT note-kept ${c.id} ${c.persona}${always ? " always" : ""}${c.keep_queued ? " after its run" : ""}`);
+	return finish(env, c, "kept", { status: 200, body: { ok: true } });
+}
+
+/**
+ * The notes kept while their persona ran, put into memory.md once it no longer runs. Called by the sweep, before runs are started; a note
+ * that fails is logged and tried again on the next sweep, and never stops the sweep.
+ */
+export function keepQueued(env: AnswerEnv & { running(persona: string): boolean }): number {
+	let kept = 0;
+	for (const c of readPendingNotes(env.house)) {
+		if (!c.keep_queued || env.running(c.persona)) continue;
+		try {
+			if (!fs.existsSync(env.house.personaDir(c.persona))) finish(env, c, "stale", { status: 409, body: {} });
+			else keepNow(env, c, c.keep_queued.always);
+			kept++;
+		} catch (err) {
+			env.log(`ERROR keeping note ${c.id}: ${(err as Error).message}`);
+		}
+	}
+	return kept;
 }
 
 /** The persona was deleted: its held notes end as stale and its standing keep goes, so one made again under its id inherits neither. */
@@ -290,11 +324,11 @@ export function undoNote(env: { house: House; now(): number; log(line: string): 
 }
 
 /** The held note as one kind of card (src/cards.ts). It writes its own decision lines, and adds quietly: the persona's run says it held one. */
-export const noteKind = (env: Parameters<typeof answerNote>[0] & { name(id: string): string }): CardKind<NoteCard> => ({
+export const noteKind = (env: AnswerEnv & { name(id: string): string }): CardKind<NoteCard> => ({
 	kind: "note",
 	id: /^note_[0-9A-Z]{26}$/,
 	logs: "all",
-	pending: () => readPendingNotes(env.house),
+	pending: () => readPendingNotes(env.house).filter((c) => !c.keep_queued),
 	json: (c) => noteJson(c, env.name, env.house.owner.id),
 	who: (c) => ({ persona: c.persona, run: c.run }),
 	answer: (id, decision, body) => answerNote(env, id, decision, body),

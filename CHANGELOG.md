@@ -2,6 +2,10 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.16
+
+- Keep on a bot's held note works while that bot is running. The card goes away at once and the note is added to its memory when the run ends, instead of "is running; keep the note when it finishes".
+
 ## 0.7.15
 
 - A bots.yaml where a plugin and the model share a key file at two addresses (for example the voice at 127.0.0.1 and the model through Tailscale Serve) no longer blocks every change from Settings or an approval card with "its key would go to two servers". Only a change that would send that key to a new server is refused.

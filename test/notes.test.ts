@@ -37,21 +37,27 @@ test("a note from a run Alex did not start waits; Keep appends it once, Drop lea
 	await rt.close();
 });
 
-test("Keep waits while the persona runs, as the owner's memory edit does; Drop does not, and Keep works once the run ends", async () => {
+test("Keep while the persona runs is taken at once and written when the run ends; Drop is not held up", async () => {
 	const h = makeHouse({ desk: persona("Desk.", "  session: fresh\n  connections: {github: [create_issue]}\n"), chief: persona("C.") });
 	await callTools(h, "desk", [["bots_remember", { note: "Ana prefers mornings" }], ["bots_remember", { note: "a second fact" }]], "chief");
 	const [a, b] = readPendingNotes(h);
 	const { rt } = await openRuntime(h, []);
 	rt.queue.adopt("desk");
-	const refused = await rt.answerApproval(a.id, { decision: "once", hash: a.hash });
-	assert.equal(refused.status, 409);
-	assert.match((refused.body as { error: string }).error, /is running; keep the note when it finishes/);
+	const kept = await rt.answerApproval(a.id, { decision: "once", hash: a.hash, always: true });
+	assert.deepEqual([kept.status, kept.body], [200, { ok: true, queued: true }]);
 	assert.ok(!h.memory("desk").includes("Ana"), "nothing written while the run could rewrite memory");
-	assert.equal(readNote(h, a.id)?.done, false, "the card still waits");
+	assert.ok(!(await rt.approvals()).some((x) => (x as { id: string }).id === a.id), "the card leaves Approvals");
+	assert.equal((await rt.answerApproval(a.id, { decision: "reject" })).status, 404, "answered once");
 	assert.equal((await rt.answerApproval(b.id, { decision: "reject" })).status, 200, "Drop writes nothing, so it is not held up");
+	rt.sweep();
+	assert.ok(!h.memory("desk").includes("Ana"), "still running: still waiting");
 	rt.queue.finish("desk");
-	assert.equal((await rt.answerApproval(a.id, { decision: "once", hash: a.hash })).status, 200);
+	rt.sweep();
 	assert.match(h.memory("desk"), /^- \S+ Ana prefers mornings$/m);
+	assert.equal(readNote(h, a.id)?.card.decision, "kept");
+	assert.equal(keepsNotes(h, "desk"), true, "the from-now-on box was kept with it");
+	rt.sweep();
+	assert.equal(h.memory("desk").match(/Ana prefers mornings/g)?.length, 1, "written once");
 	await rt.close();
 });
 

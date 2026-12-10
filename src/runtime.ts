@@ -79,7 +79,7 @@ import type { ImageContent } from "@earendil-works/pi-ai";
 import { describeAttachment, MAX_INPUT_IMAGES, sweepUploads, VIEWABLE, workFile } from "./attachments.ts";
 import { workImage } from "./images.ts";
 import { alexDue, alexFireId, CATCH_UP_MS, due, fireId, forgetNoticed, loadOwn, noteSkipped, noticeNewSchedules, readSkipped, writeAlexFire, writeFire, type Own } from "./own-schedule.ts";
-import { noteKind } from "./notes.ts";
+import { keepQueued, noteKind } from "./notes.ts";
 import { saveKind } from "./held-saves.ts";
 import { forgetPersona } from "./persona-forget.ts";
 import { grantJson, readGrants, readUses, recentUses, revokeGrant } from "./grants.ts";
@@ -1313,6 +1313,7 @@ export class Runtime {
 		} catch (err) {
 			this.log(`ERROR schedule pass: ${(err as Error).stack ?? err}`);
 		}
+		keepQueued({ house: this.house, now: this.now, log: this.log, running: (p) => this.queue.isRunning(p), archive: (p) => this.archiveMemory(p, "keep") });
 		// Before the inboxes are read, so a task dispatched now is seen in this sweep. A bad task file must not stop the sweep.
 		try {
 			// Off (the tasks plugin not loaded), nothing is dispatched; the task files stay as they are.
