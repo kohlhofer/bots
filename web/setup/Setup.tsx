@@ -6,6 +6,7 @@ import { ago, api, archivedBody, type ApiError, clock, focusOnRender, fullDate, 
 import { Avatar } from "../shell/Avatar.tsx";
 import { Bar, Card, Row, Sub, TabsNav } from "../ui/Card.tsx";
 import { useEscape } from "../ui/escape.ts";
+import { Slot } from "../plugins/Slot.tsx";
 import { render } from "../ui/rerender.ts";
 import { Time } from "../ui/Time.tsx";
 import { KeepNotesRow, SetBlock, ToolsTab } from "./Tools.tsx";
@@ -622,6 +623,7 @@ export function SetupMain({ id, tab }: { id: string; tab: string }) {
 				: (
 					<>
 						<NowCard id={id} p={p} c={c} conf={{ newSession, setNewSession }} />
+						<Slot place="setup-section" persona={id} />
 						<LimitsCard id={id} p={p} c={c} e={e} />
 						{id !== "admin" ? <ExportCard id={id} /> : null}
 						{d && (d.allowed || /running/.test(d.why || "")) ? (

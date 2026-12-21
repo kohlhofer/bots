@@ -1,6 +1,6 @@
 # Plugins: Extending bots
 
-**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 14. A plugin says which version it needs (`api: 14`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
+**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 18. A plugin says which version it needs (`api: 14`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
 
 A plugin is how bots grows without the core growing: trusted code you install that adds tools, and may own a bots.yaml key, add a house feature that runs on the house's own loop, run a service with routes and a socket, add pages to the web page, and (in this repo) provide models. Bots decides which persona gets a tool and enforces what the plugin declared. A plugin runs in the bots process as you, with your files and your Keychain; nothing here is a sandbox. Install only code you have read.
 
@@ -276,6 +276,12 @@ A plugin that declares `apps: true` (and has a `start`) adds apps to connections
 - While it is loaded, the page adds no app named the plugin's name or starting with it and a `-`; it may still delete one.
 - Giving an app to a persona stays the owner's, on the Apps page. A plugin cannot read an app's secret back, and adds no tool by adding an app: the bots reach it as a connection.
 
+## Owner message delivery
+
+Add `follow-ups` in Settings → Plugins and restart for Queue and Steer in the composer. Removing it restores normal sending and leaves preferences on disk. The first house hook with `delivery(persona, option)` selects "current" or "next" for an owner message or returns null for an invalid option. The runtime still owns the message, its sender, the run ledger and scheduling.
+
+The first SDK module registered at each of `place: "general"`, `"setup-section"`, `"composer"` and `"message-status"` draws there. Setup and composer receive the persona id. Composer receives `running`, `disabled`, the standard send button (`standard`), `send(option?)` and a ref `shortcut` for a function mapping an Enter key event to an option. Clear the ref when leaving. Message status receives the pending message and its `steered` flag.
+
 ## API versions
 
 `PLUGIN_API` is the version of this API, a number that goes up when it gains something a plugin may need. A plugin declares the version it needs as `api`; absent, it is 1. A bots whose `PLUGIN_API` is lower refuses the plugin at load with `it needs plugin API <n>, and this bots has <m>: update bots`, which stops the start like any refused plugin, so an update rolls back instead of a feature quietly half-working.
@@ -297,6 +303,7 @@ A plugin that declares `apps: true` (and has a `start`) adds apps to connections
 - 15: `Panel` in the page SDK, a side panel over the page.
 - 16: `headers`, old message headers a plugin reads as its own messages.
 - 17: a tool's `ask`, an approval card for a write the core would refuse.
+- 18: Owner delivery hook, SDK slots for settings and messages, and the readJson, quarantine and isObj helpers.
 
 A change that would break a plugin written for an earlier version (a field removed or changed in meaning) is named in the release's notes and in [Known Issues](known-issues.md) before it ships; the version only ever adds.
 

@@ -110,7 +110,7 @@ function addStyles(p: PluginPage) {
 }
 
 /** Imports the page's module the first time (and links its stylesheets), then lets it load what it shows. An error is the page's to show. */
-async function loadPage(p: PluginPage, persona: string | null = null) {
+export async function loadPage(p: PluginPage, persona: string | null = null) {
 	if (p.query) return; // a declarative page: the core draws its view (web/plugins/View.tsx), which loads itself
 	const key = keyOf(p);
 	let e = loaded.get(key);

@@ -5,6 +5,8 @@
 import fs from "node:fs";
 import type http from "node:http";
 import path from "node:path";
+import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
+import { RunDoc } from "./docs.ts";
 import { inverseOf, readUndone } from "./undo.ts";
 import { receiptStates } from "./receipts.ts";
 import { autoKeptNotes } from "./notes.ts";
@@ -26,7 +28,7 @@ import { listSurfaces, readSurface, shownBy, surfaceView } from "./surface.ts";
 import { error, json, jsonOf, readJson, type PageTokens, type Res } from "./web-http.ts";
 
 /** What of the runtime these routes use. */
-export type MessagesHost = Pick<Runtime, "house" | "answerSurface" | "askAdminAboutCast" | "bus" | "deliver" | "deliverSteered" | "now" | "passOn" | "personas" | "recall" | "surfaceGet" | "surfacesOpen" | "toolLabel">;
+export type MessagesHost = Pick<Runtime, "house" | "answerSurface" | "askAdminAboutCast" | "bus" | "deliver" | "houses" | "deliverOwnerMessage" | "active" | "harness" | "now" | "passOn" | "personas" | "recall" | "surfaceGet" | "surfacesOpen" | "toolLabel">;
 
 /** The prefixes web.ts sends here. */
 export const MESSAGE_PREFIXES = ["/api/surfaces", "/api/messages", "/api/feed", "/api/cast", "/api/outcomes", "/api/feedback", "/api/search"] as const;
@@ -242,6 +244,21 @@ function linkRuns(runsDir: string, messages: Record<string, unknown>[], now: num
 	}
 }
 
+/** Steers and queued messages both stay in the inbox until the run ends. Check the ledger once per recipient. */
+async function followUpStates(r: MessagesHost, page: ReturnType<typeof readAll>) {
+	const pending = page.filter((m) => !m.done && m.from === r.house.owner.id && m.kind === "message");
+	const result = new Map<string, boolean>();
+	for (const to of new Set(pending.map((m) => m.to))) {
+		const active = r.active.get(to);
+		if (!active || !pending.some((m) => m.to === to && !active.run.messages.includes(m.id))) continue;
+		const run = (await r.harness.snapshot(RunDoc, active.conv.id, context))?.current;
+		if (run?.runId !== active.run.runId) continue;
+		const steers = new Set(run.steers?.map((s) => s.message));
+		for (const m of pending) if (m.to === to && !run.messages.includes(m.id)) result.set(m.id, steers.has(m.id));
+	}
+	return result;
+}
+
 function limitOf(url: URL, fallback: number): number | undefined {
 	const l = url.searchParams.get("limit");
 	if (l === null) return fallback;
@@ -298,7 +315,9 @@ export function messageRoutes(o: { tokens: PageTokens }) {
 			// A message that shows a surface carries its view when the file is what the message says: the page draws it, and an older page shows the body.
 			const now = r.now();
 			const receipts = receiptStates(r.house, [...page, ...waiting].flatMap((x) => (x.receipt ? [x.receipt] : [])));
+			const followUps = r.houses.delivery ? await followUpStates(r, page) : undefined;
 			const out = [...page, ...waiting].map((x) => {
+				if (followUps?.has(x.id)) return { ...x, steered: followUps.get(x.id) };
 				if (x.receipt) return { ...x, receipt_undo: receipts.get(x.receipt) ?? null };
 				if (typeof x.surface !== "string" || x.to !== r.house.owner.id) return x;
 				const file = readSurface(r.house, x.from, x.surface);
@@ -340,6 +359,9 @@ export function messageRoutes(o: { tokens: PageTokens }) {
 			if (!PERSONA.test(to) || to === r.house.owner.id) return error(res, 400, "to must be a persona id");
 			if (thread !== undefined && !TOKEN.test(thread)) return error(res, 400, "bad thread id");
 			if (!text.trim() || Buffer.byteLength(text) > 32 * 1024) return error(res, 400, "text must be 1 byte to 32 KB");
+			const policy = r.houses.delivery;
+			const delivery = policy ? policy(to, body?.mode) : body?.mode === undefined ? "current" : null;
+			if (delivery !== "current" && delivery !== "next") return error(res, 400, "Unsupported delivery option.");
 			const loadError = r.personas.errors.get(to);
 			if (!r.personas.personas.has(to) && loadError === undefined) return error(res, 404, `no persona ${to}`);
 			let attachments: string[];
@@ -351,10 +373,9 @@ export function messageRoutes(o: { tokens: PageTokens }) {
 			const id = ulid();
 			const meta: Meta = { id, from: r.house.owner.id, to, thread: thread ?? id, hop: 0, created: new Date().toISOString(), kind: "message" };
 			if (attachments.length) meta.attachments = attachments;
-			// A run going takes it now; otherwise, as the daemon's post_message, it raises the persona's entry to his priority.
-			const { path: p, steered } = await r.deliverSteered(meta, `${text}\n`, loadError === undefined);
+			const { path: p, steered } = await r.deliverOwnerMessage(meta, `${text}\n`, loadError === undefined ? delivery : "hold");
 			const out: Record<string, unknown> = messageJson({ meta, body: `${text}\n`, path: p }, false);
-			if (steered) out.steered = true;
+			if (steered || (policy && steered !== undefined)) out.steered = steered;
 			if (loadError !== undefined) out.warning = `${to} has an error in persona.md: ${loadError}; the message waits until it loads`;
 			return json(res, 201, out);
 		}

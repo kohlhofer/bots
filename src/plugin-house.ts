@@ -206,6 +206,10 @@ export class Houses {
 		}
 	}
 
+	get delivery() {
+		return this.hooked.find((h) => h.hooks.delivery)?.hooks.delivery;
+	}
+
 	badge(plugin: string, page: string): number {
 		const h = this.hooked.find((x) => x.name === plugin);
 		try {

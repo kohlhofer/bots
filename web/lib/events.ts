@@ -48,7 +48,8 @@ export function onEvent(ev: Any) {
 	if (ev.type === "skill.changed") { for (const k of Object.keys(archivedBody)) delete archivedBody[k]; soon("skills", ...onFeed()); }
 	if (ev.type === "memory.changed") soon(...onFeed());
 	if (ev.type === "reflect.skipped") soon("messages", "outcomes", ...onFeed());
-	if (ev.type === "run.started") soon("outcomes");
+	if (ev.type === "run.started") soon("messages", "outcomes");
+	if (ev.type === "run.steered") soon("messages");
 	if (ev.type === "run.started" && ev.persona) { live[ev.persona] = { run: ev.run, text: "", tools: [] }; liveChanged(); }
 	if (ev.type === "run.finished") { soon("messages", "outcomes"); if (ev.persona) { delete live[ev.persona]; liveChanged(); } }
 	if (ev.type === "run.live") onLive(ev);

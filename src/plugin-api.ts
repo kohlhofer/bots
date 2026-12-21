@@ -34,8 +34,9 @@ export type Effect = "read" | "write";
  * and HouseEnv.reports, and the HouseHooks.report that answers it. 14: src/plugin-util.ts, the core's helpers a plugin of this repo imports.
  * 15: Panel in the page SDK. 16: Plugin.headers, a header its messages carried before they were a plugin's, read as its plugin message.
  * 17: PluginTool.ask, a write tool whose call the core puts on an approval card where it would refuse it.
+ * 18: Owner delivery hook, SDK slots for settings and messages, and the readJson, quarantine and isObj helpers.
  */
-export const PLUGIN_API = 17;
+export const PLUGIN_API = 18;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -334,7 +335,7 @@ export type PluginPage = {
 	 * Settings tab of its own before System, for a plugin's own settings (API 6). A section is drawn under the page's label only when its view
 	 * returns something, and has no address, alias or icon of its own; a Settings tab has no alias or icon either.
 	 */
-	readonly place?: "sidebar" | "apps" | "home" | "chat" | "settings";
+	readonly place?: "sidebar" | "apps" | "home" | "chat" | "settings" | "general" | "setup-section" | "composer" | "message-status";
 	/** A short address of its own, `#/<alias>[/...]`, that opens the page with the rest of the path: for a page that was the core's (the Board's #/board). Never one of the page's own views. */
 	readonly alias?: string;
 	/** The sidebar's icon for it: one of the page's own icon names (board, page, ...; web/shell/icons.ts). Default page. */
@@ -542,6 +543,8 @@ export type HouseEnv = PluginEnv & {
  * order and must finish its writes before it returns. A throw is logged and the house goes on.
  */
 export type HouseHooks = {
+	/** Select when an owner message enters the inbox batch. Return null to reject an unknown option. */
+	delivery?(persona: string, option: unknown): "current" | "next" | null;
 	/** Each sweep, before the inboxes are read, so a message sent now is seen in this sweep. `isRunning(persona)`: a run of that persona is live. */
 	sweep?(ctx: { isRunning(persona: string): boolean }): void;
 	/** For a message of one of its kinds about to start a run: false when the plugin has moved on from it (cancelled, answered). It goes to done/ without a run. */

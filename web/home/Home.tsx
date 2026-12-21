@@ -332,13 +332,12 @@ function FirstRun({ ids }: { ids: string[] }) {
 
 /** Who Home's composer writes to: the page's own homeTo, which HomeMain sets again when the bots change, so the picker never shows a stale one. */
 function Picker({ ids }: { ids: string[] }) {
-	const [, bump] = useState(0);
 	const to = homeTo;
 	return (
 		<label className="picker">
 			To
 			<span>{to ? <Avatar id={to} size="sm" /> : null}</span>
-			<select aria-label="Send to" value={to} onChange={(e) => { homeTo = e.target.value; bump((n) => n + 1); }}>
+			<select aria-label="Send to" value={to} onChange={(e) => { homeTo = e.target.value; render(); }}>
 				{ids.map((id) => <option key={id} value={id}>{who(id)}</option>)}
 			</select>
 			<span className="chev"><Icon name="chev" size={14} /></span>
@@ -385,6 +384,8 @@ export function HomeMain() {
 	const firstRun = h.owner.id !== "" && !h.messages.some((m) => m.from === h.owner.id) && !ran;
 	if (!ids.includes(homeTo)) homeTo = firstRun && ids.includes("example") ? "example" : ids.includes("chief") ? "chief" : ids[0] || "";
 
+	const recipient = homeTo;
+
 	// A message that shows a surface is listed from the surface files (while it waits), and read in the chat. A failure notice is a Failed runs row.
 	const unread = h.messages.filter((m) => m.to === h.owner.id && (!m.done || passedHere.has(m.id)) && !m.agent_thread && !m.surface_view && !isFailedNotice(m) && !loadError(m) && !cardNote(m) && !(m.from === "bots" && !ownerOf(m)));
 	const split = homeUnread(unread, ownerOf);
@@ -421,7 +422,7 @@ export function HomeMain() {
 		<main className="home">
 			<div className="hero">
 				<h1>{greeting()}</h1>
-				<Composer id="home" placeholder="What should happen?" big picker={ids.length ? <Picker ids={ids} /> : null} onSend={async (text, files) => { await sendTo(homeTo, text, null, files); location.hash = chatHref(homeTo); }} />
+				<Composer id="home" to={recipient} placeholder="What should happen?" big picker={ids.length ? <Picker ids={ids} /> : null} onSend={async (text, files, mode) => { await sendTo(recipient, text, null, files, mode); location.hash = chatHref(recipient); }} />
 				<div className="hint">Enter sends · Shift+Enter for a new line</div>
 			</div>
 			<SpendNote spend={h.spend} personas={personas} />

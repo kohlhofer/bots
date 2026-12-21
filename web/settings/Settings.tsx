@@ -20,6 +20,7 @@ import { useHouse, useSettings } from "../data/queries.ts";
 import { useEditing, useUi as usePageUi } from "../state/ui.ts";
 import { ABOUT_LINE, AboutSection } from "./About.tsx";
 import { DevicesSection } from "./Devices.tsx";
+import { Slot } from "../plugins/Slot.tsx";
 import { REVIEW_LINE, ReviewCards } from "./Review.tsx";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -486,7 +487,7 @@ export function SettingsMain() {
 	else page = (
 		<>
 			{top}
-			<p className="set-lede">A change waits at the top of this page until you apply it. Everything else lives in bots.yaml in your house folder.</p>
+			<p className="set-lede">Changes to bots.yaml wait at the top of this page until you apply them.</p>
 			<TabBody tab={tab} d={d} e={e} />
 		</>
 	);
@@ -499,8 +500,8 @@ function TabBody({ tab, d, e }: { tab: string; d: Json; e: Json }) {
 	if (tab === "model") return <><CardOf label="Model"><ModelSection m={d.model} e={e} /></CardOf><CardOf label="Tokens used"><UseSection /></CardOf>{pluginCards("model")}</>;
 	if (tab === "plugins") return <PluginsSection p={d.plugins} e={e} />;
 	if (tab === "system") return <>{e ? <CardOf label="Who can open this page"><AccessSection e={e} /></CardOf> : null}<CardOf label="Devices"><DevicesSection /></CardOf><CardOf label="Updates"><UpdatesSection d={d} /></CardOf><CardOf label="Notifications"><PushSection /></CardOf><CardOf label="This computer"><ComputerSection c={d.computer} /></CardOf></>;
-	if (e && e.fields) return <><CardOf label="You"><YouSection e={e} /></CardOf><CardOf label="Limits"><LimitsSection e={e} /></CardOf>{pluginCards("general")}</>;
-	return <p className="setup-note">{"These settings could not be read: " + plainReason(e && e.why_not)}</p>;
+	if (e && e.fields) return <><CardOf label="You"><YouSection e={e} /></CardOf><Slot place="general" /><CardOf label="Limits"><LimitsSection e={e} /></CardOf>{pluginCards("general")}</>;
+	return <><Slot place="general" /><p className="setup-note">{"These settings could not be read: " + plainReason(e && e.why_not)}</p></>;
 }
 
 // ---- form controls ----

@@ -3514,17 +3514,16 @@ export class Runtime {
 		return file;
 	}
 
-	/**
-	 * The owner's own message to a persona from the page: delivered as any, but a run going takes it now (steer), before the kick; otherwise,
-	 * when `queue` (its persona.md loads), it raises the persona's entry to his priority.
-	 */
-	async deliverSteered(meta: Meta, body: string, queue: boolean): Promise<{ path: string; steered: boolean }> {
+	/** A queued follow-up skips the active run. Hold the file without scheduling a persona that failed to load. */
+	async deliverOwnerMessage(meta: Meta, body: string, mode: "current" | "next" | "hold"): Promise<{ path: string; steered?: boolean }> {
+		if (mode === "hold") return { path: this.deliver(meta, body) };
+		const active = this.active.has(meta.to);
 		const file = this.house.write(meta, body);
 		this.announce(meta);
-		const steered = queue && (await this.steer({ meta, body, path: file }));
-		if (queue && !steered) this.queue.push(meta.to, "alex", this.now());
+		const steered = mode === "current" && await this.steer({ meta, body, path: file });
+		if (!steered) this.queue.push(meta.to, "alex", this.now());
 		this.kick();
-		return { path: file, steered };
+		return { path: file, steered: active ? steered : undefined };
 	}
 
 	/** For a worker's queue key, who spawned it and with what brief (GET /api/status). */

@@ -12,6 +12,7 @@ A state file that does not parse (`runs/spend.json`, a goal, a limit card, an ap
 
 | Store | Read by | If you delete it | Seen | By hand |
 | --- | --- | --- | --- | --- |
+| `runs/message-modes.json` | Follow-up message defaults by house and persona id | all bots go back to Steer | one choice per override and the default | Yes, to reset these preferences. |
 | `runs/pi-bots.sqlite` and its WAL | Pi Durable: every run, recovery, transcripts, sessions | everything durable goes | 42 MB and 4 MB | Never: bots prunes it itself (below). Removing rows by hand breaks recovery and sessions. |
 | `runs/transcripts/<date>.jsonl` | recall, and the page of a run whose session was pruned | recall of what pruned runs said and did, and their pages show nothing | one JSON line per pruned run, the text recall indexes | Yes, at that cost. |
 | `runs/YYYY-MM-DD/*.json` | recall (run and compaction summaries), the weekly review (28 days), the cast (29 days), the Retry and thread upkeep lines (today), transcripts | recall and history | 4 MB, 923 files | Not advised: recall and the review read them. |

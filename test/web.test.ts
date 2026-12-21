@@ -6,6 +6,7 @@ import http from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { test } from "node:test";
+import { fauxAssistantMessage, fauxText } from "@earendil-works/pi-ai";
 import { appendRecord } from "../src/problems.ts";
 import { loadConfig } from "../src/config.ts";
 import { resolveModel } from "../src/model.ts";
@@ -39,7 +40,7 @@ async function setup(pre?: (house: House) => void, extra: Partial<RuntimeOptions
 		path.join(house.personaDir("example"), "schedule.json"),
 		JSON.stringify({ version: 1, entries: [{ id: "weekly", kind: "cron", cron: "0 10 * * 1", note: "Look back" }] }),
 	);
-	const { rt } = await openRuntime(house, [replier(), replier(), replier(), replier()], extra);
+	const { rt, faux } = await openRuntime(house, [replier(), replier(), replier(), replier()], extra);
 	const port = await freePort();
 	const config = { ...rt.config, port };
 	const web = await listen(config, TOKEN);
@@ -55,7 +56,7 @@ async function setup(pre?: (house: House) => void, extra: Partial<RuntimeOptions
 				"content-type": "application/json",
 			},
 		});
-	return { house, rt, web, call, port };
+	return { house, rt, web, call, port, faux };
 }
 
 test("a rate card over the API: GET /api/approvals lists it, POST once ends the pause, /api/personas shows it", async () => {
@@ -137,6 +138,71 @@ test("guards: Host, token, open routes", async () => {
 		assert.equal(st.sha, execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8" }).trim(), "the commit this process runs");
 		assert.equal((await call("/api/nope")).status, 404);
 	} finally {
+		await web.close();
+		await rt.close();
+	}
+});
+
+test("without a delivery plugin no settings route or custom mode is available", async () => {
+	const { rt, web, call } = await setup();
+	try {
+		assert.equal((await call("/api/plugins/follow-ups/defaults")).status, 404);
+		assert.equal((await call("/api/messages", { method: "POST", body: JSON.stringify({ to: "plain", text: "later", mode: "queue" }) })).status, 400);
+	} finally { await web.close(); await rt.close(); }
+});
+
+test("follow-up defaults persist, override by persona and reset to inheritance", async () => {
+	const { rt, web, call } = await setup(undefined, {}, `plugins: [${JSON.stringify(path.resolve("plugins/follow-ups"))}]\n`);
+	try {
+		const set = (mode: unknown, persona?: string) => call("/api/plugins/follow-ups/defaults", { method: "POST", body: JSON.stringify({ mode, persona }) });
+		const modes = async () => (await call("/api/plugins/follow-ups/defaults")).json();
+		assert.deepEqual(await modes(), { default: "steer", overrides: {} });
+		assert.equal((await set("queue")).status, 200);
+		assert.equal((await set("steer", "plain")).status, 200);
+		assert.deepEqual(await modes(), { default: "queue", overrides: { plain: "steer" } });
+		assert.equal((await set(null)).status, 400);
+		assert.equal((await set("later", "plain")).status, 400);
+		assert.equal((await set("steer", "missing")).status, 404);
+		assert.equal((await set(null, "plain")).status, 200);
+		assert.deepEqual(await modes(), { default: "queue", overrides: {} });
+		assert.equal((await call("/api/messages", { method: "POST", body: JSON.stringify({ to: "plain", text: "bad", mode: "later" }) })).status, 400);
+	} finally {
+		await web.close();
+		await rt.close();
+	}
+});
+
+test("a queued follow-up waits for the next run while a one-off steer joins the active run", async () => {
+	const { rt, house, web, call, faux } = await setup(undefined, {}, `plugins: [${JSON.stringify(path.resolve("plugins/follow-ups"))}]\n`);
+	const gate = Promise.withResolvers<void>();
+	let started = false;
+	const answer = async () => fauxAssistantMessage([fauxText("done")]);
+	faux.setResponses([async () => { started = true; await gate.promise; return answer(); }, answer, answer]);
+	try {
+		const post = async (text: string, mode?: string) => {
+			const res = await call("/api/messages", { method: "POST", body: JSON.stringify({ to: "plain", text, mode }) });
+			assert.equal(res.status, 201);
+			return res.json();
+		};
+		const first = await post("start");
+		await until(() => started, 5_000, "the first generation");
+		await call("/api/plugins/follow-ups/defaults", { method: "POST", body: JSON.stringify({ persona: "plain", mode: "queue" }) });
+		const queued = await post("afterwards");
+		const steered = await post("new direction", "steer");
+		assert.equal(queued.steered, false);
+		assert.equal(steered.steered, true);
+		const list = (await (await call("/api/messages")).json()).messages;
+		const status = (id: string) => list.find((m: { id: string }) => m.id === id).steered;
+		assert.equal(status(first.id), undefined);
+		assert.equal(status(queued.id), false);
+		assert.equal(status(steered.id), true);
+		gate.resolve();
+		const records = () => readDay(house.runsDir(), localDate(Date.now())).filter((r) => r.persona === "plain");
+		await until(() => records().filter((r) => r.status === "succeeded").length === 2, 10_000, "two completed runs");
+		assert.deepEqual(records().map((r) => r.consumed).sort(), [[first.id, steered.id], [queued.id]].sort());
+		assert.equal(house.scan("plain").messages.length, 0);
+	} finally {
+		gate.resolve();
 		await web.close();
 		await rt.close();
 	}

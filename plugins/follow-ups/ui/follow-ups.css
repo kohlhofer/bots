@@ -1,0 +1,14 @@
+.composer .follow-ups { display: flex; align-items: center; justify-content: flex-end; gap: 6px; margin-left: auto; }
+.composer .follow-ups .btn { min-height: 36px; padding: 7px 13px; }
+.composer .follow-ups kbd { font: 12px var(--sans); opacity: .85; }
+.composer .follow-ups .btn.soft { background: var(--bg); color: var(--fg); }
+.composer .follow-ups .btn.soft:hover:not(:disabled) { color: var(--brand); }
+.composer-dock, .home .hero { container-type: inline-size; }
+@container (max-width: 510px) {
+  .composer:has(.follow-ups), .composer.big .row { flex-wrap: wrap; gap: 6px; }
+  .composer .follow-ups { flex-basis: 100%; }
+  .composer .follow-ups .btn { font-size: 13px; padding-inline: 10px; }
+}
+@container (max-width: 300px) {
+  .composer .follow-ups kbd { display: none; }
+}
