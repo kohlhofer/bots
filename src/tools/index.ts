@@ -203,7 +203,9 @@ export function botsExtension(env: AdminEnv) {
 		];
 		if (conv.kind === "worker") return [...FILE_TOOLS, ...named(persona.workers?.tools ?? []).filter(workerMay)];
 		if (conv.kind !== "persona") return [];
-		if (persona.id === ADMIN) return [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...DISPLAY_TOOLS, ...optIn([...ADMIN_TOOLS]), "read_file", "list_files"];
+		// The owner opted in on the plugin's page. Only the group's own tools, never a worker or an unrelated plugin.
+		const granted = [...(env.plugins?.catalog.values() ?? [])].flatMap((d) => d.granted?.(persona.id) ? [...(d.gives ?? [])] : []);
+		if (persona.id === ADMIN) return [...HOUSE_TOOLS, ...SURFACE_TOOLS, ...DISPLAY_TOOLS, ...optIn([...ADMIN_TOOLS]), "read_file", "list_files", ...granted];
 		return [
 			...HOUSE_TOOLS,
 			...SURFACE_TOOLS,
@@ -214,6 +216,7 @@ export function botsExtension(env: AdminEnv) {
 			// build comes with build_status, script_propose with the tool bots_script_propose. The admin
 			// (returned above) and workers get none of these.
 			...optIn(gives(persona)),
+			...granted,
 			// MCP tools of the servers that are up, or the fixed pair for a persona with many; workers and the admin get none.
 			// A persona with grants in bots.connections gets the one fixed tool; the admin (returned above) and workers none.
 			...optIn(Object.keys(persona.connections).length ? [CONNECTION_CALL] : []),

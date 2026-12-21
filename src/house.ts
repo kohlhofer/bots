@@ -482,7 +482,19 @@ const sameNode = (a: fs.Stats, b: fs.Stats) => a.dev === b.dev && a.ino === b.in
 function inConfined<T>(house: House, rel: string, mkdir: boolean, use: (name: string) => T, folder = false): T {
 	const target = confine(house, rel);
 	const workReal = fs.realpathSync(path.join(house.root, "work"));
-	const parts = path.relative(workReal, target).split(path.sep);
+	return walkPinned(house.root, workReal, path.relative(workReal, target).split(path.sep), rel, mkdir, use, folder);
+}
+
+/** Synchronous only. Walk an absolute path from its filesystem root, or descend from the currently pinned folder.
+ * The caller checks authorization and opens the last name with O_NOFOLLOW. Never make parents before checking the root. */
+export function withPinnedPath<T>(fallback: string, target: string, options: { folder?: boolean; mkdir?: boolean }, use: (name: string) => T): T {
+	const root = path.parse(target).root;
+	const parts = target.slice(root.length).split(path.sep);
+	if (parts.some((p) => !p || p === "." || p === ".." || p.includes("\0"))) throw new Error("Invalid path");
+	return walkPinned(fallback, root || ".", parts, target, !!options.mkdir, use, !!options.folder);
+}
+
+function walkPinned<T>(fallback: string, root: string, parts: string[], rel: string, mkdir: boolean, use: (name: string) => T, folder: boolean): T {
 	// With `folder`, rel is itself walked and entered, and `use` gets ".".
 	const name = folder ? "." : parts.pop()!;
 	let back: string | undefined;
@@ -494,7 +506,7 @@ function inConfined<T>(house: House, rel: string, mkdir: boolean, use: (name: st
 			process.chdir(dir);
 			if (!sameNode(fs.statSync("."), seen)) throw new Error(`${rel} changed while it was being opened`);
 		};
-		enter(workReal, fs.lstatSync(workReal));
+		enter(root, fs.lstatSync(root));
 		for (const part of parts) {
 			let st: fs.Stats;
 			try {
@@ -513,9 +525,9 @@ function inConfined<T>(house: House, rel: string, mkdir: boolean, use: (name: st
 		return use(name);
 	} finally {
 		try {
-			process.chdir(back ?? house.root);
+			process.chdir(back ?? fallback);
 		} catch {
-			process.chdir(house.root);
+			process.chdir(fallback);
 		}
 	}
 }

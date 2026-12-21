@@ -527,3 +527,18 @@ test("a house with no plugins: key whose personas name only core tools starts; s
 		await rt.close();
 	}
 });
+
+test("a plugin-managed opt-in follows its grant, stays out of helpers and fails closed", async () => {
+	const house = makeHouse({ ops: persona("Ops.", "  session: fresh\n  workers: {daily: 1, tools: []}\n") });
+	const [load] = await loads(house, MOON);
+	const plugins = [{ ...load, plugin: { ...load.plugin!, api: 18, optIns: [{
+		name: "sky", label: "Sky", guide: "Sky.", line: "See the sky.", tools: ["moon_phase"],
+		granted: () => true,
+	}] } }];
+	const result = await seen(house, plugins);
+	assert.ok(result.persona.tools.includes("moon_phase"));
+	assert.ok(!result.worker.tools.includes("moon_phase"));
+	plugins[0].plugin.optIns[0].granted = () => { throw new Error("offline"); };
+	const [denied] = await callTools(house, "ops", [["moon_phase", {}]], house.owner.id, { plugins });
+	assert.ok(denied.isError);
+});

@@ -276,6 +276,12 @@ A plugin that declares `apps: true` (and has a `start`) adds apps to connections
 - While it is loaded, the page adds no app named the plugin's name or starting with it and a `-`; it may still delete one.
 - Giving an app to a persona stays the owner's, on the Apps page. A plugin cannot read an app's secret back, and adds no tool by adding an app: the bots reach it as a connection.
 
+## Opt-ins managed in Settings
+
+With API 18 a plugin can put its own opt-in on its Settings page. Its `granted(env, persona)` returns true for a persona that has opted in. Only the read tools in that group are offered, including to Admin when granted. Helpers get none. The core checks before each call, treats a throw as no grant and refuses that group in `bots.tools`. The tool must still authorize its arguments for the caller. A loaded plugin's `forget(persona)` house hook runs on deletion.
+
+Repo plugins can import `checkPath`, `expandHome` and `withPinnedPath` from `src/plugin-util.ts`. Check the protected places at grant and use. The synchronous walk takes a fallback working directory, the canonical path, options and a callback. An absolute path starts at the filesystem root, a relative one inside a pinned folder. With `folder` it enters the last directory too. With `mkdir` it can make missing directories. Open the last file name without following links, check the descriptor and never await in the callback.
+
 ## API versions
 
 `PLUGIN_API` is the version of this API, a number that goes up when it gains something a plugin may need. A plugin declares the version it needs as `api`; absent, it is 1. A bots whose `PLUGIN_API` is lower refuses the plugin at load with `it needs plugin API <n>, and this bots has <m>: update bots`, which stops the start like any refused plugin, so an update rolls back instead of a feature quietly half-working.
@@ -297,6 +303,7 @@ A plugin that declares `apps: true` (and has a `start`) adds apps to connections
 - 15: `Panel` in the page SDK, a side panel over the page.
 - 16: `headers`, old message headers a plugin reads as its own messages.
 - 17: a tool's `ask`, an approval card for a write the core would refuse.
+- 18: managed read opt-ins, the `forget` hook and protected path helpers.
 
 A change that would break a plugin written for an earlier version (a field removed or changed in meaning) is named in the release's notes and in [Known Issues](known-issues.md) before it ships; the version only ever adds.
 

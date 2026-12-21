@@ -18,7 +18,7 @@ import { chars, hasHidden } from "./text.ts";
 /** The opt-in tools of the core, named in `bots.tools`. The tools of installed plugins join them (optInNames); everything else a persona gets is the house's. */
 export const CORE_OPT_INS = ["shell", "build", "script_propose", "browser"] as const;
 /** Every name `bots.tools` may give a tool to: the core opt-ins, then the tools of the installed plugins. */
-export const optInNames = (catalog?: ToolCatalog): string[] => [...CORE_OPT_INS, ...[...(catalog ?? [])].filter(([, d]) => !d.member).map(([n]) => n)];
+export const optInNames = (catalog?: ToolCatalog): string[] => [...CORE_OPT_INS, ...[...(catalog ?? [])].filter(([, d]) => !d.member && !d.granted).map(([n]) => n)];
 /** A tool name in persona.md: what a plugin's tool may be called (src/plugin.ts), and so what bots.tools may name. */
 export const TOOL_NAME = /^[a-z][a-z0-9_]{0,47}$/;
 /** The load warning for a `bots.shell` block that waits for shell to come back on. */
@@ -266,6 +266,7 @@ export function parsePersona(id: string, raw: string, mcpCheck: McpCheck = {}, l
 		// A name under the reserved `bots_` prefix is the core's: no plugin can give one, so one that is not a core tool is a typo of one, not a missing plugin.
 		if (mcpCheck.core && (mcpCheck.core.has(t) || t.startsWith("bots_")) && !(CORE_OPT_INS as readonly string[]).includes(t)) throw new Error(`bots.tools: ${t} is not a tool a persona can name (${optInNames(mcpCheck.catalog).join(", ")})`);
 		// A tool an opt-in gives is named by the opt-in: alone it would skip the switch (and the check before a persona loses it).
+		if (mcpCheck.catalog?.get(t)?.granted) throw new Error(`bots.tools: ${t} is managed by its plugin in Settings`);
 		const of = mcpCheck.catalog?.get(t)?.member;
 		if (of) throw new Error(`bots.tools: ${t} comes with ${of}; name ${of} instead`);
 		if (mcpCheck.catalog && !(CORE_OPT_INS as readonly string[]).includes(t) && !mcpCheck.catalog.has(t))

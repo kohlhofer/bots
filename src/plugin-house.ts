@@ -167,6 +167,10 @@ export class Houses {
 		};
 	}
 
+	forget(persona: string): void {
+		this.each("forget", (h) => h.hooks.forget?.(persona));
+	}
+
 	sweep(isRunning: (persona: string) => boolean): void {
 		this.each("sweep", (h) => h.hooks.sweep?.({ isRunning }));
 	}

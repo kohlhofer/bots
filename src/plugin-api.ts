@@ -34,8 +34,9 @@ export type Effect = "read" | "write";
  * and HouseEnv.reports, and the HouseHooks.report that answers it. 14: src/plugin-util.ts, the core's helpers a plugin of this repo imports.
  * 15: Panel in the page SDK. 16: Plugin.headers, a header its messages carried before they were a plugin's, read as its plugin message.
  * 17: PluginTool.ask, a write tool whose call the core puts on an approval card where it would refuse it.
+ * 18: protected paths, plugin-managed read opt-ins and HouseHooks.forget.
  */
-export const PLUGIN_API = 17;
+export const PLUGIN_API = 18;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -420,6 +421,9 @@ export type PluginOptIn = {
 	readonly guide: string;
 	/** Names of this plugin's tools (from tools()) that naming it gives. */
 	readonly tools: readonly string[];
+	/** API 18. The owner opts in through the plugin instead of persona.md. Read tools only. Includes Admin, never workers.
+	 * Return true only for a current grant. Recheck authorization in the tool itself. */
+	granted?(env: PluginEnv, persona: string): boolean;
 	/** One static sentence the Setup switch adds before it is turned on. */
 	readonly warning?: string;
 };
@@ -542,6 +546,8 @@ export type HouseEnv = PluginEnv & {
  * order and must finish its writes before it returns. A throw is logged and the house goes on.
  */
 export type HouseHooks = {
+	/** API 18. Forget a deleted persona's grants before the id can be reused. */
+	forget?(persona: string): void;
 	/** Each sweep, before the inboxes are read, so a message sent now is seen in this sweep. `isRunning(persona)`: a run of that persona is live. */
 	sweep?(ctx: { isRunning(persona: string): boolean }): void;
 	/** For a message of one of its kinds about to start a run: false when the plugin has moved on from it (cancelled, answered). It goes to done/ without a run. */

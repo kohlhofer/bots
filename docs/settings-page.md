@@ -24,6 +24,12 @@ A plugin that did not load stops the start, so a running house never has one; a 
 
 **This computer.** The bots version (from package.json, with the short commit when it runs from a clone), the house folder and what keeps secrets: the login Keychain, encrypted files, or memory for a runtime a test gives its secrets.
 
+## Local files
+
+Add the optional `local-files` plugin from the plugin picker and apply the restart. In Settings → Local files (`#/settings/plugin/local-files/access`), enter the full path of an existing file and choose a bot or all bots. Sharing with all bots asks for confirmation and includes Admin and bots created later. Helpers have no access. Access changes take effect on the next call. Revoke and grant again if an editor saves by replacing the file.
+
+The plugin stores up to 100 active grants and their change history in `runs/local-files/grants.json`. Recent changes shows the last 100 events. Authenticated browsers can list the paths and history through `GET /api/plugins/local-files/grants`. Only an owner device (`PluginRequest.local`) can grant or revoke by POST. Deleting a bot removes its personal grants when the plugin is on. Turning the plugin off keeps the file for when it is on again.
+
 ## Routes
 
 Both need the bearer token and a known Host, answer `cache-control: no-store`, and answer 503 before the runtime is up.

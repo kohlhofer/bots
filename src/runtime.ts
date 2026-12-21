@@ -3747,6 +3747,7 @@ export class Runtime {
 		fs.renameSync(this.house.personaDir(t), dest);
 		this.queue.forget(t);
 		forgetNoticed(this.house.runsDir(), t);
+		this.houses.forget(t);
 		this.forgetPersona(t);
 		await this.archiveIndex(t);
 		return path.relative(this.house.root, dest);

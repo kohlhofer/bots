@@ -4,6 +4,12 @@ Every control below assumes that a persona's model can be steered by any text it
 
 bots runs as you, on your computer, for one owner. It is not a multi-user or hosted service.
 
+## Local files
+
+The [plugin](settings-page.md#local-files) accepts changes only from an authenticated owner device. A grant to all bots needs confirmation. The tools authorize the calling bot on every call, exclude workers and mark the run tainted before listing names or reading contents. The plugin checks the protected places at grant time and on each read, walks the canonical path from the root without following links and checks the opened regular file's identity and link count. A personal grant also checks the bot folder's identity.
+
+Share only text that may enter that bot's conversations and model requests. Revocation stops future reads. See [limits](known-issues.md#trust-and-taint).
+
 ## Trust per run and taint
 
 **What it is.** "A write runs freely only in a run the owner alone started of a `session: fresh` persona, and only until something has come back through a connection in that run" ([Connections](connections.md)).
@@ -122,7 +128,7 @@ What this does not stop, in [known issues, web API and token](known-issues.md#we
 
 **Over the tailnet.** Editing is offered to a browser on the computer bots runs on and to the owner's devices through Tailscale Serve: a loopback peer, a Host in `allowed_hosts`, the `Tailscale-User-Login` header Serve sets for a signed-in tailnet user, no Funnel marker, and no Origin or the https origin of that Host. Per Tailscale's documentation Serve removes a `Tailscale-User-Login` the client sent and Funnel requests carry none; this was not measured here. Any tailnet user who holds the bearer token passes: the header is not compared with a named login. A proxy other than Serve put in front of an `allowed_hosts` name that forwards a client's own `Tailscale-User-Login` would pass too, so only list names Serve answers for.
 
-**You are responsible for.** Reading the diff, and the plugin before you add it. A plugin runs as you at every start.
+**You are responsible for.** Reading the diff, and the plugin before you add it. A plugin runs as you at every start. A plugin that manages its own opt-in can offer its read tools to a bot, including Admin, without editing persona.md. The plugin must check the caller and each resource on every call.
 
 What this does not stop, in [known issues, web API and token](known-issues.md#web-api-and-token): anything running as you, which can write bots.yaml directly, what a plugin imports from outside its folder, and the folder changing between add and the next start.
 

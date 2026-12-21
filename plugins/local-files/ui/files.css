@@ -1,0 +1,14 @@
+.lf-page { max-width: 760px; overflow-wrap: anywhere; }
+.lf-page p { line-height: 1.5; margin: 0 0 12px; }
+.lf-form, .lf-row { display: flex; align-items: end; gap: 12px; flex-wrap: wrap; }
+.lf-form { margin: 18px 0 26px; }
+.lf-form label { display: grid; gap: 6px; min-width: 0; font-weight: 500; }
+.lf-form input, .lf-form select { width: 100%; min-width: 0; border: 1px solid var(--rule); border-radius: 10px; background: var(--bg); color: var(--fg); padding: 8px 10px; font: 14px var(--sans); }
+.lf-path { flex: 1 1 220px; }
+.lf-page ul, .lf-page ol { list-style: none; margin: 0 0 18px; padding: 0; }
+.lf-page li { padding: 12px 0; border-bottom: 1px solid var(--rule); }
+.lf-row { align-items: center; }
+.lf-row div { flex: 1; min-width: 0; }
+.lf-page code { display: block; font: 13px var(--mono); margin-top: 4px; user-select: all; }
+.lf-page summary { cursor: pointer; font-weight: 500; }
+@media (max-width: 600px) { .lf-form label { width: 100%; } }

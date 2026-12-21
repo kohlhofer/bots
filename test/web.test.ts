@@ -2,6 +2,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import http from "node:http";
 import net from "node:net";
 import path from "node:path";
@@ -826,5 +827,49 @@ test("a route that throws answers 500 with a fixed sentence; the detail, which m
 	} finally {
 		await web.close();
 		await rt.close();
+	}
+});
+
+test("local files list remotely after sign-in, while changes need an owner device and explicit scope", async () => {
+	const plugin = path.resolve(import.meta.dirname, "../plugins/local-files");
+	const { rt, web, call, port } = await setup(undefined, {}, `plugins: [${JSON.stringify(plugin)}]\n`);
+	const route = "/api/plugins/local-files/grants";
+	const post = (body: object) => call(route, { method: "POST", body: JSON.stringify(body) });
+	const remote = (body?: object) => fetch(`http://127.0.0.1:${port}${route}`, {
+		headers: { authorization: "Bearer " + TOKEN, "x-forwarded-for": "100.64.0.2", "content-type": "application/json" },
+		...(body ? { method: "POST", body: JSON.stringify(body) } : {}),
+	});
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "grant-"));
+	try {
+		const file = path.join(dir, "one.txt");
+		fs.writeFileSync(file, "not in the response");
+		const grant = { action: "grant", path: file };
+		assert.equal((await call(route, { token: null })).status, 401);
+		assert.equal((await post(grant)).status, 400);
+		assert.equal((await post({ ...grant, persona: "missing" })).status, 404);
+		assert.equal((await post({ ...grant, persona: "plain" })).status, 200);
+		assert.equal((await post({ ...grant, persona: "plain" })).status, 400);
+		assert.equal((await post({ ...grant, persona: null })).status, 400);
+		const all = { ...grant, persona: null, confirmAll: true };
+		assert.equal((await remote(all)).status, 403);
+		assert.equal((await post(all)).status, 200);
+		const response = await remote();
+		assert.equal(response.headers.get("cache-control"), "no-store");
+		const { local, grants } = await response.json() as { local: boolean; grants: { id: string; persona: string | null }[] };
+		assert.equal(local, false);
+		assert.deepEqual(grants.map((g) => g.persona), ["plain", null]);
+		assert.deepEqual(Object.keys(grants[0]).sort(), ["id", "path", "persona"]);
+		const revoke = { action: "revoke", id: grants[0].id };
+		assert.equal((await remote(revoke)).status, 403);
+		assert.equal((await post(revoke)).status, 200);
+		const after = await (await call(route)).json() as { grants: unknown[]; history: { action: string; at: string }[] };
+		assert.deepEqual(after.grants, [grants[1]]);
+		assert.deepEqual(after.history.map((g) => g.action), ["revoke", "grant", "grant"]);
+		assert.ok(after.history.every((g) => Number.isFinite(Date.parse(g.at))));
+		assert.ok(!JSON.stringify(after).includes("not in the response"));
+	} finally {
+		await web.close();
+		await rt.close();
+		fs.rmSync(dir, { recursive: true, force: true });
 	}
 });

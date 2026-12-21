@@ -40,6 +40,7 @@ export type Declared = {
 	available(): string | undefined;
 	/** An opt-in: the tools naming it gives (PluginOptIn). */
 	gives?: readonly string[];
+	granted?(persona: string): boolean;
 	/** A tool an opt-in gives: that opt-in's name. It cannot be named in bots.tools alone. */
 	member?: string;
 	/** A write tool whose refused call becomes an approval card (PluginTool.ask); for an opt-in, every write tool it gives asks. */
@@ -95,7 +96,7 @@ const COPIED = ["name", "description", "parameters", "replay", "prepareArguments
 const FORBIDDEN = ["callers", "deferred", "executionMode", "structuredOutputSchema"] as const;
 const TOOL_KEYS = new Set(["tool", "guide", "label", "line", "effect", "taints", "available", "workers", "minTimeoutMs", "warning", "ask"]);
 const PLUGIN_KEYS = new Set(["name", "description", "api", "tools", "optIns", "kinds", "headers", "house", "config", "start", "pages", "ui", "apps", "provider"]);
-const OPT_IN_KEYS = new Set(["name", "label", "line", "guide", "tools", "warning"]);
+const OPT_IN_KEYS = new Set(["name", "label", "line", "guide", "tools", "warning", "granted"]);
 /** The message kinds the core writes or reads: a plugin's kinds are never one of these. */
 export const CORE_KINDS = new Set(["message", "notice", "goal", "mcp-result", "reflect", "schedule", "ui-action", "voice", "relay", "worker-report", "upkeep"]);
 const KIND = /^[a-z][a-z0-9-]{0,31}$/;
@@ -366,7 +367,8 @@ function optInProblem(o: unknown): string | undefined {
 	if (!o || typeof o !== "object" || Array.isArray(o)) return "an opt-in must be { name, label, line, guide, tools }";
 	const e = o as Record<string, unknown>;
 	const unknown = Object.keys(e).filter((k) => !OPT_IN_KEYS.has(k));
-	if (unknown.length) return `an opt-in takes name, label, line, guide, tools and warning, not ${unknown.join(", ")}`;
+	if (unknown.length) return `an opt-in takes name, label, line, guide, tools, warning and granted, not ${unknown.join(", ")}`;
+	if (e.granted !== undefined && typeof e.granted !== "function") return "granted must be a function";
 	const name = String(e.name);
 	if (typeof e.name !== "string" || !TOOL_NAME.test(e.name)) return `opt-in ${name.slice(0, 60)} is not a tool name`;
 	if (!oneLine(e.label, 40)) return `opt-in ${name}: label must be one plain line of 1 to 40 characters`;
@@ -623,7 +625,18 @@ export function installPlugins(loads: readonly PluginLoad[], env: PluginEnv, res
 			}
 			const members = installing.filter((i) => o.tools.includes(i.name));
 			for (const m of members) m.declared.member = o.name;
-			groups.push({ name: o.name, declared: optInDeclared(plugin.name, o, members.map((m) => m.declared)) });
+			const declared = optInDeclared(plugin.name, o, members.map((m) => m.declared));
+			if (o.granted) {
+				if (declared.effect !== "read") {
+					groupProblem = `opt-in ${o.name}: a managed opt-in can only grant reads`;
+					break;
+				}
+				declared.granted = (id) => {
+					try { return o.granted!(env, id) === true; }
+					catch { return false; }
+				};
+			}
+			groups.push({ name: o.name, declared });
 		}
 		if (groupProblem) {
 			refuse(groupProblem);

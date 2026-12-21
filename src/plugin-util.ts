@@ -19,3 +19,6 @@ export { keyOverPlainHttp } from "./plain-http.ts";
 export const probeModel: typeof import("./model.ts").probeModel = async (...a) => (await import("./model.ts")).probeModel(...a);
 // The computer bots runs on, as the core reads it (env.host in a call).
 export { host } from "./platform.ts";
+// API 18: check both spellings of an owner-selected path and walk it one pinned directory at a time.
+export { checkPath, expandHome } from "./shell-box.ts";
+export { withPinnedPath } from "./house.ts";
