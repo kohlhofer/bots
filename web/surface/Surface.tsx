@@ -168,7 +168,7 @@ function marks(view: SurfaceView): ReactNode[] {
 }
 
 /** The surface of a message. Draw it only when drawable() says so; the caller shows the message's own text otherwise. */
-export function Surface({ view, persona, created }: { view: SurfaceView; persona: string; created: string }) {
+export function Surface({ view, persona, created, children }: { view: SurfaceView; persona: string; created: string; children?: ReactNode }) {
 	const [, bump] = useReducer((n: number) => n + 1, 0);
 	const model = modelOf(view)!;
 	const d = draftOf(view);
@@ -182,6 +182,7 @@ export function Surface({ view, persona, created }: { view: SurfaceView; persona
 			{/* The chat's own header says who asks, so the attribution line is only there to carry a mark, and the time goes with it. */}
 			{m.length ? <div className="sf-who" id={by}><div className="sf-by"><span className="sf-dot" aria-hidden="true" />{who(persona) + " made this · "}<Time at={created} /></div>{m}</div> : null}
 			<div className={"sf" + (open ? "" : " done")}>
+				{children}
 				{tree}
 				<Status view={view} d={d} />
 			</div>

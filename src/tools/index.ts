@@ -38,7 +38,7 @@ import { skillTools } from "./skills.ts";
 import { problemTools } from "./problems.ts";
 import { reportTool } from "./report.ts";
 import { surfaceTools } from "./surface.ts";
-import { showTool } from "./show.ts";
+import { displayFormat, showTool } from "./show.ts";
 import { aboutTool } from "./about.ts";
 import { aboutSection, readAbout } from "../about.ts";
 import { docsTool } from "./manual.ts";
@@ -182,6 +182,9 @@ export function botsExtension(env: AdminEnv) {
 	const guides = Object.fromEntries([...(env.plugins?.catalog ?? [])].map(([n, d]) => [n, d.guide]));
 	/** A worker holds a tool only when an installed plugin gives it and allows workers to have it: never a core tool. */
 	const workerMay = (n: string) => env.plugins?.catalog.get(n)?.workers === true;
+
+	const format = displayFormat(env);
+	if (format) guides.bots_show = format.guide(env.house.owner.id);
 
 	/**
 	 * The tools a conversation gets, by construction. A persona: the house tools, the two surface tools, the file tools and its opt-ins; the

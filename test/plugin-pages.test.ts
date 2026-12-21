@@ -39,9 +39,11 @@ test("a plugin may give only pages, only a service or only tools; one that gives
 	const nothing = folder('export default { name: "n" };');
 	const extra = folder('export default { name: "e", start: () => ({}), hooks: [] };');
 	const provider = folder('export default { name: "q", provider: { kind: "q", label: "Q", fields: [], parse: () => ({}), values: () => ({}) } };');
-	const loads = await loadPlugins([pages, service, nothing, extra, provider], house.root);
-	assert.deepEqual(loads.map((l) => l.state), ["loaded", "loaded", "refused", "refused", "refused"]);
-	assert.match(loads[2].error!, /gives tools, house hooks, a service \(start\), pages or a model provider: it has none/);
+	const malformed = folder('export default { name: "bad-format", display: { components: {} } };');
+	const loads = await loadPlugins([pages, service, nothing, extra, provider, malformed], house.root);
+	assert.match(loads[5].error!, /display needs components/);
+	assert.deepEqual(loads.map((l) => l.state), ["loaded", "loaded", "refused", "refused", "refused", "refused"]);
+	assert.match(loads[2].error!, /gives tools, house hooks, a service \(start\), pages, a display format or a model provider: it has none/);
 	assert.match(loads[3].error!, /not hooks/);
 	// A provider from outside the repo is refused: the model is read before plugins load.
 	assert.match(loads[4].error!, /a model provider must come with bots for now/);

@@ -94,7 +94,7 @@ const COPIED = ["name", "description", "parameters", "replay", "prepareArguments
 /** Registration keys a plugin may not set: they would take the tool out of the model's and the gate's view. */
 const FORBIDDEN = ["callers", "deferred", "executionMode", "structuredOutputSchema"] as const;
 const TOOL_KEYS = new Set(["tool", "guide", "label", "line", "effect", "taints", "available", "workers", "minTimeoutMs", "warning", "ask"]);
-const PLUGIN_KEYS = new Set(["name", "description", "api", "tools", "optIns", "kinds", "headers", "house", "config", "start", "pages", "ui", "apps", "provider"]);
+const PLUGIN_KEYS = new Set(["name", "description", "api", "tools", "optIns", "kinds", "headers", "house", "config", "start", "pages", "ui", "apps", "provider", "display"]);
 const OPT_IN_KEYS = new Set(["name", "label", "line", "guide", "tools", "warning"]);
 /** The message kinds the core writes or reads: a plugin's kinds are never one of these. */
 export const CORE_KINDS = new Set(["message", "notice", "goal", "mcp-result", "reflect", "schedule", "ui-action", "voice", "relay", "worker-report", "upkeep"]);
@@ -301,15 +301,17 @@ export async function loadPlugins(specs: readonly string[], houseRoot: string, o
 		}
 		const extra = Object.keys(p).filter((k) => !PLUGIN_KEYS.has(k));
 		const bad = extra.length
-			? `a plugin takes name, description, api, tools, optIns, kinds, headers, house, config, start, pages, ui, apps and provider, not ${extra.join(", ")}`
+			? `a plugin takes name, description, api, tools, optIns, kinds, headers, house, config, start, pages, ui, apps, provider and display, not ${extra.join(", ")}`
 			: typeof p.name !== "string" || !PLUGIN_NAME.test(p.name)
 				? "its name must be a-z, 0-9 and -, at most 32, starting with a letter"
 				: p.api !== undefined && (!Number.isInteger(p.api) || (p.api as number) < 1)
 					? "api must be a whole number, the PLUGIN_API version it needs"
 				: p.api !== undefined && (p.api as number) > PLUGIN_API
 					? `it needs plugin API ${String(p.api)}, and this bots has ${PLUGIN_API}: update bots`
-				: p.tools === undefined && p.start === undefined && p.pages === undefined && p.provider === undefined && p.house === undefined
-					? "a plugin gives tools, house hooks, a service (start), pages or a model provider: it has none"
+				: p.tools === undefined && p.start === undefined && p.pages === undefined && p.provider === undefined && p.house === undefined && p.display === undefined
+					? "a plugin gives tools, house hooks, a service (start), pages, a display format or a model provider: it has none"
+				: p.display !== undefined && !validDisplay(p.display)
+					? "display needs components, guide, description, blockHelp and split"
 				: p.house !== undefined && typeof p.house !== "function"
 					? "house must be a function"
 				: (kindsProblem(p.kinds) ?? headersProblem(p.headers, p.kinds) ?? (p.optIns !== undefined && !Array.isArray(p.optIns) ? "optIns must be a list" : undefined) ?? (p.optIns as unknown[] | undefined)?.map(optInProblem).find(Boolean))
@@ -817,3 +819,12 @@ export function unloadedRefusal(report: readonly PluginReport[]): string | undef
 	return unloaded.length ? `the plugin${unloaded.length > 1 ? "s" : ""} named in bots.yaml did not load: ${unloaded.map((r) => `${r.spec}: ${r.error}`).join("; ")}` : undefined;
 }
 
+
+function validDisplay(value: unknown): boolean {
+	if (!value || typeof value !== "object") return false;
+	const d = value as Record<string, unknown>;
+	return typeof d.guide === "function" && typeof d.description === "function" && typeof d.split === "function"
+		&& typeof d.blockHelp === "string" && !!d.components && typeof d.components === "object" && !Array.isArray(d.components)
+		&& Object.values(d.components).every((args) => Array.isArray(args) && args.every((arg) =>
+			Array.isArray(arg) && arg.length === 2 && typeof arg[0] === "string" && typeof arg[1] === "string"));
+}

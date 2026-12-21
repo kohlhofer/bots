@@ -17,9 +17,9 @@ const choice = checkChoice({ question: "Which day works for the dentist?", optio
 const form = checkForm({ title: "Dinner on Friday", fields: [{ label: "Where", type: "choice", options: ["Le Bistro", "Chez Paul"], required: true }, { label: "Party size", type: "number", required: true }, { label: "Day", type: "date" }, { label: "Notes", type: "text" }], submit: "Book it" }, LEGACY_OWNER) as FormSpec;
 const view = (spec: ChoiceSpec | FormSpec, over: V = {}): V => ({
 	id: SID, persona: "ops", kind: spec.kind, rev: 1, state: "open", title: "t", created: "2026-11-21T18:00:00.000Z", expires: "2026-11-28T18:00:00.000Z",
-	origin: { trusted: true, tainted: false, browsed: false }, a2ui: spec.kind === "choice" ? expandChoice(spec, SID) : expandForm(spec, SID), actions: [], ...over,
+	origin: { trusted: true, tainted: false, browsed: false }, a2ui: spec.kind === "choice" ? expandChoice(spec, over.id ?? SID) : expandForm(spec, over.id ?? SID), actions: [], ...over,
 });
-const msg = (v: V | undefined, over: V = {}): V => ({ id: "01JDZK8Q2N0000000000000000", from: "ops", to: "alex", thread: "01JDZK8Q2N0000000000000000", hop: 1, created: "2026-11-21T18:00:02.000Z", kind: "question", surface: SID, body: "fallback text", done: false, surface_view: v, ...over });
+const msg = (v: V | undefined, over: V = {}): V => ({ id: "01JDZK8Q2N0000000000000000", from: "ops", to: "alex", thread: "01JDZK8Q2N0000000000000000", hop: 1, created: "2026-11-21T18:00:02.000Z", kind: "question", surface: v?.id ?? SID, body: "fallback text", done: false, surface_view: v, ...over });
 
 // ---- timers: a press is held with setTimeout, and a test runs the held ones by hand. A zero delay (a settle, React's own) runs as usual. ----
 const realSet = globalThis.setTimeout;

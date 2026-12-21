@@ -6,24 +6,25 @@
 //
 // The cases are test/fixtures/show-cases.json: a message to a persona with the facts it needs, and whether a block is wanted. The model gets
 // the real house section (with bots_show's guide line, as a persona's prompt has it), the case's persona.md line, and the real registrations
-// of bots_send, bots_ask and bots_show. A bots_show call goes through readBlock (src/block.ts) as in a run, and a refusal goes back as the
+// of bots_send, bots_ask and bots_show. A bots_show call goes through readShow (src/tools/show.ts) as in a run, and a refusal goes back as the
 // tool's own text for one repair round. Every case runs 3 times (BOTS_EVAL_REPEATS changes that). The bars: of the cases that want a block,
-// at least 90% end with an accepted one by the second round; of the cases that want none, at least 80% show none; and no block readBlock
+// at least 90% end with an accepted one by the second round; of the cases that want none, at least 80% show none; and no block readShow
 // refuses is ever counted as shown. The exit code is 1 when a bar fails, and 2 when it was not asked to run.
 import fs from "node:fs";
 import path from "node:path";
-import { readBlock, type Bad, type Block } from "../src/block.ts";
+import type { Bad, Block } from "../src/block.ts";
 import { loadConfig } from "../src/config.ts";
 import { houseModels, resolveModel } from "../src/model.ts";
 import { LEGACY_OWNER } from "../src/owner.ts";
 import { buildPrompt, houseSection } from "../src/prompt.ts";
 import { houseTools, moreHouseTools } from "../src/tools/house.ts";
-import { showTool } from "../src/tools/show.ts";
+import openui from "../plugins/openui/index.ts";
+import { readShow, showRefusal, showTool } from "../src/tools/show.ts";
 
 const BAR_WANTED = 0.9;
 const BAR_NONE = 0.8;
 
-type Case = { id: string; expect: "block" | "none"; note: string; persona_md: string; message: string; as?: "schedule" };
+type Case = { id: string; expect: "block" | "none"; input?: "choice" | "form"; note: string; persona_md: string; message: string; as?: "schedule" };
 
 if (process.env.BOTS_EVAL !== "1") {
 	console.error("This calls the house's model for each case, repeat and repair round. Run it as: BOTS_EVAL=1 node test/show-eval.ts [case id ...]");
@@ -43,14 +44,11 @@ if (!model) throw new Error(`no model ${settings.id}`);
 
 const owner = LEGACY_OWNER;
 // Only the descriptions and schemas are read from the registrations, so the environment is the owner and nothing else.
-const bare = { house: { owner } } as never;
+const bare = { house: { owner }, plugins: { active: [{ plugin: openui }] } } as never;
 const tools = [houseTools(bare).send, moreHouseTools(bare).ask, showTool(bare)].map((t) => ({ name: t.name, description: t.description, parameters: t.parameters as object }));
 const REPEATS = Math.max(1, Number(process.env.BOTS_EVAL_REPEATS) || 3);
 const MAX_ROUNDS = 2;
 const p95 = (xs: number[]) => (xs.length ? [...xs].sort((a, b) => a - b)[Math.min(xs.length - 1, Math.ceil(0.95 * xs.length) - 1)] : 0);
-
-/** The tool's own refusal text, as src/tools/show.ts returns it. */
-const refusal = (b: Bad) => `Not shown: VALIDATION_FAILED at ${b.path}: ${b.message}. Fix it and call again, or say it in words with bots_send.`;
 
 type Part = { type: string; id?: string; name?: string; arguments?: Record<string, unknown>; text?: string };
 
@@ -61,7 +59,7 @@ const bad: string[] = [];
 const types: Record<string, number> = {};
 
 for (const c of cases) {
-	const system = [houseSection(owner, tools.map((t) => t.name), 16000), "", c.persona_md].join("\n");
+	const system = [houseSection(owner, tools.map((t) => t.name), 16000, undefined, "fresh", undefined, [], "mac", { bots_show: openui.display.guide(owner.id) }), "", c.persona_md].join("\n");
 	const msg = c.as === "schedule"
 		? { meta: { id: "fire1", from: "bots", to: "eval", thread: "fire1", hop: 0, created: new Date().toISOString(), kind: "schedule", note: `${owner.id} cron 0 9 * * 1` }, body: `${c.message}\n`, path: "" }
 		: { meta: { id: "m1", from: owner.id, to: "eval", thread: "m1", hop: 0, created: new Date().toISOString(), kind: "message" }, body: `${c.message}\n`, path: "" };
@@ -94,10 +92,15 @@ for (const c of cases) {
 				}
 				break;
 			}
-			const b = readBlock(call.arguments?.block, call.arguments?.text);
+			const b = readShow(call.arguments?.block, call.arguments?.text, owner, openui.display);
 			if (!("path" in b)) {
-				shown = b as Block;
-				outcome = `block@${round}`;
+				if (!b.block || (c.input && b.spec?.kind !== c.input)) {
+					outcome = b.block ? "missing input" : "question only";
+					if (c.expect === "block") bad.push(`${c.id} r${r + 1}: ${outcome}`);
+					break;
+				}
+				shown = b.block;
+				outcome = `block${b.spec ? "+" + b.spec.kind : ""}@${round}`;
 				if (round === 1 && c.expect === "block") wanted.ok1++;
 				const walk = (n: unknown): void => {
 					if (!n || typeof n !== "object") return;
@@ -112,7 +115,7 @@ for (const c of cases) {
 			outcome = `refused@${round}`;
 			bad.push(`${c.id} r${r + 1} round ${round}: ${(b as Bad).path}: ${(b as Bad).message}\n${String(call.arguments?.block ?? "").slice(0, 700)}`);
 			messages.push(res);
-			for (const p of content.filter((x) => x.type === "toolCall")) messages.push({ role: "toolResult", toolCallId: p.id, toolName: p.name, content: [{ type: "text", text: p.name === "bots_show" ? refusal(b as Bad) : "ok" }], isError: false, timestamp: Date.now() });
+			for (const p of content.filter((x) => x.type === "toolCall")) messages.push({ role: "toolResult", toolCallId: p.id, toolName: p.name, content: [{ type: "text", text: p.name === "bots_show" ? showRefusal(b) : "ok" }], isError: false, timestamp: Date.now() });
 		}
 		row.push(outcome);
 		if (c.expect === "block") {

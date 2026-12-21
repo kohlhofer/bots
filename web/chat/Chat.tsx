@@ -338,7 +338,7 @@ function Theirs({ id, m, first }: { id: string; m: Message; first: boolean }) {
 	const [fbOpen, setFbOpen] = useState(false);
 	// A question or form it made: drawn from its file in place of the text; the text stays for a page that cannot draw it.
 	const view = m.surface_view as SurfaceView | undefined;
-	const surface = drawable(view, id) ? view : null;
+	const surface = drawable(view, id) && view.id === m.surface ? view : null;
 	const hop = hopLine(m);
 	return (
 		<div className="msg them" id={m.surface_view ? "m-" + m.id : undefined}>
@@ -346,7 +346,11 @@ function Theirs({ id, m, first }: { id: string; m: Message; first: boolean }) {
 			<div>
 				<div className="who">{first ? <span>{who(id)}</span> : null}{kindLabel(m) ? <span className="k">{kindLabel(m)}</span> : null}</div>
 				{m.rerouted_from ? <div className={m.passed_on ? "note muted" : "note accent"}>{hop}</div> : m.note ? <div className="note accent">{m.note}</div> : null}
-				{surface ? <Surface view={surface} persona={id} created={m.created} /> : m.block ? <Block block={m.block} persona={id} /> : <Markdown text={m.body} />}
+				{surface ? (
+					<Surface view={surface} persona={id} created={m.created}>
+						{m.block && <Block block={m.block} persona={id} />}
+					</Surface>
+				) : m.block && !m.surface ? <Block block={m.block} persona={id} /> : <Markdown text={m.body} />}
 				<Files m={m} />
 				{surface && sfMarked(surface) ? null : <div className="when"><Time at={m.created} /></div>}
 				<div className="actions">

@@ -6,6 +6,7 @@ import fs from "node:fs";
 import type { Context } from "@earendil-works/chord/context";
 import { defineTool, type ToolExecutionApi } from "@earendil-works/pi-durable";
 import { arr, bool, obj, oneOf, opt, str } from "@earendil-works/pi-schema";
+import { blockText, type Block } from "../block.ts";
 import { ulid } from "../house.ts";
 import { checkChoice, checkForm, expandChoice, expandForm, fallbackText, listSurfaces, MAX_OPEN, openCount, surfacePath, validate, writeSurface, EXPIRE_MS, type A2uiMessage, type Bad, type Spec, type SurfaceFile, type SurfaceOrigin } from "../surface.ts";
 import { caller, personaOf, text, type Caller, type ToolEnv } from "./common.ts";
@@ -37,14 +38,14 @@ const serial = <T>(f: () => Promise<T>): Promise<T> => {
 	return next;
 };
 
-async function show(env: ToolEnv, api: ToolExecutionApi, context: Context, kind: "choice" | "form", input: Record<string, unknown>): Promise<string> {
+/** All three tools share the same cap, replay and answer path. A report travels on the same message as its question. */
+export async function showSurface(env: ToolEnv, api: ToolExecutionApi, context: Context, checked: Spec | Bad, block?: Block, thread?: string): Promise<string> {
 	const o = env.house.owner;
 	const c = await caller(api, context);
 	const me = personaOf(c);
 	if (!me) return "Not shown: workers cannot ask anyone; write your report instead.";
-	const checked = kind === "choice" ? checkChoice(input, o) : checkForm(input, o);
-	if ("path" in checked) return `Not shown: VALIDATION_FAILED at ${(checked as Bad).path}: ${(checked as Bad).message}. Fix it and call again.`;
-	const spec = checked as Spec;
+	if ("path" in checked) return `Not shown: VALIDATION_FAILED at ${checked.path}: ${checked.message}. Fix it and call again.`;
+	const spec = checked;
 	return serial(async () => {
 		const fixed = await api.memo<{ id: string; created: string; run: string | null; origin: SurfaceOrigin }>("surface", { id: `s_${ulid(env.now())}`, created: new Date(env.now()).toISOString(), run: c.run?.runId ?? null, origin: originOf(c, o.id) }, context);
 		// The verdict is read first and committed once, as sendMessage does its attachments: a replay after the first attempt's own file is there is not refused by it.
@@ -64,10 +65,13 @@ async function show(env: ToolEnv, api: ToolExecutionApi, context: Context, kind:
 		const errs = validate(a2ui);
 		if (errs.length) return `Not shown: internal VALIDATION_FAILED at ${errs[0].path}: ${errs[0].message} (a bots bug; tell ${o.id}).`;
 		const name = env.personas().personas.get(me)?.name ?? me;
-		const fallback = fallbackText(spec, name);
+		const question = fallbackText(spec, name);
+		const fallback = block ? `${blockText(block)}\n\n${question}` : question;
 		const out = await sendMessage(env, api, context, {
 			to: o.id,
 			text: fallback,
+			block,
+			thread,
 			kind: "question",
 			surface: fixed.id,
 			// Right before the message is written, and only then: the surface first, so a message never shows one that is not there.
@@ -111,7 +115,7 @@ export function surfaceTools(env: ToolEnv) {
 			options: arr(str(), { description: "The buttons' words, one line each, saying what each does. Never Approve, Allow or Deny: those are a card's." }),
 		}),
 		replay: "safe",
-		execute: async (input, api, context) => text(await show(env, api, context, "choice", input)),
+		execute: async (input, api, context) => text(await showSurface(env, api, context, checkChoice(input, o))),
 	});
 	const form = defineTool({
 		name: "bots_ui_form",
@@ -130,7 +134,7 @@ export function surfaceTools(env: ToolEnv) {
 			submit: str({ description: "The button's words, e.g. Book it." }),
 		}),
 		replay: "safe",
-		execute: async (input, api, context) => text(await show(env, api, context, "form", input)),
+		execute: async (input, api, context) => text(await showSurface(env, api, context, checkForm(input, o))),
 	});
 	return { choice, form };
 }

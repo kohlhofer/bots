@@ -383,6 +383,26 @@ describe("a question or form in the chat", () => {
 		expect(words(main(s))).toMatch(/fallback text/);
 	});
 
+	test("an OpenUI comparison shares the question, warning and Undo, and falls back as a whole without its surface", async () => {
+		const s = await shellPage();
+		const block = { v: 1, words: "Here are the times.", root: { c: "Card", title: "Dentist", children: [{ c: "Stat", label: "Tuesday", value: "3 pm" }] } };
+		s.S.messages = [msg(view({ origin: { browsed: true } }), { block })];
+		await chat("ops", s);
+		const panel = main(s).querySelector(".sf-wrap")!;
+		expect(words(panel)).toMatch(/read the web.*Here are the times.*Dentist.*3 pm.*Which day.*can’t approve/);
+		expect(words(main(s))).not.toContain("fallback text");
+		await click(button(panel, "Tuesday"));
+		expect(words(panel)).toContain("Sending Tuesday");
+		await click(button(panel, "Undo"));
+		expect(words(panel)).not.toContain("Sending Tuesday");
+		for (const missing of [undefined, view({ id: "another" })]) {
+			s.S.messages = [msg(missing, { block })];
+			await s.draw();
+			expect(words(main(s))).toContain("fallback text");
+			expect(main(s).querySelector(".sf-wrap, .bk")).toBeNull();
+		}
+	});
+
 	test("the chat shows the usual time row under a surface with no mark, and none when the mark's line carries the time", async () => {
 		const s = await shellPage();
 		s.S.feedback = { ops: [] };

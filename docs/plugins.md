@@ -1,6 +1,6 @@
 # Plugins: Extending bots
 
-**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 14. A plugin says which version it needs (`api: 14`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
+**Versioned, still young: `PLUGIN_API` in `src/plugin-api.ts` is 18. A plugin says which version it needs (`api: 14`) and an older bots refuses it with a sentence instead of failing on a missing hook ([API versions](#api-versions)).**
 
 A plugin is how bots grows without the core growing: trusted code you install that adds tools, and may own a bots.yaml key, add a house feature that runs on the house's own loop, run a service with routes and a socket, add pages to the web page, and (in this repo) provide models. Bots decides which persona gets a tool and enforces what the plugin declared. A plugin runs in the bots process as you, with your files and your Keychain; nothing here is a sandbox. Install only code you have read.
 
@@ -276,6 +276,10 @@ A plugin that declares `apps: true` (and has a `start`) adds apps to connections
 - While it is loaded, the page adds no app named the plugin's name or starting with it and a `-`; it may still delete one.
 - Giving an app to a persona stays the owner's, on the Apps page. A plugin cannot read an app's secret back, and adds no tool by adding an app: the bots reach it as a connection.
 
+## Display format
+
+Add `openui` in Settings → Plugins and restart to enable [questions alongside reports](blocks.md). The first active plugin with a `display` format supplies additional source `components`, `blockHelp`, `guide(ownerId)`, `description(ownerName, signatures)` and `split(tree)` for `bots_show`. A split returns a display `root`, an `input` with a kind of `choice` or `form` and its `args`, or both. Refusals return `path` and `message`. The host validates both parts before delivery. The stored block catalog, approval rules and trust of replies stay the same. Without a format, the tool accepts only display blocks.
+
 ## API versions
 
 `PLUGIN_API` is the version of this API, a number that goes up when it gains something a plugin may need. A plugin declares the version it needs as `api`; absent, it is 1. A bots whose `PLUGIN_API` is lower refuses the plugin at load with `it needs plugin API <n>, and this bots has <m>: update bots`, which stops the start like any refused plugin, so an update rolls back instead of a feature quietly half-working.
@@ -297,6 +301,7 @@ A plugin that declares `apps: true` (and has a `start`) adds apps to connections
 - 15: `Panel` in the page SDK, a side panel over the page.
 - 16: `headers`, old message headers a plugin reads as its own messages.
 - 17: a tool's `ask`, an approval card for a write the core would refuse.
+- 18: an optional `display` format for `bots_show`.
 
 A change that would break a plugin written for an earlier version (a field removed or changed in meaning) is named in the release's notes and in [Known Issues](known-issues.md) before it ships; the version only ever adds.
 

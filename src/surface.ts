@@ -132,6 +132,12 @@ function text(v: unknown, at: string, what: string, o: StrOpts, owner: Owner): s
 }
 const isBad = (x: unknown): x is Bad => !!x && typeof x === "object" && "path" in x && "message" in x;
 
+/** A report beside an input must not ask for credentials or carry links in its title, caption or any of its values. */
+export function checkSurfaceContext(report: string, owner: Owner): Bad | undefined {
+	const checked = text(report, "/block", "the report beside the question", { max: report.length }, owner);
+	return isBad(checked) ? checked : undefined;
+}
+
 function listOf(v: unknown, at: string, what: string, min: number, max: number, line: StrOpts, owner: Owner): string[] | Bad {
 	if (!Array.isArray(v) || v.length < min || v.length > max) return { path: at, message: `${what} needs ${min} to ${max} entries` };
 	const out: string[] = [];

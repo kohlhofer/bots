@@ -34,8 +34,9 @@ export type Effect = "read" | "write";
  * and HouseEnv.reports, and the HouseHooks.report that answers it. 14: src/plugin-util.ts, the core's helpers a plugin of this repo imports.
  * 15: Panel in the page SDK. 16: Plugin.headers, a header its messages carried before they were a plugin's, read as its plugin message.
  * 17: PluginTool.ask, a write tool whose call the core puts on an approval card where it would refuse it.
+ * 18: Plugin.display extends the display language before the core validates a report and any input.
  */
-export const PLUGIN_API = 17;
+export const PLUGIN_API = 18;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -578,7 +579,18 @@ export type HouseHooks = {
 	};
 };
 
+export type DisplayFormat = {
+	/** Additional source calls only. Stored blocks still use the fixed display catalog. */
+	components: Record<string, [string, string][]>;
+	guide(owner: string): string;
+	description(name: string, signatures: string): string;
+	blockHelp: string;
+	/** Separate an optional input from the parsed tree. Both outputs are untrusted. */
+	split(tree: unknown): { root?: unknown; input?: { kind: "choice" | "form"; args: Record<string, unknown> } } | { path: string; message: string };
+};
+
 export type Plugin = {
+	readonly display?: DisplayFormat;
 	/** a-z, 0-9 and -, at most 32: how the logs and the plugins command name it. */
 	readonly name: string;
 	readonly description?: string;

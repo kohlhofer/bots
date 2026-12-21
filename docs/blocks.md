@@ -1,11 +1,13 @@
-# Display blocks
+# OpenUI in chat
 
-A persona can show the owner what it found as a small designed block in its chat, instead of a list or a table in words: `bots_show(block, text?, thread?)`. A block is numbers at a glance, a comparison, a plan in steps, a list of found things or a short chart, with a sentence or two of `text` above it. It is for reports and summaries; a one-line answer, a single number, small talk or a question stays a message (`bots_send`). Every persona holds the tool, the admin too, and a worker never does; it is not a `bots.tools` opt-in and adds no persona.md or bots.yaml key. It adds about 490 tokens to every persona's prompt head (its registration, about 408, and its guide line, about 80). The tool name must never be renamed: a stored call names it.
+By default, `bots_show` displays reports. For questions use `bots_ui_choice` or `bots_ui_form`. Add `openui` in Settings → Plugins and restart to enable the additional syntax below. Removing the plugin leaves earlier messages readable.
 
-**Writing a block.** The block is OpenUI Lang (openui.com), a line-oriented language models write well: one statement per line, `name = Component(arguments)`, the first `root = Card(...)`, a name defined on one line usable on a later one. Arguments are positional, optional ones last and left out from the end (`null` skips one), and one may be given by name instead (`Step("Tests", state="done")`), as models often write; strings are in double quotes, numbers bare, lists in square brackets; a `//` line is a comment, and a fenced code block around the whole is ignored. The catalog (`CATALOG` in `src/block.ts`) is display-only, with no link, image, button or state:
+With the plugin, prefer `bots_show(block, text?, thread?)` for reports, comparisons, steps, lists and structured questions to the owner. Use a plain message (`bots_send`) for one fact, conversation or an explanation. Use `bots_ask` for one open question. Every persona has these tools, including Admin. Workers do not. Stored calls depend on the tool names.
+
+**Writing a block.** Bots reads a subset of OpenUI Lang. Write one statement per line, `name = Component(arguments)`, starting with `root`. A name can refer to a later line. Arguments are positional, optional ones last. Use `null` to skip one, or name it as in `Step("Tests", state="done")`. Put strings in double quotes, numbers and booleans bare and lists in square brackets. A line starting with `//` is a comment. Bots ignores a code fence around the whole block.
 
 ```
-Card(title, children)            the block's frame; children are any of the rest but Step, Item and Bar
+Card(title, children)            the block's frame; display components, optionally followed by one Choice or Form
 Row(children)                    Stats and Tags side by side
 Stat(label, value, change?, tone?)
 Callout(tone, title, text?)      a warning, a tip, the one thing to act on
@@ -14,6 +16,9 @@ EntityList(items)                of Item(title, meta?)
 Table(columns, rows)             rows are lists of strings, one per column; a short row is padded
 BarChart(title, bars, unit?)     of Bar(label, value)
 Tag(text, tone?)
+Choice(question, options)        2 to 8 buttons, each up to 80 characters
+Form(title, fields, submit)      1 to 12 Fields and the submit button’s label
+Field(label, type, required?, options?)   text, number, date or choice. Only choice takes options
 ```
 
 A tone is `"neutral"`, `"good"`, `"warn"` or `"bad"`. For example:
@@ -24,14 +29,33 @@ stats = Row([Stat("Succeeded", "19"), Stat("Failed", "2", "+2", "bad")])
 warn = Callout("warn", "The laptop missed Tuesday", "Its disk was full; it ran again on Wednesday.")
 ```
 
-**What is refused.** Our own parser reads the block (`readBlock` in `src/block.ts`, no dependency, nothing from the model is run), resolves every name and checks the tree; a refusal is `Not shown: VALIDATION_FAILED at <path>: <what to fix>. Fix it and call again, or say it in words with bots_send.`, so the model can repair it in one round. It refuses a component the catalog lacks or one where it cannot go, too many arguments, a name used but never defined or one that refers to itself, a wrong tone or state, a value that should be a number and is not, a table row with more cells than columns, an argument name the component lacks or one given twice, a string over 200 characters (a Stat's value over 40, a column name over 60, a Callout's text over 300), more than 12 children in a Card, 6 in a Row, 20 Steps, 40 Items, 24 Bars, 8 columns or 40 rows, more than 120 items in all, a block over 8,000 characters, text over 2,000, control and invisible characters anywhere, and a web address in any string: a block never links anywhere. A block needs at least two items (a Stat, Callout, Tag, Step, Item or Bar each, and each Table row): one number or one fact is a sentence.
+**Asking for input.** Only ask when you need an answer. Add a single `Choice` or `Form` last in the card. For example, compare the routes and ask which to use in one message.
 
-**What it writes.** One message from the persona to the owner, through the same path as `bots_send` (`sendMessage`, written once, replay safe), kind `message`, with the checked tree in a `block` header (`{v: 1, words?, root}`, JSON) and a body of plain Markdown: the text, then the block as lines a person can read (a Stat as `- label: value (change)`, a Table as a Markdown table, Steps numbered, a BarChart as one line per bar). Activity, recall, voice, the MCP server and a build that does not draw blocks read the body. The header is checked again whenever the message is read (`parseBlock`): a tree that would not have been written is dropped, and the message reads as its body.
+```
+root = Card("Routes", [times, pick])
+times = BarChart("Travel", [Bar("Train", 35), Bar("Bus", 50)], "min")
+pick = Choice("Which route?", ["Train", "Bus"])
+```
 
-**What the owner sees.** In that persona's chat, in place of the body: the text, then the block drawn from the house's components (`web/blocks`), in the persona's own colour, in light and dark. Nothing in a block can be pressed, and no URL, image or HTML reaches the page from it: every string is text.
+For a question alone, make `Choice` or `Form` the root and omit `text`. The tools `bots_ui_choice` and `bots_ui_form` remain shortcuts. Use a form for several values.
 
-**Trust.** A block is a message from the persona, shown as one: it grants nothing, asks nothing and wakes nobody. A run that read the web can show a block as it can send a message; what it says is the persona's words.
+```
+root = Form("Trip details", [day, seats, fare], "Send details")
+day = Field("Day", "date", true)
+seats = Field("Passengers", "number", true)
+fare = Field("Ticket", "choice", false, ["Single", "Return"])
+```
 
-**Rollback.** Code from before blocks drops the `block` header and shows the body, which reads on its own. A durable session that replays a call to `bots_show` on code that lacks it ends that call as `tool_unavailable`.
+End the turn and wait. The [surface rules](surfaces.md) apply to all three tools together, including the limit of one question per run. The answer contains the question and options or field labels. Make them clear enough to stand alone in a fresh session.
 
-**How well the house's model uses it.** `test/show-eval.ts` measures it on the house's model (fourteen cases, `test/fixtures/show-cases.json`, nine where a block belongs and five where it does not; `BOTS_EVAL=1 BOTS_EVAL_REPEATS=3 node test/show-eval.ts`, never in `npm test`). On the shipped tool, three runs of three repeats: a block where one belongs 89%, 81% and 78% after a repair round (70 to 78% on the first try), and no block where none belongs in every case of every run. The bar the surface eval set, 90%, is not met. A miss is the report sent as a plain message, with the same content in words, so the owner loses the look, not the answer. The misses move from case to case between runs; the line about a report a schedule asks for took the scheduled reports from none of nine to eight of nine. Every block the model wrote that was refused was fixed in the repair round but one in 27. Rerun it when the model or these texts change.
+**What is refused.** Our own parser reads the block (`readDisplay` in `src/block.ts` and `readShow` in `src/tools/show.ts`, without running model code), resolves every name and checks the tree; a refusal is `Not shown: VALIDATION_FAILED at <path>: <what to fix>. Fix it and call again.`, so the model can repair it in one round. It refuses a component the catalog lacks or one where it cannot go, too many arguments, a name used but never defined or one that refers to itself, a wrong tone or state, a value that should be a number and is not, a table row with more cells than columns, an argument name the component lacks or one given twice, a string over 200 characters (a Stat's value over 40, a column name over 60, a Callout's text over 300), more than 12 display children in a Card, 6 in a Row, 20 Steps, 40 Items, 24 Bars, 8 columns or 40 rows, more than 120 items in all, a block over 8,000 characters, text over 2,000, control and invisible characters anywhere, and a web address in any string: a block never links anywhere. A report without a question needs at least two items (a Stat, Callout, Tag, Step, Item or Bar each, and each Table row): one number or one fact is a sentence.
+
+**What it writes.** One replay-safe message to the owner in the reply thread or the supplied `thread`. A report uses kind `message` and carries only its display tree in the `block` header (`{v: 1, words?, root}`). The caption is `words`. A question uses kind `question` and carries a `surface` id, alongside `block` when there is a report. The body contains both parts as readable Markdown for Activity, recall, voice and other text readers.
+
+**What the owner sees.** The chat shows the report and controls together. The file behind the surface supplies the controls, the origin notice, Undo and the answer state. The report stays visible after the answer. If the surface is missing or cannot be drawn, chat shows the whole body. An invalid display header is dropped on read by `parseBlock`.
+
+**Trust.** The parser separates the question before validating the display tree. A stored block cannot supply buttons, links or plugin actions. Bots checks the question with the same validators as the standalone tools. When a report accompanies input, the surface checks for secret requests, invisible characters and URLs apply to the report and caption too. A refusal sends neither half. A press sends an untrusted `ui-action` from bots to the author. Only the separate approval cards can grant permission.
+
+**Rollback.** Both headers keep their existing formats. An older page that draws surfaces first shows only the question in chat. A text-only reader sees both parts. Code without `bots_show` ends a replay as `tool_unavailable`.
+
+**How well the house's model uses it.** `test/show-eval.ts` measures it on the house's model (sixteen cases in `test/fixtures/show-cases.json`, including two that require a report and input together; `BOTS_EVAL=1 BOTS_EVAL_REPEATS=3 node test/show-eval.ts`, never in `npm test`). On the earlier display-only tool, three runs of three repeats: a block where one belongs 89%, 81% and 78% after a repair round (70 to 78% on the first try), and no block where none belongs in every case of every run. The bar the surface eval set, 90%, is not met. A miss is the report sent as a plain message, with the same content in words, so the owner loses the look, not the answer. The misses move from case to case between runs; the line about a report a schedule asks for took the scheduled reports from none of nine to eight of nine. Every block the model wrote that was refused was fixed in the repair round but one in 27. Rerun it when the model or these texts change.

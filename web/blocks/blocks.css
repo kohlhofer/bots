@@ -2,6 +2,9 @@
 .bk { --bk: hsl(var(--h) var(--av-s) var(--av-l)); --bk-ink: hsl(var(--h) var(--av-s) var(--sf-ink-l)); --bk-line: hsl(var(--h) 30% var(--sf-line-l) / .45); margin: 4px 0 2px; max-width: 600px; }
 .bk-words { margin-bottom: 10px; }
 .bk-card { background: hsl(var(--h) var(--av-s) var(--av-l) / var(--sf-tint)); border: 1px solid hsl(var(--h) var(--av-s) var(--av-l) / var(--sf-edge)); border-radius: 18px; padding: 16px 18px; display: flex; flex-direction: column; gap: 14px; }
+/* A report and its question share the surface frame and origin notice. */
+.sf > .bk { margin: 0; padding-bottom: 14px; border-bottom: 1px solid var(--bk-line); overflow-wrap: anywhere; }
+.sf > .bk .bk-card { background: none; border: none; padding: 0; }
 .bk-title { margin: 0; font-size: 15px; font-weight: 650; letter-spacing: -.005em; color: var(--fg); }
 
 .bk .t-good { --tone: var(--ok); }
@@ -67,7 +70,7 @@ a.bk-list-title:hover { text-decoration: underline; }
 /* A bar chart: horizontal bars, so every label fits and a phone reads it. */
 .bk-chart { margin: 0; }
 .bk-chart-title { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
-.bk-bars { display: grid; grid-template-columns: max-content 1fr max-content; gap: 7px 10px; align-items: center; }
+.bk-bars { display: grid; grid-template-columns: fit-content(36%) 1fr fit-content(32%); overflow-wrap: anywhere; gap: 7px 10px; align-items: center; }
 .bk-bar { display: contents; }
 .bk-bar-label { font-size: 13.5px; }
 .bk-bar-track { height: 10px; border-radius: 99px; background: hsl(var(--h) var(--av-s) var(--av-l) / .12); overflow: hidden; }

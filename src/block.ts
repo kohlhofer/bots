@@ -2,6 +2,7 @@
 // `block` header, and the plain text its body holds for every reader that does not draw it. The catalog is small and display-only: no
 // links, images, buttons or state. Our own parser reads the subset of OpenUI Lang the catalog needs (positional arguments, strings,
 // numbers, lists and names), so nothing from the model is ever run, and every tree, written or read back, goes through one checker.
+import type { DisplayFormat } from "./plugin-api.ts";
 import { HIDDEN } from "./text.ts";
 
 export type Tone = "neutral" | "good" | "warn" | "bad";
@@ -47,6 +48,8 @@ export const CATALOG: Catalog = {
 	Bar: [["label", "str"], ["value", "num"]],
 	Tag: [["text", "str"], ["tone", "tone?"]],
 };
+type SourceCatalog = Record<string, [string, string][]>;
+
 /**
  * What a plugin's view may use (API 9): the same components, a Card whose title may be left out (a section is headed by its page's label), an Item
  * that links to a place in the page and shows a persona's picture, a Link, and a Button that runs one of the plugin's registered actions. Every
@@ -84,8 +87,8 @@ const bad = (path: string, message: string): Bad => ({ path, message });
 export const isBad = (x: unknown): x is Bad => !!x && typeof x === "object" && "path" in x && "message" in x && !("c" in x);
 
 /** The signatures as the tool's description lists them: `Stat(label, value, change?, tone?)`. */
-export function signatures(): string {
-	return Object.entries(CATALOG)
+export function signatures(catalog: SourceCatalog = CATALOG): string {
+	return Object.entries(catalog)
 		.map(([name, args]) => `${name}(${args.map(([a, t]) => a + (t.endsWith("?") ? "?" : "")).join(", ")})`)
 		.join("\n");
 }
@@ -132,7 +135,7 @@ function tokens(src: string): Tok[] | Bad {
 
 type Expr = { k: "call"; name: string; args: Expr[] } | { k: "str"; v: string } | { k: "num"; v: number } | { k: "list"; items: Expr[] } | { k: "ref"; name: string } | { k: "null" };
 
-function parseSource(src: string): Map<string, Expr> | Bad {
+function parseSource(src: string, catalog: SourceCatalog): Map<string, Expr> | Bad {
 	const toks = tokens(src);
 	if (isBad(toks)) return toks;
 	let i = 0;
@@ -174,8 +177,9 @@ function parseSource(src: string): Map<string, Expr> | Bad {
 					const e = expr();
 					if (isBad(e)) return e;
 					if (named) {
-						const at = (CATALOG[t.v] ?? []).findIndex(([a]) => a === named);
-						if (at < 0) return bad("/block", `${t.v} has no argument called ${named}; its arguments are ${(CATALOG[t.v] ?? []).map(([a]) => a).join(", ")}`);
+						const params = Object.hasOwn(catalog, t.v) ? catalog[t.v].map(([a]) => a) : [];
+						const at = params.indexOf(named);
+						if (at < 0) return bad("/block", `${t.v} has no argument called ${named}; its arguments are ${params.join(", ")}`);
 						if (at < args.length && args[at].k !== "null") return bad("/block", `${t.v}'s ${named} is given twice`);
 						while (args.length < at) args.push({ k: "null" });
 						args[at] = e;
@@ -207,7 +211,7 @@ function parseSource(src: string): Map<string, Expr> | Bad {
 }
 
 /** An expression with its names put in, as a plain value: a component becomes `{c, ...args}` by its catalog's argument names. */
-function resolve(e: Expr, names: Map<string, Expr>, path: string, seen: Set<string>): unknown {
+function resolve(e: Expr, names: Map<string, Expr>, path: string, seen: Set<string>, catalog: SourceCatalog): unknown {
 	switch (e.k) {
 		case "str":
 			return e.v;
@@ -218,7 +222,7 @@ function resolve(e: Expr, names: Map<string, Expr>, path: string, seen: Set<stri
 		case "list": {
 			const out: unknown[] = [];
 			for (let j = 0; j < e.items.length; j++) {
-				const v = resolve(e.items[j], names, `${path}/${j}`, seen);
+				const v = resolve(e.items[j], names, `${path}/${j}`, seen, catalog);
 				if (isBad(v)) return v;
 				out.push(v);
 			}
@@ -228,18 +232,19 @@ function resolve(e: Expr, names: Map<string, Expr>, path: string, seen: Set<stri
 			if (seen.has(e.name)) return bad(path, `${e.name} refers to itself`);
 			const target = names.get(e.name);
 			if (!target) {
+				if (catalog !== CATALOG && (e.name === "true" || e.name === "false")) return e.name === "true";
 				if (TONES.includes(e.name) || STATES.includes(e.name)) return e.name;
 				return bad(path, `${e.name} is used but never defined`);
 			}
-			return resolve(target, names, `/block/${e.name}`, new Set([...seen, e.name]));
+			return resolve(target, names, `/block/${e.name}`, new Set([...seen, e.name]), catalog);
 		}
 		case "call": {
-			const spec = CATALOG[e.name];
-			if (!spec) return bad(path, `${e.name} is not a component here; use one of ${Object.keys(CATALOG).join(", ")}`);
+			const spec = Object.hasOwn(catalog, e.name) ? catalog[e.name] : undefined;
+			if (!spec) return bad(path, `${e.name} is not a component here; use one of ${Object.keys(catalog).join(", ")}`);
 			if (e.args.length > spec.length) return bad(path, `${e.name} takes at most ${spec.length} arguments, ${spec.map(([a]) => a).join(", ")}, and was given ${e.args.length}`);
 			const out: Record<string, unknown> = { c: e.name };
 			for (let j = 0; j < e.args.length; j++) {
-				const v = resolve(e.args[j], names, `${path}/${spec[j][0]}`, seen);
+				const v = resolve(e.args[j], names, `${path}/${spec[j][0]}`, seen, catalog);
 				if (isBad(v)) return v;
 				if (v !== undefined) out[spec[j][0]] = v;
 			}
@@ -396,26 +401,40 @@ export const parseBlock = (raw: unknown): Block | undefined => {
 	return isBad(b) ? undefined : b;
 };
 
-/** What bots_show checks before anything is written: the source read, every name resolved, the tree checked, two items at least. Pure. */
-export function readBlock(source: unknown, words: unknown): Block | Bad {
+type Input = { kind: "choice" | "form"; args: Record<string, unknown> };
+
+/** A format can extend the source language only. Validate the remaining tree against the original catalog. */
+export function readDisplay(source: unknown, words: unknown, format?: DisplayFormat): { block: Block; action?: undefined } | { block?: Block; action: Input } | Bad {
 	if (typeof source !== "string" || !source.trim()) return bad("/block", "is empty; write the block in OpenUI Lang, starting with root = Card(...)");
 	let src = source.trim();
 	// A model that wraps the block in a fenced code block, as the prompt of a chat would ask: the fence is not part of it.
 	src = src.replace(/^```[\w-]*\n?/, "").replace(/\n?```$/, "");
 	if (src.length > MAX_SOURCE) return bad("/block", `is over ${MAX_SOURCE} characters; show less`);
 	if (HIDDEN.test(src)) return bad("/block", "has control or invisible characters");
-	const names = parseSource(src);
+	const catalog = format ? { ...format.components, ...CATALOG } : CATALOG;
+	const names = parseSource(src, catalog);
 	if (isBad(names)) return names;
-	const tree = resolve(names.get("root")!, names, "/block/root", new Set(["root"]));
+	const tree = resolve(names.get("root")!, names, "/block/root", new Set(["root"]), catalog);
 	if (isBad(tree)) return tree;
 	const w = words === undefined || words === null || words === "" ? undefined : typeof words === "string" ? words.trim() : null;
 	if (w === null) return bad("/text", "must be text");
 	if (w !== undefined && [...w].length > MAX_WORDS) return bad("/text", `is over ${MAX_WORDS} characters; the block shows the detail`);
 	if (w !== undefined && HIDDEN.test(w)) return bad("/text", "has control or invisible characters");
-	const block = checkBlock({ v: 1, ...(w ? { words: w } : {}), root: tree });
+	const parts = format ? format.split(tree) : { root: tree };
+	if (isBad(parts)) return parts;
+	const { root, input: action } = parts;
+	if (action && root === undefined) return w ? bad("/text", "put the text in the question or in a Card above it") : { action };
+	const block = checkBlock({ v: 1, ...(w ? { words: w } : {}), root });
 	if (isBad(block)) return block.path.startsWith("/root") ? bad("/block" + block.path, block.message) : block;
-	if (countItems(block.root) < 2) return bad("/block", "a block needs at least two items (Stats, Steps, Items, Bars, Table rows, Callouts). One number or one fact is a sentence: say it in words instead");
-	return block;
+	if (!action && countItems(block.root) < 2) return bad("/block", "a block needs at least two items (Stats, Steps, Items, Bars, Table rows, Callouts). One number or one fact is a sentence: say it in words instead");
+	return action ? { block, action } : { block };
+}
+
+/** Display-only readers must never silently discard a control. */
+export function readBlock(source: unknown, words: unknown): Block | Bad {
+	const result = readDisplay(source, words);
+	if (isBad(result)) return result;
+	return result.action ? bad("/block", "a display block cannot contain a question or form") : result.block;
 }
 
 // ---- the plain text every other reader gets ----
@@ -468,7 +487,7 @@ export function blockText(b: Block): string {
 	return b.words ? `${b.words}\n\n${text}` : text;
 }
 
-/** The example the tool's description and the guide show. */
+/** Display-only example from docs/blocks.md. */
 export const EXAMPLE = `root = Card("Backups this week", [stats, warn])
 stats = Row([Stat("Succeeded", "19"), Stat("Failed", "2", "+2", "bad")])
 warn = Callout("warn", "The laptop missed Tuesday", "Its disk was full; it ran again on Wednesday.")`;
