@@ -2,6 +2,11 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.22
+
+- Your bots and the sidebar links can be put in your own order. Add `menu-order` in Settings, Plugins, then drag a link or use the arrows in the Reorder dialog. The order is shared by all your devices. Each device can instead sort by most recent, most active or both. Without the plugin both lists stay as they were. Built by [dhsquires](https://github.com/dhsquires) (#3).
+- For plugin authors: a page with `place: "navigation"` can arrange the sidebar and the bots list (plugin API 18, [Plugins](docs/plugins.md#navigation)).
+
 ## 0.7.21
 
 - Another browser is let in from Settings, with no terminal. Settings, System has a Devices card: type a name, press Make a link, and open the link or scan its QR code on the phone or the other computer. It works once, for two minutes. Each device gets a token of its own, so Remove shuts one out and the others notice nothing. Sign out everywhere removes them all and gives this computer a new token, for a lost device or a token that leaked. Making a link and removing a device need the computer bots runs on, or one of your devices through Tailscale Serve. The token in `~/.config/bots/token` stays for the `bots` command, Bots.app and `bots open`.

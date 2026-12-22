@@ -1,5 +1,5 @@
 // The server's event stream, what each event makes stale, and forget(), which drops the token and stops the stream.
-import { S } from "../data/cache.ts";
+import { queryClient, S } from "../data/cache.ts";
 import { archivedBody, soon, STALE_WORDS } from "../data/server.ts";
 import { connection, live, liveChanged, setConnection } from "../state/ui.ts";
 import { clearSecretFields } from "./conn.ts";
@@ -88,6 +88,7 @@ export async function stream() {
 				for (const k of Object.keys(live)) delete live[k];
 				liveChanged();
 				soon(...STALE_WORDS);
+				void queryClient.invalidateQueries({ queryKey: ["pquery"] });
 			} else soon("status", "personas", "messages", "approvals", "runs", "outcomes", "sessions", "feedback", "skills", "connections", ...onFeed());
 			for (;;) {
 				const { value, done } = await reader.read();

@@ -1,7 +1,9 @@
 // The shell: the rail of places, the pane beside it, the top bar, the banners and the token gate (ui.md, The shell). The pages draw
 // the rest: each frame (store.ts) names the page, and a plugin's page is its module's DOM, placed with <Legacy>.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type AnchorHTMLAttributes } from "react";
 import { ask, faceOf, forget, houseMood, inSettings, modelWords, needsApproval, ownerOf, pageHref, pageOf, plural, pluginWide, sidebarPages, stateOf, unreadMessages, unreadNotices, who, type Route } from "../lib/index.ts";
+import { Navigation, BotLinks } from "./Navigation.tsx";
+import { Slot } from "../plugins/Slot.tsx";
 import { Avatar, Unread } from "./Avatar.tsx";
 import { Icon } from "./Icon.tsx";
 import { DomHost } from "./DomHost.tsx";
@@ -35,6 +37,7 @@ export function Shell() {
 			{drawer ? <button className="scrim" aria-label="Close the menu" onClick={() => setMenu(false)} /> : null}
 			<div className="col">
 				<Top r={r} pane={pane} menuOpen={menuOpen} setMenu={setMenu} />
+				<Slot place="navigation" menu="banner" />
 				{page ? (
 					<>
 						{page.bar}
@@ -72,10 +75,10 @@ function PluginPage({ r }: { r: Route }) {
 const unreadOf = (h: House, id: string, unread: number) => Math.max(unread, h.surfaces.filter((x) => x.persona === id).length);
 const unreadBots = (h: House) => h.personas.reduce((n, p) => n + unreadOf(h, p.id, p.unread), 0);
 
-function Place({ href, name, ic, on, n = 0, hot = false, says }: { href: string; name: string; ic: string; on: boolean; n?: number; hot?: boolean; says?: string | null }) {
+function Place({ href, name, ic, on, n = 0, hot = false, says, drag }: { drag: AnchorHTMLAttributes<HTMLAnchorElement>; href: string; name: string; ic: string; on: boolean; n?: number; hot?: boolean; says?: string | null }) {
 	// The word comes first, so it is what a screen reader and a search read; the icon is drawn above it (pages.css).
 	return (
-		<a href={href} className={on ? "on" : ""} aria-label={says || undefined} title={says || name} aria-current={on ? "page" : undefined}>
+		<a {...drag} href={href} className={on ? "on" : ""} aria-label={says || undefined} title={says || name} aria-current={on ? "page" : undefined}>
 			<span className="w">{name}</span>
 			<span className="ic">
 				<Icon name={ic} size={21} />
@@ -94,21 +97,27 @@ function Rail({ r }: { r: Route }) {
 	// The tab's title counts the cards that wait.
 	useEffect(() => { document.title = waiting ? "(" + waiting + ") Bots" : "Bots"; }, [waiting]);
 	const house = houseMood();
+	const places = [
+		{ id: "home", href: "#/", name: "Home", ic: "home", on: r.view === "home", n: notices, says: notices ? "Home, " + plural(notices, "notice") : null },
+		{ id: "approvals", href: "#/approvals", name: "Approvals", ic: "approvals", on: r.view === "approvals", n: waiting, hot: true, says: waiting ? "Approvals, " + waiting + " waiting" : null },
+		{ id: "bots", href: "#/bots", name: "Bots", ic: "bots", on: r.view === "bots" || r.view === "persona" || r.view === "setup", n: bots, hot: true, says: bots ? "Bots, " + plural(bots, "unread message") : null },
+		{ id: "feed", href: "#/feed", name: "Activity", ic: "activity", on: r.view === "feed" || r.view === "run" },
+		{ id: "search", href: "#/search", name: "Search", ic: "search", on: r.view === "search" },
+		...sidebarPages().map((p) => ({
+			id: p.plugin + "/" + p.id, href: p.alias ? "#/" + p.alias : pageHref(p), name: p.label, ic: p.icon || "page",
+			on: r.view === "plugin" && r.plugin === p.plugin && r.page === p.id, n: p.badge || 0, hot: true, says: p.badge ? p.label + ", " + p.badge + " for you" : null,
+		})),
+		{ id: "settings", href: "#/settings", name: "Settings", ic: "settings", on: inSettings(r) },
+	];
 	return (
 		<div className="rail">
 			<a href="#/" className="rail-mark" aria-label="Bots, home" title="Bots"><Swarm mood={house.mood} busy={house.busy} live label="" /></a>
 			<nav className="rail-nav" aria-label="Places">
 				<Pill />
-				<Place href="#/" name="Home" ic="home" on={r.view === "home"} n={notices} says={notices ? "Home, " + plural(notices, "notice") : null} />
-				<Place href="#/approvals" name="Approvals" ic="approvals" on={r.view === "approvals"} n={waiting} hot says={waiting ? "Approvals, " + waiting + " waiting" : null} />
-				<Place href="#/bots" name="Bots" ic="bots" on={r.view === "bots" || r.view === "persona" || r.view === "setup"} n={bots} hot says={bots ? "Bots, " + plural(bots, "unread message") : null} />
-				<Place href="#/feed" name="Activity" ic="activity" on={r.view === "feed" || r.view === "run"} />
-				<Place href="#/search" name="Search" ic="search" on={r.view === "search"} />
-				{sidebarPages().map((p) => (
-					<Place key={p.plugin + "/" + p.id} href={p.alias ? "#/" + p.alias : pageHref(p)} name={p.label} ic={p.icon || "page"} on={r.view === "plugin" && r.plugin === p.plugin && r.page === p.id} n={p.badge || 0} hot says={p.badge ? p.label + ", " + p.badge + " for you" : null} />
-				))}
-				<span className="rail-gap" />
-				<Place href="#/settings" name="Settings" ic="settings" on={inSettings(r)} />
+				<Navigation menu="places" items={places}>{(rows, attrs, control) => <>
+					{rows.map(({ id, ...place }) => <Place key={id} {...place} drag={attrs(id)} />)}
+					{control}
+				</>}</Navigation>
 			</nav>
 		</div>
 	);
@@ -143,54 +152,56 @@ function Foot() {
 }
 
 function Side({ r, pane }: { r: Route; pane: Pane }) {
-	const h = useHouse();
-	if (!pane) return <aside className="side" aria-label="Navigation"><Rail r={r} /></aside>;
-	if (pane === "feed" || pane === "settings")
-		return (
-			<aside className="side" aria-label="Navigation">
-				<Rail r={r} />
-				<div className="pane">
-					<div className="brand">{pane === "feed" ? <a className="pane-h" href="#/feed">Activity</a> : <span className="pane-h">Settings</span>}</div>
-					{pane === "feed" ? <FeedNav /> : <SettingsNav />}
-					<Foot />
-				</div>
-			</aside>
-		);
-	const broken = Object.keys(h.errors).filter((id) => !h.personas.some((p) => p.id === id));
 	return (
 		<aside className="side" aria-label="Navigation">
 			<Rail r={r} />
-			<div className="pane">
-				<div className="brand">
-					<a className="pane-h" href="#/bots">Bots</a>
-					<a href="#/" className="iconbtn" title="New message" aria-label="New message"><Icon name="compose" size={18} /></a>
-				</div>
-				<div className="who" role="list" aria-label="Bots">
-					<Pill />
-					{h.personas.map((p) => {
-						const st = stateOf(p);
-						const face = faceOf(p, unreadOf(h, p.id, p.unread));
-						// A bot with nothing going on (resting or paused) stands a little smaller, so the eye goes to the ones that do.
-						const quiet = face === "idle" || face === "asleep";
-						return (
-							<a key={p.id} href={"#/p/" + encodeURIComponent(p.id)} className={[r.id === p.id ? "on" : "", quiet ? "quiet" : ""].filter(Boolean).join(" ")}>
-								<Avatar id={p.id} state={face} live />
-								<span className="txt"><span className="name">{who(p.id)}</span><span className={"state" + (st.hot ? " hot" : "")}>{st.text}</span></span>
-								<Unread n={unreadOf(h, p.id, p.unread)} />
-							</a>
-						);
-					})}
-					{broken.map((id) => (
-						<a key={id} href={"#/p/" + encodeURIComponent(id)} className={r.id === id ? "on" : ""}>
+			{pane && <div className="pane">
+				{pane === "bots" ? <BotsPane r={r} /> : (
+					<>
+						<div className="brand">{pane === "feed" ? <a className="pane-h" href="#/feed">Activity</a> : <span className="pane-h">Settings</span>}</div>
+						{pane === "feed" ? <FeedNav /> : <SettingsNav />}
+					</>
+				)}
+				<Foot />
+			</div>}
+		</aside>
+	);
+}
+
+function BotsPane({ r }: { r: Route }) {
+	const h = useHouse();
+	return (
+		<BotLinks house={h}>{(rows, attrs, control) => <>
+			<div className="brand">
+				<a className="pane-h" href="#/bots">Bots</a>
+				{control}
+				<a href="#/" className="iconbtn" title="New message" aria-label="New message"><Icon name="compose" size={18} /></a>
+			</div>
+			<div className="who" role="list" aria-label="Bots">
+				<Pill />
+				{rows.map(({ id, name, persona: p }) => {
+					const link = { href: "#/p/" + encodeURIComponent(id), ...attrs(id) };
+					if (!p) return (
+						<a key={id} {...link} className={r.id === id ? "on" : ""}>
 							<Avatar id={id} state="failed" live />
 							<span className="txt"><span className="name">{id}</span><span className="state hot">persona.md has an error</span></span>
 							<Unread n={unreadMessages().filter((m) => ownerOf(m) === id).length} />
 						</a>
-					))}
-				</div>
-				<Foot />
+					);
+					const st = stateOf(p);
+					const face = faceOf(p, unreadOf(h, p.id, p.unread));
+					// A bot with nothing going on (resting or paused) stands a little smaller, so the eye goes to the ones that do.
+					const quiet = face === "idle" || face === "asleep";
+					return (
+						<a key={id} {...link} className={[r.id === p.id ? "on" : "", quiet ? "quiet" : ""].filter(Boolean).join(" ")}>
+							<Avatar id={p.id} state={face} live />
+							<span className="txt"><span className="name">{name}</span><span className={"state" + (st.hot ? " hot" : "")}>{st.text}</span></span>
+							<Unread n={unreadOf(h, p.id, p.unread)} />
+						</a>
+					);
+				})}
 			</div>
-		</aside>
+		</>}</BotLinks>
 	);
 }
 

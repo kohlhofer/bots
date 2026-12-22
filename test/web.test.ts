@@ -58,6 +58,48 @@ async function setup(pre?: (house: House) => void, extra: Partial<RuntimeOptions
 	return { house, rt, web, call, port };
 }
 
+test("without a navigation plugin the house exposes no menu route or script", async () => {
+	const { rt, web, call } = await setup();
+	try {
+		assert.equal((await call("/api/plugins/menu-order/order")).status, 404);
+		assert.equal((await call("/ui/plugins/menu-order/menus.js")).status, 404);
+		assert.equal((await call("/api/menu-order")).status, 404);
+	} finally {
+		await rt.close();
+		await web.close();
+	}
+});
+
+test("menu order is shared, authenticated and saved per list, including a reset before another device imports", async () => {
+	const { house, rt, web, call } = await setup(undefined, {}, `plugins: [${JSON.stringify(path.resolve("plugins/menu-order"))}]\n`);
+	const route = "/api/plugins/menu-order/order";
+	const post = (body: unknown) => call(route, { method: "POST", body: JSON.stringify(body) });
+	let changes = 0;
+	const off = rt.bus.subscribe((ev) => { if (ev.type === "menu-order.changed") changes++; });
+	try {
+		assert.equal((await call(route, { token: null })).status, 401);
+		assert.equal((await call(route, { method: "POST", token: null, body: "{}" })).status, 401);
+		assert.deepEqual(await (await call(route)).json(), {});
+		const bots = ["plain", "example", "broken"];
+		const places = ["tasks/board", "bots", "home"];
+		assert.deepEqual(await (await post({ menu: "bots", ids: bots, initial: true })).json(), { bots });
+		assert.deepEqual(await (await post({ menu: "places", ids: places })).json(), { bots, places });
+		assert.equal((await post({ menu: "bots", ids: [] })).status, 200);
+		assert.deepEqual(await (await post({ menu: "bots", ids: bots, initial: true })).json(), { bots: [], places });
+		assert.equal(changes, 3);
+		for (const body of [{ menu: "bots", ids: ["../path"] }, { menu: "places", ids: ["home", "home"] }, { menu: "places", ids: [2] }, { menu: "other", ids: [] }]) {
+			assert.equal((await post(body)).status, 400);
+		}
+		assert.deepEqual(await (await call(route)).json(), { bots: [], places });
+		assert.deepEqual(JSON.parse(fs.readFileSync(path.join(house.runsDir(), "menu-order", "order.json"), "utf8")), { bots: [], places });
+		assert.equal(changes, 3);
+	} finally {
+		off();
+		await rt.close();
+		await web.close();
+	}
+});
+
 test("a rate card over the API: GET /api/approvals lists it, POST once ends the pause, /api/personas shows it", async () => {
 	const { house, rt, web, call } = await setup();
 	try {

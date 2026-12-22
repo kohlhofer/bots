@@ -37,6 +37,7 @@ One tool call returns at most 50 KB or 2,000 lines to the model (Pi Durable's bo
 | `personas/<id>/persona.md` | The owner, or an approved admin proposal or import |
 | `personas/<id>/schedule.json` | `bots_schedule_set` and `bots_schedule_remove`; the owner's Undo on a receipt and Keep on a held change |
 | `personas/<id>/skills/<name>.md` | `bots_skill_save` and `bots_skill_delete`; the owner deletes from the web page, imports with `skill import`, approves a persona import that brings skills, presses Undo on a receipt and keeps a held change |
+| `runs/menu-order/order.json` | the owner’s shared order for bots and sidebar links ([The Page](ui.md)) |
 | `runs/receipts/<id>.json` | the skill and schedule tools: one per change a persona made to itself, with what was there before and after, and the owner's Undo on it; swept after 14 days (see [Receipts](learning.md#receipts)) |
 | `runs/YYYY-MM-DD/<run>.json` | the runtime, in the record shape of the daemon bots replaced plus `runtime`, `conversation_id`, `submission_id`; the folder is the date `started` was written with (a local time with its offset), so a record is found again after the time zone changed |
 | `runs/skill-changes.jsonl`, `runs/skill-use.jsonl`, `runs/feedback.jsonl` | the skill tools, the owner's deletes and restores, and archiving; `bots_skill_read`; the owner's Good and Not right |

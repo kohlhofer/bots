@@ -11,7 +11,7 @@
     background: color-mix(in srgb, var(--bg) 78%, transparent); border-top: 1px solid var(--rule);
     -webkit-backdrop-filter: blur(20px) saturate(1.4); backdrop-filter: blur(20px) saturate(1.4);
   }
-  .rail-mark, .rail-gap { display: none; }
+  .rail-mark { display: none; }
   .rail-nav { flex-direction: row; justify-content: space-around; gap: 0; }
   .rail-nav a { flex: 1 1 0; width: auto; min-width: 0; max-width: 84px; padding: 5px 0 4px; }
   .rail-nav a.on { background: none; box-shadow: none; color: var(--brand); }

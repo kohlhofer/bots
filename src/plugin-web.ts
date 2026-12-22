@@ -25,7 +25,7 @@ const PROTOCOL = "bots-plugin";
 export type PluginWebOpts = { ticketMs?: number; pingMs?: number };
 
 /** What the sidebar is told about each page: shown at #/p/<plugin>/<id>, loaded from /ui/plugins/<plugin>/<module>. */
-export type PageView = { plugin: string; id: string; label: string; /** A declarative page's view (API 9); a page has this or a module. */ query?: string; module?: string; styles: string[]; /** Where the page shows: the sidebar, a Settings tab (with the plugin's apps, or its own), or a section of Home or the chat. */ place: "sidebar" | "apps" | "home" | "chat" | "settings"; /** Its short address, #/<alias>. */ alias?: string; /** The sidebar's icon. */ icon?: string; /** What waits for the owner there (HouseHooks.badge). */ badge?: number };
+export type PageView = { plugin: string; id: string; label: string; /** A declarative page's view (API 9); a page has this or a module. */ query?: string; module?: string; styles: string[]; /** Where the page shows: the sidebar, a Settings tab (with the plugin's apps, or its own), or a section of Home or the chat. */ place: "sidebar" | "apps" | "home" | "chat" | "settings" | "navigation"; /** Its short address, #/<alias>. */ alias?: string; /** The sidebar's icon. */ icon?: string; /** What waits for the owner there (HouseHooks.badge). */ badge?: number };
 
 type Running = { active: Active; service?: PluginService; tickets: Map<string, number>; wss?: WebSocketServer };
 

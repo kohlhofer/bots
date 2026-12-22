@@ -447,7 +447,9 @@ function pagesProblem(p: Record<string, unknown>, real: string): string | undefi
 		if (Object.keys(rest).length) return `a page takes id, label, query or module, styles, place, alias and icon, not ${Object.keys(rest).join(", ")}`;
 		if (icon !== undefined && (typeof icon !== "string" || !PAGE_ID.test(icon))) return `page ${String(id)}: icon must be the name of one of the page's icons`;
 		if (alias !== undefined && (typeof alias !== "string" || !PAGE_ID.test(alias) || CORE_VIEWS.has(alias))) return `page ${String(id)}: alias must be a-z, 0-9 and -, and not one of the page's own views`;
-		if (place !== undefined && place !== "sidebar" && place !== "apps" && place !== "home" && place !== "chat" && place !== "settings") return `page ${String(id)}: place is "sidebar", "apps", "home", "chat" or "settings"`;
+		const slot = place === "navigation";
+		if (slot && (query !== undefined || alias !== undefined || icon !== undefined)) return `page ${String(id)}: a UI slot needs a module and has no alias or icon`;
+		if (!slot && place !== undefined && place !== "sidebar" && place !== "apps" && place !== "home" && place !== "chat" && place !== "settings") return `page ${String(id)}: place is "sidebar", "apps", "home", "chat", "settings" or "navigation"`;
 		if ((place === "home" || place === "chat") && (alias !== undefined || icon !== undefined)) return `page ${String(id)}: a section on Home or in the chat has no alias or icon`;
 		if (place === "settings" && (alias !== undefined || icon !== undefined)) return `page ${String(id)}: a Settings tab has no alias or icon`;
 		if (place === "apps" && p.apps !== true) return `page ${String(id)}: only a plugin that adds apps (apps: true) has a page in Apps`;

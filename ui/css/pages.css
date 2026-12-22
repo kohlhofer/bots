@@ -28,7 +28,7 @@
 .rail-mark { width: 46px; height: 46px; flex: none; margin: 0 0 10px; text-decoration: none; display: grid; place-items: center; border-radius: 14px; }
 .rail-mark .swarm { width: 46px; height: 46px; }
 .rail-mark:hover { background: var(--glass-hover); }
-.rail-gap { flex: 1; min-height: 12px; }
+@media (min-width: 761px) { .rail-nav a[href="#/settings"]:last-of-type { margin-top: auto; } }
 
 /* The pane: frosted glass over the room, a little recessed. */
 .pane {

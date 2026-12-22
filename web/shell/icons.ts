@@ -1,5 +1,6 @@
 // The page's icons, as SVG path data: the rail's places and the small actions. React draws them (Icon.tsx); a plugin's page gets them through its context (web/plugins/dom.ts).
 export const ICONS: Record<string, string> = {
+  reorder: "M3 7l4-4 4 4M7 3v18m6-4 4 4 4-4M17 21V3",
   up: "M12 19V5M5 12l7-7 7 7",
   menu: "M4 7h16M4 12h16M4 17h16",
   compose: "M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z",

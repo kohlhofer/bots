@@ -181,12 +181,12 @@ export const SDK_V1 = Object.freeze({
 });
 
 /** A page's component that throws is its own trouble: the page says so in one line, and the rest of the shell goes on. */
-export class PageBoundary extends Component<{ label: string; children?: ReactNode }, { err: string }> {
+export class PageBoundary extends Component<{ label: string; fallback?: ReactNode; children?: ReactNode }, { err: string }> {
 	state = { err: "" };
 	static getDerivedStateFromError(e: unknown) { return { err: (e as Error)?.message || String(e) }; }
 	componentDidCatch(_e: unknown, _i: ErrorInfo) { /* shown in place */ }
 	render() {
-		if (this.state.err) return createElement("div", { className: "error-line" }, this.props.label + " could not be drawn: " + this.state.err);
+		if (this.state.err) return this.props.fallback ?? createElement("div", { className: "error-line" }, this.props.label + " could not be drawn: " + this.state.err);
 		return this.props.children;
 	}
 }

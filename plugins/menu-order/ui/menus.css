@@ -1,0 +1,21 @@
+/* Settings stays at the foot while last. The reorder control stays there whichever place is last. */
+@media (min-width: 761px) {
+  .rail-nav a[href="#/settings"]:last-of-type, .rail-nav a:last-of-type:not([href="#/settings"]) + .reorder { margin-top: auto; }
+  .bar .reorder, .menu-order .search-note { display: none; }
+}
+.pane .brand .reorder { margin-left: auto; }
+.rail-nav .reorder { flex: none; color: var(--muted); }
+.rail-nav a[data-drop], .pane .who a[data-drop], .menu-order li[data-drop] { outline: 2px solid var(--brand); outline-offset: -2px; }
+.menu-order { color: var(--fg); border: 0; text-align: left; }
+.menu-order::backdrop { background: rgb(20 12 6 / .4); backdrop-filter: blur(3px); }
+.menu-sort { display: flex; align-items: center; gap: 12px; margin: 14px 0 10px; font-weight: 600; }
+.menu-sort select { flex: 1; min-width: 0; background: var(--tint); padding: 8px; border: 1px solid var(--rule); border-radius: 8px; font-weight: 400; }
+.menu-order small { font-variant-numeric: tabular-nums; text-align: right; }
+.menu-order ol { padding: 0; margin: 14px 0 0; overflow-y: auto; max-height: 50dvh; overscroll-behavior: contain; }
+.menu-order li { display: flex; align-items: center; gap: 6px; padding: 4px; border-radius: 10px; }
+.menu-order li[draggable=true] { cursor: grab; }
+.menu-order li[draggable=true]:hover { background: var(--tint); }
+.menu-order li > span:last-of-type { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.menu-order li > svg, .menu-order .iconbtn { flex: none; }
+.menu-order .iconbtn:last-child svg { transform: rotate(180deg); }
+.menu-order .iconbtn[aria-disabled=true] { opacity: .35; cursor: default; }
