@@ -190,10 +190,8 @@ function BotsPane({ r }: { r: Route }) {
 					);
 					const st = stateOf(p);
 					const face = faceOf(p, unreadOf(h, p.id, p.unread));
-					// A bot with nothing going on (resting or paused) stands a little smaller, so the eye goes to the ones that do.
-					const quiet = face === "idle" || face === "asleep";
 					return (
-						<a key={id} {...link} className={[r.id === p.id ? "on" : "", quiet ? "quiet" : ""].filter(Boolean).join(" ")}>
+						<a key={id} {...link} className={r.id === p.id ? "on" : ""}>
 							<Avatar id={p.id} state={face} live />
 							<span className="txt"><span className="name">{name}</span><span className={"state" + (st.hot ? " hot" : "")}>{st.text}</span></span>
 							<Unread n={unreadOf(h, p.id, p.unread)} />

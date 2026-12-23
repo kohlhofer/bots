@@ -2,6 +2,11 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.23
+
+- The bots are redrawn so you can tell them apart at the size they are shown, and they are bigger everywhere. Each fills its space and has large eyes, there are new bodies, ears, feelers, glasses and one-eyed bots, and two bots of the same colour differ in tone. Most of your bots will look different from before.
+- A bot's face says more at a glance: one waiting on you has a raised hand and an orange "!", a working one hammers away at its own size, a paused one is pale and asleep, and an idle one has its eyes open. Idle bots are no longer drawn smaller in the sidebar.
+
 ## 0.7.22
 
 - Your bots and the sidebar links can be put in your own order. Add `menu-order` in Settings, Plugins, then drag a link or use the arrows in the Reorder dialog. The order is shared by all your devices. Each device can instead sort by most recent, most active or both. Without the plugin both lists stay as they were. Built by [dhsquires](https://github.com/dhsquires) (#3).

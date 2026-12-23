@@ -102,16 +102,14 @@ button.inline-link { font: inherit; color: inherit; text-decoration: underline; 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) { .pane { background: color-mix(in srgb, var(--bg) 88%, var(--room)); } }
 @media (prefers-reduced-transparency: reduce) { .pane { background: color-mix(in srgb, var(--bg) 88%, var(--room)); -webkit-backdrop-filter: none; backdrop-filter: none; } }
 .pane .who { display: flex; flex-direction: column; gap: 1px; }
-.pane .who a { align-items: flex-start; }
+.pane .who a { align-items: center; }
 .pane .who .txt { min-width: 0; display: flex; flex-direction: column; }
 .pane .who .name { font-weight: 600; line-height: 1.25; }
 .pane .who .state { font-size: 13px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.35; }
 .pane .who .state.hot { color: var(--accent); }
 .pane .who .unread { margin-left: auto; flex: none; font-variant-numeric: tabular-nums; color: var(--accent); font-weight: 700; font-size: 13px; }
 .pane .who .av.busy::after { box-shadow: 0 0 0 2px var(--room); }
-.pane .who .bot { width: 36px; height: 36px; margin: -3px 0 -3px -3px; transition: transform .3s ease; }
-/* A bot with nothing going on is a little smaller, so the ones working, asking or with news draw the eye first. */
-.pane .who a.quiet .bot { transform: scale(.78); }
+.pane .who .bot { width: 44px; height: 44px; margin: -2px 0 -2px -2px; }
 .pane .foot { margin-top: auto; padding: 20px 10px 0; font-size: 13px; color: var(--muted); }
 .pane .foot-state { display: flex; align-items: center; gap: 7px; }
 .pane .foot-state::before { content: ""; width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--faint); }
@@ -185,7 +183,7 @@ main h2 { font-size: 13px; font-weight: 600; color: var(--muted); margin: 34px 0
 .more { cursor: pointer; }
 
 /* ---- list items: avatar, then a head line and the text ---- */
-.item { display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 12px; padding: 14px 0; border-top: 1px solid var(--rule); }
+.item { display: grid; grid-template-columns: 36px minmax(0, 1fr); gap: 12px; padding: 14px 0; border-top: 1px solid var(--rule); }
 .list > .item:first-child { border-top: 0; }
 a.item { text-decoration: none; }
 a.item:hover .head .name { text-decoration: underline; text-underline-offset: 3px; }
@@ -508,9 +506,10 @@ textarea.app-in { resize: vertical; font-family: var(--mono); font-size: 13px; }
 .msg.me { align-items: flex-end; }
 .msg.me .bubble { background: var(--tint); border-radius: 20px 20px 6px 20px; padding: 9px 15px; max-width: min(85%, 560px); }
 .msg.me .when { margin-right: 6px; }
-.msg.them { display: grid; grid-template-columns: 38px minmax(0, 1fr); column-gap: 12px; }
+.msg.them { display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: 12px; }
+.bar-who .bot { width: 44px; height: 44px; }
 /* The bot whose chat it is stands a little larger beside what it said; others' traffic keeps the small one. */
-.msg.them > .bot { width: 38px; height: 38px; margin-top: -6px; }
+.msg.them > .bot { width: 48px; height: 48px; margin-top: -6px; }
 .msg.them .who { font-weight: 650; font-size: 14px; margin-bottom: 1px; display: flex; gap: 8px; align-items: baseline; }
 .msg.them .who .k { font-weight: 400; color: var(--muted); }
 .msg.them .who .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); align-self: center; }
@@ -537,7 +536,7 @@ textarea.app-in { resize: vertical; font-family: var(--mono); font-size: 13px; }
   display: block; width: 100%; box-sizing: border-box; min-height: 52vh; border: 0; outline: none; resize: vertical; background: var(--tint);
   border-radius: 14px; padding: 14px 16px; font-family: var(--mono); font-size: 14px; line-height: 1.55; color: inherit;
 }
-.msg.house { display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 12px; font-size: 14px; color: var(--muted); margin: 2px 0; }
+.msg.house { display: grid; grid-template-columns: 36px minmax(0, 1fr); column-gap: 12px; font-size: 14px; color: var(--muted); margin: 2px 0; }
 .msg.house .av { justify-self: center; margin-top: 1px; }
 .msg.house .who { color: var(--muted); }
 .msg.house .who b { color: var(--fg); font-weight: 600; }
@@ -550,7 +549,7 @@ textarea.app-in { resize: vertical; font-family: var(--mono); font-size: 13px; }
 .divider::before, .divider::after { content: ""; flex: 1; border-top: 1px solid var(--rule); }
 .divider button.link { font-size: 12px; font-weight: 600; color: var(--muted); }
 .divider-summary { color: var(--muted); font-size: 14px; margin: 0 auto 10px; max-width: 620px; width: 100%; overflow-wrap: anywhere; }
-.working { display: grid; grid-template-columns: 30px minmax(0, 1fr); column-gap: 12px; margin: 10px 0 4px; }
+.working { display: grid; grid-template-columns: 48px minmax(0, 1fr); column-gap: 12px; margin: 10px 0 4px; }
 /* The working line's mark: a plain spinner, so the moving figure is the sidebar's alone and the bar's stays still. */
 .working .spin { width: 18px; height: 18px; margin: 1px 6px; border-radius: 50%; border: 2px solid var(--tint-2); border-top-color: var(--accent); animation: spin .9s linear infinite; }
 .working .spin.still { animation: none; border-top-color: var(--tint-2); }
@@ -781,10 +780,9 @@ button.switch:disabled { opacity: .45; cursor: default; }
   /* A count pops in, and again each time it changes (Place keys it by its number). */
   .rail .n, .pane .nav .n.hot, .pane .who .unread { animation: pop .55s var(--bounce) both; }
 
-  /* The bots in the pane perk up under the pointer; a quiet one wakes a little. */
+  /* The bots in the pane perk up under the pointer. */
   .pane .who .bot { transition: transform .7s var(--bounce); }
   .pane .who a:hover .bot { transform: translateY(-2px) rotate(-5deg); }
-  .pane .who a.quiet:hover .bot { transform: scale(.88) translateY(-1px) rotate(-5deg); }
 
   /* Links: the underline drifts up into place rather than snapping on. */
   .link, a.pane-h, .pane .foot-model, .pane .foot button { text-decoration-line: underline; text-decoration-color: transparent; text-underline-offset: 7px; transition: color .2s ease, text-decoration-color .25s ease, text-underline-offset .45s var(--spring); }

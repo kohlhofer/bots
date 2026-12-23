@@ -1,62 +1,71 @@
-// The bots' figures: one blob per persona, and the swarm that is the house's mark. A persona's colour, shape, hair and lean follow
-// from its id, so it always looks the same. Its face, its arms and its motion say its state: arms come out only when it has
-// something to do or show (working, news, waiting on the owner). Body and hair are one solid colour. The swarm has three moods:
-// needs you (the blob waves), busy (the swarm swirls) and quiet (it sleeps). Motion runs only where the state is live (`live`) and
-// never when the reader asks for reduced motion (base.css, The figures).
-import { useId, type CSSProperties } from "react";
+// The bots' figures: one blob per persona, and the swarm that is the house's mark. A persona's colour and its tone, shape, hair, eyes
+// and lean follow from its id, so it always looks the same. They are drawn to be told apart at 28 to 48 px: the body fills its box,
+// the eyes are large, and nothing is thinner than about two pixels at the smallest size. Its face, its arms and its motion say its state: arms
+// come out only when it has something to do or show (working, news, waiting on the owner). Body and hair are one solid colour. The
+// swarm has three moods: needs you (the blob waves), busy (the swarm swirls) and quiet (it sleeps). Motion runs only where the state
+// is live (`live`) and never when the reader asks for reduced motion (base.css, The figures).
+import { type CSSProperties } from "react";
 import { hue, type BotState } from "../lib/index.ts";
 
-type Shape = "round" | "squat" | "tall" | "box" | "pent" | "cloud" | "pear";
-type Hair = "curl" | "spikes" | "sprout" | "swoop" | "bun" | "tips";
-type Traits = { shape: Shape; lean: number; delay: number; hair: Hair };
+const SHAPES = ["round", "squat", "tall", "box", "pent", "cloud", "pear", "ghost", "peak"] as const;
+const HAIRS = ["curl", "spikes", "sprout", "swoop", "bun", "ears", "feelers"] as const;
+// Most have a pair of eyes; some wear glasses and some have one big eye.
+const EYES = ["pair", "pair", "pair", "glasses", "one"] as const;
+const TONES = ["deep", "mid", "light"] as const;
+type Shape = (typeof SHAPES)[number];
+type Hair = (typeof HAIRS)[number];
+type Traits = { shape: Shape; hair: Hair; eyes: (typeof EYES)[number]; tone: (typeof TONES)[number]; lean: number; delay: number };
 
 /** A persona's look, from its id: the same id always draws the same figure. */
 export function traits(id: string): Traits {
 	let x = 2166136261 >>> 0;
 	for (const c of id) { x ^= c.codePointAt(0)!; x = Math.imul(x, 16777619) >>> 0; }
-	const pick = (n: number) => { const v = x % n; x = Math.imul(x ^ (x >>> 13), 0x5bd1e995) >>> 0; return v; };
-	const shape = (["round", "squat", "tall", "box", "pent", "cloud", "pear"] as const)[pick(7)];
-	const lean = [-7, 0, 0, 6][pick(4)];
-	const delay = pick(40) / 10;
-	return { shape, lean, delay, hair: (["curl", "spikes", "sprout", "swoop", "bun"] as const)[pick(5)] };
+	// Mixed before every pick, so ids a letter apart, and one trait and the next, do not go together.
+	const pick = (n: number) => { x = (x + 0x9e3779b9) >>> 0; let v = x; v = Math.imul(v ^ (v >>> 16), 0x85ebca6b) >>> 0; v = Math.imul(v ^ (v >>> 13), 0xc2b2ae35) >>> 0; return ((v ^ (v >>> 16)) >>> 0) % n; };
+	return { shape: SHAPES[pick(SHAPES.length)], hair: HAIRS[pick(HAIRS.length)], eyes: EYES[pick(EYES.length)], tone: TONES[pick(TONES.length)], lean: [-5, 0, 0, 5][pick(4)], delay: pick(40) / 10 };
 }
 
+// Each body stands on y 97 in a box of 100 and fills it, with room above for the hair.
 const BODY: Record<Shape, string> = {
-	round: "M49 27 C71 26 86 42 86 64 C86 86 70 96 50 96 C28 96 14 86 14 66 C15 43 28 28 49 27 Z",
-	squat: "M50 38 C76 37 92 52 92 70 C92 89 74 96 50 96 C25 96 8 89 9 71 C10 52 25 39 50 38 Z",
-	tall: "M50 20 C68 19 81 38 81 62 C81 87 67 96 50 96 C32 96 19 87 19 63 C19 38 32 21 50 20 Z",
-	box: "M30 30 H70 Q84 30 84 44 V82 Q84 96 70 96 H30 Q16 96 16 82 V44 Q16 30 30 30 Z",
-	pent: "M44 27 Q50 22 56 27 L81 46 Q87 51 85 58 L77 89 Q75 96 68 96 L32 96 Q25 96 23 89 L15 58 Q13 51 19 46 Z",
-	cloud: "M24 96 C12 96 8 84 12 76 C6 68 10 54 22 54 C22 40 36 32 46 38 C52 28 70 28 74 42 C86 42 94 54 88 66 C96 74 92 96 76 96 Z",
-	pear: "M50 24 C60 24 64 34 64 44 C64 52 70 56 76 62 C86 72 86 96 50 96 C14 96 14 72 24 62 C30 56 36 52 36 44 C36 34 40 24 50 24 Z",
+	round: "M50 19 C73 19 89 35 89 58 C89 82 73 97 50 97 C27 97 11 82 11 58 C11 35 27 19 50 19 Z",
+	squat: "M50 34 C78 34 97 47 97 68 C97 88 80 97 50 97 C20 97 3 88 3 68 C3 47 22 34 50 34 Z",
+	tall: "M50 14 C70 14 81 29 81 54 C81 83 70 97 50 97 C30 97 19 83 19 54 C19 29 30 14 50 14 Z",
+	box: "M28 22 H72 Q88 22 88 38 V81 Q88 97 72 97 H28 Q12 97 12 81 V38 Q12 22 28 22 Z",
+	pent: "M42 18 Q50 11 58 18 L87 41 Q94 47 91 56 L82 88 Q79 97 70 97 H30 Q21 97 18 88 L9 56 Q6 47 13 41 Z",
+	cloud: "M24 97 C8 97 2 82 8 71 C0 58 8 42 22 42 C23 25 42 17 54 25 C66 16 82 24 82 40 C97 43 102 60 93 71 C100 84 92 97 76 97 Z",
+	pear: "M50 14 C66 14 72 25 73 38 C74 48 92 56 92 76 C92 92 78 97 50 97 C22 97 8 92 8 76 C8 56 26 48 27 38 C28 25 34 14 50 14 Z",
+	ghost: "M50 14 C74 14 87 32 87 55 V90 Q87 98 79 95 Q71 91 64 95 Q57 99.5 50 95 Q43 99.5 36 95 Q29 91 21 95 Q13 98 13 90 V55 C13 32 26 14 50 14 Z",
+	peak: "M41 19 Q50 6 59 19 L94 82 Q99 97 84 97 H16 Q1 97 6 82 Z",
 };
-// A tuft of hair grows out of the top of the body, in the body's own colour, so it reads as part of the shape. Drawn from (0, 0)
-// at the top of the head, sunk a little into the body.
-const HAIR: Record<Hair, string> = {
+// The hair grows out of the top of the body, in the body's own colour, so it reads as part of the shape. Drawn from (0, 0) at the
+// top of the head, sunk a little into the body. Ears and feelers come in pairs and are placed by EAR instead.
+const HAIR: Record<Exclude<Hair, "ears" | "feelers"> | "tips", string> = {
 	curl: "M-6 4 C-7 -5 -3 -13 5 -16 C10 -17.5 13.5 -13 10 -10.5 C6 -8 3.5 -4 5 4 Z",
-	spikes: "M-10 5 C-9.5 -1 -8.5 -5 -8 -9 C-6 -6 -4.5 -4 -3 -2 C-2 -7 -1 -11 0 -15 C1.5 -11 2.5 -7 3 -2 C4.5 -4 6 -6 8 -9 C8.5 -5 9.5 -1 10 5 Z",
+	spikes: "M-13 5 C-12.5 -1 -12 -6 -11.5 -10 C-8.5 -7 -6.5 -5 -4.5 -3 C-3 -8 -1.5 -12 0 -16 C1.5 -12 3 -8 4.5 -3 C6.5 -5 8.5 -7 11.5 -10 C12 -6 12.5 -1 13 5 Z",
 	sprout: "M-3 4 C-3 0 -2 -4 -1.2 -7 C-5 -7 -11 -9.5 -12.5 -15 C-6.5 -16 -2 -12.5 -0.4 -8.6 C1 -13.5 6 -17.5 12.5 -16 C11 -10.5 5 -7.5 1 -7.4 C2 -4 3 0 3 4 Z",
 	swoop: "M-9 4 C-10.5 -5 -4 -13 7 -14.5 C11.5 -15 14.5 -13 13.5 -10.5 C6.5 -10.5 2.5 -6.5 2.5 4 Z",
+	bun: "M-4.2 4 C-4.2 0 -7.6 -2.2 -7.6 -7 A7.6 7.6 0 1 1 7.6 -7 C7.6 -2.2 4.2 0 4.2 4 Z",
 	// The house's mark wears a low tuft of three tips, tilted.
 	tips: "M-7 3 C-6.6 -1 -6.2 -3 -5.6 -5.6 C-4.5 -3.6 -3.5 -2.6 -2.5 -1.6 C-2 -4.6 -1.2 -7 -0.2 -9 C0.8 -6.6 1.4 -4.1 1.6 -1.6 C2.8 -2.9 4 -4.1 5.6 -5.3 C6 -2.1 6.5 0 7 3 Z",
-	bun: "M-4.2 4 C-4.2 0 -6.6 -2.2 -6.6 -6.4 A6.6 6.6 0 1 1 6.6 -6.4 C6.6 -2.2 4.2 0 4.2 4 Z",
 };
-const TOP: Record<Shape, number> = { round: 28, squat: 39, tall: 21, box: 30, pent: 24, cloud: 34, pear: 24 };
-const FACE: Record<Shape, number> = { round: 0, squat: 5, tall: -3, box: 0, pent: 2, cloud: 6, pear: 7 };
+const TOP: Record<Shape, number> = { round: 19, squat: 34, tall: 14, box: 22, pent: 15, cloud: 23, pear: 14, ghost: 14, peak: 13 };
+// Where an ear or a feeler stands: out from the middle, and its foot's y.
+const EAR: Record<Shape, [number, number]> = { round: [23, 29], squat: [27, 41], tall: [18, 25], box: [25, 26], pent: [20, 31], cloud: [25, 32], pear: [14, 23], ghost: [21, 25], peak: [11, 27] };
+// The eyes' height; the mouth hangs under them.
+const FACE: Record<Shape, number> = { round: 54, squat: 61, tall: 49, box: 53, pent: 53, cloud: 57, pear: 61, ghost: 47, peak: 62 };
 // Where the arms join the body: the left shoulder's x and y (the right one mirrors it).
-const SHOULDER: Record<Shape, [number, number]> = { round: [17, 72], squat: [12, 76], tall: [21, 70], box: [16, 72], pent: [17, 70], cloud: [11, 76], pear: [18, 76] };
+const SHOULDER: Record<Shape, [number, number]> = { round: [14, 70], squat: [6, 74], tall: [21, 68], box: [14, 70], pent: [14, 68], cloud: [8, 74], pear: [12, 74], ghost: [15, 68], peak: [14, 74] };
 
-type Pose = "rest" | "up" | "raise" | "work" | "limp";
+type Pose = "rest" | "up" | "raise" | "work";
 // A right arm as offsets from its shoulder: the curve's control point, then the hand. A left arm mirrors it.
 const POSE: Record<Pose, [number, number, number, number]> = {
-	rest: [5, 6, 3, 14],
-	up: [10, -2, 12, -15],
-	raise: [10, -8, 6, -26],
-	work: [9, 4, 13, -3],
-	limp: [3, 10, 0, 17],
+	rest: [7, 4, 5, 14],
+	up: [11, -4, 12, -22],
+	raise: [13, -14, 6, -44],
+	work: [9, 2, 8, -10],
 };
 // Arms only when there is something to do or show; a resting, paused or broken bot keeps them in.
-const ARMS: Partial<Record<BotState, [Pose, Pose]>> = { working: ["work", "work"], unread: ["up", "up"], waiting: ["rest", "raise"] };
+const ARMS: Partial<Record<BotState, [Pose, Pose]>> = { working: ["rest", "work"], unread: ["up", "up"], waiting: ["rest", "raise"] };
 function arm(side: "l" | "r", pose: Pose, shape: Shape) {
 	const [lx, y] = SHOULDER[shape];
 	const sx = side === "l" ? lx : 100 - lx;
@@ -65,99 +74,90 @@ function arm(side: "l" | "r", pose: Pose, shape: Shape) {
 	return { d: `M${sx} ${y} Q${sx + m * cx} ${y + cy} ${sx + m * ex} ${y + ey}`, hand: [sx + m * ex, y + ey] as const };
 }
 
-function Eyes({ state }: { state: BotState }) {
+/** One eye at (x, y), `r` its radius: white with a dark pupil when open, dark strokes when shut, so it shows on a light body and a deep one. */
+function Eye({ x, y, r, state }: { x: number; y: number; r: number; state: BotState }) {
+	const line = (d: string) => <path className="line" d={d} />;
+	const w = r * 0.86;
 	switch (state) {
-		case "unread":
-			return <g className="eyes arcs"><path d="M34 63 Q39 55 44 63" /><path d="M56 63 Q61 55 66 63" /></g>;
+		case "unread": return line(`M${x - w} ${y + r * .4} Q${x} ${y - r * 1.2} ${x + w} ${y + r * .4}`);
+		case "asleep": return line(`M${x - w} ${y} Q${x} ${y + r * 1.1} ${x + w} ${y}`);
+		case "failed": return line(`M${x - r * .65} ${y - r * .65} L${x + r * .65} ${y + r * .65} M${x + r * .65} ${y - r * .65} L${x - r * .65} ${y + r * .65}`);
+		case "waiting": return <><circle className="white" cx={x} cy={y} r={r * 1.18} /><circle className="pupil" cx={x} cy={y - r * .3} r={r * .56} /></>;
 		case "idle":
-			return <g className="eyes arcs soft"><path d="M35 62 Q39 65 43 62" /><path d="M57 62 Q61 65 65 62" /></g>;
-		case "asleep":
-			return <g className="eyes arcs"><path d="M34 61 Q39 66 44 61" /><path d="M56 61 Q61 66 66 61" /></g>;
-		case "failed":
-			return <g className="eyes arcs"><path d="M35 56 L43 64 M43 56 L35 64" /><path d="M57 56 L65 64 M65 56 L57 64" /></g>;
-		case "waiting":
-			return <g className="eyes"><circle cx="39" cy="60" r="6.2" /><circle cx="61" cy="60" r="6.2" /><circle className="pupil" cx="39.5" cy="58.5" r="2.8" /><circle className="pupil" cx="61.5" cy="58.5" r="2.8" /></g>;
-		case "working":
-			// Focused: eyes lowered to the work, lids half down.
-			return <g className="eyes focus"><path d="M35 63 Q39 60 43 63 Q39 67 35 63 Z" /><path d="M57 63 Q61 60 65 63 Q61 67 57 63 Z" /></g>;
-		default:
-			return <g className="eyes"><g className="look"><ellipse cx="39" cy="60" rx="3.6" ry="5" /><ellipse cx="61" cy="60" rx="3.6" ry="5" /></g></g>;
+		case "working": {
+			// A lid in the body's darker tone: a little down at rest, lower and looking at the work while it works.
+			const down = r * (state === "working" ? .12 : .58);
+			const half = Math.sqrt(r * r - down * down);
+			const [px, py] = state === "working" ? [r * .34, r * .36] : [0, r * .06];
+			return <><circle className="white" cx={x} cy={y} r={r} /><circle className="pupil" cx={x + px} cy={y + py} r={r * .54} /><path className="lid" d={`M${x - half - .6} ${y - down} A${r + .6} ${r + .6} 0 0 1 ${x + half + .6} ${y - down} Z`} /></>;
+		}
+		default: return <><circle className="white" cx={x} cy={y} r={r} /><circle className="pupil" cx={x} cy={y + r * .05} r={r * .56} /><circle className="white" cx={x + r * .2} cy={y - r * .2} r={r * .18} /></>;
 	}
 }
 
-function Mouth({ state }: { state: BotState }) {
-	if (state === "unread") return <path className="mouth fill" d="M43 72 Q50 85 57 72 Z" />;
-	if (state === "waiting") return <ellipse className="mouth fill" cx="50" cy="76" rx="2.6" ry="3.2" />;
-	if (state === "failed") return <path className="mouth line" d="M44 77 Q50 74 56 77" />;
-	if (state === "asleep") return null;
-	// Concentrating: a small set mouth with the tip of the tongue out at one corner.
-	if (state === "working") return <g className="mouth"><ellipse className="tongue" cx="55" cy="76.6" rx="2.4" ry="2" /><path className="mouth line" d="M46 75.5 Q50 74.5 55 75.5" /></g>;
-	return <path className="mouth line" d="M46 73 Q50 76 54 73" />;
+function Face({ t, state }: { t: Traits; state: BotState }) {
+	const one = t.eyes === "one";
+	const y = FACE[t.shape] - (one ? 3 : 0);
+	const dx = t.shape === "tall" ? 14 : 16.5;
+	const at = one ? [{ x: 50, r: 16 }] : [{ x: 50 - dx, r: 11.5 }, { x: 50 + dx, r: 11.5 }];
+	const m = y + (one ? 22 : 18);
+	return (
+		<g className="face">
+			{t.eyes === "glasses" ? <g className="glasses">{at.map((e) => <circle key={e.x} cx={e.x} cy={y} r={dx - 2} />)}<path d={`M48 ${y - 1} H52`} /></g> : null}
+			<g className="eyes">{at.map((e) => <Eye key={e.x} x={e.x} y={y} r={e.r} state={state} />)}</g>
+			{state === "unread" ? <path className="mouth fill" d={`M38 ${m - 3} Q50 ${m + 18} 62 ${m - 3} Z`} />
+				: state === "waiting" ? <ellipse className="mouth fill" cx="50" cy={m + 3} rx="5" ry="6" />
+				: state === "failed" ? <path className="mouth line" d={`M41 ${m + 5} Q50 ${m - 3} 59 ${m + 5}`} />
+				: state === "asleep" ? <ellipse className="mouth fill" cx="50" cy={m + 1} rx="3" ry="2.6" />
+				: state === "working" ? <path className="mouth line" d={`M44 ${m + 1} H56`} />
+				: <path className="mouth line" d={`M42 ${m - 1} Q50 ${m + 7} 58 ${m - 1}`} />}
+		</g>
+	);
+}
+
+function Top({ t }: { t: Traits }) {
+	const [dx, y] = EAR[t.shape];
+	if (t.hair === "ears") return <>{[-1, 1].map((s) => <path key={s} className="skin" d="M-11 8 L-3.5 -15 Q0 -21 3.5 -15 L11 8 Z" transform={`translate(${50 + s * dx} ${y}) rotate(${s * 16})`} />)}</>;
+	if (t.hair === "feelers") return <>{[-1, 1].map((s) => <g key={s} transform={`translate(${50 + s * dx * .6} ${y - 4}) rotate(${s * 18})`}><path className="stalk" d="M0 6 V-14" /><circle className="skin" cx="0" cy="-17" r="6" /></g>)}</>;
+	return <g transform={`translate(50 ${TOP[t.shape] + 3}) scale(1.45)`}><path d={HAIR[t.hair]} className="skin" /></g>;
 }
 
 /** One persona's figure. `live` lets it move (where its state is current); `size` matches the avatar sizes; `label` names it for a screen reader where it stands alone. */
 export function Bot({ id, state = "idle", live, size, label }: { id: string; state?: BotState; live?: boolean; size?: "sm" | "lg"; label?: string }) {
 	const t = traits(id);
-	const g = useId();
-	const top = TOP[t.shape];
 	const poses = ARMS[state];
 	const al = poses ? arm("l", poses[0], t.shape) : null;
 	const ar = poses ? arm("r", poses[1], t.shape) : null;
 	const working = state === "working";
-	const cls = ["bot", "s-" + state, live ? "live" : "", size || ""].filter(Boolean).join(" ");
+	const cls = ["bot", "s-" + state, "t-" + t.tone, live ? "live" : "", size || ""].filter(Boolean).join(" ");
 	const style = { "--h": String(hue(id)), "--lean": t.lean + "deg", "--d": "-" + t.delay + "s" } as CSSProperties;
 	const fig = (
 		<g className="fig">
-			<g transform={`translate(50 ${top + 2})`}><g className="hair"><path d={HAIR[t.hair]} className="skin" /></g></g>
-			{poses && al && ar ? (
+			<g className="hair"><Top t={t} /></g>
+			{al && ar && poses ? (
 				<g className="arms" key={state}>
 					<path className={"arm l p-" + poses[0]} d={al.d} />
-					<g className={"arm-r p-" + poses[1]}>
-						<path className="arm r" d={ar.d} />
-						{poses[1] === "raise" ? <circle className="hand" cx={ar.hand[0]} cy={ar.hand[1]} r="4.6" /> : null}
-						{working ? (
-							// One tool per side of the project: a hammer, a screwdriver, a wrench. Only the one for the current side shows.
-							<g transform={`translate(${ar.hand[0]} ${ar.hand[1]}) scale(1.5)`}>
-								<g className="tool hammer"><g className="act"><path className="handle" d="M0 0 L0 -12" /><rect className="metal" x="-5" y="-16" width="10" height="5" rx="1.4" /></g></g>
-								<g className="tool driver"><g className="act"><rect className="grip" x="-2.6" y="-2" width="5.2" height="7" rx="1.6" /><path className="shaft" d="M0 5 L0 14" /></g></g>
-								<g className="tool wrench"><g className="act"><path className="shaft" d="M0 0 L11 -1" /><path className="jaw" d="M11.5 -5 a4 4 0 1 1 0 7" /></g></g>
-							</g>
-						) : null}
-					</g>
+					{working ? null : <g className={"arm-r p-" + poses[1]}><path className="arm r" d={ar.d} />{poses[1] === "raise" ? <circle className="hand" cx={ar.hand[0]} cy={ar.hand[1]} r="8" /> : null}</g>}
 				</g>
 			) : null}
 			<path className="body skin" d={BODY[t.shape]} />
-			<g className="face" transform={`translate(0 ${FACE[t.shape]})`}>
-				<Eyes state={state} />
-				{state === "failed" ? null : <g className="cheeks"><ellipse cx="31" cy="70" rx="4.4" ry="2.4" /><ellipse cx="69" cy="70" rx="4.4" ry="2.4" /></g>}
-				<Mouth state={state} />
-			</g>
+			<Face t={t} state={state} />
 		</g>
 	);
 	return (
 		<span className={cls} style={style} role={label ? "img" : undefined} aria-label={label} aria-hidden={label ? undefined : "true"}>
-			<svg viewBox="-4 -12 108 112" focusable="false">
-				<defs>
-					{working ? <radialGradient id={g + "w"} cx="0.38" cy="0.32" r="0.75"><stop offset="0" className="work-hi" /><stop offset="1" className="work-lo" /></radialGradient> : null}
-				</defs>
+			<svg viewBox="0 0 100 100" focusable="false">
 				{working ? (
-					// Working: the bot, smaller, zips around the work (a glowing, pulsing blob) and works it from each side in turn. The work
-					// reacts: it squishes when hammered, throws out spikes when screwed and twists when wrenched.
+					// Working: the bot stays its own size and hammers a glowing blob of work in front of it, which squishes under each blow.
 					<>
-						<g className="project">
-							<circle className="halo" cx="50" cy="83" r="13" />
-							<g className="orb"><path d="M50 70 C58 70 63.5 75.5 63.5 83 C63.5 90.5 58 96 50 96 C42 96 36.5 90.5 36.5 83 C36.5 75.5 42 70 50 70 Z" fill={`url(#${g}w)`} /><ellipse className="shine" cx="45" cy="77.5" rx="3.6" ry="2.2" /></g>
-							<g className="spikes"><g className="pop"><path d="M50 66 L50 61 M43 67.5 L40.5 63.5 M57 67.5 L59.5 63.5 M38 72 L34 69.5 M62 72 L66 69.5" /></g></g>
-						</g>
-						<g className="worker"><g transform="translate(-50 -96)">{fig}</g></g>
+						<path className="arm" d="M68 70 Q88 72 98 60" />
+						<g transform="translate(-4 13) scale(.86)">{fig}</g>
+						<g className="orb"><path d="M78 68 C87 68 94 75 94 83 C94 92 87 98 78 98 C69 98 62 92 62 83 C62 75 69 68 78 68 Z" /><ellipse className="shine" cx="72" cy="76" rx="4" ry="2.6" /></g>
+						<g className="hammer"><path className="handle" d="M100 60 L82 39" /><rect className="metal" x="-7" y="-12" width="14" height="24" rx="3" transform="translate(81 38) rotate(-41)" /><circle className="hand" cx="99" cy="59" r="6.5" /></g>
 					</>
-				) : (
-					<>
-						<ellipse className="shadow" cx="50" cy="97" rx="30" ry="3" />
-						{fig}
-					</>
-				)}
-				{state === "asleep" ? <text className="zz" x="80" y={top - 4}>z</text> : null}
+				) : fig}
+				{state === "asleep" ? <text className="zz" x="80" y="24">z</text> : null}
+				{state === "waiting" ? <g className="call"><circle cx="13" cy="17" r="14" /><path d="M13 9 V18 M13 24.6 V24.7" /></g> : null}
 			</svg>
 		</span>
 	);

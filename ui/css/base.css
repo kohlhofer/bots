@@ -141,12 +141,12 @@ button.link { font-weight: 500; }
 
 /* Avatars: the initial on a colour that follows from the id. */
 .av {
-  width: 30px; height: 30px; border-radius: 50%; flex: none; display: inline-grid; place-items: center;
+  width: 36px; height: 36px; border-radius: 50%; flex: none; display: inline-grid; place-items: center;
   background: hsl(var(--h) var(--av-s) var(--av-l)); color: var(--av-fg);
-  font-weight: 700; font-size: 13px; line-height: 1; text-transform: uppercase; position: relative; user-select: none;
+  font-weight: 700; font-size: 15px; line-height: 1; text-transform: uppercase; position: relative; user-select: none;
 }
-.av.sm { width: 22px; height: 22px; font-size: 11px; }
-.av.lg { width: 44px; height: 44px; font-size: 18px; }
+.av.sm { width: 28px; height: 28px; font-size: 12px; }
+.av.lg { width: 56px; height: 56px; font-size: 21px; }
 .av.plain { background: var(--tint-2); color: var(--muted); }
 .av.house { background: none; }
 .av.house .swarm { width: 100%; height: 100%; }
@@ -159,59 +159,50 @@ button.link { font-weight: 500; }
 /* The figures (web/ui/Bot.tsx): a persona's blob and the house's swarm. A bot's body and hair are one solid colour from its hue; its
    face and arms show its state. The swarm is charcoal on light and cream on dark, with orange buddies. Motion only on a live
    figure, and none at all for a reader who asks for reduced motion. */
-:root { --bot-ink: #1e1c1a; --bot-grey: #a89f90; --bot-warm: #e8603c; --bot-shadow: rgb(90 74 48 / .16); --mark: #211e1c; --mark-eye: #ffffff; --crate: #e9e1d3; }
-@media (prefers-color-scheme: dark) { :root { --bot-ink: #f3ecdf; --bot-grey: #8f8678; --bot-shadow: rgb(0 0 0 / .35); --mark: #ece4d6; --mark-eye: #1e1c1a; } }
+:root { --bot-ink: #1e1c1a; --bot-grey: #a89f90; --bot-warm: #e8603c; --mark: #211e1c; --mark-eye: #ffffff; --crate: #e9e1d3; }
+@media (prefers-color-scheme: dark) { :root { --bot-ink: #f3ecdf; --bot-grey: #8f8678; --mark: #ece4d6; --mark-eye: #1e1c1a; } }
 .bot, .swarm { display: inline-block; flex: none; line-height: 0; position: relative; }
 .bot {
-  width: 30px; height: 30px;
-  --body: oklch(0.66 0.15 var(--h)); --body-lo: oklch(0.55 0.15 var(--h));
-  --face-ink: #241a16; --eye: #ffffff;
+  width: 36px; height: 36px;
+  --body: oklch(0.66 0.16 var(--h)); --body-lo: oklch(0.53 0.15 var(--h));
+  --face-ink: #1f1613; --eye: #ffffff;
 }
+/* Two bots of one hue still differ in tone. */
+.bot.t-deep { --body: oklch(0.57 0.17 var(--h)); --body-lo: oklch(0.46 0.15 var(--h)); }
+.bot.t-light { --body: oklch(0.77 0.125 var(--h)); --body-lo: oklch(0.62 0.13 var(--h)); }
+.bot.s-asleep { --body: oklch(0.72 0.075 var(--h)); }
 .bot.s-failed { --body: oklch(0.68 0.012 var(--h)); --body-lo: oklch(0.6 0.015 var(--h)); }
-.bot.sm { width: 22px; height: 22px; }
-.bot.lg { width: 44px; height: 44px; }
+.bot.sm { width: 28px; height: 28px; }
+.bot.lg { width: 56px; height: 56px; }
 .bot svg, .swarm svg { width: 100%; height: 100%; overflow: visible; }
 .bot .skin { fill: var(--body); }
-.bot .shadow { fill: var(--bot-shadow); }
-.bot .arm { fill: none; stroke: var(--body-lo); stroke-width: 6.5; stroke-linecap: round; }
+.bot .stalk { fill: none; stroke: var(--body); stroke-width: 5.5; stroke-linecap: round; }
+.bot .arm { fill: none; stroke: var(--body-lo); stroke-width: 10; stroke-linecap: round; }
 .bot .hand { fill: var(--body-lo); }
-.bot .eyes { fill: var(--eye); }
-.bot .eyes .pupil { fill: #1e1c1a; }
-.bot .eyes.arcs { fill: none; stroke: var(--eye); stroke-width: 3.6; stroke-linecap: round; stroke-linejoin: round; }
-.bot .eyes.arcs.soft { stroke-width: 3.2; }
-.bot .eyes.focus { transform-box: fill-box; transform-origin: 50% 50%; }
-.bot .tongue { fill: #ff8a80; stroke: var(--face-ink); stroke-width: 1; }
-.bot .arms { transform-box: fill-box; transform-origin: 50% 70%; }
-.bot .work-hi { stop-color: #ffc59a; }
-.bot .work-lo { stop-color: var(--bot-warm); }
+.bot .white { fill: var(--eye); }
+.bot .pupil { fill: var(--face-ink); }
+.bot .lid { fill: var(--body-lo); }
+.bot .eyes .line, .bot .mouth.line { fill: none; stroke: var(--face-ink); stroke-width: 5.5; stroke-linecap: round; stroke-linejoin: round; }
+.bot .mouth.line { stroke-width: 5; }
+.bot .mouth.fill { fill: var(--face-ink); }
+.bot .glasses { fill: none; stroke: var(--face-ink); stroke-width: 4; }
+.bot .orb { fill: var(--bot-warm); transform-box: fill-box; transform-origin: 50% 100%; }
 .bot .shine { fill: #ffffff; opacity: .6; }
-.bot .halo { fill: none; stroke: var(--bot-warm); stroke-width: 2; opacity: 0; }
-.bot .spikes { opacity: 0; }
-.bot .spikes path { fill: none; stroke: var(--bot-warm); stroke-width: 2.4; stroke-linecap: round; }
-.bot .orb, .bot .halo, .bot .pop { transform-box: fill-box; transform-origin: 50% 50%; }
-.bot .orb { transform-origin: 50% 100%; }
-.bot .pop { transform-origin: 50% 100%; }
-.bot .worker { transform-box: view-box; transform-origin: 0 0; transform: translate(14px, 96px) scale(.5); }
-.bot .tool { opacity: 0; }
-.bot .tool.hammer { opacity: 1; }
-.bot .handle, .bot .shaft { fill: none; stroke: var(--bot-ink); stroke-width: 2.4; stroke-linecap: round; }
-.bot .metal { fill: var(--bot-grey); stroke: var(--bot-ink); stroke-width: 1.1; }
-.bot .grip { fill: var(--bot-warm); stroke: var(--bot-ink); stroke-width: 1; }
-.bot .jaw { fill: none; stroke: var(--bot-ink); stroke-width: 2.6; stroke-linecap: round; }
-.bot .tool .act { transform-box: view-box; transform-origin: 0 0; }
-.bot .cheeks { fill: #ffffff; fill-opacity: .28; }
-.bot .mouth.fill { fill: var(--face-ink); stroke: var(--face-ink); stroke-width: 1.6; stroke-linejoin: round; }
-.bot .mouth.line { fill: none; stroke: var(--face-ink); stroke-width: 3; stroke-linecap: round; }
-.bot .zz { font: 700 16px/1 system-ui, sans-serif; fill: var(--muted); }
-.bot.s-failed .hair { transform: rotate(-28deg) translateY(2px); }
-.bot .fig, .bot .hair, .bot .arm, .bot .arm-r, .bot .eyes, .bot .zz { transform-box: fill-box; }
+.bot .handle { fill: none; stroke: var(--bot-ink); stroke-width: 5.5; stroke-linecap: round; }
+.bot .metal { fill: var(--bot-grey); stroke: var(--bot-ink); stroke-width: 2.5; }
+.bot .hammer { transform-box: view-box; transform-origin: 99px 59px; }
+.bot .zz { font: 800 32px/1 system-ui, sans-serif; fill: var(--muted); }
+.bot .call circle { fill: var(--accent); }
+.bot .call path { fill: none; stroke: var(--on-accent); stroke-width: 5.5; stroke-linecap: round; }
+.bot.s-failed .hair { transform: rotate(-20deg) translateY(4px); }
+.bot .fig, .bot .hair, .bot .arm, .bot .arm-r, .bot .arms, .bot .eyes, .bot .zz, .bot .call { transform-box: fill-box; }
 .bot .fig { transform-origin: 50% 100%; transform: rotate(var(--lean)); }
+.bot .arms { transform-origin: 50% 70%; }
 .bot .hair { transform-origin: 50% 100%; }
 .bot .arm.l { transform-origin: 100% 0%; }
-.bot .arm.l.p-up, .bot .arm.l.p-work { transform-origin: 100% 100%; }
+.bot .arm.l.p-up { transform-origin: 100% 100%; }
 .bot .arm-r { transform-origin: 0% 100%; }
-.bot .arm-r.p-rest, .bot .arm-r.p-limp { transform-origin: 0% 0%; }
-.bot .eyes { transform-origin: 50% 50%; }
+.bot .eyes, .bot .call { transform-origin: 50% 50%; }
 
 /* The swarm: the mark's own colours. */
 .swarm { width: 38px; height: 38px; }
@@ -241,27 +232,17 @@ button.link { font-weight: 500; }
   .bot.live.s-idle .fig { animation: bot-rest 8s var(--d) ease-in-out infinite; }
   /* Arms come out when there is something to do or show. */
   .bot.live .arms { animation: bot-arms-in .35s cubic-bezier(.3,1.6,.5,1) both; }
-  /* Working: zip to the left side and hammer, zip on top and drive screws, zip to the right side and turn the wrench, repeat. */
-  .bot.live.s-working .worker { animation: bot-rounds 4.2s var(--d) infinite; }
-  .bot.live.s-working .hammer { animation: show-hammer 4.2s var(--d) infinite; }
-  .bot.live.s-working .driver { animation: show-driver 4.2s var(--d) infinite; }
-  .bot.live.s-working .wrench { animation: show-wrench 4.2s var(--d) infinite; }
-  /* Every beat divides the 4.2 s loop and shares its delay, so each blow lands when the work reacts. */
-  .bot.live.s-working .hammer .act { animation: bot-hammer .3s var(--d) cubic-bezier(.5,0,.7,1) infinite; }
-  .bot.live.s-working .driver .act { animation: bot-twist .3s var(--d) steps(2, jump-none) infinite; }
-  .bot.live.s-working .wrench .act { animation: bot-ratchet .42s var(--d) ease-in-out infinite; }
-  .bot.live.s-working .orb { animation: work-react 4.2s var(--d) infinite; }
-  .bot.live.s-working .halo { animation: work-halo 1.4s var(--d) ease-out infinite; }
-  .bot.live.s-working .spikes { animation: show-driver 4.2s var(--d) infinite; }
-  .bot.live.s-working .pop { animation: work-spike .3s var(--d) ease-out infinite; }
-  .bot.live.s-working .arm.l { animation: bot-type-l .3s ease-in-out infinite; }
-  /* News: happy hops with both arms up and waving. */
+  /* Awake at rest, it blinks now and then. */
+  .bot.live.s-idle .eyes { animation: bot-blink 6s var(--d) ease-in-out infinite; }
+  /* Working: a hammer blow every beat, and the work squishes under it (one length and one delay, so they land together). */
+  .bot.live.s-working .hammer { animation: bot-hammer .7s var(--d) cubic-bezier(.5,0,.7,1) infinite; }
+  .bot.live.s-working .orb { animation: work-squish .7s var(--d) ease-out infinite; }
+  .bot.live.s-working .fig { animation: bot-toil .7s var(--d) ease-in-out infinite; }
   /* News: a happy sway with both arms up, gently; it can wait until you look. */
   .bot.live.s-unread .fig { animation: bot-sway-glad 2.6s var(--d) ease-in-out infinite; }
   .bot.live.s-unread .arm-r { animation: bot-cheer-r 2.6s var(--d) ease-in-out infinite; }
   .bot.live.s-unread .hair { animation: hair-sway 2.6s var(--d) ease-in-out infinite; }
   .bot.live.s-unread .arm.l { animation: bot-cheer-l 2.6s var(--d) ease-in-out infinite; }
-  /* Waiting on you: jumping with a hand up, the hair bouncing behind each jump. */
   /* Waiting on you: jumping up and down with a hand in the air, the liveliest of all. */
   .bot.live.s-waiting .fig { animation: bot-hop 1s cubic-bezier(.3,.7,.4,1) infinite; }
   .bot.live.s-waiting .arm-r { animation: bot-hail .5s ease-in-out infinite; }
@@ -292,26 +273,11 @@ button.link { font-weight: 500; }
 @keyframes bot-arms-in { from { opacity: 0; transform: scale(.4); } to { opacity: 1; transform: none; } }
 @keyframes hair-boing { 0%, 100% { transform: rotate(0); } 30% { transform: rotate(-14deg) scaleY(1.1); } 50% { transform: rotate(10deg) scaleY(.9); } 70% { transform: rotate(-5deg); } }
 @keyframes hair-sway { 0%, 100% { transform: rotate(-6deg); } 50% { transform: rotate(6deg); } }
-@keyframes bot-hammer { 0%, 100% { transform: rotate(-15deg); } 60% { transform: rotate(80deg); } }
-@keyframes bot-twist { 0% { transform: scaleX(1); } 100% { transform: scaleX(-1); } }
-@keyframes bot-ratchet { 0%, 100% { transform: rotate(-25deg); } 50% { transform: rotate(20deg); } }
-@keyframes work-react { 0% { transform: none; } 4.3% { transform: scale(.84, 1.08) skewX(-8deg); } 6.5% { transform: scale(1.06, .95) skewX(4deg); } 8.7% { transform: none; } 11.4% { transform: scale(.84, 1.08) skewX(-8deg); } 13.6% { transform: scale(1.06, .95) skewX(4deg); } 15.8% { transform: none; } 18.6% { transform: scale(.84, 1.08) skewX(-8deg); } 20.8% { transform: scale(1.06, .95) skewX(4deg); } 23.0% { transform: none; } 25.7% { transform: scale(.84, 1.08) skewX(-8deg); } 27.9% { transform: scale(1.06, .95) skewX(4deg); } 30.1% { transform: none; } 33% { transform: none; } 73% { transform: rotate(10deg); } 78% { transform: rotate(-7deg); } 83% { transform: rotate(10deg); } 88% { transform: rotate(-7deg); } 93% { transform: rotate(10deg); } 96%, 100% { transform: none; } }
-@keyframes work-halo { 0% { opacity: .55; transform: scale(1); } 100% { opacity: 0; transform: scale(1.45); } }
-@keyframes work-spike { 0% { transform: scale(.4); opacity: .2; } 30% { transform: scale(1.15); opacity: 1; } 100% { transform: scale(1); opacity: .9; } }
-@keyframes bot-rounds {
-  0%, 27% { transform: translate(14px, 96px) scale(.5, .5); animation-timing-function: ease-in; }
-  31% { transform: translate(24px, 76px) scale(.6, .42); animation-timing-function: ease-out; }
-  34%, 61% { transform: translate(34px, 71px) scale(.5, .5); animation-timing-function: ease-in; }
-  65% { transform: translate(70px, 80px) scale(.6, .42); }
-  68%, 94% { transform: translate(87px, 96px) scale(-.5, .5); animation-timing-function: ease-in; }
-  97% { transform: translate(50px, 66px) scale(-.6, .42); }
-  100% { transform: translate(14px, 96px) scale(.5, .5); }
-}
-@keyframes show-hammer { 0%, 29% { opacity: 1; } 30%, 98% { opacity: 0; } 99%, 100% { opacity: 1; } }
-@keyframes show-driver { 0%, 33% { opacity: 0; } 34%, 62% { opacity: 1; } 63%, 100% { opacity: 0; } }
-@keyframes show-wrench { 0%, 67% { opacity: 0; } 68%, 95% { opacity: 1; } 96%, 100% { opacity: 0; } }
+@keyframes bot-blink { 0%, 94%, 100% { transform: none; } 97% { transform: scaleY(.1); } }
+@keyframes bot-hammer { 0%, 100% { transform: rotate(8deg); } 50%, 58% { transform: rotate(-70deg); } }
+@keyframes work-squish { 0%, 48%, 100% { transform: none; } 56% { transform: scale(1.14, .76); } 76% { transform: scale(.94, 1.08); } }
+@keyframes bot-toil { 0%, 100% { transform: rotate(calc(var(--lean) - 1.5deg)); } 52% { transform: rotate(calc(var(--lean) + 2deg)) translateY(1%); } }
 @keyframes bot-sway-glad { 0%, 100% { transform: rotate(calc(var(--lean) - 3deg)) translateY(0); } 50% { transform: rotate(calc(var(--lean) + 3deg)) translateY(-2%); } }
-@keyframes bot-type-l { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-10deg); } 50% { transform: rotate(0); } }
 @keyframes bot-hop { 0%, 55%, 100% { transform: rotate(var(--lean)) translateY(0) scale(1, 1); } 12% { transform: rotate(var(--lean)) translateY(0) scale(1.06, .92); } 30% { transform: rotate(var(--lean)) translateY(-14%) scale(.96, 1.05); } 45% { transform: rotate(var(--lean)) translateY(0) scale(1.04, .95); } }
 @keyframes bot-cheer-r { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-22deg); } 50% { transform: rotate(10deg); } 75% { transform: rotate(-16deg); } }
 @keyframes bot-cheer-l { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(22deg); } 50% { transform: rotate(-10deg); } 75% { transform: rotate(16deg); } }

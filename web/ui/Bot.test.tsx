@@ -15,7 +15,7 @@ describe("the figures", () => {
 		const looks = new Set(["chief", "ops", "scout", "digest", "kb", "builder", "admin", "moon"].map((id) => JSON.stringify(traits(id))));
 		expect(looks.size, "eight bots do not all look alike").toBeGreaterThan(4);
 		const shapes = new Set(Array.from({ length: 200 }, (_, i) => traits("bot" + i).shape));
-		expect([...shapes].sort(), "every body shape turns up").toEqual(["box", "cloud", "pear", "pent", "round", "squat", "tall"]);
+		expect([...shapes].sort(), "every body shape turns up").toEqual(["box", "cloud", "ghost", "peak", "pear", "pent", "round", "squat", "tall"]);
 	});
 
 	test("the face says the most pressing state: broken, then waiting on the owner, working, news, paused, idle", async () => {
@@ -53,15 +53,18 @@ describe("the figures", () => {
 		expect(houseMood()).toEqual({ mood: "needs", busy: false });
 	});
 
-	test("in the pane's list, a bot with nothing going on is drawn smaller; one with news or a run is not", async () => {
-		const s = await shellPage();
-		s.S.personas = [persona({ id: "ops" }), persona({ id: "chief", unread: 2 }), persona({ id: "scout", running: true })];
-		s.at("#/bots");
-		await s.draw();
-		const row = (id: string) => s.root.querySelector(`.pane .who a[href="#/p/${id}"]`)!;
-		expect(row("ops").classList.contains("quiet"), "resting").toBe(true);
-		expect(row("chief").classList.contains("quiet"), "has news").toBe(false);
-		expect(row("scout").classList.contains("quiet"), "working").toBe(false);
+	test("every state is drawn its own way, for a pair of eyes, glasses and one big eye", async () => {
+		await shellPage();
+		const { Bot, traits } = await import("./Bot.tsx");
+		const states = ["awake", "idle", "unread", "waiting", "working", "asleep", "failed"] as const;
+		for (const eyes of ["pair", "glasses", "one"]) {
+			const id = Array.from({ length: 200 }, (_, i) => "bot" + i).find((x) => traits(x).eyes === eyes)!;
+			const drawn = states.map((state) => render(<Bot id={id} state={state} />).container.querySelector("svg")!);
+			expect(new Set(drawn.map((x) => x.querySelector(".eyes")!.innerHTML)).size, eyes + ": the eyes alone tell the states apart").toBe(states.length);
+			expect(states.filter((_, i) => drawn[i].querySelector(".call")), "only a bot waiting on the owner calls").toEqual(["waiting"]);
+			expect(states.filter((_, i) => drawn[i].querySelector(".hammer")), "only a working bot has its hammer").toEqual(["working"]);
+			expect(drawn.some((x) => /NaN|undefined/.test(x.innerHTML))).toBe(false);
+		}
 	});
 
 	test("the avatar: a persona's figure moves only when live; the owner is a letter and bots is the swarm", async () => {
@@ -71,7 +74,7 @@ describe("the figures", () => {
 		const { container } = render(<div><Avatar id="ops" /><Avatar id="ops" state="unread" live /><Avatar id={s.S.owner.id} /><Avatar id="bots" /></div>);
 		const [still, live] = [...container.querySelectorAll(".bot")];
 		expect(still.className, "beside something it said, a bot is awake, not resting").toContain("s-awake");
-		expect(still.querySelectorAll(".eyes ellipse").length, "with its eyes open").toBe(2);
+		expect(still.querySelectorAll(".eyes .pupil").length, "with its eyes open").toBeGreaterThan(0);
 		expect(still.className, "a figure in a list of old items stays still").not.toContain("live");
 		expect(live.className).toContain("s-unread");
 		expect(live.className).toContain("live");
