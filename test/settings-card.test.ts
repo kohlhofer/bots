@@ -7,12 +7,12 @@ import path from "node:path";
 import { test } from "node:test";
 import { readCandidate } from "../src/config-apply.ts";
 import { readPendingSettings, readSettingsCard, settingsCardHash, type SettingsCard } from "../src/settings-card.ts";
-import { callTools, makeHouse, persona } from "./helpers.ts";
+import { callTools, makeHouse, persona, NO_VOICE } from "./helpers.ts";
 import { rig } from "./settings-rig.ts";
 
 const YAML_MODEL = "# the house\nconcurrency: 1  # runs at once\nhop_limit: 4\nmodel:\n  base_url: http://127.0.0.1:1234/v1\n  id: m\n";
 
-test("bots_settings_read lists the page's settings with their names and values, the offered plugins among them, and never a key", async () => {
+test("bots_settings_read lists the page's settings with their names and values, the offered plugins among them, and never a key", { skip: NO_VOICE }, async () => {
 	const house = makeHouse({ admin: persona("Admin."), dev: persona("D.") }, YAML_MODEL);
 	fs.mkdirSync(path.join(house.root, "home"), { recursive: true });
 	const [r] = await callTools(house, "admin", [["bots_settings_read", {}]]);
@@ -24,7 +24,7 @@ test("bots_settings_read lists the page's settings with their names and values, 
 	assert.match(r.text, /bots_settings_propose\(set, model, why\)/);
 });
 
-test("bots_settings_propose makes one card with the lines from and to, warns of a server the key would go to, and refuses what the page would refuse", async () => {
+test("bots_settings_propose makes one card with the lines from and to, warns of a server the key would go to, and refuses what the page would refuse", { skip: NO_VOICE }, async () => {
 	const house = makeHouse({ admin: persona("Admin."), dev: persona("D.") }, YAML_MODEL);
 	const results = await callTools(house, "admin", [
 		["bots_settings_propose", { set: { concurrency: 2, "voice.id": "rt-1", "voice.persona": "dev" }, model: { thinking: "low" }, why: "Alex asked for voice." }],
@@ -67,7 +67,7 @@ function card(root: string, over: Partial<SettingsCard> = {}): SettingsCard {
 	return c;
 }
 
-test("Stage it stages the card's change through the forms' checks, answers the card and tells Admin; bots.yaml waits for Apply", async () => {
+test("Stage it stages the card's change through the forms' checks, answers the card and tells Admin; bots.yaml waits for Apply", { skip: NO_VOICE }, async () => {
 	const r = await rig({ yaml: YAML_MODEL, personas: { admin: persona("Admin."), dev: persona("D.") } });
 	try {
 		const c = card(r.root, { set: { concurrency: 2, "voice.id": "rt-1", "voice.persona": "dev" }, model: { thinking: "low" } });
@@ -94,7 +94,7 @@ test("Stage it stages the card's change through the forms' checks, answers the c
 	}
 });
 
-test("a card the page would refuse stays pending with the reason; Refuse answers it and tells Admin", async () => {
+test("a card the page would refuse stays pending with the reason; Refuse answers it and tells Admin", { skip: NO_VOICE }, async () => {
 	const r = await rig({ yaml: YAML_MODEL, personas: { admin: persona("Admin."), dev: persona("D.") } });
 	try {
 		const c = card(r.root, { set: { "voice.id": "rt-1", "voice.persona": "dev", "voice.base_url": "http://192.168.1.9:8000/v1", "voice.key_file": "voice_key" } });

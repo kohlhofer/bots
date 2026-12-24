@@ -29,8 +29,6 @@ One file per area. Each says what bots does there and where it stops. New here: 
 - [Tasks](tasks.md): the task board personas share.
 - [Shell](shell.md): the sandboxed shell, on the computer, in a container and in a workspace that keeps its files.
 - [Browser](browser.md): the browser a persona can use, and its checks.
-- [Voice](voice.md) (not in a release for now): talk to a persona by voice, the `voice:` block and what a spoken request may do.
-- [Companion](companion.md) (not in a release for now): a voice device on the desk that shows your voice bot and talks to it with a button, the `companion:` block and its port.
 - [Agents](agents.md): let another agent, such as Claude Code, ask your bots for things over MCP with a token of its own.
 - [House Digest](digest.md): the weekly notice of every persona's runs and the schedules that stopped firing, the daily one of what each persona made and what waits on you, and the `digest:` block.
 - [Herdr](herdr.md): the `herdr` plugin: your coding agents in Herdr's terminals, listed and read by a persona, and a direction typed into one after your approval on a card.

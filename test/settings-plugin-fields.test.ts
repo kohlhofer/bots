@@ -8,7 +8,7 @@ import { changeLabels, changedKeys, deepKeys, keyFileClash, pageKey, pluginField
 import { parseConfig } from "../src/config.ts";
 import { loadPlugins } from "../src/plugin.ts";
 import { FIXTURES, rig } from "./settings-rig.ts";
-import { makeHouse, persona, TASKS_DIR } from "./helpers.ts";
+import { makeHouse, persona, TASKS_DIR, NO_VOICE } from "./helpers.ts";
 
 const DIAL = path.join(FIXTURES, "dial");
 const BASE = `# the house\nconcurrency: 1\nhop_limit: 4\nplugins: [${DIAL}, ${TASKS_DIR}]\ndial:\n  name: one  # who\n  secret: s\n`;
@@ -72,7 +72,7 @@ test("a value of the wrong kind, one the plugin's parse refuses, or a required f
 	}
 });
 
-test("a plugin that is not loaded has no settings on the page and its key cannot be set from it", async () => {
+test("a plugin that is not loaded has no settings on the page and its key cannot be set from it", { skip: NO_VOICE }, async () => {
 	const r = await rig({ yaml: "# the house\nconcurrency: 1\n", plugins: [] });
 	try {
 		// Only the bundled plugins with settings are offered while their key is absent, off: two on the Model tab, the digest on General.
@@ -113,7 +113,7 @@ test("a persona field takes one of the house's personas", async () => {
 
 const MODEL = "# the house\nconcurrency: 1\nmodel:\n  base_url: http://127.0.0.1:1234/v1\n  id: m\n";
 
-test("an offered bundled plugin is turned on by saving its required fields: its block is staged, and its own parse judges it", async () => {
+test("an offered bundled plugin is turned on by saving its required fields: its block is staged, and its own parse judges it", { skip: NO_VOICE }, async () => {
 	const r = await rig({ yaml: MODEL, plugins: [], personas: { ops: persona("Ops.", "") } });
 	try {
 		const voice = (await r.get()).body.edit.fields.plugins.find((p: { plugin: string }) => p.plugin === "voice");
@@ -167,7 +167,7 @@ test("a plugin's own server and key are checked as the house model's: an address
 	}
 });
 
-test("a plugin turned off is not offered, and one already loaded is shown as on", async () => {
+test("a plugin turned off is not offered, and one already loaded is shown as on", { skip: NO_VOICE }, async () => {
 	const off = await rig({ yaml: MODEL + `plugins_off: [${path.join(import.meta.dirname, "..", "plugins", "voice")}]\n`, plugins: [] });
 	try {
 		assert.deepEqual((await off.get()).body.edit.fields.plugins.map((p: { plugin: string }) => p.plugin), ["embeddings", "digest", "companion"]);
@@ -176,7 +176,7 @@ test("a plugin turned off is not offered, and one already loaded is shown as on"
 	}
 });
 
-test("a key file holds one server's key: the page refuses a model and a plugin, or two plugins, sharing one for two servers", async () => {
+test("a key file holds one server's key: the page refuses a model and a plugin, or two plugins, sharing one for two servers", { skip: NO_VOICE }, async () => {
 	const r = await rig({ yaml: MODEL.replace("id: m\n", "id: m\n  key_file: house_key\n"), plugins: [], personas: { ops: persona("Ops.", "") } });
 	try {
 		const on = await change(r, { "embeddings.id": "e", "embeddings.base_url": "https://emb.example.com/v1", "embeddings.key_file": "emb_key" });

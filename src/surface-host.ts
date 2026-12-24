@@ -1,7 +1,7 @@
 // Surfaces and the relay: the owner's answer on a surface a persona showed him, and a request spoken to a voice model or passed on by an
 // agent (plugins/voice, plugins/mcp-server), each one message from bots to the persona. Neither is the owner's words: an answer is
 // written from bots, kind ui-action, and the run it wakes has the origin {from: "bots", via: "surface"} (src/surface.ts); a request is
-// kind voice (src/voice-ask.ts). Neither raises a run's trust (docs/surfaces.md, docs/voice.md).
+// kind voice (src/voice-ask.ts). Neither raises a run's trust (docs/surfaces.md, docs/threat-model.md).
 import { AGENT_NAME, PERSONA, TOKEN, ulid, type House, type Meta, type UiMeta, type VoiceMeta } from "./house.ts";
 import { cleanAgentAsked, cleanAsked, RELAY_KIND, voiceBody } from "./voice-ask.ts";
 import { actionBody, actionId, actionRecord, answered, checkValues, findMessage, isUiAction, openSurfaces, readSurface, shownBy, surfaceView, unfinishedAnswers, valuesFromUi, writeSurface, SURFACE_ID, type SurfaceFile, type Values } from "./surface.ts";

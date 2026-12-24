@@ -141,36 +141,6 @@ What this does not stop, in [known issues, web API and token](known-issues.md#we
 
 **You are responsible for.** Updating from a repository you trust, and reading the release notes before you take a release.
 
-## Voice
-
-**What it is.** The owner speaks to a small voice model through the web page, and the model hands the request to one persona ([Voice](voice.md)). It is built into the core and inert until `bots.yaml` has a `voice:` block.
-
-**It stops.**
-
-- A spoken request raising a run's trust: it is a message from `bots`, kind `voice`, so `isTrusted` is false for it and for any batch it is in, the browser checker, feedback and goal detection read the owner's own messages only, and every card a run it woke makes says a voice model passed on a request it heard, and what the session had read. The request is taken alone in its batch, and the owner's typed message is not steered into its run. Pressing Talk cannot approve a card, change a setting or steer a run.
-- The speaker's own output becoming a turn: `start_task` is accepted only from the first response of a real microphone turn, and audio that may be the speaker's own (the model's reply, or a persona's answer read aloud, which may carry web text) is cut from the head of a turn by the bridge, from what it sent down, before the model hears it. A call a tool result made, or one in a later round, is refused (a repeat of a request already made is answered as already asked), and the page says "I didn't send that: it did not come from your own turn. Ask again." This is about the bridge's own estimate of the speaker; room sound that is not the speaker (a television, a radio, another person) is not stopped, and is under what this does not stop. Three requests may wait and twenty an hour, for the whole house.
-- The voice server's key or the bots token reaching the page: the page never has either, the socket is opened with a single-use ticket that lives 30 seconds and is sent as a subprotocol, never in a URL, every frame to the page is checked for the key and for any 16 characters of the token, and the voice server's errors reach the page as a code and a plain sentence. The key is not sent over plain http to another computer.
-- Another site's page opening the socket: a WebSocket is not bound by the same-origin rule, so the upgrade needs an allowed Host, an Origin that is the page's own, a valid ticket and the subprotocol; any other upgrade is destroyed. Frames are at most 64 KB, a turn at most 60 seconds, one page holds the session at a time, and a socket that does not answer pings is dropped.
-- Audio being kept: it is not written to disk anywhere. The request, as the voice model wrote it (one line, at most 1000 characters, control characters made spaces, a saved connection secret replaced), is stored in the message to the persona and nowhere else.
-
-**You are responsible for.** The voice server: it holds the model's session, hears every word spoken, and its key is the one `voice.key_file` names. Who can open the page: a token holder on loopback or an allowed Host can start a session and talk to the persona. Using https for a phone (a browser only gives a page the microphone over https), and the persona you point voice at: a request it hears is as untrusted as a message from another persona, and what that persona may do on its own is what a spoken request may do.
-
-What this does not stop, in [known issues, voice](known-issues.md#voice): anything the open microphone hears is heard as the owner while a conversation is on (a television, a radio, another person, a video on the same phone) and can start a request, whose protections are the request said back and shown on the page as an "Asked …" line, the untrusted run and the caps; a speaker that lags more than half a second behind the bridge's estimate (AirPlay, a cast, some Bluetooth) feeding the end of a reply back; the voice model being steered by words it reads back (a persona's reply that carries web text is quoted to it through `check_tasks`, and it can then write a `start_task` of its own on the owner's next real turn, which the model is told to say back to the owner in its own words, which a small model may do badly and which is no protection: the "Asked …" line on the page shows the request, but in hands-free the owner may not be looking at the page, so it is not a certain confirmation; the request is marked as made after reading outside text and its run is untrusted, but the gate cannot tell the model's words from the owner's), a voice server that holds the session for another client, and the phone check that has not been made.
-
-## Companion
-
-**What it is.** A voice device on the desk that is one more client of the voice bridge ([Companion](companion.md)). It reaches bots on a port of its own, on the local network, with a token it was given over USB. It is inert until `bots.yaml` has a `companion:` block.
-
-**What it stops.**
-
-- A device, or anyone on the network, getting more than voice: a token reaches the companion port only, is checked against a hash in constant time, and lets the device send the Voice page's own frames to the bridge and nothing else. A spoken request from it is exactly as untrusted as one from the page, for the same reasons ([Voice](#voice)). The bots token never goes down the port.
-- The Wi-Fi password or a device's token being kept or shown: setup runs only from a browser on the computer the device is plugged into, the password goes over the cable into the device and nowhere else, the token is shown to nobody (the page never sees it), and only its hash is kept.
-- Guessing tokens: ten refused tokens (a silent connection counts as one) from one address in a minute drop that address for the minute, at most sixteen connections at once and four from one address before their hello, a hello within five seconds, small frames.
-
-**You are responsible for.** The network the device is on: the port is plain TCP, so the network must be your own. Forgetting a device you gave away.
-
-What this does not stop, in [known issues, companion](known-issues.md#companion): someone on the same network reading a token and what is said off the wire, and the port being reachable on every interface of the computer.
-
 ## Agents over MCP
 
 **What it is.** The `mcp-server` plugin serves an MCP server another agent (Claude Code, any MCP client) uses to ask a persona for something and read its answer ([Agents](agents.md)). It is off until the owner adds the plugin, and an agent reaches it only with a token the owner made for it on the Agents tab of Settings.

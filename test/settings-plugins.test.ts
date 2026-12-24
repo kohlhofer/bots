@@ -11,7 +11,7 @@ import { readCandidate } from "../src/config-apply.ts";
 import { confine } from "../src/house.ts";
 import { checkPath, CHECKOUT, shellPathProblem } from "../src/shell-box.ts";
 import { MOON, rig, type Rig } from "./settings-rig.ts";
-import { persona, TASKS_DIR } from "./helpers.ts";
+import { persona, TASKS_DIR, NO_VOICE } from "./helpers.ts";
 
 const PLUGIN = (name: string, extra = "") => `import fs from "node:fs";\nif (process.env.PLUGIN_MARKER) fs.appendFileSync(process.env.PLUGIN_MARKER, process.pid + "\\n");\n${extra}\nexport default { name: ${JSON.stringify(name)}, description: "Gives ${name}.", tools: () => [] };\n`;
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-picker-"));
@@ -89,8 +89,8 @@ test("a plugin that comes with bots says what it is before any of its code runs,
 	try {
 		const all = (await pick(r))[1].choices as { name: string; title?: string; about?: string; setup?: string }[];
 		for (const c of all) if (c.name !== "local-tools") assert.ok(c.title && c.about, `${c.name} has a plugin.json with a title and an about`);
-		assert.deepEqual(all.filter((c) => c.setup).map((c) => [c.name, c.setup]), [["embeddings", "model"], ["voice", "model"]]);
-		assert.match((await add(r, { choice: "repo:voice", confirm: true })).body.error, /needs its settings first/);
+		assert.deepEqual(all.filter((c) => c.setup).map((c) => [c.name, c.setup]), [["embeddings", "model"], ...(NO_VOICE ? [] : [["voice", "model"]])]);
+		assert.match((await add(r, { choice: "repo:embeddings", confirm: true })).body.error, /needs its settings first/);
 	} finally {
 		await r.close();
 	}

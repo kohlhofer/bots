@@ -36,6 +36,9 @@ export const GUEST_RSS_NOISY_ON_LINUX: string | false = process.platform !== "da
 /** A build copies its workspace with `cp -cR`, an APFS clone, and builds are refused off a Mac (docs/linux.md), so the build's happy path runs only on a Mac. */
 export const BUILD_MAC_ONLY: string | false = process.platform !== "darwin" && "a build copies its workspace with cp -cR (APFS), and builds are refused off a Mac (docs/linux.md)";
 
+/** The voice plugin is not in the public repository (.private in the private one): a test that runs on it skips there. */
+export const NO_VOICE: string | false = !fs.existsSync(path.join(import.meta.dirname, "..", "plugins", "voice")) && "the voice plugin is not in this repository";
+
 /** The plugin that gives a house the owner's six tools (plugins/local-tools). */
 export const LOCAL_TOOLS = path.join(import.meta.dirname, "..", "plugins", "local-tools");
 /** The tasks plugin: tasks and the Board (plugins/tasks). */

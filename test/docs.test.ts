@@ -137,9 +137,12 @@ test("every relative markdown link resolves to a file and to a heading in it", (
 	assert.deepEqual(bad, []);
 });
 
+/** Pages the public repository does not get are not in the index it does get. */
+const PRIVATE = fs.existsSync(path.join(ROOT, ".private")) ? text(".private").split("\n") : [];
+
 test("docs/README.md links every file under docs/", () => {
 	const index = text("docs/README.md");
-	const missing = docs.filter((f) => f !== "docs/README.md" && !index.includes(`](${f.slice("docs/".length)})`));
+	const missing = docs.filter((f) => f !== "docs/README.md" && !PRIVATE.includes(f) && !index.includes(`](${f.slice("docs/".length)})`));
 	assert.deepEqual(missing, []);
 });
 

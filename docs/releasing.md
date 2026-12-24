@@ -4,9 +4,9 @@ This is the maintainer's checklist for publishing. The public repository is fill
 
 ## The flow
 
-Each release is one commit on the public `main` whose tree is the private release tree. Public pull requests are applied in the private repository first, by cherry-pick or by re-applying the change, and reach the public one with the next release.
+Each release is one commit on the public `main` whose tree is the private release tree without the paths `.private` lists: what is not ready to be public, with its docs and tests. `public-tree.sh` prints that tree. Public pull requests are applied in the private repository first, by cherry-pick or by re-applying the change, and reach the public one with the next release.
 
-Before each release, `git diff public/main <private sha>` must show only the changes you intend. A change made only on the public side would otherwise be reverted silently, because the new commit replaces the tree.
+Before each release, `git diff public/main "$(bash public-tree.sh <private sha>)"` must show only the changes you intend. A change made only on the public side would otherwise be reverted silently, because the new commit replaces the tree.
 
 The private repository is never force-pushed.
 
@@ -51,7 +51,7 @@ A release that writes something an older release cannot read raises `DATA_FORMAT
 
 ## Checks on the release tree
 
-Run these on the tree you are about to publish, not on the history.
+Run these on the tree you are about to publish (`git archive "$(bash public-tree.sh <release sha>)"`, or a clone of the public commit for the suite), not on the history.
 
 1. `npm ci && npm run typecheck && npm test`.
 2. `npm audit --omit=dev`. It sends the dependency list to the npm registry, so run it on purpose. The known finding is described under Dependencies in [known issues](known-issues.md#dependencies).
@@ -116,8 +116,9 @@ Later releases add to the public history instead of replacing it. Make the commi
 
 ```sh
 git fetch public
-git diff public/main <release sha>          # only intended changes
-new=$(git commit-tree <release sha>^{tree} -p public/main -m "<subject>")
+tree=$(bash public-tree.sh <release sha>)
+git diff public/main "$tree"                 # only intended changes, and nothing `.private` lists
+new=$(git commit-tree "$tree" -p public/main -m "<subject>")
 git push public "$new:main"
 git tag v<version> "$new" && git push public v<version>
 gh release create v<version> --repo <public repo> --title "bots <version>" --notes-file <the CHANGELOG section>

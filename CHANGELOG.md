@@ -4,7 +4,7 @@ What changed in each release, in the words of someone who uses bots. A release i
 
 ## 0.7.25
 
-- `voice` and `companion` no longer come with bots for now. They need a voice server and a desk device that few people have. If you use one, bots still starts after this update: you get a notice, and it does nothing until you put a copy of its folder from the repository in your house's `plugins/`.
+- `voice` and `companion` no longer come with bots for now. They need a voice server and a desk device that few people have. If you use one, bots still starts after this update: you get a notice, and it does nothing until you put a copy of its folder from the 0.7.24 source in your house's `plugins/`.
 
 ## 0.7.24
 
@@ -143,7 +143,7 @@ A review release: security fixes, steadier state files and a faster search, with
 
 ## 0.7.6
 
-- A companion: a small voice device for your desk. An AIPI Lite running the bots companion firmware shows your voice bot as the page draws it, moving with what the bot is doing, and talks to it. Hold its right button and speak, or tap it and just talk; the left button shows all your bots. Turn it on in Settings, General (voice must be on too), then set it up in Settings, Companion with the device plugged in: choose the Wi-Fi network, type its password, and it connects. The password goes over the cable to the device and nowhere else ([Companion](docs/companion.md)).
+- A companion: a small voice device for your desk. An AIPI Lite running the bots companion firmware shows your voice bot as the page draws it, moving with what the bot is doing, and talks to it. Hold its right button and speak, or tap it and just talk; the left button shows all your bots. Turn it on in Settings, General (voice must be on too), then set it up in Settings, Companion with the device plugged in: choose the Wi-Fi network, type its password, and it connects. The password goes over the cable to the device and nowhere else.
 - Each companion can talk to a bot of its own: choose it under Talks to in Settings, Companion. The Voice page keeps the voice bot.
 - Pause a bot, or every bot at once. A paused bot stops what it is doing, sleeps in the sidebar and says "paused by you"; its messages wait and its schedules are skipped until you press Resume in its chat or on Home. `bots pause` and `bots resume` do the same from Terminal, and an agent asking a paused bot over MCP is told it is paused.
 - Spend caps: set a daily or monthly token cap for the house in Settings, General, Limits, or for one bot on its Setup page. At a cap, work nobody is waiting on (schedules, jobs, bots messaging each other, agents) stays queued while what you ask still runs. Home warns from 80%, and Settings, Model shows the tokens used, with a price when one is known.

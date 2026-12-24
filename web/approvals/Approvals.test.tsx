@@ -41,7 +41,12 @@ async function page() {
 	s.S.personas = [];
 	s.at("#/approvals");
 	const ap = await import("./Approvals.tsx");
-	const show = async (cards: Any[]) => { s.S.approvals = cards; await s.draw(); };
+	let shown: Any[] = [], from = 0;
+	// The page reads the cards again 400 ms after an answer, which on a slow machine is in the middle of the test: as the server would, it gets the
+	// cards shown, less those answered since.
+	const answered = (id: string) => s.calls.slice(from).some((c) => c.method === "POST" && c.path === `/api/approvals/${id}`);
+	s.on("GET", "/api/approvals", () => ({ approvals: shown.filter((c) => !answered(c.id)) }));
+	const show = async (cards: Any[]) => { shown = cards; from = s.calls.length; s.S.approvals = cards; await s.draw(); };
 	const cards = () => [...s.root.querySelectorAll("section.prop")] as HTMLElement[];
 	return { s, ap, show, cards };
 }

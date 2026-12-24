@@ -12,7 +12,7 @@ import { loadConfig } from "../src/config.ts";
 import type { Plugin, PluginSocket, ServiceEnv } from "../src/plugin-api.ts";
 import { BUNDLED, claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginSpecs, type PluginLoad, type Reserved } from "../src/plugin.ts";
 import { listen } from "../src/web.ts";
-import { makeHouse, openRuntime, persona } from "./helpers.ts";
+import { makeHouse, openRuntime, persona, NO_VOICE } from "./helpers.ts";
 
 const NONE: Reserved = { names: new Set(["shell"]), prefixes: ["bots_"] };
 const TOKEN = "k".repeat(64);
@@ -120,7 +120,7 @@ test("a start refuses a key no plugin claims, as an unknown key always was", asy
 	await assert.rejects(openRuntime(house, [], { plugins: [] }), /unknown field `speling`/);
 });
 
-test("a voice: block loads the bundled voice plugin, listed or not, once; no block, or an empty one, loads nothing more", () => {
+test("a voice: block loads the bundled voice plugin, listed or not, once; no block, or an empty one, loads nothing more", { skip: NO_VOICE }, () => {
 	const voice = BUNDLED.find((b) => b.key === "voice")!.dir;
 	assert.ok(fs.existsSync(path.join(voice, "index.ts")));
 	assert.deepEqual(pluginSpecs({ plugins: ["/a"], extra: { voice: { id: "x" } } }), ["/a", voice]);
@@ -132,7 +132,7 @@ test("a voice: block loads the bundled voice plugin, listed or not, once; no blo
 	assert.equal(claimRefusal({ file: "f", extra: { voice: { id: "x" } } }, { active: [], claims: new Map() }), undefined);
 });
 
-test("the voice plugin in this repo loads through the loader as a start loads it, claims voice:, and has its page and files", async () => {
+test("the voice plugin in this repo loads through the loader as a start loads it, claims voice:, and has its page and files", { skip: NO_VOICE }, async () => {
 	const house = makeHouse({ chief: persona("Chief.") }, "model:\n  base_url: http://127.0.0.1:9/v1\n  id: m\nvoice:\n  id: rt\n  persona: chief\n");
 	const config = loadConfig(house.root, {});
 	const loads = await loadPlugins(pluginSpecs(config), house.root);

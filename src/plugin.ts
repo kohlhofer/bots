@@ -166,7 +166,7 @@ export function claimable(config: Pick<Config, "house" | "extra" | "model" | "pl
 	return { file: path.join(config.house, "bots.yaml"), ...(config.extra ? { extra: config.extra } : {}), ...(m ? { model: { id: m.id, baseUrl: m.baseUrl, ...(m.keyFile ? { keyFile: m.keyFile } : {}) } } : {}), ...(config.pluginsOff?.length ? { off: true } : {}) };
 }
 
-/** The folders to load: bots.yaml's `plugins:`, then each bundled plugin whose key bots.yaml has (with a value) and that is not listed, then a kept one; none that `plugins_off:` names. A bundled one this copy does not carry (a release leaves some out, .gitattributes) is not asked for when `plugins:` lists a folder of its name: that is the owner's own copy, and it claims the key. The model providers are not among them: src/providers.ts imports them when the config is read. */
+/** The folders to load: bots.yaml's `plugins:`, then each bundled plugin whose key bots.yaml has (with a value) and that is not listed, then a kept one; none that `plugins_off:` names. A bundled one this copy does not carry (some are private: they are in neither the public repository nor a release) is not asked for when `plugins:` lists a folder of its name: that is the owner's own copy, and it claims the key. The model providers are not among them: src/providers.ts imports them when the config is read. */
 export function pluginSpecs(config: Pick<Config, "plugins" | "extra" | "pluginsOff"> & Partial<Pick<Config, "house">>): string[] {
 	const off = new Set((config.pluginsOff ?? []).map((p) => realOr(p)));
 	const listed = (config.plugins ?? []).filter((p) => !off.has(realOr(p)));

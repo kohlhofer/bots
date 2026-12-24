@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { ABSENT, applyCandidate, beginStart, countStart, currentSha, readCandidate, readMarker, readReverted, revertToPrevious, settle, writeCandidate } from "../src/config-apply.ts";
 import { startUp, type UpOpts } from "../src/up.ts";
 import { memoryStore } from "../src/keychain.ts";
-import { delivered, makeHouse, until } from "./helpers.ts";
+import { delivered, makeHouse, until, NO_VOICE } from "./helpers.ts";
 import { sha256 } from "../src/text.ts";
 
 const F0 = "# the house\nconcurrency: 1  # runs at once\nhop_limit: 4\n";
@@ -424,7 +424,7 @@ test("a house a newer bots marked with a higher data format does not start, keep
 	assert.equal(fs.existsSync(path.join(h.root, "runs", "lock")) && fs.readFileSync(path.join(h.root, "runs", "lock"), "utf8").includes(String(process.pid)), false, "the lock is released");
 });
 
-test("a bots.yaml that already shares a key file between the model and a plugin on another server still starts, and says so once", async () => {
+test("a bots.yaml that already shares a key file between the model and a plugin on another server still starts, and says so once", { skip: NO_VOICE }, async () => {
 	const yaml = "model:\n  base_url: http://127.0.0.1:9/v1\n  id: m\n  key_file: house_key\nvoice:\n  id: rt\n  base_url: https://voice.example.com/v1\n  key_file: house_key\n  persona: ops\n";
 	const h = makeHouse({}, yaml);
 	const lines: string[] = [];
