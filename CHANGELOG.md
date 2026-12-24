@@ -2,6 +2,10 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.25
+
+- `voice` and `companion` no longer come with bots for now. They need a voice server and a desk device that few people have. If you use one, bots still starts after this update: you get a notice, and it does nothing until you put a copy of its folder from the repository in your house's `plugins/`.
+
 ## 0.7.24
 
 - A new house starts with one question on Home: how should your bots think? Pick your ChatGPT plan, Claude, a model on this computer or another service, and the right form opens. One button saves the model and restarts bots.

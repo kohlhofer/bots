@@ -35,3 +35,30 @@ test("a house with a task file keeps the tasks plugin on; one with only a dotfil
 	assert.ok(pluginSpecs({ house: house.root, extra: { tasks: 1 } }).filter((d) => d.endsWith(path.join("plugins", "tasks"))).length === 1, "a key named like it loads nothing more");
 	assert.equal(path.resolve(BUNDLED.find((b) => b.keptWhen)!.dir), path.resolve(TASKS_DIR));
 });
+
+test("a bundled plugin a release leaves out is not asked for beside the owner's own copy of it, and is asked for (and told as gone) without one", () => {
+	const voice = BUNDLED.find((b) => b.key === "voice")!.dir;
+	const real = fs.existsSync;
+	const own = "/house/plugins/voice";
+	const extra = { voice: { id: "m" } };
+	assert.deepEqual(pluginSpecs({ plugins: [own], extra }), [own, voice], "both, while bots carries it: the first one listed keeps the key");
+	fs.existsSync = ((p: fs.PathLike) => p !== voice && real(p)) as typeof fs.existsSync;
+	try {
+		assert.deepEqual(pluginSpecs({ plugins: [own], extra }), [own]);
+		assert.deepEqual(pluginSpecs({ extra }), [voice]);
+	} finally {
+		fs.existsSync = real;
+	}
+});
+
+test("a release leaves out the maintainer's own plugins and their pages, and nothing it runs imports them", () => {
+	const root = path.resolve(import.meta.dirname, "..");
+	const left = fs.readFileSync(path.join(root, ".gitattributes"), "utf8").split("\n").filter((l) => l.endsWith(" export-ignore")).map((l) => l.split(" ")[0]);
+	for (const p of ["/plugins/local-tools", "/plugins/voice", "/plugins/companion", "/docs/voice.md", "/docs/companion.md"]) assert.ok(left.includes(p), p);
+	const mine = /(?:from|import\()\s*"[^"]*\/(?:local-tools|voice|companion)\//;
+	const files = ["src", "plugins"].flatMap((d) => fs.readdirSync(path.join(root, d), { recursive: true, encoding: "utf8" }).map((f) => path.join(d, f)));
+	const bad = files.filter((f) => f.endsWith(".ts") && !/^plugins\/(local-tools|voice|companion)\//.test(f) && mine.test(fs.readFileSync(path.join(root, f), "utf8")));
+	assert.deepEqual(bad, []);
+	const readme = fs.readFileSync(path.join(root, "README.md"), "utf8");
+	assert.doesNotMatch(readme, /docs\/(voice|companion)\.md/, "the front page offers only what a release has");
+});

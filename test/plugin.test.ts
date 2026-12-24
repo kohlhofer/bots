@@ -341,7 +341,7 @@ test("a listed plugin that was one of bots' own and that this version no longer 
 	const dropped = path.join(scratch, "current", "plugins", "local-tools");
 	const elsewhere = path.join(scratch, "elsewhere", "mine");
 	const loads = await loadPlugins([dropped, elsewhere], house.root, { repoPlugins: own });
-	assert.deepEqual(loads.map((l) => [l.state, l.gone ?? false, l.error]), [["failed", true, "bots no longer comes with this plugin, so it is not loaded and its tools are off. Remove it in Settings, Plugins."], ["failed", false, `not found: ${elsewhere}`]]);
+	assert.deepEqual(loads.map((l) => [l.state, l.gone ?? false, l.error]), [["failed", true, "bots no longer comes with this plugin, so it is not loaded and its tools are off. Remove it in Settings, Plugins, or take its block out of bots.yaml."], ["failed", false, `not found: ${elsewhere}`]]);
 	const env = pluginEnv(house, () => {}, Date.now);
 	const both = installPlugins(loads, env, reservedNames([]));
 	assert.match(unloadedRefusal(both.report)!, /did not load: .*mine: not found/);
@@ -349,5 +349,5 @@ test("a listed plugin that was one of bots' own and that this version no longer 
 	const one = installPlugins(loads.slice(0, 1), env, reservedNames([]));
 	assert.equal(unloadedRefusal(one.report), undefined);
 	assert.equal(one.report[0].gone, true);
-	assert.deepEqual(pluginNotices(one.report).map((n) => n.text), ["The plugin local-tools is in bots.yaml, and bots no longer comes with this plugin, so it is not loaded and its tools are off. Remove it in Settings, Plugins."]);
+	assert.deepEqual(pluginNotices(one.report).map((n) => n.text), ["The plugin local-tools is in bots.yaml, and bots no longer comes with this plugin, so it is not loaded and its tools are off. Remove it in Settings, Plugins, or take its block out of bots.yaml."]);
 });

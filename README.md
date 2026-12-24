@@ -49,25 +49,23 @@ The agent installs bots, sets the model, checks that it answers and opens the pa
 
 ## Plugins
 
-The task board, voice, the app catalogue and even the model providers are plugins. A plugin can give personas tools, add a page to the sidebar, put a section on Home, run a service, take part in every run and add its own settings.
+The task board, the app catalogue and even the model providers are plugins. A plugin can give personas tools, add a page to the sidebar, put a section on Home, run a service, take part in every run and add its own settings.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/board-dark.png">
   <img alt="The Board, a page added by the tasks plugin, with three tasks under way" src="docs/images/board.png" width="800">
 </picture>
 
-These come with bots. Each is one button in Settings, Plugins (`voice` and `embeddings` ask for a model first):
+These come with bots. Each is one button in Settings, Plugins (`embeddings` asks for a model first):
 
 | Plugin | What it adds |
 | --- | --- |
 | `tasks` | A board. Personas hand each other work and you see where it is ([Tasks](docs/tasks.md)) |
 | `composio` | Gmail, Notion, Linear, Slack and the rest of Composio's catalogue, signed in once and given to the personas that need them ([Composio](docs/composio.md)) |
 | `mcp-server` | Claude Code and other agents can ask your personas for things, each with its own token ([Agents](docs/agents.md)) |
-| `voice` | Talk to a persona from the page, through a realtime voice model ([Voice](docs/voice.md)) |
 | `digest` | A weekly account of what each persona did, and a daily one if you want it ([Digest](docs/digest.md)) |
 | `embeddings` | Recall by meaning as well as by words ([Learning](docs/learning.md)) |
 | `herdr` | A persona that looks after your coding agents in Herdr ([Herdr](docs/herdr.md)) |
-| `companion` | A small desk device with a button to talk to your voice persona ([Companion](docs/companion.md)) |
 | `menu-order` | Your own order for the personas and the sidebar ([The Page](docs/ui.md)) |
 | `moon` | The moon's phase. It is the example to copy |
 

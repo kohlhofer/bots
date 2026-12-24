@@ -336,7 +336,7 @@ function FirstRun({ ids }: { ids: string[] }) {
 		<div className="starters" role="group" aria-label="To start">
 			{ids.includes("admin") ? <button className="starter" onClick={() => start("admin", "I'm new here. Ask me two or three questions about what I'd like help with, then propose a bot for it.")}><b>Make my first bot</b><span>{who("admin") + " asks what you want help with and proposes one. You approve it."}</span></button> : null}
 			{ids.includes("example") ? <button className="starter" onClick={() => start("example", "Hello! What can you do?")}><b>Say hello</b><span>{"Write to " + who("example") + " and see an answer come back."}</span></button> : null}
-			<a className="starter" href="#/settings/plugins"><b>Look at the plugins</b><span>A task board, voice, your apps and more.</span></a>
+			<a className="starter" href="#/settings/plugins"><b>Look at the plugins</b><span>A task board, your apps and more.</span></a>
 		</div>
 	);
 }

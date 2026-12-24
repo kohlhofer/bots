@@ -6,3 +6,8 @@
 /mac export-ignore
 # The maintainer's own tools need his programs: a release does not carry them. They stay in the repository for the tests that run on them.
 /plugins/local-tools export-ignore
+# Voice and its desk device need a voice server and hardware of the maintainer's: not in a release for now, nor are their pages.
+/plugins/voice export-ignore
+/plugins/companion export-ignore
+/docs/voice.md export-ignore
+/docs/companion.md export-ignore

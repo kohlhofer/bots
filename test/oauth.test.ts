@@ -714,12 +714,13 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 test("a refresh_token deleted on the page is not written back by a refresh that began during the delete", async () => {
 	const p = await provider();
 	p.delay = 50;
+	let deleting = false;
 	const inner = memoryStore({ "svc.client_secret": "client-secret-xyz", "svc.refresh_token": "refresh-0-0123456789" });
-	const store: SecretStore = { ...inner, set: async (c, s, v) => (await sleep(100), inner.set(c, s, v)), delete: async (c, s) => (await sleep(120), inner.delete(c, s)) };
+	const store: SecretStore = { ...inner, set: async (c, s, v) => (await sleep(100), inner.set(c, s, v)), delete: async (c, s) => ((deleting = true), await sleep(120), inner.delete(c, s)) };
 	const w = await page(p, store);
 	try {
 		const del = w.change("DELETE", "refresh_token");
-		await sleep(10);
+		await until(() => deleting, 5000, "the delete to begin");
 		const call = await w.b.callApi("svc", "me", {}, ctx); // a persona's call while the delete runs
 		assert.equal(call.isError, true);
 		assert.match(call.text, /being changed/);

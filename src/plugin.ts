@@ -166,13 +166,15 @@ export function claimable(config: Pick<Config, "house" | "extra" | "model" | "pl
 	return { file: path.join(config.house, "bots.yaml"), ...(config.extra ? { extra: config.extra } : {}), ...(m ? { model: { id: m.id, baseUrl: m.baseUrl, ...(m.keyFile ? { keyFile: m.keyFile } : {}) } } : {}), ...(config.pluginsOff?.length ? { off: true } : {}) };
 }
 
-/** The folders to load: bots.yaml's `plugins:`, then each bundled plugin whose key bots.yaml has (with a value) and that is not listed, then a kept one; none that `plugins_off:` names. The model providers are not among them: src/providers.ts imports them when the config is read. */
+/** The folders to load: bots.yaml's `plugins:`, then each bundled plugin whose key bots.yaml has (with a value) and that is not listed, then a kept one; none that `plugins_off:` names. A bundled one this copy does not carry (a release leaves some out, .gitattributes) is not asked for when `plugins:` lists a folder of its name: that is the owner's own copy, and it claims the key. The model providers are not among them: src/providers.ts imports them when the config is read. */
 export function pluginSpecs(config: Pick<Config, "plugins" | "extra" | "pluginsOff"> & Partial<Pick<Config, "house">>): string[] {
 	const off = new Set((config.pluginsOff ?? []).map((p) => realOr(p)));
 	const listed = (config.plugins ?? []).filter((p) => !off.has(realOr(p)));
 	const real = new Set((config.plugins ?? []).map((p) => realOr(p)));
 	const kept = config.house ? keptOn({ house: config.house }) : [];
-	return [...listed, ...[...bundledOn(config), ...kept].filter((d, i, all) => all.indexOf(d) === i && !real.has(realOr(d)) && !off.has(realOr(d)))];
+	const own = new Set(listed.map((p) => path.basename(p)));
+	const wanted = bundledOn(config).filter((d) => fs.existsSync(d) || !own.has(path.basename(d)));
+	return [...listed, ...[...wanted, ...kept].filter((d, i, all) => all.indexOf(d) === i && !real.has(realOr(d)) && !off.has(realOr(d)))];
 }
 
 /** The bundled plugins bots.yaml's keys ask for (a key with a value), whether or not they are off. */
@@ -226,7 +228,7 @@ export function placeProblem(real: string, house: string, writes: readonly strin
  * a release dropped it. Such a plugin is not loaded and does not stop the start, since the update that took it away would otherwise never start,
  * and the owner could not open Settings to remove the line.
  */
-export const GONE = "bots no longer comes with this plugin, so it is not loaded and its tools are off. Remove it in Settings, Plugins.";
+export const GONE = "bots no longer comes with this plugin, so it is not loaded and its tools are off. Remove it in Settings, Plugins, or take its block out of bots.yaml.";
 
 export async function loadPlugins(specs: readonly string[], houseRoot: string, opts: { timeoutMs?: number; repoPlugins?: string } = {}): Promise<PluginLoad[]> {
 	const house = realOr(houseRoot);

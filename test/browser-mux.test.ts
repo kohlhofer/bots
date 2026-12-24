@@ -102,9 +102,9 @@ test("a chunk node hands to push is a view of a larger read buffer, which the ho
 });
 
 // What the Shim is for: a session on a native unix socket stops reading while one of its writes is pending, so two sessions that both
-// send more than the socket's buffer wait on each other for ever (measured at about 8 KB each way on Node 24.21, macOS). If a Node
-// release fixes that, this test goes red and says so: the Shim in src/browser-mux.ts and src/browser-guest.js can then be reconsidered.
-test("without the Shim two native-socket sessions that both send bulk deadlock, and through the host the guest's bulk up completes (the two-way proof through the Shim is test/browser-guest.test.ts, 64 streams of 4 MB each way)", { timeout: 30_000, skip: BROWSER_TRANSPORT_MAC_ONLY }, async () => {
+// send more than the socket's buffer can wait on each other for ever (measured at about 8 KB each way on Node 24.21, macOS 27). Whether they do
+// is the computer's own timing (on GitHub's macOS 15 runners the same Node completes), so the first half says what it saw and fails nothing.
+test("through the host the guest's bulk up completes, where two native-socket sessions without the Shim may deadlock (the two-way proof through the Shim is test/browser-guest.test.ts, 64 streams of 4 MB each way)", { timeout: 30_000, skip: BROWSER_TRANSPORT_MAC_ONLY }, async (t) => {
 	const N = 2 << 20;
 	const dir = scratch();
 	const where = path.join(dir, "n.sock");
@@ -131,7 +131,7 @@ test("without the Shim two native-socket sessions that both send bulk deadlock, 
 	req.on("error", () => {});
 	req.on("data", (d) => (down += d.length));
 	req.end(Buffer.alloc(N));
-	// Stuck is no progress for a second; a run that completes is the news.
+	// Stuck is no progress for a second.
 	let last = -1,
 		still = 0;
 	for (let i = 0; i < 160 && still < 40 && !(up === N && down === N); i++) {
@@ -139,11 +139,7 @@ test("without the Shim two native-socket sessions that both send bulk deadlock, 
 		if (up + down === last) still++;
 		else ((last = up + down), (still = 0));
 	}
-	assert.ok(
-		up < N || down < N,
-		`two-way bulk over a native unix socket now completes (${up} up, ${down} down of ${N}): node:http2 no longer stops reading while a write is pending, so the Shim in src/browser-mux.ts and src/browser-guest.js can be reconsidered`,
-	);
-	assert.ok(up + down < 1 << 20, `stuck early, as measured (${up} up, ${down} down)`);
+	t.diagnostic(`without the Shim: ${up === N && down === N ? "completed" : "stuck"} (${up} up, ${down} down of ${N})`);
 	// Through the host, whose Shim never leaves a write pending, the guest's bulk goes up whole.
 	const h = await hosted();
 	const r2 = h.post("/p");

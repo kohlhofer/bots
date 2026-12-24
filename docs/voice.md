@@ -1,5 +1,7 @@
 # Voice
 
+> Not in a release for now. The plugin is in the repository, and an installed bots does not carry it: a `voice:` block then gives a notice and does nothing. An owner who runs it from an installed copy keeps the folder in `<house>/plugins/`, lists it in `plugins:`, and points its imports of `../../src/plugin-util.ts` at `~/.local/share/bots/current/src/plugin-util.ts` (an absolute path); it is theirs to update.
+
 Voice lets the owner talk to a house instead of typing: tap, say a request, and a small realtime voice model (LFM3 on oMLX is the one this was built and measured on) answers in a sentence and hands the request to one persona. When the persona writes back, its first paragraph is read aloud. Voice is a plugin, `plugins/voice`, built on the plugin seams for a bots.yaml key, a service, routes, a socket and a page ([Plugins](plugins.md#pages-and-services)). It is bundled: a house whose `bots.yaml` has a `voice:` block loads it whether or not `plugins:` lists it, so it ships in every house and is inert until the block is there; without one the nav has no entry. What a spoken request may do stays the core's: the plugin hands the request to `relay`, and the core writes it as a voice message that is never the owner's words.
 
 ## Turn it on

@@ -1,5 +1,7 @@
 # Companion
 
+> Not in a release for now. The plugin is in the repository, and an installed bots does not carry it: a `companion:` block then gives a notice and does nothing. An owner who runs it from an installed copy keeps the folder and `voice` beside it in `<house>/plugins/`, lists it in `plugins:`, and points its imports of `../../src/plugin-util.ts` at `~/.local/share/bots/current/src/plugin-util.ts` (an absolute path); it is theirs to update.
+
 A companion is a small voice device on the desk that belongs to a house. It shows the house's voice persona as the page draws it, with the same shape, colour and face, moving with what the persona is doing, and it talks to it with a button: hold the right button and speak, or tap it and just talk until a pause. The left button shows every persona at a glance, and held for a few seconds, turns the device off. What it hears goes the way a spoken request on the Voice page goes ([Voice](voice.md)): the realtime voice model answers small talk itself and hands a request to the persona, and the persona's answer is spoken on the device when it comes.
 
 The device this was built on is the AIPI Lite (an ESP32-S3 with a 128 by 128 screen, a microphone, a speaker and two buttons), running the bots companion firmware from its own repository, `bots-companion`, which also says how to flash it and how to put the stock firmware back. Companion is a plugin, `plugins/companion`, bundled like voice: a `companion:` block in bots.yaml loads it.

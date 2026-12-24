@@ -164,7 +164,8 @@ test("every rate at once and a flood of DevTools (a long message, packed tiny me
 	// The flood reaches the buckets (the burst is spent) and no further: 20,000 messages and 8 MiB a second, with a chunk of overshoot.
 	const rate = { events: (a.dev.events - events) / seconds, bytes: (a.dev.bytes - bytes) / seconds };
 	assert.ok(rate.events < 20_000 * 1.25 + 25_000 / seconds && rate.bytes < (8 << 20) * 1.25 + 140_000 / seconds, `DevTools took ${Math.round(rate.events)} messages and ${Math.round(rate.bytes)} bytes a second`);
-	assert.ok(a.dev.cdp!.waited > 500, `the reader stopped for ${a.dev.cdp!.waited} ms`);
+	// Zero without the buckets; how long depends on how fast the flooder is on this computer (466 ms on a GitHub runner).
+	assert.ok(a.dev.cdp!.waited > 100, `the reader stopped for ${a.dev.cdp!.waited} ms`);
 	// Measured 0.10 on a quiet machine with everything at once; without the buckets it is above 0.9.
 	assert.ok(used < 0.5, `the event loop was busy ${used.toFixed(3)} of the time`);
 	assert.deepEqual([...a.violations, ...a.dev.violations], []);

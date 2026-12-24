@@ -114,7 +114,7 @@ Tell the user:
 
 - where the house is (`~/Bots`), which model runs and that `bots open` brings the page back
 - to tell `admin`, in their own words, what they want help with. It proposes a persona and they approve the card
-- that Settings, Plugins has the task board, voice and more ([Plugins](plugins.md))
+- that Settings, Plugins has the task board and more ([Plugins](plugins.md))
 - what bots does not protect ([The Threat Model](threat-model.md)), and that token caps are off until they set them ([Spend caps](model.md#spend-caps))
 
 ## Turning on a plugin
