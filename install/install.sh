@@ -12,7 +12,7 @@
 #   6. installs the login agent that keeps bots running (bots service install), then opens bots in your browser (bots open)
 #
 # Options: --version <tag>  a release other than the latest (an older one goes back to it)
-#          --name <name>    how the personas address you in a new house (default: your account's full name)
+#          --name <name>    how the personas address you in a new house (default: the first name of your account)
 #          --no-service     do not install the login agent
 #          --no-open        do not open the browser
 #          --from-dir <dir> install the bots tree in <dir> instead of a download (for testing the installer)
@@ -166,6 +166,7 @@ if [ -e "$HOUSE" ]; then
 	say "Your house $HOUSE is there already; it is left as it is"
 else
 	if [ -z "$NAME" ] && [ "$OS" = darwin ]; then NAME=$(id -F 2>/dev/null | cut -d' ' -f1 || true); fi
+	if [ -z "$NAME" ] && [ "$OS" = linux ]; then NAME=$(getent passwd "$(id -u)" 2>/dev/null | cut -d: -f5 | cut -d, -f1 | cut -d' ' -f1 || true); fi
 	if [ -n "$NAME" ] && "$BOTS" init "$HOUSE" --name "$NAME" >"$WORK/init.log" 2>&1; then
 		say "Made your house in $HOUSE"
 		NEW_HOUSE=1
@@ -179,21 +180,39 @@ else
 fi
 
 # ---- 6. the login agent and the browser ----
+# The bots command as this shell can run it now: by its path until ~/.local/bin is on the PATH.
+CALL=bots
+case ":$PATH:" in *":$BIN:"*) ;; *) CALL="~/.local/bin/bots" ;; esac
+RUNS=0
+CODE=0
 if [ "$SERVICE" = 1 ]; then
-	"$BOTS" service install || fail "the login agent did not start. bots service status and the log say more."
-	if [ "$OPEN" = 1 ]; then "$BOTS" open || true; fi
-else
-	say "Start bots with: bots up   (or install the login agent: bots service install)"
+	"$BOTS" service install || CODE=$?
+	if [ "$CODE" = 0 ]; then
+		RUNS=1
+		if [ "$OPEN" = 1 ]; then "$BOTS" open || true; fi
+	fi
 fi
 
 echo
+if [ "$RUNS" = 0 ]; then
+	if [ "$CODE" != 0 ] && [ "$CODE" != 3 ]; then
+		echo "bots is installed, but the login agent did not start (above). $CALL service status and the log say more."
+	else
+		# 3: nothing on this computer can keep bots running (src/service.ts, NO_SUPERVISOR). The install itself is good.
+		echo "Start bots:           $CALL up"
+	fi
+fi
 if [ "$NEW_HOUSE" = 1 ]; then
-	echo "Next: bots needs a model to think with. In the page that opened, go to Settings, Model, and choose one."
-	echo "The guide is https://github.com/$REPO/blob/main/docs/getting-started.md"
+	echo "Next: choose the model bots thinks with, on the page or with $CALL model set."
+	echo "The guide:            https://github.com/$REPO/blob/main/docs/getting-started.md"
+	echo "Setting up for a user, as an agent: https://github.com/$REPO/blob/main/docs/agent-setup.md"
 	echo
 fi
 cat <<EOF
-  bots open             sign this computer's browser in
-  bots update           take the newest release (Settings, System does the same)
-  bots service status   is bots running?
+  $CALL open             open the page, signed in
+  $CALL model            the model bots uses
+  $CALL update           take the newest release (Settings, System does the same)
+  $CALL service status   is bots running?
+  $CALL help             everything else
 EOF
+[ "$CODE" = 3 ] || exit "$CODE"

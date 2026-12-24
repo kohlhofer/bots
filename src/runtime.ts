@@ -505,7 +505,7 @@ export class Runtime {
 			house: this.house,
 			log: this.log,
 			now: this.now,
-			notice: (text, id) => this.notice(text, id),
+			notice: (text, id) => this.notice(text, id), settled: (id) => this.house.settle(id),
 			name: this.displayName,
 			emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data),
 			kick: () => this.kick(),
@@ -3823,15 +3823,16 @@ export class Runtime {
 
 	/**
 	 * Who is still busy, for a restart: a run, a worker, a build, a scheduled script, an approved call being carried out, or work waiting in the queue.
-	 * Empty when nothing is, and then a restart loses nothing. Names are the persona's own for a persona, else what it is.
+	 * Empty when nothing is, and then a restart loses nothing. Names are the persona's own for a persona, else what it is. `waiting: false` leaves
+	 * out the queue: with no model answering, what waits there never starts by itself, and its messages stay in the inbox across a restart.
 	 */
-	busyWith(): string[] {
+	busyWith({ waiting = true }: { waiting?: boolean } = {}): string[] {
 		const who = (key: string) => (this.personas.personas.has(key) ? this.displayName(key) : key.startsWith("worker:") ? "a helper" : key.startsWith("build:") ? "a build" : key);
 		return [
 			...new Set([
 				...[...this.active.keys()].map((k) => `${who(k)} is running`),
 				...[...this.queue.running].map((k) => `${who(k)} is running`),
-				...[...this.queue.pending.keys()].map((k) => `${who(k)} is waiting to run`),
+				...(waiting ? [...this.queue.pending.keys()].map((k) => `${who(k)} is waiting to run`) : []),
 				...[...this.builds.keys()].map(() => "a build is running"),
 				...[...this.jobs.running.keys()].map((k) => `the script ${k} is running`),
 				...(this.mcpCards.busy() || this.undoing.size ? ["an approved call is being carried out"] : []),

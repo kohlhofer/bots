@@ -375,6 +375,13 @@ export class House {
 		}
 	}
 
+	/** A notice to the owner that no longer holds goes to done/; whether it was ever sent. */
+	settle(id: string): boolean {
+		if (!this.exists(this.owner.id, id)) return false;
+		this.moveToDone({ meta: { id } as Meta, body: "", path: path.join(this.inbox(this.owner.id), `${id}.md`) });
+		return true;
+	}
+
 	/** Messages from inbox/done/ by id, in the order given; one that is gone is left out. */
 	readDone(who: string, ids: readonly string[]): Message[] {
 		const out: Message[] = [];

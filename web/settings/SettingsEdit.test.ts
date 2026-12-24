@@ -231,8 +231,7 @@ test("Model: OpenRouter fills the address and the key file, List models offers w
 	s.page.on("POST", "/api/settings/model/key", () => ({ saved: true, file: "openrouter_key" }));
 	s.page.on("POST", "/api/settings/model/list", () => ({ models: [{ id: "a/chat", context: 131072, tools: true }, { id: "b/no-tools", context: 8192, tools: false }, { id: "c/big", context: 262144, tools: true }] }));
 	await s.tab("model");
-	assert.match(s.text(), /Press Edit to choose one: your ChatGPT plan, Claude with an Anthropic key, a model on this computer through LM Studio or Ollama, or a hosted one through OpenRouter\./);
-	fire(findAll(s.root, (n) => n.tag === "button" && pageText(n).trim() === "Edit")[0], "click");
+	// With no model the tab opens on its form.
 	await settle();
 	await s.press("OpenRouter");
 	assert.equal(s.input("Server address").attrs.value, "https://openrouter.ai/api/v1");
@@ -249,7 +248,7 @@ test("Model: OpenRouter fills the address and the key file, List models offers w
 	await s.press("List again");
 	await settle();
 	assert.match(s.text(), /Could not list the models: the server refused the key \(401\)\./);
-	await s.press("Save");
+	await s.press("Use this model");
 	await settle();
 	assert.equal(s.post("/api/settings/model/key").length, 1, "the key was saved once, before the list, and the box is empty again");
 	assert.deepEqual(s.post("/api/settings/model").at(-1)!.body, { block: { base_url: "https://openrouter.ai/api/v1", id: "c/big", key_file: "openrouter_key", thinking: "off", context_window: 131072, images: false } });
@@ -261,16 +260,15 @@ test("Model: with none yet the form says Add a model, and a bad context window o
 	s.page.on("POST", "/api/settings/model/detect", () => ({ found: [] }));
 	s.page.on("POST", "/api/settings/model", () => ({ staged: true }));
 	await s.tab("model");
-	fire(findAll(s.root, (n) => n.tag === "button" && pageText(n).trim() === "Edit")[0], "click");
 	await settle();
 	assert.match(s.text(), /Add a model\. Until then your messages wait, and nothing is lost\./);
 	s.type("Server address", "http://127.0.0.1:1234/v1");
 	s.type("Model id", "m");
 	s.type("Longest reply in tokens", "lots");
-	await s.press("Save");
+	await s.press("Use this model");
 	assert.match(s.text(), /The longest reply must be a whole number of tokens, or empty\./);
 	s.type("Longest reply in tokens", "20000");
-	await s.press("Save");
+	await s.press("Use this model");
 	assert.deepEqual(s.post("/api/settings/model")[0].body, { block: { base_url: "http://127.0.0.1:1234/v1", id: "m", key_file: null, thinking: "off", context_window: 131072, images: false, max_tokens: 20000 } });
 });
 
@@ -420,7 +418,7 @@ test("Plugins: nothing runs until the second press; the look sends the choice an
 	s.page.on("POST", "/api/settings/plugins/look", () => look);
 	s.page.on("POST", "/api/settings/plugins", () => ({ staged: true }));
 	await s.tab("plugins");
-	assert.match(s.text(), /Add a plugin Folders in plugins\/ in your house, and the plugins that come with bots\. You look inside one before it is added\. T tidy In your house, plugins\//);
+	assert.match(s.text(), /Add your own A folder in plugins\/ in your house\. You look inside it before it is added\. T tidy In your house, plugins\//);
 	await s.press("Look inside…");
 	assert.equal(s.post("/api/settings/plugins/look").length, 0, "pressing Look inside only asks");
 	assert.match(s.text(), /bots runs this plugin's code once, as you, to list its tools\. Do this only for code you have read or trust\./);
@@ -624,7 +622,10 @@ test("Model: the provider is a choice; ChatGPT plan signs in on OpenAI's page an
 	s.page.on("POST", "/api/settings/model/list", (req: Any) => (req.body.kind ? { models: [{ id: "gpt-5", context: 400000, tools: true, thinks: true, pictures: true }, { id: "gpt-4.1", context: 1047576, tools: true, thinks: false, pictures: true }] } : { models: [{ id: "qwen3", context: 131072, tools: true }] }));
 	s.page.on("POST", "/api/settings/model/signin", (req: Any) => (req.body.action === "start" ? { state: "waiting", url: "https://auth.openai.com/x", said: "Sign in on the page that opened." } : req.body.action === "code" ? ((signed = true), { state: "waiting", url: "https://auth.openai.com/x", said: "Checking the address…" }) : signed ? { state: "done", signed_in: true, said: "Signed in." } : { state: "idle", signed_in: false }));
 	await s.tab("model");
-	fire(findAll(s.root, (n) => n.tag === "button" && pageText(n).trim() === "Edit")[0], "click");
+	await settle();
+	const radio = (kind: string) => findAll(s.root, (n) => n.tag === "input" && n.attrs.type === "radio" && n.attrs.value === kind)[0];
+	assert.ok(radio("chatgpt").attrs.checked !== undefined, "it opens on the one that needs the least");
+	fire(radio("openai"), "change");
 	await settle();
 	await settle();
 	assert.match(s.text(), /Found on this computer/);
@@ -632,13 +633,12 @@ test("Model: the provider is a choice; ChatGPT plan signs in on OpenAI's page an
 	await settle();
 	assert.equal(s.input("Server address").attrs.value, "http://127.0.0.1:1234/v1");
 	assert.deepEqual(s.post("/api/settings/model/list").at(-1)!.body, { base_url: "http://127.0.0.1:1234/v1", key_file: null });
-	const radio = (kind: string) => findAll(s.root, (n) => n.tag === "input" && n.attrs.type === "radio" && n.attrs.value === kind)[0];
 	fire(radio("chatgpt"), "change");
 	await settle();
 	await settle();
 	assert.deepEqual(s.post("/api/settings/model/list").at(-1)!.body, { kind: "chatgpt" });
 	assert.equal(s.input("Server address"), undefined, "a hosted provider has no address");
-	await s.press("Save");
+	await s.press("Use this model");
 	assert.match(s.text(), /Sign in first/);
 	await s.press("Sign in with ChatGPT");
 	await settle();
@@ -652,7 +652,7 @@ test("Model: the provider is a choice; ChatGPT plan signs in on OpenAI's page an
 	assert.match(s.text(), /Signed in\./);
 	const pick = findAll(s.root, (n) => n.tag === "select" && n.attrs["data-key"] === "settings:id")[0];
 	fire(pick, "change", { target: { value: "gpt-4.1" } });
-	await s.press("Save");
+	await s.press("Use this model");
 	await settle();
 	assert.deepEqual(s.post("/api/settings/model").at(-1)!.body, { block: { kind: "chatgpt", id: "gpt-4.1", thinking: "off", images: true, context_window: null } });
 	await s.tab("model");
@@ -665,8 +665,41 @@ test("Model: the provider is a choice; ChatGPT plan signs in on OpenAI's page an
 	s.type("Paste the key", "sk-ant-1");
 	const pick2 = findAll(s.root, (n) => n.tag === "select" && n.attrs["data-key"] === "settings:id")[0];
 	fire(pick2, "change", { target: { value: "gpt-5" } });
-	await s.press("Save");
+	await s.press("Use this model");
 	await settle();
 	assert.deepEqual(s.post("/api/settings/model/key").at(-1)!.body, { file: "anthropic_key", key: "sk-ant-1" });
 	assert.deepEqual(s.post("/api/settings/model").at(-1)!.body, { block: { kind: "anthropic", key_file: "anthropic_key", id: "gpt-5", thinking: "off", images: true, context_window: null } });
+});
+
+test("Model: the first one is saved and applied in one press, and the page then leads to Home", async (t) => {
+	const none = (edit: Any = {}, started = "2026-11-22T10:00:00+01:00") => settings({ fields: { ...settings().edit.fields, model: { configured: false, running_id: null, providers: [OPENAI] } }, ...edit }, { model: { configured: false, state: "unreachable", why: "no model" }, computer: { ...settings().computer, started_at: started } });
+	let staged = false;
+	const s = await shell(t, () => (staged ? none({ staged: { changes: ["Model"], at: "x", stale: false, diff: null }, candidate: "c9", restart: { can: true, why_not: null, via: "launchd", supervised: true, min_uptime_s: 120 } }) : none()));
+	s.page.on("POST", "/api/settings/model/detect", () => ({ found: [] }));
+	s.page.on("POST", "/api/settings/model", () => { staged = true; return { staged: true }; });
+	s.page.on("POST", "/api/settings/restart", () => ({ restarting: true }));
+	await s.tab("model");
+	await settle();
+	s.type("Server address", "http://127.0.0.1:1234/v1");
+	s.type("Model id", "m");
+	await s.press("Use this model");
+	await settle();
+	assert.deepEqual(s.post("/api/settings/restart").map((c) => c.body), [{ version: "v1", candidate: "c9" }]);
+	assert.match(s.text(), /Restarting…/);
+	s.page.on("GET", "/api/settings", () => settings({}, { computer: { ...settings().computer, started_at: "2026-11-22T10:05:00+01:00" } }));
+	await s.timers.run();
+	await settle();
+	assert.match(s.text(), /bots is back, and has its model\. Start using bots/);
+});
+
+test("Plugins: one that comes with bots says what it is and turns on in one press; one waiting says so, and one that needs settings opens its form", async (t) => {
+	const repo = { source: "repo", label: "Shipped with bots", path: "/r", usable: true, why: null, choices: [{ choice: "repo:tasks", name: "tasks", title: "Tasks and the Board", about: "Hand work on." }, { choice: "repo:moon", name: "moon", title: "Moon", waiting: true }, { choice: "repo:voice", name: "voice", title: "Voice", setup: "model" }] };
+	const s = await shell(t, () => settings({ picker: [repo] }));
+	s.page.on("POST", "/api/settings/plugins", () => ({ staged: true }));
+	await s.tab("plugins");
+	assert.match(s.text(), /Comes with bots M Moon On after restart .* T Tasks and the Board Hand work on\. Turn on V Voice Set up/);
+	assert.equal(findAll(s.root, (n) => n.tag === "a" && n.attrs["aria-label"] === "Set up Voice")[0].attrs.href, "#/settings/model");
+	await s.press("Turn on");
+	assert.deepEqual(s.post("/api/settings/plugins").map((c) => c.body), [{ action: "add", choice: "repo:tasks", confirm: true }]);
+	assert.equal(s.post("/api/settings/plugins/look").length, 0);
 });

@@ -525,9 +525,30 @@ describe("the first run", () => {
 		s.S.runs = [];
 		await s.draw();
 		const text = s.text().replace(/\s+/g, " ");
-		expect(text).toMatch(/Nothing needs you right now\./);
-		expect(text).toMatch(/To start, say hello to Example in the box above, or ask Norman for a new persona\./);
+		expect(text).not.toMatch(/Nothing needs you/);
+		expect(text).toMatch(/Make my first bot\s*Norman asks what you want help with/);
+		expect(text).toMatch(/Say hello\s*Write to Example/);
 		expect((s.root.querySelector('select[aria-label="Send to"]') as HTMLSelectElement).value, "not admin, the first of the list").toBe("example");
+		await click([...s.root.querySelectorAll("button.starter")][0]);
+		await settle();
+		expect((s.root.querySelector('select[aria-label="Send to"]') as HTMLSelectElement).value, "a starter picks who it is for").toBe("admin");
+		expect((s.root.querySelector(".composer.big textarea") as HTMLTextAreaElement).value).toMatch(/^I'm new here\./);
+		expect(s.calls.filter((c) => c.method === "POST" && c.path === "/api/messages").length, "and sends nothing by itself").toBe(0);
+	});
+
+	test("with no model Home asks for one in place of the composer, with no banner and no all-clear; each choice opens the Model form on its provider", async () => {
+		const s = await home();
+		s.S.personas = [persona({ id: "admin", name: "Admin" }), persona({ id: "example", name: "Example" })];
+		s.S.messages = [];
+		s.S.runs = [];
+		s.S.status = { running: [], pending: [], model: "unreachable", model_configured: false, model_error: "no model configured: choose one" };
+		await s.draw();
+		expect(s.text()).toMatch(/Choose how your bots think/);
+		expect(s.text()).not.toMatch(/Nothing needs you|runs wait/);
+		expect(s.root.querySelector(".composer.big")).toBeNull();
+		const choices = [...s.root.querySelectorAll("a.starter")];
+		expect(choices.map((c) => c.querySelector("b")!.textContent)).toEqual(["ChatGPT plan", "Claude", "On this computer", "Another service"]);
+		expect(choices.every((c) => c.getAttribute("href") === "#/settings/model")).toBe(true);
 	});
 
 	test("the first-run line and the example preset are gone once the owner has written or a run has happened, and a house without them says nothing extra", async () => {
@@ -536,7 +557,7 @@ describe("the first run", () => {
 			s.S.personas = [persona({ id: "admin", name: "Norman" }), persona({ id: "example", name: "Example" })];
 			Object.assign(s.S, used);
 			await s.draw();
-			expect(s.text()).not.toMatch(/To start/);
+			expect(s.text()).not.toMatch(/Make my first bot/);
 			expect((s.root.querySelector('select[aria-label="Send to"]') as HTMLSelectElement).value).toBe("admin");
 		}
 		const s = await home();
@@ -545,7 +566,7 @@ describe("the first run", () => {
 		s.S.runs = [];
 		await s.draw();
 		expect(s.text()).toMatch(/Nothing needs you right now\./);
-		expect(s.text()).not.toMatch(/To start/);
+		expect(s.text()).not.toMatch(/Make my first bot/);
 	});
 
 	test("the first-run line is gone when the page loaded a run of another day, a run now going, or a persona that ran in the last hour, though today has none", async () => {
@@ -557,7 +578,7 @@ describe("the first run", () => {
 			if (used.dayRuns) s.S.dayRuns = used.dayRuns;
 			if (used.status) s.S.status = used.status;
 			await s.draw();
-			expect(s.text(), JSON.stringify(used)).not.toMatch(/To start/);
+			expect(s.text(), JSON.stringify(used)).not.toMatch(/Make my first bot/);
 		}
 	});
 

@@ -5,7 +5,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { fingerprint, foldersOf, offers, resolveChoice, specFor } from "../src/plugin-folder.ts";
+import { aboutOf, fingerprint, foldersOf, offers, resolveChoice, specFor } from "../src/plugin-folder.ts";
 
 function layout() {
 	const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "plugin-folder-")));
@@ -40,6 +40,19 @@ test("offers: real subfolders with an entry file, not hidden, not listed, not li
 
 	assert.deepEqual(resolveChoice("repo:moon", folders, house, listed), { dir: path.join(folders.repo, "moon"), source: "repo", name: "moon" });
 	for (const bad of ["repo:listed", "house:linked", "repo:../house", "elsewhere:moon", 7, "repo:noentry"]) assert.equal(resolveChoice(bad, folders, house, listed), undefined, String(bad));
+});
+
+test("plugin.json gives a title and an about, as data: cut, cleaned, and ignored when it is a link, too big or not JSON", () => {
+	const { root, folders, plugin } = layout();
+	const dir = (n: string, json: string) => plugin(path.join(folders.house, n), { "index.ts": "", "plugin.json": json });
+	assert.deepEqual(aboutOf(dir("ok", '{"title":" Weather ","about":"Rain\\u001b[31m or shine.","x":1}')).title, "Weather");
+	assert.ok(!aboutOf(path.join(folders.house, "ok")).about!.includes("\u001b"));
+	assert.equal(aboutOf(dir("long", JSON.stringify({ about: "a".repeat(999) }))).about!.length, 240);
+	for (const bad of ["{nope", "null", '{"title":5}', JSON.stringify({ title: "x", pad: "p".repeat(5000) })]) assert.deepEqual(aboutOf(dir("bad", bad)), {}, bad.slice(0, 20));
+	fs.rmSync(path.join(folders.house, "bad", "plugin.json"));
+	fs.writeFileSync(path.join(root, "out.json"), '{"title":"outside"}');
+	fs.symlinkSync(path.join(root, "out.json"), path.join(folders.house, "bad", "plugin.json"));
+	assert.deepEqual(aboutOf(path.join(folders.house, "bad")), {});
 });
 
 test("a folder a persona's shell may write is not offered", () => {

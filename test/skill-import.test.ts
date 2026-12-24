@@ -176,7 +176,7 @@ test("the CLI: works with no runtime; a refusal is one line and exit 1; bad usag
 	for (const args of [["import", "ops"], ["export", "ops", dir], ["import", "ops", dir, "--nope"], ["import", "ops", dir, "more"]]) {
 		r = cli(house, ...args);
 		assert.equal(r.status, 2, args.join(" "));
-		assert.match(r.stderr, /^usage: cli\.ts skill import/);
+		assert.match(r.stderr, /^usage: node src\/cli\.ts skill import/);
 	}
 });
 

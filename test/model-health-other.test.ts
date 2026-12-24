@@ -14,6 +14,7 @@ function rig(probe: () => string | undefined) {
 		log: () => {},
 		now: () => t.now,
 		notice: (_text, id) => void notices.push(id.replace(/-[0-9a-z]{26}$/i, "")),
+		settled: () => false,
 		name: (id) => id.toUpperCase(),
 		emit: () => {},
 		kick: () => {},

@@ -82,7 +82,7 @@ test("fixture refuses bad flags with the usage", async () => {
 	for (const args of [["--port", "x"], ["--model-id", "m"], ["--no-model", "--model-url", "http://127.0.0.1:1/v1"], ["--bogus"]]) {
 		const r = await run(args, { realHome: home });
 		assert.equal(r.code, 64, args.join(" "));
-		assert.match(r.err, /usage: cli.ts fixture/);
+		assert.match(r.err, /usage: node src\/cli\.ts fixture/);
 	}
 });
 

@@ -95,7 +95,14 @@ test("on Linux it writes a user unit with Restart=always and enables it", async 
 	const text = fs.readFileSync(path.join(home, ".config/systemd/user/local.bots.service"), "utf8");
 	assert.match(text, /^Restart=always$/m);
 	assert.match(text, /^ExecStart=\/bin\/sh \S+\/bin\/launch up$/m);
-	assert.deepEqual(ran.filter((r) => !r.includes("is-active")), [["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", "local.bots"]]);
+	assert.deepEqual(ran.filter((r) => !r.includes("is-active")), [["systemctl", "--user", "show-environment"], ["systemctl", "--user", "daemon-reload"], ["systemctl", "--user", "enable", "--now", "local.bots"]]);
+});
+
+test("on Linux with no systemd user session it says how to run bots, leaves no unit file and answers its own exit code", async (t) => {
+	const { e, err, home } = env(t, { platform: "linux", run: async () => ({ code: 1, out: "Failed to connect to bus" }) });
+	assert.equal(await serviceCommand(["install"], e), 3);
+	assert.match(err.join("\n"), /no systemd user session.*bots up/);
+	assert.ok(!fs.existsSync(path.join(home, ".config/systemd")));
 });
 
 test("the agent it writes passes the supervisor check, so Apply and restart and Update work under it", () => {

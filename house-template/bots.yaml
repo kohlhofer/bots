@@ -22,7 +22,7 @@ build_timeout: 90m
 # Tasks a persona may create in a day (the tasks tool).
 tasks_daily: 20
 # The model every persona runs on, one OpenAI-compatible server (Ollama, LM Studio, vLLM, oMLX, OpenRouter). Uncomment and edit,
-# then restart bots; `node src/cli.ts config check` validates this file first. The key, when the server needs one, is a file in
+# then restart bots; `bots config check` validates this file first. The key, when the server needs one, is a file in
 # ~/.config/bots/ named by key_file. See docs/model.md in the bots repository.
 # Needs a model and a server context length of at least 98304 tokens (131072 with thinking on). context_window only DESCRIBES the
 # server: set the server's own context length to the same number (Ollama: OLLAMA_CONTEXT_LENGTH; LM Studio: the load setting).
@@ -35,6 +35,6 @@ tasks_daily: 20
 #   # max_tokens: 16384
 #   # images: false
 # Trusted code that adds tools, one folder each: an absolute path, ~/path, or ./path or ../path from this house (inside the house only ./plugins/).
-# A plugin runs as you: install only code you have read. Check with `node src/cli.ts plugins [folder]`, then restart. See docs/plugins.md.
+# A plugin runs as you: install only code you have read. Check with `bots plugins [folder]`, then restart. See docs/plugins.md.
 # plugins:
 #   - ~/code/my-plugin

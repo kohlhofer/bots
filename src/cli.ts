@@ -6,6 +6,7 @@
 //   node src/cli.ts run <persona>         a manual run at the owner's priority
 //   node src/cli.ts pause [persona] | resume [persona]   the owner's pause of one persona, or with no persona of the whole house
 //   node src/cli.ts config check [--no-probe]  load bots.yaml, print the model it resolves to (no key) and ask the server; exit 1 file, 2 server
+//   node src/cli.ts model [list | key <name> | set --kind k --id m ...]   the default model, chosen without the page (src/model-cli.ts)
 //   node src/cli.ts migrate-reflect       remove every persona's own tidy-memory schedule (the weekly review does it)
 //   node src/cli.ts connection list | set <name> [slot] | delete <name> [slot]
 //                                         the secrets behind ~/.config/bots/connections.json, in the Keychain
@@ -24,11 +25,13 @@ import fs from "node:fs";
 import path from "node:path";
 import { ensureToken, loadConfig, tokenPath } from "./config.ts";
 import { browserCommand } from "./browser-cli.ts";
+import { CMD } from "./cmd-name.ts";
 import { configCommand } from "./config-cli.ts";
 import { connectionCommand } from "./connection-cli.ts";
 import { fixtureCommand } from "./fixture.ts";
 import { initCommand } from "./init.ts";
 import { House, PERSONA, TOKEN, ulid } from "./house.ts";
+import { modelCommand } from "./model-cli.ts";
 import { pluginCommand } from "./plugin-cli.ts";
 import { migrateReflect } from "./reflect.ts";
 import { skillCommand } from "./skill-import.ts";
@@ -36,6 +39,36 @@ import { personaCommand } from "./persona-share.ts";
 import { realServiceEnv, serviceCommand } from "./service.ts";
 import { onCrash, startUp, type Started } from "./up.ts";
 import { openCommand, updateCommand, versionCommand } from "./update-cli.ts";
+
+const HELP = `bots: a house of personas on this computer. Usage: ${CMD} <command>
+
+Every day
+  open                        open bots in the browser, signed in
+  status                      what is running, and whether the model answers (JSON)
+  send <persona> <text>       write to a persona as you
+  run <persona>               start a run now
+  pause [persona]             hold one persona, or all of them; resume [persona] lifts it
+
+Setting up
+  model                       the model bots uses; model list, model set, model key choose one
+  config check                check bots.yaml and ask the model's server
+  plugins [folder]            load the plugins and list their tools, or check one folder
+  connection list|set|delete  the secrets of your connections
+  browser setup               get the container browser ready (macOS 26)
+  init [path]                 make another house
+
+Running
+  service install|uninstall|start|stop|status   keep bots running from login
+  up                          run bots in this terminal
+  update [--check] [--to <tag>]                 take the newest release
+  version                     what is installed
+
+Sharing
+  persona export <persona> [folder|file.zip]    persona import <folder|file.zip|GitHub address>
+  skill import <persona> <path>
+
+For work on bots itself: fixture (a throwaway house), migrate-reflect.
+The house is ~/Bots, or BOTS_HOUSE. The guide: https://github.com/kohlhofer/bots/blob/main/docs/README.md`;
 
 const houseDir = process.env.BOTS_HOUSE ?? path.join(process.env.HOME ?? "/", "Bots");
 const [cmd, ...args] = process.argv.slice(2);
@@ -152,7 +185,15 @@ switch (cmd) {
 	case "service":
 		process.exitCode = await serviceCommand(args, realServiceEnv(portOf()));
 		break;
+	case "model":
+		process.exitCode = await modelCommand(houseDir, args, { api, out: (l) => console.log(l), err: (l) => console.error(l) });
+		break;
+	case "help":
+	case "--help":
+	case "-h":
+		console.log(HELP);
+		break;
 	default:
-		console.error("usage: cli.ts init [path] | up | fixture [--dir d] [--port n] [--keep] [--json] | status | version | update [--check] [--to <tag>] | open | service install|uninstall|status | send <to> <text...> | run <persona> | pause [persona] | resume [persona] | migrate-reflect | config check | connection list|set|delete | skill import <persona> <path> | persona export <persona> [dir] | persona import <path|url> | browser setup | plugins [folder]");
+		console.error(cmd === undefined ? HELP : `bots has no command ${cmd}. ${CMD} help lists them.`);
 		process.exit(2);
 }

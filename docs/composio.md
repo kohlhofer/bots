@@ -4,7 +4,7 @@
 
 ## Turn it on
 
-In Settings, Plugins, add `composio` from the plugins that come with bots, then Apply and restart. It needs nothing in bots.yaml: the Composio tab then asks for the key.
+In Settings, Plugins, press Turn on beside Composio, then Apply and restart. It needs nothing in bots.yaml: the Composio tab then asks for the key.
 
 The plugin is also bundled: a `composio:` block in bots.yaml loads it whether or not `plugins:` lists it, and holds its two optional fields.
 

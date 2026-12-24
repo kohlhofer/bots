@@ -97,7 +97,8 @@ describe("the Home place counts the notices Home lists", () => {
 		s.S.status = { running: [], pending: [], model: "unreachable", model_configured: false, model_error: "no model configured: add a model block" };
 		await s.draw();
 		expect(heads(s)).toEqual([]);
-		expect([...s.root.querySelectorAll("*")].filter((n) => /^health( |$)/.test(n.getAttribute("class") ?? "")).length).toBe(1);
+		expect([...s.root.querySelectorAll("*")].filter((n) => /^health( |$)/.test(n.getAttribute("class") ?? "")).length, "Home asks for the model itself, so no banner either").toBe(0);
+		expect(s.text()).toMatch(/Choose how your bots think/);
 		expect(homeCount(s)).toBeNull();
 		s.S.status = { running: [], pending: [], model: "ok" };
 		await s.draw();

@@ -11,10 +11,11 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
+import { CMD } from "./cmd-name.ts";
 import { initCommand } from "./init.ts";
 
 export const DEFAULT_PORT = 7766;
-const USAGE = "usage: cli.ts fixture [--dir <folder>] [--port <n>] [--model-url <url> [--model-id <id>] | --no-model] [--name <owner>] [--keep] [--json]";
+const USAGE = `usage: ${CMD} fixture [--dir <folder>] [--port <n>] [--model-url <url> [--model-id <id>] | --no-model] [--name <owner>] [--keep] [--json]`;
 const MARK = ".bots-fixture";
 const CLI = path.join(import.meta.dirname, "cli.ts");
 const READY_MS = 60_000;

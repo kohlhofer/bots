@@ -13,6 +13,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { CMD } from "./cmd-name.ts";
 import { CONN_NAME, type Slot } from "./connections.ts";
 import { KeychainError, keychainStore, SERVICE, type SecretStore } from "./keychain.ts";
 import type { Host } from "./platform.ts";
@@ -363,7 +364,7 @@ export function fileStore(opts: FileStoreOptions = {}): SecretStore {
 			}
 		},
 		async getRaw() {
-			throw failed("auth.keychain names a macOS Keychain item; on this computer set the secret with `node src/cli.ts connection set <name>` and remove auth.keychain");
+			throw failed(`auth.keychain names a macOS Keychain item; on this computer set the secret with \`${CMD} connection set <name>\` and remove auth.keychain`);
 		},
 		async has(connection, slot) {
 			const acct = account(connection, slot);

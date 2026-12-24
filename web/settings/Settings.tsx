@@ -6,7 +6,7 @@
 // writes the file and restarts bots. Every question the server can answer is answered by the server; this page only asks and shows the answer.
 // The page's own state (the open form, a plugin being added, an apply on its way, an update, a check) lives in SettingsMain, which stays
 // mounted while Settings is open, and reaches its sections through a context.
-import { createContext, useContext, useEffect, useReducer, useRef, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, type ReactNode } from "react";
 import { api, appsTabHref, appsTabOf, appsTabs, appsTabSection, clock, hue, kTokens, loadSettings, OWN_VIEW_TABS, route, S, settingsTabs, usdWords, useWords, who, type Route } from "../lib/index.ts";
 import { AppsSection, PluginAppsSection } from "../apps/Apps.tsx";
 import { DomHost } from "../shell/DomHost.tsx";
@@ -17,9 +17,11 @@ import { Disclose } from "../ui/Disclose.tsx";
 import { Pill } from "../ui/Pill.tsx";
 import { render } from "../ui/rerender.ts";
 import { useHouse, useSettings } from "../data/queries.ts";
-import { useEditing, useUi as usePageUi } from "../state/ui.ts";
+import { ui as pageUi, useEditing, useUi as usePageUi } from "../state/ui.ts";
 import { ABOUT_LINE, AboutSection } from "./About.tsx";
 import { DevicesSection } from "./Devices.tsx";
+import { cap, CardOf, fieldKey, Head, Help, list, Mono, plural, post, Row, Sub, useStore } from "./parts.tsx";
+import { PushSection } from "./Push.tsx";
 import { REVIEW_LINE, ReviewCards } from "./Review.tsx";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -30,54 +32,15 @@ type Form = Record<string, Value>;
 
 const settingsOf = () => (S as unknown as { settings?: Json }).settings as Json | undefined;
 const setSettings = (d: Json) => { Object.assign(S, { settings: d }); };
-const post = (path: string, body: object) => api(path, { method: "POST", body: JSON.stringify(body) }) as Promise<Json>;
 const reload = async () => { await loadSettings(); render(); };
 type Err = Error & { data?: Json };
-
-// ---- small pieces ----
-
-const Sub = ({ children, tone }: { children: ReactNode; tone?: string }) => <span className={"sub" + (tone ? " tone-" + tone : "")}>{children}</span>;
-const Mono = ({ children }: { children: ReactNode }) => <span className="mono">{children}</span>;
-const Help = ({ children }: { children: ReactNode }) => <span className="sub">{children}</span>;
-/** A labelled row: its name at the left, what it holds at the right. */
-const Row = ({ k, children }: { k: ReactNode; children?: ReactNode }) => <div className="set-row"><div className="k">{k}</div><div className="v">{children}</div></div>;
-/** A section's head inside a card: the first one is the card's own title. */
-const Head = ({ title, aside }: { title: string; aside?: ReactNode }) => <div className="set-card-h"><h2>{title}</h2>{aside || null}</div>;
-/** A titled card, its parts as children; nothing at all when it has none. */
-const CardOf = ({ label, children }: { label: string; children: ReactNode }) => <section className="set-card" aria-label={label}>{children}</section>;
-const plural = (n: number, w: string) => n + " " + w + (n === 1 ? "" : "s");
-const list = (names: string[]) => (names.length < 3 ? names.join(" and ") : names.slice(0, -1).join(", ") + " and " + names[names.length - 1]);
-const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
-const fieldKey = (k: string) => "settings:" + k;
-
-// A change of the page's state draws the page once more after it, as redraw() does for every page, so the shell around it (the
-// pane's marks, the title count) and this page agree; changes made together are drawn once.
-let redrawQueued = false;
-const redraw = () => {
-	if (redrawQueued) return;
-	redrawQueued = true;
-	queueMicrotask(() => { redrawQueued = false; render(); });
-};
-
-/** State a component keeps across renders and reads after an await: set merges a patch and draws again; ref.current is always the latest. */
-function useStore<T extends object>(init: () => T): [T, (patch: Partial<T> | ((s: T) => Partial<T>)) => void, { current: T }] {
-	const ref = useRef<T | null>(null);
-	if (!ref.current) ref.current = init();
-	const [, bump] = useReducer((n: number) => n + 1, 0);
-	const set = useRef((patch: Partial<T> | ((s: T) => Partial<T>)) => {
-		ref.current = { ...ref.current!, ...(typeof patch === "function" ? patch(ref.current!) : patch) };
-		bump();
-		redraw();
-	}).current;
-	return [ref.current, set, ref as { current: T }];
-}
 
 // ---- the page's state ----
 
 type Ask = { path: string; body: Json; lost: string[] };
 type Ed = { open: string; form: Form; busy: boolean; msg: string; ask: Ask | null; listed: Json[] | null; listMsg: string; listing: boolean; hidden: number; found: Json[] | null; signin: Json | null; signinBusy: boolean };
 type Plug = { choice: string; step: "" | "ask" | "looked"; look: Json | null; typed: string; busy: boolean; msg: string; remove: { spec: string; holders: Json[]; lost: string[] } | null; off: { path: string; holders: Json[] } | null; at: string };
-type Apply = { confirm: boolean; busy: boolean; msg: string; phase: "" | "restarting" | "slow" | "back" | "written"; said: string; from: string; since: number };
+type Apply = { confirm: boolean; busy: boolean; msg: string; phase: "" | "restarting" | "slow" | "back" | "written"; said: string; from: string; since: number; first: boolean };
 type Upd = { view: Json | null; busy: boolean; msg: string; confirm: string; phase: "" | "updating" | "restarting" | "written" | "back"; said: string; from: string; since: number };
 type Check = { busy: boolean; result: Json | null; error: string };
 
@@ -126,7 +89,7 @@ const useUi = () => useContext(UiContext)!;
 function useSettingsUi() {
 	const [ed, setEd, edRef] = useStore<Ed>(freshEd);
 	const [plug, setPlug, plugRef] = useStore<Plug>(freshPlug);
-	const [apply, setApply, applyRef] = useStore<Apply>(() => ({ confirm: false, busy: false, msg: "", phase: "", said: "", from: "", since: 0 }));
+	const [apply, setApply, applyRef] = useStore<Apply>(() => ({ confirm: false, busy: false, msg: "", phase: "", said: "", from: "", since: 0, first: false }));
 	const [upd, setUpd, updRef] = useStore<Upd>(() => ({ view: null, busy: false, msg: "", confirm: "", phase: "", said: "", from: "", since: 0 }));
 	const [check, setCheck, checkRef] = useStore<Check>(() => ({ busy: false, result: null, error: "" }));
 	// An open form, or a plugin being added, holds the page from reloading itself after an update (web/app/controller.ts).
@@ -159,9 +122,27 @@ function useSettingsUi() {
 			for (const x of p ? p.fields : []) if (x.kind === "key_file") { form["pick:" + x.id] = x.file == null ? "none" : "file"; if (x.file == null) form[x.id] = p.plugin + "_key"; }
 		}
 		setEd({ ...freshEd(), open: which, form });
-		if (f && which === "model") { fillModelForm(f.model, modelProvider(f.model)); afterModelOpen(f.model); }
+		if (f && which === "model") { fillModelForm(f.model, firstProvider(f.model)); afterModelOpen(f.model); }
 	}
+	// With no model yet the Model tab opens on its form, on the provider Home's choice named; closed by hand it stays closed.
+	const offeredModel = useRef(false);
+	const firstModel = settingsOf()?.edit;
+	const offerModel = route().view === "settings" && route().tab === "model" && !!firstModel?.writable && !firstModel.staged && firstModel.fields?.model?.configured === false && !ed.open && !apply.phase && !apply.busy;
+	useEffect(() => {
+		if (!offerModel || offeredModel.current) return;
+		offeredModel.current = true;
+		openForm("model");
+	});
 	const closeForm = () => setEd({ open: "", msg: "", ask: null });
+
+	/** The house's first model: staged and applied in one press, since nothing else runs that a restart could disturb. Any other waiting change keeps the usual two steps. */
+	async function stageFirstModel(block: Json) {
+		await stage("/api/settings/model", { block });
+		const e = settingsOf()?.edit;
+		if (edRef.current.open || !e?.staged || !e.candidate) return;
+		setApply({ first: true });
+		await applyNow(e);
+	}
 
 	// Stages a change: the server answers with what it staged, or the reason it did not. A refusal that needs a confirmation keeps the form open with the question.
 	async function stage(path: string, body: Json) {
@@ -298,6 +279,15 @@ function useSettingsUi() {
 		setPlug({ busy: false });
 		render();
 	}
+	/** Turns on a plugin that comes with bots: no look and no name to type, since it is part of bots. */
+	async function addShipped(choice: string) {
+		if (plugRef.current.busy) return;
+		setPlug({ busy: true, msg: "", at: choice });
+		try { await post("/api/settings/plugins", { action: "add", choice, confirm: true }); await loadSettings(); }
+		catch (err) { setPlug({ msg: (err as Error).message }); }
+		setPlug({ busy: false });
+		render();
+	}
 	async function removePlugin(spec: string, confirm: boolean) {
 		setPlug({ busy: true, msg: "" });
 		try {
@@ -349,7 +339,7 @@ function useSettingsUi() {
 				applyWait(
 					applyRef.current.from,
 					() => ["restarting", "slow"].includes(applyRef.current.phase),
-					(d) => setApply({ phase: "back", said: d.edit && d.edit.reverted ? "That change did not start: " + d.edit.reverted.why + ". bots put back the file it last started with, and is running on that." : "bots is back, running the new settings." }),
+					(d) => setApply({ phase: "back", said: d.edit && d.edit.reverted ? "That change did not start: " + d.edit.reverted.why + ". bots put back the file it last started with, and is running on that." : applyRef.current.first ? "bots is back, and has its model." : "bots is back, running the new settings." }),
 					() => { if (Date.now() - applyRef.current.since > 90000 && applyRef.current.phase === "restarting") setApply({ phase: "slow", said: "bots has not come back yet. Its log is ~/Library/Logs/bots.log on a Mac, or journalctl --user -u bots on Linux. This page keeps asking." }); },
 				);
 			} else { setApply({ phase: "written", said: r.said }); await loadSettings(); }
@@ -392,8 +382,8 @@ function useSettingsUi() {
 
 	return {
 		ed, setEd, edRef, setForm, plug, setPlug, apply, setApply, upd, setUpd, check,
-		checkNow, openForm, closeForm, stage, formProvider, switchProvider, signIn, usePreset, saveKey, listModels, savePluginKey, listPluginModels,
-		switchPlugin, removePlugin, stopAdding, lookAt, addNow, discard, dismissReverted, applyNow, checkUpdates, updateNow,
+		checkNow, openForm, closeForm, stage, stageFirstModel, formProvider, switchProvider, signIn, usePreset, saveKey, listModels, savePluginKey, listPluginModels,
+		switchPlugin, addShipped, removePlugin, stopAdding, lookAt, addNow, discard, dismissReverted, applyNow, checkUpdates, updateNow,
 	};
 }
 
@@ -590,7 +580,7 @@ function WaitingBar({ e }: { e: Json }) {
 					{canEdit(e) ? <button className="link" onClick={() => void ui.dismissReverted()}>Dismiss</button> : null}
 				</div>
 			) : null}
-			{going || told ? <div className="set-wait" role="status"><p>{apply.said}</p>{told ? <button className="link" onClick={() => ui.setApply({ phase: "" })}>Dismiss</button> : null}</div> : null}
+			{going || told ? <div className="set-wait" role="status"><p>{apply.said}</p>{told ? <div className="actions">{apply.first && apply.phase === "back" && !e.reverted ? <a className="btn primary" href="#/">Start using bots</a> : null}<button className="link" onClick={() => ui.setApply({ phase: "", first: false })}>Dismiss</button></div> : null}</div> : null}
 			{going ? null : (
 				<>
 					{e.waiting && apply.phase !== "written" ? <div className="set-wait" role="status"><p><b>bots.yaml has changes bots is not running yet.</b> Restart bots to use them.</p>{e.restart.supervised ? null : <p className="muted">Stop it in its terminal and start it again.</p>}</div> : null}
@@ -858,6 +848,14 @@ function ModelFieldRow({ p, x }: { p: Json; x: Json }) {
 /** The provider plugin whose fields the Model form draws: the default model's, or with none yet the first bots has. */
 const modelProvider = (m: Json) => m.provider || (m.providers && m.providers[0]) || null;
 
+/** The one the form opens on: the default model's, or for a first model the one chosen on Home, else signing in with ChatGPT, which needs the least. */
+function firstProvider(m: Json) {
+	const all: Json[] = m.providers || [];
+	const want = pageUi.modelKind;
+	pageUi.modelKind = "";
+	return m.configured ? modelProvider(m) : all.find((p) => p.kind === want) || all.find((p) => p.sign_in) || modelProvider(m);
+}
+
 function ModelSection({ m, e }: { m: Json; e: Json }) {
 	const ui = useUi();
 	const open = ui.ed.open === "model";
@@ -940,7 +938,9 @@ function ModelForm({ e }: { e: Json }) {
 	const m = e.fields.model;
 	const f = ui.ed.form;
 	const prov = ui.formProvider(m);
-	const all: Json[] = m.providers || [];
+	// A server of the owner's own takes the most filling in, so it is the last choice.
+	const all: Json[] = [...(m.providers || [])].sort((a: Json, b: Json) => Number(a.kind === "openai") - Number(b.kind === "openai"));
+	const first = !m.configured && !e.staged;
 	const hosted = !!(prov && prov.catalog);
 	const listed = ui.ed.listed;
 	const id = String(f.id || "");
@@ -974,7 +974,7 @@ function ModelForm({ e }: { e: Json }) {
 		if (win === "auto") { if (form.explicit_window || block.kind) block.context_window = null; } else block.context_window = Number(win);
 		if (mt) block.max_tokens = Number(mt); else if (form.explicit_max) block.max_tokens = null;
 		ui.setEd({ ask: null });
-		void ui.stage("/api/settings/model", { block });
+		void (first ? ui.stageFirstModel(block) : ui.stage("/api/settings/model", { block }));
 	};
 	return (
 		<>
@@ -1012,6 +1012,7 @@ function ModelForm({ e }: { e: Json }) {
 				{ui.ed.listMsg ? <div className="error-line" role="status">{ui.ed.listMsg}</div> : null}
 				<Help>{hosted ? "Every model " + prov.label + " offers that can work as a persona." : listed && ui.ed.hidden ? ui.ed.hidden + " that the server says cannot call tools are left out: they answer, but never use their tools." : "List models asks the server which models it has. Pick one that can call tools."}</Help>
 			</Row>
+			<Disclose k="settings:model-more" className="set-more" summary="More options">
 			<Row k="Thinking"><Pick k="thinking" opts={["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((v): [string, string] => [v, cap(v)])} /><Help>{"More thinking is slower" + (hosted ? " and costs more." : ". A level above off needs a context window of at least 131,072.")}</Help></Row>
 			<Row k="Context window">
 				<Pick k="window" opts={[...(hosted ? [["auto", "The model's own, up to 262,144 (recommended)"] as [string, string]] : []), ["98304", "98,304"], ["131072", "131,072" + (hosted ? "" : " (recommended)")], ["262144", "262,144"], ["other", "Other…"]]} />
@@ -1021,7 +1022,9 @@ function ModelForm({ e }: { e: Json }) {
 			<Row k="Longest reply"><Field k="max_tokens" inputMode="numeric" placeholder="the default" label="Longest reply in tokens" /><Help>Leave empty for the default.</Help></Row>
 			<Row k="Pictures"><label className="chk"><input type="checkbox" checked={!!f.images} onChange={(ev) => ui.setForm({ images: ev.target.checked })} /> The model can look at pictures</label></Row>
 			<p className="setup-note">{m.models > 1 ? "This changes the default model, " + m.name + ". The other entries of models:, the provider label and the compatibility flags are changed in bots.yaml by hand." : hosted ? "bots keeps the key and the sign-in in its config folder, readable only by you." : "The provider label and the compatibility flags are changed in bots.yaml by hand."}</p>
-			<FormActions save={() => void save()} />
+			</Disclose>
+			{first ? <p className="setup-note">bots restarts to use it, which takes a few seconds.</p> : null}
+			<FormActions save={() => void save()} label={first ? "Use this model" : undefined} />
 		</>
 	);
 }
@@ -1081,12 +1084,14 @@ function ProviderRow({ x }: { x: Json }) {
 // Each plugin is a card with a switch. Off keeps its folder in bots.yaml (plugins_off) and stops its code running from the next restart; Remove takes it out.
 
 function PluginsSection({ p, e }: { p: Json; e: Json }) {
+	const mine = p.items.filter((x: Json) => x.how !== "always");
+	const always = p.items.filter((x: Json) => x.how === "always");
+	const shipped: Json[] = e && e.picker && canEdit(e) ? e.picker.filter((o: Json) => o.source === "repo").flatMap((o: Json) => o.choices).sort((a: Json, b: Json) => (a.title || a.name).localeCompare(b.title || b.name)) : [];
+	const card = (x: Json) => <PluginCard key={x.path || x.spec} x={x} e={e} />;
 	return (
 		<>
 			<p className="set-lede">A plugin runs inside bots as you, with your files and secrets, so add only code you have read. Turning one off stops its code running from the next restart and keeps it here to turn back on.</p>
-			{/* The model providers are always there, so "none yet" is about the plugins the owner adds. */}
-			{p.items.length ? <div className="plug-list">{p.items.map((x: Json) => <PluginCard key={x.path || x.spec} x={x} e={e} />)}</div> : null}
-			{!p.items.some((x: Json) => x.how !== "always") ? <section className="set-card set-empty"><p>{p.key === "empty" ? "bots.yaml lists no plugins." : p.items.length ? "No other plugins yet." : "No plugins yet."}</p><p className="sub">Add one below, or see docs/plugins.md.</p></section> : null}
+			{mine.length ? <div className="plug-list">{mine.map(card)}</div> : <section className="set-card set-empty"><p>{p.key === "empty" ? "bots.yaml lists no plugins." : "No plugins yet."}</p><p className="sub">{shipped.length ? "Turn one on below, or write your own: docs/plugins.md." : "See docs/plugins.md."}</p></section>}
 			{p.missing.length ? (
 				<section className="set-card" aria-label="Needs a look">
 					<div className="set-card-h"><h2>Needs a look</h2></div>
@@ -1098,8 +1103,38 @@ function PluginsSection({ p, e }: { p: Json; e: Json }) {
 					))}
 				</section>
 			) : null}
-			{e && e.picker && canEdit(e) ? <section className="set-card" aria-label="Add a plugin"><div className="set-card-h"><h2>Add a plugin</h2></div><AddPlugin e={e} /></section> : null}
+			{shipped.length ? <section className="set-card" aria-label="Comes with bots"><div className="set-card-h"><h2>Comes with bots</h2></div><ShippedPlugins choices={shipped} /></section> : null}
+			{e && e.picker && canEdit(e) ? <section className="set-card" aria-label="Add your own"><div className="set-card-h"><h2>Add your own</h2></div><AddPlugin e={e} /></section> : null}
+			{/* Always on, with nothing to switch: last, so the plugins the owner chooses come first. */}
+			{always.length ? <><h2 className="plug-group">Model providers</h2><div className="plug-list">{always.map(card)}</div></> : null}
 		</>
+	);
+}
+
+/** The plugins that come with bots and are not on: what each is for, and one press to turn it on. One that needs a choice first opens its own form. */
+function ShippedPlugins({ choices }: { choices: Json[] }) {
+	const ui = useUi();
+	const { plug } = ui;
+	return (
+		<div className="plug-offers">
+			{choices.map((c) => {
+				const title: string = c.title || c.name;
+				return (
+					<div key={c.choice} className="plug-offer">
+						<span className="plug-mark" style={{ ["--h" as string]: String(hue(c.name)) }} aria-hidden="true">{title.charAt(0).toUpperCase()}</span>
+						<div className="plug-main">
+							<div className="plug-name">{title}{c.waiting ? <span className="chip wait">On after restart</span> : null}</div>
+							{c.about ? <p className="plug-about">{c.about}</p> : null}
+							{c.waiting ? <p className="plug-about">Apply the change at the top of this page to start it.</p> : null}
+							{plug.msg && plug.at === c.choice ? <div className="error-line" role="status">{plug.msg}</div> : null}
+						</div>
+						{c.waiting ? null : c.setup
+							? <a className="btn" href={"#/settings" + (c.setup === "general" ? "" : "/" + c.setup)} aria-label={"Set up " + title} onClick={() => ui.openForm("plugin:" + c.name)}>Set up</a>
+							: <button className="btn" disabled={plug.busy} aria-label={"Turn on " + title} onClick={() => void ui.addShipped(c.choice)}>Turn on</button>}
+					</div>
+				);
+			})}
+		</div>
 	);
 }
 
@@ -1228,22 +1263,22 @@ function AddPlugin({ e }: { e: Json }) {
 	const { plug } = ui;
 	if (!canEdit(e)) return null;
 	if (plug.step === "") {
-		const offers: Json[] = e.picker;
+		const offers: Json[] = e.picker.filter((o: Json) => o.source !== "repo" || !o.usable);
 		const choices = offers.flatMap((o) => o.choices.map((c: Json) => ({ ...c, from: o.label })));
 		return (
 			<>
-				<p className="sub">Folders in plugins/ in your house, and the plugins that come with bots. You look inside one before it is added.</p>
+				<p className="sub">A folder in plugins/ in your house. You look inside it before it is added.</p>
 				{choices.length ? (
 					<div className="plug-offers">
 						{choices.map((c) => (
 							<div key={c.choice} className="plug-offer">
 								<span className="plug-mark" style={{ ["--h" as string]: String(hue(c.name)) }} aria-hidden="true">{c.name.charAt(0).toUpperCase()}</span>
-								<div className="plug-main"><div className="plug-name">{c.name}</div><p className="plug-about">{c.from}</p></div>
+								<div className="plug-main"><div className="plug-name">{c.title || c.name}</div><p className="plug-about">{c.about || c.from}</p></div>
 								<button className="btn" onClick={() => ui.setPlug({ choice: c.choice, step: "ask", look: null, typed: "", msg: "" })}>Look inside…</button>
 							</div>
 						))}
 					</div>
-				) : <p className="sub">Nothing to add yet. A plugin is a folder with an index.ts in it, in plugins/ in your house or among the plugins that come with bots. Put it there, then come back.</p>}
+				) : <p className="sub">Nothing to add yet. A plugin is a folder with an index.ts in it, in plugins/ in your house. Put it there, then come back. Or ask your coding agent to write one: docs/plugins.md says how.</p>}
 				{offers.filter((o) => !o.usable).map((o) => <Sub key={o.label}>{o.label + " is left out: " + o.why + "."}</Sub>)}
 				{plug.msg && !plug.at ? <div className="error-line" role="status">{plug.msg}</div> : null}
 			</>
@@ -1345,68 +1380,6 @@ function UpdatesSection({ d }: { d: Json }) {
 					: <button className="link" onClick={() => ui.setUpd({ confirm: "back:" + v.previous })}>{"Go back to " + v.previous}</button>) : null}
 			</div>
 			{v.previous && v.previous !== here && v.previous_blocked ? <p className="muted">{"Going back to " + v.previous + " is not offered: " + here + " changed how your house keeps its data, and " + v.previous + " cannot read it."}</p> : null}
-		</>
-	);
-}
-
-// Notifications on this device (Web Push, src/push.ts). The service worker is /sw.js; a subscription is sent to bots, which pushes when the
-// number of waiting approvals rises.
-type PushState = "" | "insecure" | "unsupported" | "denied" | "on" | "off";
-async function pushState(): Promise<PushState> {
-	if (typeof window === "undefined" || !window.isSecureContext) return "insecure";
-	if (typeof navigator === "undefined" || !("serviceWorker" in navigator) || !("PushManager" in window) || !("Notification" in window)) return "unsupported";
-	if (Notification.permission === "denied") return "denied";
-	const reg = await navigator.serviceWorker.getRegistration("/");
-	const sub = reg && (await reg.pushManager.getSubscription());
-	return sub ? "on" : "off";
-}
-const bytesOf = (b64u: string) => Uint8Array.from(atob(b64u.replace(/-/g, "+").replace(/_/g, "/") + "==".slice(0, (4 - (b64u.length % 4)) % 4)), (c) => c.charCodeAt(0));
-const deviceLabel = () => { const u = navigator.userAgent || ""; return /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac OS X/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows" : "a browser"; };
-const PUSH_WORDS: Record<string, string> = {
-	insecure: "This browser opened bots over plain http from another computer, so it cannot get notifications. Open bots through Tailscale Serve (an https address), or on the computer bots runs on.",
-	unsupported: "This browser cannot get notifications from a page. On an iPhone or iPad, add this page to the Home Screen first (Share, Add to Home Screen), open it from there, and come back here.",
-	denied: "Notifications for this page are blocked in the browser's settings. Allow them there, then reload.",
-	off: "Get a notification on this device when an approval is waiting, even with the page closed. It says how many wait, never what a card holds.",
-	on: "This device gets a notification when an approval is waiting.",
-};
-
-export function PushSection() {
-	const [push, setPush, pushRef] = useStore<{ state: PushState; busy: boolean; msg: string }>(() => ({ state: "", busy: false, msg: "" }));
-	useEffect(() => {
-		if (pushRef.current.state) return;
-		pushState().then((st) => setPush({ state: st }), () => setPush({ state: "unsupported" }));
-	}, [pushRef, setPush]);
-	const run = async (f: () => Promise<void>) => {
-		setPush({ busy: true, msg: "" });
-		try { await f(); } catch (e) { setPush({ msg: (e as Error).message }); } finally { setPush({ busy: false }); }
-	};
-	const on = () => run(async () => {
-		if ((await Notification.requestPermission()) !== "granted") { setPush({ state: "denied" }); return; }
-		const reg = await navigator.serviceWorker.register("/sw.js", { scope: "/" });
-		await navigator.serviceWorker.ready;
-		const { key } = (await api("/api/push")) as { key: string };
-		const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: bytesOf(key) });
-		await post("/api/push/subscribe", { subscription: sub.toJSON(), label: deviceLabel() });
-		setPush({ state: "on" });
-	});
-	const off = () => run(async () => {
-		const reg = await navigator.serviceWorker.getRegistration("/");
-		const sub = reg && (await reg.pushManager.getSubscription());
-		if (sub) { await post("/api/push/unsubscribe", { endpoint: sub.endpoint }); await sub.unsubscribe(); }
-		setPush({ state: "off" });
-	});
-	const test = () => run(async () => {
-		const r = await post("/api/push/test", {});
-		setPush({ msg: r.ok ? "Sent. It arrives in a few seconds." : "bots sent it, but the push service did not take it. Turn notifications off and on again." });
-	});
-	if (!push.state) return <><Head title="Notifications" /><p className="muted">Checking this browser…</p></>;
-	return (
-		<>
-			<Head title="Notifications" />
-			<p className={push.state === "on" ? "" : "muted"}>{PUSH_WORDS[push.state] || PUSH_WORDS.unsupported}</p>
-			{push.state === "off" ? <div className="actions"><button className="btn primary" disabled={push.busy} onClick={() => void on()}>Turn on notifications</button></div> : null}
-			{push.state === "on" ? <div className="actions"><button className="btn" disabled={push.busy} onClick={() => void test()}>Send a test</button><button className="link" disabled={push.busy} onClick={() => void off()}>Turn off on this device</button></div> : null}
-			{push.msg ? <p className="muted" role="status">{push.msg}</p> : null}
 		</>
 	);
 }

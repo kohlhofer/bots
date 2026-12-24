@@ -251,6 +251,9 @@ export function prune(root: string): void {
 	if (nodes.size && fs.existsSync(nodeDir)) for (const d of fs.readdirSync(nodeDir)) if (!nodes.has(d)) fs.rmSync(path.join(nodeDir, d), { recursive: true, force: true });
 }
 
+/** Whether an update is still proving itself: the launcher counts each start until one lasts a minute, and goes back after too many. */
+export const updateUnsettled = (copy: Copy): boolean => copy.kind === "installed" && fs.existsSync(path.join(copy.root, PENDING_FILE));
+
 /**
  * Called once a start has lasted a minute: the version that runs is the good one, so update-pending goes, and the launcher scripts in <root>/bin
  * are this version's own. Returns what it did, or undefined for a copy that is not installed or has nothing to settle.

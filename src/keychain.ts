@@ -9,6 +9,7 @@
 // intended reader, not an enforced one (docs/known-issues.md).
 import { spawn } from "node:child_process";
 import os from "node:os";
+import { CMD } from "./cmd-name.ts";
 import { CONN_NAME, type KeychainRef, type Slot } from "./connections.ts";
 
 export const SERVICE = "bots-connection";
@@ -81,7 +82,7 @@ function run(bin: string, args: string[], stdin: string | undefined, ms: number)
 function failure(what: string, r: Ran, ms: number): KeychainError {
 	if (r.timedOut)
 		return new KeychainError(
-			`the Keychain did not answer for ${what} in ${ms / 1000} s: a prompt asking for access may be waiting on the screen of the computer bots runs on. Re-create the item with \`node src/cli.ts connection set\` so \`security\` is trusted to read it`,
+			`the Keychain did not answer for ${what} in ${ms / 1000} s: a prompt asking for access may be waiting on the screen of the computer bots runs on. Re-create the item with \`${CMD} connection set\` so \`security\` is trusted to read it`,
 			"timeout",
 		);
 	if (/interaction is not allowed|keychain.*locked|locked/i.test(r.err)) return new KeychainError(`the login Keychain is locked, so ${what} could not be read: unlock it (log in at the computer bots runs on) and try again`, "locked");

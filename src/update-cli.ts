@@ -13,8 +13,8 @@ export type UpdateIo = {
 	copy?: Copy;
 	fetch?: Fetch;
 	deps?: UpdateDeps;
-	/** Opens a URL in the browser. */
-	browse?: (url: string) => Promise<void>;
+	/** Opens a URL in the browser; false when there is none to open. */
+	browse?: (url: string) => Promise<boolean>;
 	port: number;
 	/** The house the update must still be able to read (src/data-format.ts); default: BOTS_HOUSE or ~/Bots. */
 	house?: string;
@@ -23,7 +23,7 @@ export type UpdateIo = {
 const houseOf = (io: Pick<UpdateIo, "house">) => io.house ?? process.env.BOTS_HOUSE ?? `${process.env.HOME ?? ""}/Bots`;
 
 /** Whether the running bots answers: an error that is not a refusal of ours means nothing listens. */
-async function reachable(api: Api): Promise<boolean> {
+export async function reachable(api: Api): Promise<boolean> {
 	try {
 		await api("GET", "/api/status");
 		return true;
@@ -77,8 +77,11 @@ export async function updateCommand(args: string[], io: UpdateIo): Promise<numbe
 	}
 }
 
-const browseReal = (url: string): Promise<void> =>
-	new Promise((resolve) => execFile(process.platform === "darwin" ? "open" : "xdg-open", [url], () => resolve()));
+/** Linux with no display (a server, a container, a login over SSH) has no browser to open: a text browser xdg-open might find is no use either. */
+const browseReal = (url: string): Promise<boolean> =>
+	process.platform !== "darwin" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY
+		? Promise.resolve(false)
+		: new Promise((resolve) => execFile(process.platform === "darwin" ? "open" : "xdg-open", [url], (err) => resolve(!err)));
 
 export async function openCommand(io: UpdateIo): Promise<number> {
 	let code: string;
@@ -90,7 +93,8 @@ export async function openCommand(io: UpdateIo): Promise<number> {
 		return io.err(`bots did not give a sign-in link: ${msg}`), 1;
 	}
 	const url = `http://127.0.0.1:${io.port}/#/signin/${code}`;
-	await (io.browse ?? browseReal)(url);
-	io.out(`Opened bots in your browser. If nothing opened, open this link within two minutes (it works once): ${url}`);
+	const opened = await (io.browse ?? browseReal)(url);
+	io.out(opened ? `Opened bots in your browser. If nothing opened, open this link within two minutes (it works once): ${url}` : `No browser opened here. Open this link on this computer within two minutes (it works once): ${url}`);
+	if (!opened) io.out(`From another computer, first run there: ssh -L ${io.port}:127.0.0.1:${io.port} <this computer>`);
 	return 0;
 }

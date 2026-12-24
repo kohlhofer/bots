@@ -76,6 +76,8 @@ export const ui = {
 	setupError: "",
 	aboutError: "",
 	castError: "",
+	/** The provider chosen on Home's first step, for the Model form to open on; read once. */
+	modelKind: "",
 };
 
 /** Files picked, dropped or pasted into a composer and not yet sent, by composer key. */

@@ -9,7 +9,7 @@ const io = (api: Api, o: { copy?: Copy; fetch?: Fetch } = {}) => {
 	const out: string[] = [];
 	const err: string[] = [];
 	const opened: string[] = [];
-	return { out, err, opened, io: { api, out: (l: string) => out.push(l), err: (l: string) => err.push(l), port: 7801, browse: async (u: string) => void opened.push(u), copy: o.copy ?? INSTALLED, ...(o.fetch ? { fetch: o.fetch } : {}) } };
+	return { out, err, opened, io: { api, out: (l: string) => out.push(l), err: (l: string) => err.push(l), port: 7801, browse: async (u: string) => opened.push(u) > 0, copy: o.copy ?? INSTALLED, ...(o.fetch ? { fetch: o.fetch } : {}) } };
 };
 const down: Api = async () => { throw Object.assign(new Error("fetch failed"), { cause: new Error("connect ECONNREFUSED 127.0.0.1:7801") }); };
 
@@ -41,6 +41,10 @@ test("open gets a one-time code and opens the sign-in link; with bots down it sa
 	const up = io(async () => ({ code: "c".repeat(32) }));
 	assert.equal(await openCommand(up.io), 0);
 	assert.deepEqual(up.opened, [`http://127.0.0.1:7801/#/signin/${"c".repeat(32)}`]);
+	const none = io(async () => ({ code: "d".repeat(32) }));
+	assert.equal(await openCommand({ ...none.io, browse: async () => false }), 0);
+	assert.match(none.out[0], /^No browser opened here\. Open this link/);
+	assert.match(none.out[1], /ssh -L 7801:127\.0\.0\.1:7801/);
 	const off = io(down);
 	assert.equal(await openCommand(off.io), 1);
 	assert.match(off.err[0], /bots is not running on port 7801\. Start it with bots service install/);

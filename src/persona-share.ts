@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
+import { CMD } from "./cmd-name.ts";
 import { type LimitDefaults } from "./config.ts";
 import { PERSONA, split, ulid, type House } from "./house.ts";
 import { ADMIN, optInNames, parsePersona, RESERVED, RETIRED, type McpCheck } from "./persona.ts";
@@ -595,7 +596,7 @@ export function importProposal(plan: ImportPlan, ownerId: string, now: number): 
 
 // ---- the CLI ----
 
-const USAGE = "usage: cli.ts persona export <persona> [folder|file.zip] | persona import <folder|file.zip|https://github.com/...> [--as <id>]";
+const USAGE = `usage: ${CMD} persona export <persona> [folder|file.zip] | persona import <folder|file.zip|https://github.com/...> [--as <id>]`;
 
 export type PersonaCliEnv = { api(method: string, route: string, body?: unknown): Promise<unknown>; out(line: string): void; err(line: string): void; token?: string };
 

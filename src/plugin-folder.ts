@@ -8,10 +8,12 @@ import fs from "node:fs";
 import path from "node:path";
 import { personaShellWrites, placeProblem } from "./plugin.ts";
 import { realOr, within } from "./shell-box.ts";
+import { escapeControls } from "./text.ts";
 
 export type Source = "house" | "repo";
 export type Folders = { house: string; repo: string };
-export type Choice = { choice: string; name: string };
+/** `title` and `about` are the folder's own words from its plugin.json, when it has one: shown before any of its code has run. */
+export type Choice = { choice: string; name: string; title?: string; about?: string };
 export type Offer = { source: Source; label: string; path: string; usable: boolean; why: string | null; choices: Choice[] };
 
 /** Most files and bytes a folder may hold for the page to fingerprint it: a plugin is a few files, and a folder with a tree of dependencies is for a hand edit. */
@@ -35,6 +37,22 @@ export function folderProblem(dir: string, house: string): string | undefined {
 	}
 	const where = placeProblem(real, realOr(house), personaShellWrites(realOr(house)));
 	return where;
+}
+
+/** What a folder says of itself in plugin.json, `{"title", "about"}`: read as data, never run, a plain file of at most 4 KB, each string cut and cleaned. */
+export function aboutOf(dir: string): { title?: string; about?: string } {
+	try {
+		const file = path.join(dir, "plugin.json");
+		const st = fs.lstatSync(file);
+		if (!st.isFile() || st.size > 4096) return {};
+		const raw = JSON.parse(fs.readFileSync(file, "utf8")) as Record<string, unknown> | null;
+		const text = (v: unknown, max: number) => (typeof v === "string" && v.trim() ? escapeControls(v.trim().slice(0, max)) : undefined);
+		const title = text(raw?.title, 60);
+		const about = text(raw?.about, 240);
+		return { ...(title ? { title } : {}), ...(about ? { about } : {}) };
+	} catch {
+		return {};
+	}
 }
 
 /**
@@ -67,7 +85,7 @@ export function offers(folders: Folders, house: string, listed: ReadonlySet<stri
 			if (!st.isDirectory() || !hasEntry(sub)) continue;
 			if (listed.has(sub) || listed.has(realOr(sub))) continue;
 			if (folderProblem(sub, house)) continue;
-			base.choices.push({ choice: `${source}:${name}`, name });
+			base.choices.push({ choice: `${source}:${name}`, name, ...aboutOf(sub) });
 		}
 		return base;
 	};

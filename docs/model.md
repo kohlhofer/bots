@@ -95,6 +95,18 @@ A name is lower case letters, digits and dashes, starting with a letter (at most
 
 Entries run side by side, so two more rules hold for a list. Pi Durable keeps a conversation's `provider` and model id, and one provider name is one server: an OpenAI-compatible entry that names no `provider` and reaches another server (or another key) than an earlier entry of its name is given `<provider>-<entry name>` (`house-hosted` above), the default entry keeping its own; an entry whose `provider` is written and taken by another server is refused, and so are two `anthropic` entries with different `key_file`s. Two entries of one provider and model id are one model to pi-ai: they may differ in `thinking` only, so one model can serve a quick persona and a thinking one.
 
+## From a terminal
+
+`bots model` prints the model this house uses, and exits 1 when it has none. `bots model list --kind anthropic` (or `chatgpt`) prints the ids that provider has. `bots model key anthropic_key` asks for a key without showing it and saves it in `~/.config/bots/`, readable only by you; it also reads one from a pipe, and never takes it as an argument. `bots model set` writes the default entry:
+
+```sh
+bots model set --kind chatgpt --id gpt-5
+bots model set --kind anthropic --id claude-sonnet-4-6 --key-file anthropic_key
+bots model set --url http://127.0.0.1:1234/v1 --id the-id [--key-file openrouter_key] [--context 131072] [--thinking low]
+```
+
+While bots runs, `set` goes through the same routes and checks as the Settings page and restarts it; it refuses while another change waits there. While bots is stopped it writes bots.yaml through the same function. It exits 0 when the model is set, 1 when it is refused and 64 on a usage error.
+
 Check the file before a restart with `node src/cli.ts config check` (add `--no-probe` to skip the request to the server). It loads bots.yaml as the runtime would and prints a verdict, the model it resolves to (never the key), the URL it asked and the status. It proves three things: the file is valid, the server answers and the id is listed. It does not ask the model anything, so it cannot tell whether the model calls tools or whether the server was given a context length of at least 98304; those two are set by hand (the server's own settings, and `context_window` here), and its success output says so in one line. Exit 1 means the file or its key file is wrong, exit 2 means the file is valid but the server is down, answers an error or a redirect, or does not list the id (it prints up to 20 of the ids it does list), exit 64 is a usage error. The Settings page's Check now makes the same request ([Settings Page](settings-page.md)). Restart bots after a change: the block is read at start.
 
 | key | |

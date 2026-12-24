@@ -6,6 +6,7 @@
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
+import { CMD } from "./cmd-name.ts";
 import { ensureToken, loadConfig, tokenPath } from "./config.ts";
 import { loadAll } from "./persona.ts";
 import { ulid } from "./house.ts";
@@ -13,7 +14,7 @@ import { parseModelBlock } from "./model.ts";
 import { aboutName, LEGACY_OWNER_ID, OWNER_ID, parseOwner } from "./owner.ts";
 import { copyOf } from "./release.ts";
 
-const USAGE = "usage: cli.ts init [path] [--name <name>] [--model-url <url> --model-id <id> [--key-file <name>]] [--with-builder --build-repo <url|path>]";
+const USAGE = `usage: ${CMD} init [path] [--name <name>] [--model-url <url> --model-id <id> [--key-file <name>]] [--with-builder --build-repo <url|path>]`;
 const FLAGS = ["--name", "--model-url", "--model-id", "--key-file", "--build-repo"];
 const REPO = path.join(import.meta.dirname, "..");
 

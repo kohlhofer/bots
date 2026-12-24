@@ -104,7 +104,7 @@ test("a loaded plugin whose service or house hooks did not start reads as partly
 test("with no plugins key or an empty one the page says so, and with no model it says what to do", async (t) => {
 	const a = await shell(t, settings({ plugins: { key: "absent", items: [], missing: [] }, model: { configured: false, state: "unreachable", why: "no model configured" } }));
 	await a.open("plugins");
-	assert.match(a.text(), /No plugins yet\.\s*Add one below, or see docs\/plugins\.md\./);
+	assert.match(a.text(), /No plugins yet\.\s*See docs\/plugins\.md\./);
 	await a.open("model");
 	assert.match(a.text(), /None yet/);
 	assert.match(a.text(), /Press Edit to choose one: your ChatGPT plan, Claude with an Anthropic key, a model on this computer through LM Studio or Ollama, or a hosted one through OpenRouter\. Until then your messages wait, and nothing is lost\./);
@@ -212,7 +212,7 @@ test("the model provider shows as always on, with no switch to flip and no Remov
 	assert.match(text, /Always on/);
 	assert.match(text, /Gives models: OpenAI-compatible server/);
 	assert.match(text, /Your model runs through it/);
-	assert.match(text, /No other plugins yet\./, "the provider is not a plugin the owner added");
+	assert.match(text, /No plugins yet\./, "the provider is not a plugin the owner added");
 	const sw = findAll(s.root, (n) => n.attrs.role === "switch");
 	assert.equal(sw.length, 1);
 	assert.equal(sw[0].attrs["aria-checked"], "true");

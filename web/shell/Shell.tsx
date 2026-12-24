@@ -237,6 +237,8 @@ function Health({ r }: { r: Route }) {
 	const st = useStatus();
 	if (!st || st.model !== "unreachable") return null;
 	if (r.view === "settings" && r.tab === "model") return null;
+	// Home has the whole step in place of its composer (FirstModel).
+	if (r.view === "home" && st.model_configured === false) return null;
 	const waiting = st.pending.length ? " · " + st.pending.length + " waiting" : "";
 	const running = st.running.length ? " · " + st.running.length + " still running" : "";
 	const words = modelWords(st);

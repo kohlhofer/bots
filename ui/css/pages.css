@@ -882,7 +882,18 @@ button.switch:disabled { opacity: .45; cursor: default; }
 .origin { margin: 0 0 10px; }
 .origin-label { font-size: 13px; color: var(--muted); margin: 8px 0 4px; }
 .origin-words { margin: 0; padding: 2px 0 2px 12px; border-left: 3px solid var(--faint); overflow-wrap: anywhere; }
-.needs-empty .first-run { margin-top: 2px; }
+/* The first steps on Home: the model, then what to do first. */
+.starters { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 18px; }
+.starter { display: flex; flex-direction: column; gap: 4px; padding: 14px 16px; border: 0; border-radius: 18px; background: var(--tint); color: var(--fg); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.starter:hover { background: var(--tint-2); }
+.starter:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.starter span { font-size: 14px; color: var(--muted); }
+.first-model { text-align: center; }
+.first-model h2 { margin: 0 0 6px; font-size: 20px; }
+.first-model p { margin: 0; }
+.first-model .starters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 480px) { .first-model .starters { grid-template-columns: 1fr; } }
+.plug-group { margin: 18px 0 0; font-size: 15px; color: var(--muted); }
 
 /* Settings: changes waiting for a restart, and the exact difference in bots.yaml */
 .set-wait { margin: 14px 0 6px; padding: 12px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); font-size: 15px; }

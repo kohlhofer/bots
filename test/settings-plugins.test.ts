@@ -83,6 +83,19 @@ test("the picker never offers a model provider: it comes with bots and is always
 	}
 });
 
+test("a plugin that comes with bots says what it is before any of its code runs, and one that needs a choice first is set up on its own card", async () => {
+	const repo = path.resolve(import.meta.dirname, "..", "plugins");
+	const r = await picker({ prepare: (root) => ({ house: path.join(root, "plugins"), repo }) });
+	try {
+		const all = (await pick(r))[1].choices as { name: string; title?: string; about?: string; setup?: string }[];
+		for (const c of all) if (c.name !== "local-tools") assert.ok(c.title && c.about, `${c.name} has a plugin.json with a title and an about`);
+		assert.deepEqual(all.filter((c) => c.setup).map((c) => [c.name, c.setup]), [["embeddings", "model"], ["voice", "model"]]);
+		assert.match((await add(r, { choice: "repo:voice", confirm: true })).body.error, /needs its settings first/);
+	} finally {
+		await r.close();
+	}
+});
+
 test("no route takes a path: a choice outside the offer is refused, whatever it is spelled like", async () => {
 	const r = await picker();
 	try {
@@ -218,9 +231,14 @@ test("a look goes stale after 30 minutes, and a plugin named like one that is in
 test("a repo plugin is added by its absolute path; one under the home folder as ~/", async () => {
 	const r = await picker();
 	try {
-		const l = await look(r, "repo:tidy");
-		assert.equal(l.status, 200, JSON.stringify(l.body));
-		assert.equal((await add(r, { choice: "repo:tidy", hash: l.body.hash, confirm: "tidy" })).status, 200);
+		// It is part of bots: one press, no look, and nothing runs for it.
+		fs.rmSync(MARKER, { force: true });
+		assert.equal((await add(r, { choice: "repo:tidy" })).status, 400, "it still has to be meant");
+		assert.equal((await add(r, { choice: "house:weather", confirm: true })).status, 409, "a house folder keeps its look");
+		assert.equal((await add(r, { choice: "repo:tidy", confirm: true })).status, 200);
+		assert.deepEqual(markers(), []);
+		assert.deepEqual((await pick(r))[1].choices, [{ choice: "repo:tidy", name: "tidy", waiting: true }], "it stays in the list until the restart");
+		assert.equal((await add(r, { choice: "repo:tidy", confirm: true })).status, 400, "and cannot be added twice");
 		const spec = YAML.parse(readCandidate(r.root)!.text).plugins[0] as string;
 		assert.ok(path.isAbsolute(spec) && spec.endsWith("/tidy"), spec);
 	} finally {

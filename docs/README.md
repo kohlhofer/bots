@@ -5,6 +5,7 @@ One file per area. Each says what bots does there and where it stops. New here: 
 - [Architecture](architecture.md): how the parts fit together, in three diagrams: the system, the containers, and when a tool call needs a card.
 - [For Personas](personas.md): written to a persona: how its house runs, what lasts, cards and trust, its tools, and how to read these docs with `bots_docs`.
 - [Getting Started](getting-started.md): install, make a house, point it at a model, send a first message, and what an approval card is.
+- [Setup by an Agent](agent-setup.md): the steps for an AI agent that sets up bots for someone: install, model, check, start, first answer.
 - [The Mac App](mac-app.md): Bots.app, the window, menu bar, notifications and installer around the bots on a Mac, and how it is built.
 - [Troubleshooting](troubleshooting.md): what to do when the page will not open, nothing answers, an update went back or a sign-in does not finish.
 - [Running](running.md): installing, the `bots` commands, `init`, the login agent, signing in, updating, and upgrading and downgrading.

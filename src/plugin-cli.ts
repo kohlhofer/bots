@@ -4,6 +4,7 @@
 // opens no storage and sends nothing; it does import the plugins, which is code that runs as you, exactly as a start does.
 import fs from "node:fs";
 import path from "node:path";
+import { CMD } from "./cmd-name.ts";
 import { formatDuration, loadConfig } from "./config.ts";
 import { readConnections } from "./connections.ts";
 import { House } from "./house.ts";
@@ -55,12 +56,12 @@ export async function pluginCommand(houseDir: string, argv: string[], env: NodeJ
 	// With --json the words are not printed: one line of JSON is, at the end, and an error is JSON too.
 	const out = json ? () => {} : print;
 	if (args.length > 1) {
-		err("usage: cli.ts plugins [folder] [--json]");
+		err(`usage: ${CMD} plugins [folder] [--json]`);
 		return 64;
 	}
 	if (!fs.existsSync(houseDir)) {
 		if (json) print(JSON.stringify({ ok: false, error: `house ${houseDir} not found` }));
-		else err(`house ${houseDir} not found: create it with node src/cli.ts init ${houseDir}`);
+		else err(`house ${houseDir} not found: create it with ${CMD} init ${houseDir}`);
 		return 1;
 	}
 	try {

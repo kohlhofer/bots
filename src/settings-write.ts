@@ -32,7 +32,7 @@ import { CORE_OPT_INS } from "./persona.ts";
 import { headSha, type Runtime } from "./runtime.ts";
 import { CHECKOUT, realOr } from "./shell-box.ts";
 import { detectSupervisor, supervisorName, thisProcess, type Detected } from "./supervisor.ts";
-import { checkView, copyOf, performUpdate, updateView, run as runProgram, type Copy, type Fetch, type UpdateView } from "./release.ts";
+import { checkView, copyOf, performUpdate, updateUnsettled, updateView, run as runProgram, type Copy, type Fetch, type UpdateView } from "./release.ts";
 import { fromOwnerDevice, json, jsonOf, type PageTokens } from "./web-http.ts";
 
 type Res = http.ServerResponse;
@@ -239,7 +239,7 @@ export function settingsWrites(h: Helpers) {
 				// Work that began in spite of the hold (a script's job, a queued message) would be cut off by the restart. The new version stays installed:
 				// `current` points at it and update-pending is written, so whatever start comes next runs it with the launcher's rollback, and Update again
 				// (the release folder is there, so it is quick) restarts on it once bots is idle.
-				const late = sup ? r.busyWith() : [];
+				const late = sup ? cutOff(r) : [];
 				if (late.length) {
 					r.log(`WARN update to ${done.to} installed but not restarted: bots started work while it was installing (${late.slice(0, 3).join(", ")})`);
 					return { status: 409, body: { error: `bots ${done.to} is installed, but bots started work while it was installing (${late.slice(0, 3).join(", ")}), so it did not restart. Press Update again when bots is idle to restart on it; it also runs from the next start.`, installed: done.to } };
@@ -256,13 +256,19 @@ export function settingsWrites(h: Helpers) {
 		});
 	}
 
+	/** The model does not answer (none is set, it is off, or it refused): work waits for good, and the change being applied is most likely the fix. */
+	const stuck = (r: SettingsHost): boolean => typeof r.model === "string";
+
+	/** What a restart would cut off. Work that waits for a model that does not answer is not: it is still in the inboxes after the restart. */
+	const cutOff = (r: SettingsHost): string[] => r.busyWith({ waiting: !stuck(r) });
+
 	/** Why the process cannot be restarted from the page right now, or undefined. Checked before anything is written. */
 	function refusal(r: SettingsHost): string | undefined {
-		// From when bots reported up, as the deploy watcher's stable window is, not from the constructor: init can take a while.
-		if (r.upAt === undefined || r.now() - r.upAt < MIN_UPTIME_MS) return "bots started a moment ago; try again in a minute.";
-		const busy = r.busyWith();
-		// Work waits in the queue while the model does not answer, and then it never finishes by itself: say so, since the restart that would fix the model's address is the one refused.
-		if (busy.length) return `bots is not idle: ${busy.slice(0, 3).join(", ")}${busy.length > 3 ? `, and ${busy.length - 3} more` : ""}. ${r.model === true ? "Restart when it finishes, or stop the run in Activity, under Runs." : "The model is not answering, so waiting work will not finish by itself. Stop it in Activity, under Runs, or change bots.yaml by hand and restart bots."}`;
+		// From when bots reported up, as the deploy watcher's stable window is, not from the constructor: init can take a while. With no model
+		// answering the wait would only hold up the fix, so it is left out, except while an update is still proving itself to the launcher.
+		if (r.upAt === undefined || (r.now() - r.upAt < MIN_UPTIME_MS && (!stuck(r) || updateUnsettled(copy)))) return "bots started a moment ago; try again in a minute.";
+		const busy = cutOff(r);
+		if (busy.length) return `bots is not idle: ${busy.slice(0, 3).join(", ")}${busy.length > 3 ? `, and ${busy.length - 3} more` : ""}. Restart when it finishes, or stop the run in Activity, under Runs.`;
 		const moved = (hooks.headSha ?? (() => headSha(CHECKOUT)))();
 		if (moved && r.sha && moved !== r.sha) return "bots' code changed since it started, so a restart is already on its way.";
 		return undefined;
@@ -462,7 +468,7 @@ export function settingsWrites(h: Helpers) {
 					// Work that began in spite of the hold (the sweep starts nothing; a script's job may, and a message may be queued) would be cut off by the restart,
 					// and a file left written with no restart is what the next deploy would first start: it is undone as a failed check is, and the owner tries again.
 					...(sup ? { recheck: () => {
-						const late = r.busyWith();
+						const late = cutOff(r);
 						return late.length ? `Nothing was written: bots started work while the change was being checked (${late.slice(0, 3).join(", ")}). Try again when bots is idle.` : undefined;
 					} } : {}),
 				}, { candidate: b.candidate, version: b.version });
@@ -612,10 +618,21 @@ export function settingsWrites(h: Helpers) {
 	/** Every folder bots.yaml already knows: listed, off, a bundled plugin running now, or a model provider (always on). The picker offers none of them. */
 	const known = (r: SettingsHost) => new Set([...PROVIDER_DIRS.map(realOr), ...listedNow(r).map((l) => realOr(l.abs)), ...offNow(r).map((l) => realOr(l.abs)), ...(r.config.plugins ?? []), ...r.plugins.report.flatMap((p) => (p.path ? [p.path] : []))]);
 
+	/** Where a shipped plugin is set up, when it cannot start without a choice of the owner's (voice's model): its card on that tab turns it on. */
+	function setupOf(r: SettingsHost, name: string): { setup?: string } {
+		const o = offered(r).find((x) => x.name === name);
+		return o?.plugin.config.settings?.some((f) => f.required && f.default === undefined) ? { setup: o.plugin.config.place ?? "general" } : {};
+	}
+
 	/** The picker, for the edit block: choices only, no plugin code run and no folder read beyond its names. */
 	function pickerView(r: SettingsHost) {
+		// A shipped plugin turned on and waiting for the restart stays in the list, marked, so it does not vanish at the press.
+		const running = new Set([...(r.config.plugins ?? []), ...r.plugins.report.flatMap((p) => (p.path ? [p.path] : []))].map((p) => realOr(p)));
+		const waits = new Set(listedNow(r).map((l) => realOr(l.abs)).filter((d) => !running.has(d)));
 		const listed = known(r);
-		return offers(folders, config.house, listed).map((o) => ({ source: o.source, label: o.label, path: tilde(o.path, home), usable: o.usable, why: o.why, choices: o.choices }));
+		const all = offers(folders, config.house, new Set([...listed].filter((d) => !waits.has(realOr(d)))));
+		const now = offers(folders, config.house, listed);
+		return now.map((o, i) => ({ source: o.source, label: o.label, path: tilde(o.path, home), usable: o.usable, why: o.why, choices: o.source !== "repo" ? o.choices : all[i]!.choices.map((c) => ({ ...c, ...(o.choices.some((x) => x.choice === c.choice) ? {} : { waiting: true }), ...setupOf(r, c.name) })) }));
 	}
 
 	/** The personas that would lose tools if the plugin `name` went, with the tools. */
@@ -654,13 +671,21 @@ export function settingsWrites(h: Helpers) {
 		});
 	}
 
-	/** POST /api/settings/plugins {action: "add", choice, hash, confirm: "<name>"} | {action: "remove" | "off", spec, confirm?: true} | {action: "on", spec}. */
+	/** POST /api/settings/plugins {action: "add", choice, hash, confirm: "<name>"} (a house folder) | {action: "add", choice, confirm: true} (one that comes with bots) | {action: "remove" | "off", spec, confirm?: true} | {action: "on", spec}. */
 	async function plugins(r: SettingsHost, req: http.IncomingMessage, res: Res): Promise<void> {
 		return guarded(r, req, res, ["action", "choice", "hash", "spec", "confirm"], async (b) => {
 			if (b.action === "add") {
 				const listed = known(r);
 				const pick = resolveChoice(b.choice, folders, config.house, listed);
 				if (!pick) return { status: 400, body: { error: "That folder is not one this page offers. Pick one from the list." } };
+				// One that comes with bots is as trusted as bots itself: it is part of the release, in a folder no persona may write, so there is no look
+				// and no name to type. Apply still loads it in a child before bots.yaml is kept.
+				if (pick.source === "repo") {
+					if (setupOf(r, pick.name).setup) return { status: 409, body: { error: "It needs its settings first: set it up on its own card." } };
+					if (b.confirm !== true) return { status: 400, body: { error: 'The body must be {"action": "add", "choice": ..., "confirm": true}.' } };
+					if (r.plugins.report.some((p) => p.name === pick.name && p.state === "loaded")) return { status: 409, body: { error: `Another plugin is called ${pick.name}.` } };
+					return stage(r, [{ kind: "plugin-add", spec: specFor(pick.source, pick.name, pick.dir, home) }], true);
+				}
 				const seen = looked.get(b.choice as string);
 				if (!seen || r.now() - seen.at > LOOK_MS) return { status: 409, body: { error: "Look inside it first, so you see what it gives before it is added." } };
 				const fp = fingerprint(pick.dir);
@@ -716,35 +741,6 @@ export function settingsWrites(h: Helpers) {
 		});
 	}
 
-	/** The edits for a model block from the page (or a settings card): the default model's entry, key by key; {kind} moves it to another provider. A string is why not. */
-	function modelBlockOps(text: string, given: Record<string, unknown>): Op[] | string {
-		let explicit = new Set<string>();
-		let now: Record<string, unknown> = {};
-		let at: ModelAt = { path: ["model"], kind: DEFAULT_KIND };
-		try {
-			const cfg = parseConfig(text, config.house, process.env);
-			at = modelAt(cfg);
-			const m = entryRaw((YAML.parse(text) ?? {}) as Record<string, unknown>, at);
-			if (m) explicit = new Set(Object.keys(m));
-			const s = cfg.model;
-			const p = s && providerFor(s.kind);
-			if (s) now = { ...(p ? p.values(endpointOf(s)) : {}), id: s.id, thinking: s.thinking, context_window: s.contextWindow, max_tokens: s.maxTokens, images: s.images };
-		} catch {}
-		// {kind} moves the entry to another provider: the old one's keys go, and the new one's fields are written whole.
-		const block = { ...given };
-		const want = block.kind === undefined ? at.kind : typeof block.kind === "string" ? block.kind.trim() : "";
-		delete block.kind;
-		if (!providerFor(want)) return `kind must be one of ${providers().map((p) => p.kind).join(", ")}.`;
-		let ops: Op[] | string;
-		if (want !== at.kind) {
-			const moved = switchOps(explicit, want, at, DEFAULT_KIND);
-			const core = new Set([...explicit].filter((k) => (CORE_PAGE_MODEL_KEYS as readonly string[]).includes(k)));
-			const rest = modelOps(block, core, {}, { ...at, kind: want });
-			ops = typeof rest === "string" ? rest : [...moved, ...rest];
-		} else ops = modelOps(block, explicit, now, at);
-		return ops;
-	}
-
 	async function handle(r: SettingsHost, req: http.IncomingMessage, res: Res, method: string, route: string): Promise<boolean> {
 		if (method !== "POST") return false;
 		await ready();
@@ -782,7 +778,7 @@ export function settingsWrites(h: Helpers) {
 				if ("error" in from) return { status: 409, body: from };
 				const set = changeOps(c.set, plugged(r), [...r.personas.personas.keys()]);
 				if (typeof set === "string") return { status: 400, body: { error: set } };
-				const model = Object.keys(c.model).length ? modelBlockOps(from.text, c.model) : [];
+				const model = Object.keys(c.model).length ? modelBlockOps(config.house, from.text, c.model) : [];
 				if (typeof model === "string") return { status: 400, body: { error: model } };
 				const ops = [...set, ...model];
 				const out = ops.length ? await stage(r, ops, b.confirm === true) : { status: 200, body: { staged: !!from.cand, already: true } };
@@ -798,7 +794,7 @@ export function settingsWrites(h: Helpers) {
 				if (b.confirm !== undefined && typeof b.confirm !== "boolean") return { status: 400, body: { error: "confirm must be true or false." } };
 				const from = base();
 				if ("error" in from) return { status: 409, body: from };
-				const ops = modelBlockOps(from.text, b.block as Record<string, unknown>);
+				const ops = modelBlockOps(config.house, from.text, b.block as Record<string, unknown>);
 				if (typeof ops === "string") return { status: 400, body: { error: ops } };
 				if (!ops.length) return { status: 200, body: { staged: !!from.cand, already: true, version: from.fileSha, candidate: from.cand?.candidate_sha ?? null, changes: from.cand ? labelsOf(r, from.cand.text) : [] } };
 				return stage(r, ops, b.confirm === true);
@@ -922,6 +918,35 @@ export function settingsWrites(h: Helpers) {
 	}
 
 	return { handle, editView, guarded, validate, refusal, updateState, ready };
+}
+
+/** The edits for a model block from the page, a settings card or `bots model set`: the default model's entry, key by key; {kind} moves it to another provider. A string is why not. */
+export function modelBlockOps(house: string, text: string, given: Record<string, unknown>): Op[] | string {
+	let explicit = new Set<string>();
+	let now: Record<string, unknown> = {};
+	let at: ModelAt = { path: ["model"], kind: DEFAULT_KIND };
+	try {
+		const cfg = parseConfig(text, house, process.env);
+		at = modelAt(cfg);
+		const m = entryRaw((YAML.parse(text) ?? {}) as Record<string, unknown>, at);
+		if (m) explicit = new Set(Object.keys(m));
+		const s = cfg.model;
+		const p = s && providerFor(s.kind);
+		if (s) now = { ...(p ? p.values(endpointOf(s)) : {}), id: s.id, thinking: s.thinking, context_window: s.contextWindow, max_tokens: s.maxTokens, images: s.images };
+	} catch {}
+	// {kind} moves the entry to another provider: the old one's keys go, and the new one's fields are written whole.
+	const block = { ...given };
+	const want = block.kind === undefined ? at.kind : typeof block.kind === "string" ? block.kind.trim() : "";
+	delete block.kind;
+	if (!providerFor(want)) return `kind must be one of ${providers().map((p) => p.kind).join(", ")}.`;
+	let ops: Op[] | string;
+	if (want !== at.kind) {
+		const moved = switchOps(explicit, want, at, DEFAULT_KIND);
+		const core = new Set([...explicit].filter((k) => (CORE_PAGE_MODEL_KEYS as readonly string[]).includes(k)));
+		const rest = modelOps(block, core, {}, { ...at, kind: want });
+		ops = typeof rest === "string" ? rest : [...moved, ...rest];
+	} else ops = modelOps(block, explicit, now, at);
+	return ops;
 }
 
 /** Where the page writes the default model: the `model:` block, or its entry of `models:`. */

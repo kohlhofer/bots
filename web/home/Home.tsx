@@ -18,7 +18,7 @@ import { approvalLine } from "../approvals/Approvals.tsx";
 import { Clamped } from "../ui/Markdown.tsx";
 import { render } from "../ui/rerender.ts";
 import { useHouse } from "../data/queries.ts";
-import { useUi } from "../state/ui.ts";
+import { draft, ui, useUi } from "../state/ui.ts";
 import { Time } from "../ui/Time.tsx";
 import { ImportForm } from "../setup/Share.tsx";
 
@@ -325,10 +325,39 @@ function SpendNote({ spend, personas }: { spend: Spend | null; personas: Persona
 }
 
 function FirstRun({ ids }: { ids: string[] }) {
-	const hello = ids.includes("example") ? "say hello to " + who("example") + " in the box above" : "";
-	const ask = ids.includes("admin") ? "ask " + who("admin") + " for a new persona" : "";
-	const text = [hello, ask].filter(Boolean).join(", or ");
-	return text ? <div className="first-run muted">{"To start, " + text + "."}</div> : null;
+	// A starter writes the message into the box above and leaves the sending to the owner.
+	const start = (to: string, text: string) => {
+		homeTo = to;
+		draft.home = text;
+		render();
+		(document.querySelector(".composer.big textarea") as HTMLElement | null)?.focus();
+	};
+	return (
+		<div className="starters" role="group" aria-label="To start">
+			{ids.includes("admin") ? <button className="starter" onClick={() => start("admin", "I'm new here. Ask me two or three questions about what I'd like help with, then propose a bot for it.")}><b>Make my first bot</b><span>{who("admin") + " asks what you want help with and proposes one. You approve it."}</span></button> : null}
+			{ids.includes("example") ? <button className="starter" onClick={() => start("example", "Hello! What can you do?")}><b>Say hello</b><span>{"Write to " + who("example") + " and see an answer come back."}</span></button> : null}
+			<a className="starter" href="#/settings/plugins"><b>Look at the plugins</b><span>A task board, voice, your apps and more.</span></a>
+		</div>
+	);
+}
+
+/** The first thing a house needs: what its bots think with. Each choice opens the Model form on that provider. */
+const MODEL_CHOICES: [kind: string, title: string, line: string][] = [
+	["chatgpt", "ChatGPT plan", "Sign in with ChatGPT Plus or Pro. No key."],
+	["anthropic", "Claude", "With an API key from Anthropic, paid per use."],
+	["openai", "On this computer", "LM Studio or Ollama. Nothing leaves your computer."],
+	["openai", "Another service", "OpenRouter, OpenAI, Gemini or your own server."],
+];
+function FirstModel() {
+	return (
+		<section className="first-model" aria-labelledby="first-model-h">
+			<h2 id="first-model-h">Choose how your bots think</h2>
+			<p className="muted">bots has no model of its own. Pick one to start; you can change it at any time.</p>
+			<div className="starters">
+				{MODEL_CHOICES.map(([kind, title, line]) => <a key={title} className="starter" href="#/settings/model" onClick={() => { ui.modelKind = kind; }}><b>{title}</b><span>{line}</span></a>)}
+			</div>
+		</section>
+	);
 }
 
 /** Who Home's composer writes to: the page's own homeTo, which HomeMain sets again when the bots change, so the picker never shows a stale one. */
@@ -413,6 +442,10 @@ export function HomeMain() {
 
 	// The plugins' sections: each is drawn only when it has something waiting, so it counts against "Nothing needs you".
 	const plugged = pluginSections("home");
+	const quiet = !groups.length && !plugged.length && !viewed.n;
+	// No model yet: the step that gives one stands where the composer goes, since nothing written now would be answered.
+	const noModel = !!h.status && h.status.model === "unreachable" && h.status.model_configured === false;
+	const starting = firstRun && (ids.includes("example") || ids.includes("admin"));
 	const now = personas.filter((p) => p.running || p.pending);
 	// Bots the owner paused one by one; while the whole house is paused its note says it for all of them.
 	const held = h.housePaused ? [] : personas.filter((p) => p.owner_paused && !p.running);
@@ -422,21 +455,23 @@ export function HomeMain() {
 		<main className="home">
 			<div className="hero">
 				<h1>{greeting()}</h1>
-				<Composer id="home" placeholder="What should happen?" big picker={ids.length ? <Picker ids={ids} /> : null} onSend={async (text, files) => { await sendTo(homeTo, text, null, files); location.hash = chatHref(homeTo); }} />
+				{noModel ? <FirstModel /> : <><Composer id="home" placeholder="What should happen?" big picker={ids.length ? <Picker ids={ids} /> : null} onSend={async (text, files) => { await sendTo(homeTo, text, null, files); location.hash = chatHref(homeTo); }} />
 				<div className="hint">Enter sends · Shift+Enter for a new line</div>
+				{starting ? <FirstRun ids={ids} /> : null}</>}
 			</div>
 			<SpendNote spend={h.spend} personas={personas} />
 			<div className="needs">
 				{h.housePaused ? <HousePaused since={h.housePaused} /> : null}
-				<h2 id="needs-h" tabIndex={-1}>Needs you</h2>
+				{/* Always there for the focus to land on, but not said over an empty first page. */}
+				<h2 id="needs-h" tabIndex={-1} className={quiet && (noModel || starting) ? "sr-only" : undefined}>Needs you</h2>
 				{groups.length || plugged.length || viewed.n ? (
 					<>
 						{groups.map((g) => <GroupView key={g.key} g={g} />)}
 						<DomHost nodes={plugged} />
 						{viewed.nodes}
 					</>
-				) : (
-					<div className="needs-empty"><Icon name="check" size={20} /><div><div className="lead">Nothing needs you right now.</div>{firstRun ? <FirstRun ids={ids} /> : null}</div></div>
+				) : noModel || starting ? null : (
+					<div className="needs-empty"><Icon name="check" size={20} /><div><div className="lead">Nothing needs you right now.</div></div></div>
 				)}
 				{now.length ? (
 					<>

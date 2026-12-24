@@ -11,6 +11,8 @@ import path from "node:path";
 import { copyOf, run as realRun, type Copy, type Run } from "./release.ts";
 
 export const DEFAULT_LABEL = "local.bots";
+/** `service install` where nothing can supervise bots: the installer goes on, since the rest of the install is good. */
+export const NO_SUPERVISOR = 3;
 
 export type ServiceEnv = {
 	home: string;
@@ -180,6 +182,11 @@ export async function serviceCommand(args: string[], e: ServiceEnv): Promise<num
 	if (!wasLoaded && (await e.listening(port))) {
 		e.err(`Something already answers on port ${port}: most likely bots started from a terminal. Stop it there (Ctrl-C), then run bots service install again.`);
 		return 1;
+	}
+	// No systemd for this user (a container, some WSL setups): nothing to install, and no unit file left that would do nothing.
+	if (!mac && (await e.run("systemctl", ["--user", "show-environment"], {})).code !== 0) {
+		e.err("This computer has no systemd user session, so nothing can start bots at login. Run it yourself: bots up   (to keep it going after you close the terminal: nohup bots up > ~/bots.log 2>&1 &)");
+		return NO_SUPERVISOR;
 	}
 	const program = programOf(e.copy, e.node);
 	const env = agentEnv(e);

@@ -248,6 +248,26 @@ test("case a: a message queued during the check counts as work too, the same as 
 	}
 });
 
+test("with no model answering, neither the two minutes nor waiting messages hold up the change that fixes it; a run does, and so does an update not yet settled", async () => {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-unsettled-"));
+	const r = await rig({ personas: { ops: "---\ndescription: Ops.\nbots:\n  budget: 20\n---\nYou answer briefly.\n" }, hooks: { copy: { kind: "installed", root, tag: "v1.0.0", dir: root } } });
+	try {
+		const body = stage(r);
+		r.rt.model = "no model configured";
+		r.rt.queue.push("ops", "alex", r.clock.t);
+		assert.equal((await r.get()).body.edit.restart.can, true, "the page offers Apply at once");
+		fs.writeFileSync(path.join(root, "update-pending"), "from=v0.9.0\nto=v1.0.0\nattempts=1\n");
+		assert.match((await restart(r, body)).body.error, /started a moment ago/, "a restart now would count against the update");
+		fs.rmSync(path.join(root, "update-pending"));
+		r.rt.jobs.running.set("ops/nightly", { stop() {}, done: Promise.resolve() });
+		assert.match((await restart(r, body)).body.error, /the script ops\/nightly is running/);
+		r.rt.jobs.running.clear();
+		assert.equal((await restart(r, body)).status, 202);
+	} finally {
+		await r.close();
+	}
+});
+
 test("case b: a supervisor that could not be asked writes nothing and answers 409, with the candidate still staged", async () => {
 	const r = await rig({ hooks: { supervisor: () => ({ state: "unknown" }) } });
 	try {
@@ -286,10 +306,6 @@ test("refused with 409 and nothing written: too soon, not idle, a job running, t
 		assert.equal(busy.status, 409);
 		assert.match(busy.body.error, /^bots is not idle: ops is waiting to run/);
 		assert.match(busy.body.error, /Restart when it finishes, or stop the run in Activity, under Runs\.$/);
-		// With the model down, work waits for good: the refusal says what to do instead of promising it will finish.
-		r.rt.model = "connection refused";
-		assert.match((await restart(r, body)).body.error, /The model is not answering, so waiting work will not finish by itself\. Stop it in Activity, under Runs, or change bots\.yaml by hand and restart bots\.$/);
-		r.rt.model = true;
 		r.rt.queue.finish("ops");
 		r.rt.queue.forget("ops");
 		r.rt.jobs.running.set("ops/nightly", { stop() {}, done: Promise.resolve() });

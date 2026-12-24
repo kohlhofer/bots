@@ -66,7 +66,7 @@ test("Updates: the newest says so, a refusal shows its sentence, a clone shows h
 
 test("Notifications: a browser that cannot get pushes is told why and how, and offers no button", async (t) => {
 	const s = await shell(t, view());
-	const st = await import("./Settings.tsx");
+	const st = await import("./Push.tsx");
 	assert.equal(typeof st.PushSection, "function");
 	await s.settle();
 	await s.settle();

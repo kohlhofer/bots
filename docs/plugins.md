@@ -22,6 +22,8 @@ A plugin is how bots grows without the core growing: trusted code you install th
 
 `plugins/tasks` is the reference for a feature-sized plugin: it uses every row but apps and models, and it was the core's own code before it moved out, so everything it needed is now API.
 
+A folder may also hold a `plugin.json` with a `title` and an `about` of one or two plain sentences (`{"title": "Moon", "about": "The moon's phase."}`). The Settings page shows them before any of the plugin's code runs. It is read as data: 4 KB at most, no link, and anything else in it is ignored.
+
 ## The life of a plugin
 
 1. **Load.** At start bots imports each folder bots.yaml asks for (`plugins:`, a bundled plugin's key, or a plugin a house keeps on), checks its shape and its `api`, and refuses the start with the reason when one does not load.

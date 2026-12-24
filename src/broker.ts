@@ -8,6 +8,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { CMD } from "./cmd-name.ts";
 import { renderResult, type Connector } from "./mcp.ts";
 import { localDate, localIso } from "./records.ts";
 import { escapeControls } from "./text.ts";
@@ -381,7 +382,7 @@ export class Broker {
 			const g = this.gen(c.name, "secret");
 			const v = ref ? await this.store.getRaw(ref) : await this.store.get(c.name, "secret");
 			this.same(c);
-			if (v === undefined) throw new Error(`${c.name} has no secret: ${cap(this.opts.ownerName)} must run \`node src/cli.ts connection set ${c.name}\``);
+			if (v === undefined) throw new Error(`${c.name} has no secret: ${cap(this.opts.ownerName)} must run \`${CMD} connection set ${c.name}\``);
 			// A change meanwhile (Settings) makes this read old: it is held and used by no one, and the Keychain is asked again.
 			if (this.gen(c.name, "secret") !== g) continue;
 			this.hold(c.name, { secret: v });
@@ -435,7 +436,7 @@ export class Broker {
 		if (a.token_auth === "none") form.set("client_id", a.client_id);
 		else {
 			const secret = await this.slot(c, "client_secret", true);
-			if (secret === undefined) throw Object.assign(new Error(`${c.name} has no client_secret: ${cap(this.opts.ownerName)} must run \`node src/cli.ts connection set ${c.name} client_secret\``), { reason: "client_secret" });
+			if (secret === undefined) throw Object.assign(new Error(`${c.name} has no client_secret: ${cap(this.opts.ownerName)} must run \`${CMD} connection set ${c.name} client_secret\``), { reason: "client_secret" });
 			if (a.token_auth === "basic") headers.authorization = `Basic ${enc(`${encodeURIComponent(a.client_id)}:${encodeURIComponent(secret)}`)}`;
 			else {
 				form.set("client_id", a.client_id);

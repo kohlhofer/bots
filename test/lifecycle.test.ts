@@ -1,5 +1,6 @@
 // Timeouts, the model probe gate and transcripts, on the faux provider.
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { fauxAssistantMessage, fauxText, fauxToolCall, type FauxResponseFactory } from "@earendil-works/pi-ai";
@@ -134,7 +135,7 @@ test("each model outage tells alex once, with why; before the first probe the st
 	assert.equal(status(rt).model_error, "502");
 });
 
-test("the no-model notice stays single across a restart, and adding a block then gives one model-up notice", async () => {
+test("the no-model notice stays single across a restart, and adding a block then settles it, with no word of a model that answers again", async () => {
 	const house = makeHouse({ example: persona("Example.") });
 	const { NO_MODEL } = await import("../src/model.ts");
 	const none = () => delivered(house, "alex").filter((m) => /^No model is configured/.test(m.body));
@@ -147,14 +148,15 @@ test("the no-model notice stays single across a restart, and adding a block then
 		assert.equal(none().length, 1, `still one notice after start ${start + 1}`);
 	}
 	assert.equal(upNotices().length, 0);
-	// The block is added and bots restarts: the model answers, and the outage ends with one notice.
+	// The block is added and bots restarts: the model answers, and the notice that asked for one leaves the inbox.
 	const { rt } = await openRuntime(house, [], { probe: async () => undefined });
 	rt.start();
 	await until(() => rt.model === true, 5000, "the probe");
 	await rt.probeNow();
 	await rt.close();
-	assert.equal(upNotices().length, 1);
-	assert.equal(none().length, 1);
+	assert.equal(upNotices().length, 0);
+	assert.deepEqual(fs.readdirSync(house.inbox("alex")).filter((f) => f.startsWith("model-")), []);
+	assert.equal(none().length, 1, "kept in done/");
 });
 
 test("with no model configured the house starts and runs wait, with one notice of its own", async () => {

@@ -44,6 +44,8 @@ export type ModelHealthEnv = {
 	log: (line: string) => void;
 	now: () => number;
 	notice: (text: string, id: string) => void;
+	/** Takes a notice that no longer holds out of the owner's inbox; whether that notice was ever sent. */
+	settled: (id: string) => boolean;
 	name: (id: string) => string;
 	emit: (type: string, persona: string | null, run: string | null, data: unknown) => void;
 	kick: () => void;
@@ -269,7 +271,8 @@ export class ModelHealth {
 			else this.env.notice(`The model is unreachable: ${escapeControls(this.state)}. Runs wait until it answers again.`, `model-down-${this.outage}`);
 		} else if (this.state === true && was !== true && this.outage && !this.outageRefusal) {
 			// Also on the first probe after a start: the model came back while bots was down, and that outage's notice still waits for this one.
-			this.env.notice("The model answers again; runs start again.", `model-up-${this.outage}`);
+			// A house's first model is not one that came back: the notice that asked for it is done, and there is nothing more to say.
+			if (!this.env.settled(`model-none-${this.outage}`)) this.env.notice("The model answers again; runs start again.", `model-up-${this.outage}`);
 			this.outage = undefined;
 			this.saveOutage(undefined);
 		}

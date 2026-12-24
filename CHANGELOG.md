@@ -2,6 +2,17 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.24
+
+- A new house starts with one question on Home: how should your bots think? Pick your ChatGPT plan, Claude, a model on this computer or another service, and the right form opens. One button saves the model and restarts bots.
+- Writing to a bot before choosing a model no longer locks you out. The waiting message used to switch Apply off, and the model could then only be added by hand. Now the change goes through and the message is answered after the restart. The same holds when a model stops answering, and the two-minute wait after a start is gone in that case.
+- With a model in place, Home offers the first steps: have `admin` ask what you want help with and propose a bot, say hello to `example`, or look at the plugins.
+- Settings, Plugins shows what each plugin that comes with bots is for, with a Turn on button. There is no more looking inside or typing a name for those. Folders you add yourself keep both steps. The model providers moved to the bottom.
+- `bots model` shows the model, `bots model set` chooses one, `bots model list` prints what a provider has and `bots model key` saves a key without showing it ([Model](docs/model.md#from-a-terminal)). `bots help` lists every command.
+- An agent such as Claude Code can set bots up for you. The README has the line to paste, and [Setup by an Agent](docs/agent-setup.md) is the page it follows.
+- On Linux without systemd the installer ends well and says how to start bots. `bots open` no longer claims it opened a browser where there is none: it prints the link, and the `ssh` line for a computer you reach over SSH.
+- For plugin authors: a `plugin.json` with a `title` and an `about` is what the Settings page shows before your code runs ([Plugins](docs/plugins.md)).
+
 ## 0.7.23
 
 - The bots are redrawn so you can tell them apart at the size they are shown, and they are bigger everywhere. Each fills its space and has large eyes, there are new bodies, ears, feelers, glasses and one-eyed bots, and two bots of the same colour differ in tone. Most of your bots will look different from before.

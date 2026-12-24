@@ -1,13 +1,14 @@
 // `node src/cli.ts connection list | set <name> [slot] | delete <name> [slot]`: the owner's side of connections. Secrets are
 // entered here (from a terminal with echo off, or piped with `< file`) or on the Settings page from a browser on the
 // computer bots runs on (src/web-connections.ts); never from a persona. `list` shows whether each slot is set, never a value.
+import { CMD } from "./cmd-name.ts";
 import { CONNECTIONS_FILE, ownItemSentence, readConnections, slotsOf, type Connection, type Slot } from "./connections.ts";
 import type { SecretStore } from "./keychain.ts";
 import { host } from "./platform.ts";
 import { secretStore } from "./secret-file.ts";
 import { escapeControls } from "./text.ts";
 
-const USAGE = "usage: cli.ts connection list | set <name> [slot] | delete <name> [slot]   (slots: secret, client_secret, refresh_token)";
+const USAGE = `usage: ${CMD} connection list | set <name> [slot] | delete <name> [slot]   (slots: secret, client_secret, refresh_token)`;
 const SLOT_NAMES: Slot[] = ["secret", "client_secret", "refresh_token"];
 
 export type ConnectionDeps = { file?: string; store?: SecretStore; out?: (line: string) => void; err?: (line: string) => void; read?: (prompt: string) => Promise<string> };

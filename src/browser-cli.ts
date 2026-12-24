@@ -1,6 +1,7 @@
 // `node src/cli.ts browser setup`: checks what the browser needs on this Mac, pulls the pinned image, and runs a smoke test
 // with a real container. Prints each step; exit 1 at the first thing that is wrong, with the sentence that says what to do.
 import { spawn } from "node:child_process";
+import { CMD } from "./cmd-name.ts";
 import { Browsers, IMAGE, SENTENCES, SmokeUnsafe, type BrowsersOptions } from "./browser.ts";
 import { loadOwner } from "./owner.ts";
 import { ensureTools } from "./ws-tools.ts";
@@ -9,7 +10,7 @@ const PULL_MS = 15 * 60_000;
 
 export async function browserCommand(houseDir: string, args: string[], opts: Partial<BrowsersOptions> = {}): Promise<number> {
 	if (args[0] !== "setup" || args.length > 1) {
-		console.error("usage: cli.ts browser setup");
+		console.error(`usage: ${CMD} browser setup`);
 		return 2;
 	}
 	const b = new Browsers({ root: houseDir, owner: loadOwner(houseDir), log: () => {}, ...opts });

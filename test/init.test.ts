@@ -145,7 +145,7 @@ for (const [what, args, re] of [
 		const r = await init([target, ...args], { home: path.join(root, "home") });
 		assert.equal(r.code, 64);
 		assert.match(r.err, re);
-		assert.match(r.err, /usage: cli\.ts init/);
+		assert.match(r.err, /usage: node src\/cli\.ts init/);
 		assert.ok(!fs.existsSync(target));
 		assert.deepEqual(fs.readdirSync(root).filter((n) => n !== "home"), []);
 	});
@@ -287,7 +287,7 @@ test("--help and -h print the usage and exit 0 and make nothing", async () => {
 		const target = path.join(root, "house");
 		const r = await init([target, flag], { home: path.join(root, "home") });
 		assert.equal(r.code, 0, r.err);
-		assert.match(r.out, /^usage: cli\.ts init/);
+		assert.match(r.out, /^usage: node src\/cli\.ts init/);
 		assert.equal(r.err, "");
 		assert.ok(!fs.existsSync(target) && !fs.existsSync(path.join(root, "home", ".config")));
 	}

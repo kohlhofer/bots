@@ -5,6 +5,7 @@
 // is valid), 64 for usage. `--no-probe` asks nothing. It starts nothing.
 import fs from "node:fs";
 import path from "node:path";
+import { CMD } from "./cmd-name.ts";
 import { budgetFor } from "./budget.ts";
 import { loadConfig } from "./config.ts";
 import { probeModel, probeSaid, readModelKey, resolveModel } from "./model.ts";
@@ -14,11 +15,11 @@ const LISTED = 20;
 export async function configCommand(houseDir: string, args: string[], env: NodeJS.ProcessEnv = process.env, out: (line: string) => void = console.log, err: (line: string) => void = console.error): Promise<number> {
 	const probe = !args.includes("--no-probe");
 	if (args[0] !== "check" || args.slice(1).some((a) => a !== "--no-probe") || args.length > 2) {
-		err("usage: cli.ts config check [--no-probe]");
+		err(`usage: ${CMD} config check [--no-probe]`);
 		return 64;
 	}
 	if (!fs.existsSync(houseDir)) {
-		err(`house ${houseDir} not found: create it with node src/cli.ts init ${houseDir}`);
+		err(`house ${houseDir} not found: create it with ${CMD} init ${houseDir}`);
 		return 1;
 	}
 	try {
@@ -67,7 +68,7 @@ export async function configCommand(houseDir: string, args: string[], env: NodeJ
 		);
 		if (choice.warn) err(`WARN ${choice.warn}`);
 		// A key the core does not read is a plugin's (voice:, for one): its plugin checks it, and loading plugins runs their code, which this command does not.
-		for (const key of Object.keys(config.extra ?? {})) out(`${key}: a plugin's key, not checked here: node src/cli.ts plugins loads the plugins and checks it`);
+		for (const key of Object.keys(config.extra ?? {})) out(`${key}: a plugin's key, not checked here: ${CMD} plugins loads the plugins and checks it`);
 		if (found && !found.ok) {
 			const said = probeSaid(found, s.id, s.keyFile && `~/.config/bots/${s.keyFile}`);
 			err(`GET ${found.url}: ${said}`);

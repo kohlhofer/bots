@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import YAML from "yaml";
+import { CMD } from "./cmd-name.ts";
 import { House, split, ulid } from "./house.ts";
 import { ADMIN } from "./persona.ts";
 import { checkSkill, listSkills, logChange, MAX_SKILLS, parseSkill, renderSkill, skillDiff, skillText, writeSkill } from "./skills.ts";
@@ -14,7 +15,7 @@ import { escapeControls, HIDDEN } from "./text.ts";
 const SKILL_FILE = "SKILL.md";
 /** The spec's folders for bundled files; beside a SKILL.md given by path, they mean it is not a text-only skill. */
 const BUNDLED = ["scripts", "references", "assets"];
-const USAGE = "usage: cli.ts skill import <persona> <path> [--name x] [--summary y] [--replace]";
+const USAGE = `usage: ${CMD} skill import <persona> <path> [--name x] [--summary y] [--replace]`;
 
 export type ImportOptions = { name?: string; summary?: string; replace?: boolean };
 export type ImportResult = {
