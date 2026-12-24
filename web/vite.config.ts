@@ -12,7 +12,8 @@ export default defineConfig({
 	logLevel: "warn",
 	// The page's tests: the real controller and the React page on jsdom, with a fake fetch (test/page.ts).
 	// A plugin's page imports the SDK by its URL; in the tests that URL is the static file itself (web/public/sdk-v1.js).
-	test: { environment: "jsdom", include: ["**/*.test.tsx", "**/*.test.ts"], root: here("."), restoreMocks: true, alias: { "/ui/app/sdk-v1.js": here("public/sdk-v1.js") } },
+	// The time limit is there to catch a hang: a test that takes 0.5 s here takes 4 s and more on GitHub's macOS runners.
+	test: { environment: "jsdom", testTimeout: 30_000, hookTimeout: 30_000, include: ["**/*.test.tsx", "**/*.test.ts"], root: here("."), restoreMocks: true, alias: { "/ui/app/sdk-v1.js": here("public/sdk-v1.js") } },
 	build: {
 		outDir: here("../ui/app"),
 		emptyOutDir: true,
