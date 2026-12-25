@@ -2,9 +2,9 @@
 
 bots prunes very little. A house is a folder of files, and most of what grows is read again later: by recall, by the weekly review, by the checks a browser step makes, or by a rule that looks back a few days. This page lists every store, what reads it, what is safe to delete by hand and what is not.
 
-There is no retention setting. The only sweeps are the ones named at the bottom, the session store's among them. Sizes are what one house showed after 16 days with 12 personas; they are a rough guide, not a limit.
+The one retention setting is bots.yaml's `session_keep_days` ([The session store](#the-session-store)). The only sweeps are the ones named at the bottom, the session store's among them. Sizes are what one house showed after 16 days with 12 personas; they are a rough guide, not a limit.
 
-Stop bots before you delete anything by hand, and keep a copy of what you remove.
+Stop bots before you delete anything by hand, and keep a copy of what you remove (`bots backup` copies the whole house, [Backup and restore](running.md#backup-and-restore)).
 
 A state file that does not parse (`runs/spend.json`, a goal, a limit card, an approval card, a run record, a worker request) is never read as empty and overwritten: bots moves it aside to `<name>.corrupt-<time>` beside it, logs a WARN in the log of the house it is in and gives that house's owner one notice naming the new name. What it held is not shown until it is put back by hand; delete the `.corrupt-` file once you have looked at it.
 
@@ -25,8 +25,12 @@ A state file that does not parse (`runs/spend.json`, a goal, a limit card, an ap
 | `runs/grants/<date>.jsonl` | the uses from before the decision log held them: Activity's Allowed (14 days), the hourly cap and the uses today; no longer written | those uses in Activity | new | Yes, files older than 14 days. |
 | `runs/connections/<date>.jsonl` | the Apps page reads the newest 14 date files, the last 256 KB of each | the audit trail; what the page shows does not change past the newest 14 | 76 KB | Yes, files past the newest 14. |
 | `runs/spend.json` | the spend caps at every start and every call ([Spend caps](model.md#spend-caps)) | today's and this month's counts start from zero, so the caps allow a full day and month again | one line per day and persona, cut to the last 62 days by bots | Not advised while a cap is set. |
+| `runs/schedule-state.json` | the schedule pass at each start and after a sleep | a start looks 10 minutes back for schedules, once, and the list of missed ones is empty | small; missed fires are kept a week | Yes. |
+| `runs/retried.json` | every finalizer and dispatch | a message put back for another try is taken for handled, or gets one more | small; a week is kept | Not advised. |
+| `runs/update-check.json` | the weekly look for a newer release, and its notice | the look asks GitHub again at the next start | under 200 bytes | Yes. |
 | `runs/opencode-orphans.done` | each start, to skip the opencode-era scan of every run record | the next start scans every record once and writes it again | under 100 bytes | Yes, at the cost of one slow start. |
 | `runs/tasks/*.json` | the sweep, the daily `task_create` count, `task_list`, `GET /api/plugins/tasks/tasks` | the Board and `task_list` | 16 KB | Not advised. |
+| `runs/telegram/state.json` | the [Telegram](telegram.md) plugin, at each start | the pairing, how far messages were read and what waits to be sent: pair again | a few KB, its lists cut to the newest 200 to 500 | Use Unpair or Turn off on its tab instead. |
 | `runs/menu-order/order.json` | the shared order of the bots and the sidebar links | both menus go back to their usual order | two short lists of ids | Yes, to reset the order. |
 | `runs/jobs/*.json` | `fire()` looks at a claim only for fires due within 10 minutes, and `recover()` reads claims without a result | nothing, for a finished claim | none yet | A finished claim (one with a `result`) older than a day, yes. Never one without a result. A job every minute leaves 1,440 files a day. |
 | `runs/builds/<id>.log` | the build transcript in the UI | the old transcript shows only the outcome | 10 MB for 8 builds | Yes, the log of a build that is done or failed. |
@@ -53,7 +57,7 @@ bots removes these on its own, each time it starts, and logs every file:
 - Receipts in `runs/receipts/`: 14 days after the change ([Learning](learning.md#receipts)); one log line for the count.
 - `/tmp/bb-*` (a browser's socket folder) older than 24 hours, `/tmp/bs-*` (a container shell's) older than 60 minutes, and the sandbox's `srt-*.json` settings files with no marker, older than 60 minutes.
 - `personas/<id>/memory.history/` is cut to the newest 8, or to what is under 14 days old.
-- Sessions in `runs/pi-bots.sqlite` past 90 days (below).
+- Sessions in `runs/pi-bots.sqlite` past `session_keep_days` (90 days; below).
 
 And while it runs: `work/results/<persona>/` loses its files over 7 days old each time a result of that persona is cut ([Long results](house.md#long-results)).
 
@@ -61,7 +65,11 @@ The log is the one store bots trims while it runs (`src/log.ts`). When its stdou
 
 ## The session store
 
-Each start, before the runs begin, bots deletes from `runs/pi-bots.sqlite` the sessions that ended more than 90 days ago (`SESSION_KEEP_DAYS` in `src/session-prune.ts`; there is no setting): a persona's archived sessions (New session, a broken session started over, the upgrade, a deleted persona) by the time they ended, and a worker's conversation by the time its run started, once that run is reported. A session goes whole: its entries, tasks, submissions, its documents and their revisions, and any conversation under it. No model is called. A persona's current session is never pruned, however old; nor is a session a pending continue card or an open goal names, or one with a task that has not ended or a submission still queued. An upkeep left on an archived session does not keep it: only the current session's upkeep ever runs. The pruned sessions leave the index, so the persona's session list no longer shows them.
+Each start, before the runs begin, bots deletes from `runs/pi-bots.sqlite` the sessions that ended more than `session_keep_days` ago (bots.yaml, default 90, at least 30; Settings, Limits, "Days to keep ended conversations"): a persona's archived sessions (New session, a broken session started over, the upgrade, a deleted persona) by the time they ended, and a worker's conversation by the time its run started, once that run is reported. A session goes whole: its entries, tasks, submissions, its documents and their revisions, and any conversation under it. No model is called. A persona's current session is never pruned, however old; nor is a session a pending continue card or an open goal names, or one with a task that has not ended or a submission still queued. An upkeep left on an archived session does not keep it: only the current session's upkeep ever runs. The pruned sessions leave the index, so the persona's session list no longer shows them.
+
+A persona with `session: fresh` keeps one conversation for all its runs though none reads the ones before it, so its conversation is replaced once it is a week old, at the persona's next run (the log's `EVENT session-new`, reason `age`), and the old one is pruned like any other. Nothing about the persona's runs changes, and the chat shows no divider for it.
+
+A continuous session is not replaced, so what is behind its compactions is cut instead: at each start, in runs older than `session_keep_days`, tool results lose what is past their first 2,000 characters and images are dropped. Pi Durable builds a context from the newest compaction on, so no run reads those entries again; recall reads less of a result than is kept and finds the same; only the run's page shows the cut, and says so. What the bot and the model said, the calls and their arguments stay. A session with work that did not end is left alone.
 
 Before a session's rows go, the text recall reads of each of its runs (the input line that says what woke it, the answers, the tool calls and results, cut as recall cuts them, no thinking; [Learning](learning.md)) is appended to `runs/transcripts/<date>.jsonl` and synced to disk. Recall reads those files at its first search, so a pruned run is still found as before, and the run's page shows that text under a line saying the full transcript was removed. The full transcript (thinking, whole tool results, images, the system prompt) and the compaction markers are gone; a run record's summary and `compactions` stay in `runs/YYYY-MM-DD/`.
 

@@ -41,6 +41,7 @@ import { ConfigError, sessionCompactFor, type Config } from "./config.ts";
 import { providerFor } from "./providers.ts";
 import { ConvDoc, IndexDoc, RunDoc, type ConvInfo, type EndReason, type IndexEntry, type RunState, type Upkeep } from "./docs.ts";
 import { Bus } from "./events.ts";
+import { SLEEP_GAP_MS, SleepClock } from "./clock.ts";
 import { hashText } from "./persona.ts";
 import { readPersonaForEdit } from "./persona-edit.ts";
 import { House, parse, PERSONA, render, ulid, writeConfined, type Message, type Meta } from "./house.ts";
@@ -53,13 +54,13 @@ import { isVoice } from "./voice-ask.ts";
 import { isUiAction, openTitles, pruneSurfaces } from "./surface.ts";
 import { buildPrompt, continuePrompt, isJobOutput, restartNote, compactFocus, memorySection, schedulesSection, steerPrompt, upkeepPrompt } from "./prompt.ts";
 import { contextTokens, savedNotes, sessionNotes } from "./session.ts";
-import { planPrune, pruneStore, SESSION_KEEP_DAYS, type PruneTarget } from "./session-prune.ts";
+import { dropPruned, FRESH_ROTATE_MS, pruneSessions } from "./session-prune.ts";
 import { keptTranscript } from "./transcripts.ts";
 import { archiveMemory, hasArchive, memoryView } from "./memory-archive.ts";
 import type { MemoryChange } from "./memory-log.ts";
 import { goalMark, goalPrompt, goalReply, Goals, isCurrent, isOpen, readGoal } from "./goals.ts";
 import { isBad, isInfra } from "./outcome.ts";
-import { Reviews, firedRecently, isReflectFire, reflectDigest, reflectNeeded, reflectDue, reflectFireId, reflectOutcome, reflectPrompt, writeReflectFire } from "./reflect.ts";
+import { Reviews, isReflectFire, reflectDigest, reflectOutcome, reflectPrompt } from "./reflect.ts";
 import { archivedText, listSkills, logChange, MAX_SKILLS, removeSkill, skillDiff, skillsSection, skillText, unarchive, type SkillChange } from "./skills.ts";
 import { problemsBrief } from "./problems.ts";
 import { importProposal, planImport, type Bundle } from "./persona-share.ts";
@@ -78,7 +79,8 @@ import { entriesBound, httpConnector, Mcp, readMcpConfig, serverNames, serversOf
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { describeAttachment, MAX_INPUT_IMAGES, sweepUploads, VIEWABLE, workFile } from "./attachments.ts";
 import { workImage } from "./images.ts";
-import { alexDue, alexFireId, CATCH_UP_MS, due, fireId, forgetNoticed, loadOwn, noteSkipped, noticeNewSchedules, readSkipped, writeAlexFire, writeFire, type Own } from "./own-schedule.ts";
+import { forgetNoticed, loadOwn, type Own } from "./own-schedule.ts";
+import { Scheduler } from "./scheduler.ts";
 import { keepQueued, noteKind } from "./notes.ts";
 import { saveKind } from "./held-saves.ts";
 import { forgetPersona } from "./persona-forget.ts";
@@ -96,10 +98,12 @@ import { admit, selectBatch } from "./admission.ts";
 import { Holds } from "./holds.ts";
 import { SetupHost } from "./setup-host.ts";
 import { SurfaceHost } from "./surface-host.ts";
-import { ModelHealth, refusalStatus } from "./model-health.ts";
+import { ModelHealth } from "./model-health.ts";
+import { classify } from "./failure.ts";
+import { RetryLater } from "./retry-later.ts";
+import { RunLifecycle, type Active } from "./run-lifecycle.ts";
 import { buildId, buildKey, Queue, workerId, workerKey, type Pending, type Priority, type Trigger } from "./queue.ts";
 import { buildRecord, buildTranscript, openBuild, places, readBuild, readBuilds, realDeps, reportText, runBuild, writeBuild, type Build, type BuildCache, type BuildDeps } from "./build.ts";
-export { refusalStatus };
 import { type Budget, budgetFor, compactionFor, LEGACY_BUDGET } from "./budget.ts";
 import { buildModel, modelApiKey, modelRef, modelKey, modelView, probeModel, THINKING_LEVEL, type ModelChoice, type ModelSettings, type ProbeResult } from "./model.ts";
 import { checkView } from "./settings.ts";
@@ -120,10 +124,10 @@ import { RUNS_ON_LABEL } from "./runs-on.ts";
 import { BrowserCards } from "./browser-card.ts";
 import { findRecord, folder as workerFolder, folderFiles, readRequest, readRequests, removeRequest, REPORT_BYTES, reportBody, workerPrompt } from "./worker.ts";
 import { processLog } from "./log.ts";
-import { CONTEXT_FULL, CONTEXT_PARTIAL, REPORTED, pluginRuns, reportedFailure, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, readRecord as readRunRecord, recordDate, recordPath, givenUpRecord, senderTail, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
+import { CONTEXT_FULL, CONTEXT_PARTIAL, REPORTED, pluginRuns, reportedFailure, clearedIn, contextStopped, cutResults, days, failureNotice, interruptOrphansOnce, keptWork, lastText, patchRecord, readRecord as readRunRecord, recordDate, recordPath, givenUpRecord, localDate, localIso, readDay, runEntries, runningRecord, settle, summarize, toolCalls, writeRecord, type RunRecord } from "./records.ts";
 import { compactionMarker, toTranscript, type TxMessage } from "./transcript.ts";
 import { botsExtension, reservedNames } from "./tools/index.ts";
-import { claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginNotices, pluginProblem, pluginSpecs, readBundledHeaders, startRefusal, unloadedRefusal, type Installed, type PluginLoad } from "./plugin.ts";
+import { claimable, claimRefusal, installPlugins, loadPlugins, pluginEnv, pluginNotices, pluginProblem, pluginSecretName, pluginSpecs, readBundledHeaders, startRefusal, unloadedRefusal, type Installed, type PluginLoad } from "./plugin.ts";
 import type { PluginPersonaState, PluginWaiting, ServiceEnv } from "./plugin-api.ts";
 import { clearPluginPaths, setPluginPaths, shellPathProblem, within } from "./shell-box.ts";
 import { Houses } from "./plugin-house.ts";
@@ -161,6 +165,8 @@ export type RuntimeOptions = {
 	finalizeBackoffMs?: number;
 	/** How long an aborted run (past its deadline, or stopped) may take to end before bots gives up on it and frees its slot. Default 2 minutes. */
 	abortGraceMs?: number;
+	/** A gap between two watchdog ticks this long is the computer asleep (src/clock.ts): deadlines move on by it. Default 30 s; a test that moves its own clock over a deadline gives Infinity. */
+	sleepGapMs?: number;
 	/** How long Stop waits for the abort to return before it answers that the run is stopping. Default 5000. */
 	stopWaitMs?: number;
 	/** The plugins to install, already imported (src/plugin.ts loadPlugins). Absent: loaded from bots.yaml's `plugins:`. A test gives its own. */
@@ -191,22 +197,16 @@ const START_HOLD_MS = 60_000;
 const START_HOLD_MAX_MS = 30 * 60_000;
 /** Starts of one key that threw in a row before the owner is told, once for that streak. */
 const START_FAILS_NOTICE = 3;
-/** An aborted run that has not ended this long after its abort (a tool that ignores its AbortSignal) is given up on: its slot is freed. */
-const ABORT_GRACE_MS = 2 * 60_000;
-/** A second Stop on a run aborted at least this long ago gives up on it at once; sooner, it is still being stopped. */
-const STOP_AGAIN_MS = 10_000;
 /** Takes of one build that threw before it is given up for this process. */
 const BUILD_TAKES = 3;
 
-/** Outcomes that may mean the session itself is broken (a context the model chokes on); two in a row start it over. */
-const BROKEN = ["model_error", "faulted", "restart_limit"];
+/** Runs in a row whose failure was the conversation's (src/failure.ts: a context the model chokes on) that start it over. */
 const BROKEN_RUNS = 2;
 
 /** `settled`: the submission settled; the deadline no longer applies (an upkeep's compaction may outlast it). `abortedAt`/`abortWhy`: when and why its abort went through. */
 /** One model a run can use: what Pi Durable keeps in its conversation, the thinking level asked for, and where its context stops and compacts. */
-type RunModel = { name: string; ref: ModelRef; thinking: ModelThinkingLevel; budget: Budget; compactAt: number; settings?: ModelSettings };
+type RunModel = { name: string; ref: ModelRef; thinking: ModelThinkingLevel; /** Of a run the owner's message started, when it differs. */ chatThinking?: ModelThinkingLevel; budget: Budget; compactAt: number; settings?: ModelSettings };
 
-type Active = { conv: Conversation; run: RunState; timeoutMs: number; key?: string; /** The name of the model it runs on. */ model?: string; tries?: number; watchFails?: number; retryAt?: number; finalizing?: boolean; settled?: boolean; abortedAt?: number; abortWhy?: "timedOut" | "stopped" };
 
 /** A compaction as a run record lists it. */
 type CompactionNote = { entry: number; reason: string; at: string | null; summary: string };
@@ -404,10 +404,8 @@ export class Runtime {
 	private tools: ReturnType<typeof botsExtension>;
 	private timer?: NodeJS.Timeout;
 	private watchdog?: NodeJS.Timeout;
-	/** Runs the watchdog is aborting, so a slow abort does not stall the next tick. */
-	private aborting = new Set<string>();
-	/** Runs the watchdog already aborted: never aborted twice, never the next run by mistake. */
-	private aborted = new Set<string>();
+	/** Every run from its commit to its end (src/run-lifecycle.ts). */
+	private readonly life: RunLifecycle;
 	/** Keys whose start threw before its commit, and until when they wait. */
 	private held = new Map<string, number>();
 	/** Keys whose start threw, in a row: how many times, the errors whose stack was logged, and the streak's notice id. Cleared when a start commits. */
@@ -450,11 +448,17 @@ export class Runtime {
 	private noticedErrors = new Map<string, string>();
 	/** Each persona's load warnings as last logged, so a file that loads the same logs them once. */
 	private loggedWarnings = new Map<string, string>();
+	/** Messages of a run the model's server failed, back in the inbox for one more try (src/retry-later.ts). */
+	private readonly retries: RetryLater;
+	/** The schedule pass (src/scheduler.ts). */
+	private readonly schedules: Scheduler;
 	/** Each persona's schedule.json as the last pass read it. */
-	own = new Map<string, Own>();
-	private scheduleChecked: number;
-	/** Personas whose last schedule pass failed, with the start of the window they still owe. */
-	private scheduleRetry = new Map<string, number>();
+	get own(): Map<string, Own> {
+		return this.schedules.own;
+	}
+	missedSchedules(id: string) {
+		return this.schedules.missed(id, this.now());
+	}
 	/** The weekly review's steps that need no model, and the owner's weekly notice (src/reflect.ts). */
 	private readonly reviews: Reviews;
 	/** The Setup and Settings pages' envs (src/setup-host.ts). */
@@ -473,12 +477,12 @@ export class Runtime {
 		this.opts = opts;
 		this.host = opts.host ?? thisHost();
 		const settings = opts.modelChoice?.settings;
-		this.defaultModel = { name: settings?.name ?? "default", ref: opts.model, thinking: settings?.thinking ?? THINKING_LEVEL, budget: settings ? budgetFor(settings.contextWindow, settings.maxTokens) : LEGACY_BUDGET, compactAt: opts.config.sessionCompactTokens, ...(settings ? { settings } : {}) };
+		this.defaultModel = { name: settings?.name ?? "default", ref: opts.model, thinking: settings?.thinking ?? THINKING_LEVEL, ...(settings?.chatThinking ? { chatThinking: settings.chatThinking } : {}), budget: settings ? budgetFor(settings.contextWindow, settings.maxTokens) : LEGACY_BUDGET, compactAt: opts.config.sessionCompactTokens, ...(settings ? { settings } : {}) };
 		this.runModels = new Map([[this.defaultModel.name, this.defaultModel]]);
 		// The other entries run only beside a real default: a test's faux model has no settings, and its personas all run on it.
 		if (settings)
 			for (const m of opts.config.models)
-				if (m.name !== settings.name) this.runModels.set(m.name, { name: m.name, ref: modelRef(m), thinking: m.thinking, budget: budgetFor(m.contextWindow, m.maxTokens), compactAt: sessionCompactFor(opts.config, m), settings: m });
+				if (m.name !== settings.name) this.runModels.set(m.name, { name: m.name, ref: modelRef(m), thinking: m.thinking, ...(m.chatThinking ? { chatThinking: m.chatThinking } : {}), budget: budgetFor(m.contextWindow, m.maxTokens), compactAt: sessionCompactFor(opts.config, m), settings: m });
 		this.config = opts.config;
 		this.house = new House(opts.config.house, opts.config.owner);
 		this.queue = new Queue(opts.config.concurrency);
@@ -548,7 +552,6 @@ export class Runtime {
 		this.spend = new Spend(spendFile(this.house), this.now, this.log);
 		this.models = meterModels(opts.models, (use, who) => this.charge(use, who));
 		this.sha = opts.sha !== undefined ? opts.sha : headSha(path.resolve(import.meta.dirname, ".."));
-		this.scheduleChecked = this.startedAt - CATCH_UP_MS;
 		this.recall = new Recall(this.house, this.now);
 		// A job of a persona whose shell works in a container runs there (src/jobs.ts): with its shell's limits and secrets, never its connections.
 		this.jobs = new Jobs(this.house, this.log, this.now, (text, id, about) => this.notice(text, id, about), (persona, job) => this.scriptCards.jobAddedAt().get(`${persona}/${job}`), (p, script, ms, signal) => {
@@ -556,6 +559,21 @@ export class Runtime {
 			const cmd = boxedCommand(script);
 			return jobPlace(p) === "workspace" ? this.workspaces.run(this.house, p.id, spec, cmd, ms, signal) : this.boxes.run(this.house, p.id, spec, cmd, ms, signal);
 		});
+		this.retries = new RetryLater(this.house, this.log);
+		this.schedules = new Scheduler(
+			{
+				house: this.house,
+				log: this.log,
+				notice: (text, id, about) => this.notice(text, id, about),
+				emit: (type, persona, run, data) => this.bus.emitBots(type, persona, run, data),
+				personas: () => this.personas.personas,
+				reflectAt: this.config.reflectAt,
+				holds: this.holds,
+				jobs: this.jobs,
+				reviews: this.reviews,
+			},
+			this.startedAt,
+		);
 		this.goals = new Goals({
 			house: this.house,
 			log: this.log,
@@ -585,6 +603,39 @@ export class Runtime {
 				const running = [...this.active.values()].find((a) => a.run.key === key && a.run.goal?.id === goal);
 				if (running) await this.stopRun(running.run.runId);
 			},
+		});
+		this.life = new RunLifecycle({
+			house: this.house,
+			log: this.log,
+			now: this.now,
+			active: this.active,
+			harness: () => this.harness,
+			closing: () => this.closing,
+			sleep: new SleepClock(opts.sleepGapMs ?? Math.max(SLEEP_GAP_MS, 3 * (opts.watchdogMs ?? 1000))),
+			opts,
+			queue: this.queue,
+			kick: () => this.kick(),
+			probeNow: () => this.probeNow(),
+			started: (key, run) => {
+				this.busy.delete(key);
+				this.startFails.delete(key);
+				const model = this.modelOf(run.worker?.parent ?? (buildId(key) !== undefined ? undefined : key)).name;
+				const modelKey = this.modelKeyNow(model);
+				this.health.keyUsed(modelKey);
+				return { model, ...(modelKey !== undefined ? { key: modelKey } : {}) };
+			},
+			finalize: (key, a, sub) => this.finalize(key, a, sub),
+			browsers: { close: (run) => this.browsers.close(run) },
+			boxes: { endRun: (run) => this.boxes.endRun(run) },
+			tools: () => this.tools,
+			goals: this.goals,
+			houses: () => this.houses,
+			retries: this.retries,
+			bus: this.bus,
+			notice: (text, id, about) => this.notice(text, id, about),
+			deliverReport: (rec, report) => this.deliverReport(rec, report),
+			answeredTitle: (key, run) => this.answeredTitle(key, run),
+			ownerHeld: (key) => this.ownerHeld(key),
 		});
 		// A build's coding agent and checks run in a throwaway container when the container system is ready (src/build-box.ts).
 		const box: BuildBox = {
@@ -738,6 +789,7 @@ export class Runtime {
 			host: this.host,
 			notHere: (tool) => this.notHere(tool),
 			buildPassedOver: (b) => this.buildPassedOver(b),
+			isOver: (run) => this.life.isGivenUp(run),
 			...(opts.cardWaitMs !== undefined ? { cardWaitMs: opts.cardWaitMs } : {}),
 			gate: this.gate,
 			plugins: this.plugins,
@@ -827,7 +879,7 @@ export class Runtime {
 		registry.install(this.mcp.extension());
 		this.registry = registry;
 		// Sessions past the retention window go before the store is opened for the runs: no Harness may hold it while rows are deleted.
-		await this.pruneSessions(path.join(runs, "pi-bots.sqlite"));
+		await pruneSessions(path.join(runs, "pi-bots.sqlite"), { house: this.house, models: this.models, days: this.config.sessionKeepDays, now: () => this.now(), log: this.log });
 		this.harness = await Harness.open(
 			await openNodeSqliteStorage(path.join(runs, "pi-bots.sqlite")),
 			{
@@ -881,19 +933,14 @@ export class Runtime {
 		if (n) this.log(`EVENT interrupted ${n} opencode-era running records`);
 		this.applyPersonas();
 		this.noticePlugins();
-		await this.dropPruned();
+		await dropPruned(this.harness, this.log);
 		await this.migrate();
 		this.jobs.recover();
 		this.holds.refreshPaused();
 		this.holds.retell();
 		if (this.spend.quarantined) this.notice(spendLostNotice(), `corrupt-${hashText(this.spend.quarantined)}`);
 		await this.recover();
-		// A deadline that passed while the runtime was down, or a Stop cut off between its mark and its abort: abort the
-		// run before it can take another turn.
-		for (const [key, a] of this.active) {
-			if (a.run.stopped) await this.abortRun(key, a, "stopped");
-			else if (a.run.deadline <= this.now()) await this.abortRun(key, a, "timedOut");
-		}
+		await this.life.abortOverdue();
 		// After a reboot the container system may be stopped: started here when a persona needs it, before the reaps list containers.
 		if (this.needsContainers()) await this.startContainers();
 		// Containers a killed process left, before any run can start a new one.
@@ -927,48 +974,6 @@ export class Runtime {
 	private refuseMissingPlugins(): void {
 		const why = startRefusal(this.config, this.personas.personas, this.plugins.catalog, CORE_OPT_INS);
 		if (why) throw new ConfigError(why);
-	}
-
-	/**
-	 * Retention (src/session-prune.ts): the sessions that ended more than SESSION_KEEP_DAYS ago are found through a read-only Harness, which
-	 * is closed again, then deleted with SQL, each after its runs' transcripts are kept in runs/transcripts/. Never stops a start.
-	 */
-	private async pruneSessions(file: string): Promise<void> {
-		if (!fs.existsSync(file)) return;
-		try {
-			const ro = await Harness.open(await openNodeSqliteStorage(file), { models: this.models, registry: createRegistry(), readOnly: true }, context);
-			let targets: PruneTarget[];
-			try {
-				targets = await planPrune(ro, this.house, this.now());
-			} finally {
-				await ro.close(context);
-			}
-			if (!targets.length) return;
-			const r = await pruneStore(file, this.house.runsDir(), targets, this.now(), (line) => this.log(line));
-			const mb = (n: number) => (n / 1048576).toFixed(1);
-			if (r.sessions || r.skipped)
-				this.log(
-					`EVENT pruned ${r.sessions} sessions older than ${SESSION_KEEP_DAYS} days: ${r.conversations} conversations, ${r.entries} entries, ${r.tasks} tasks, ${r.submissions} submissions, ${r.documents} documents; ${r.transcripts} run transcripts kept; store ${mb(r.before)} MB to ${mb(r.after)} MB${r.skipped ? `; ${r.skipped} skipped` : ""}${r.left ? `; ${r.left} left for the next start` : ""}`,
-				);
-		} catch (err) {
-			this.log(`WARN sessions not pruned: ${(err as Error).message}`);
-		}
-	}
-
-	/** The index entries of pruned sessions (archived ones and workers whose conversation is gone) leave the index: also those of a prune cut off before this commit. */
-	private async dropPruned(): Promise<void> {
-		const idx = await this.harness.snapshot(IndexDoc, context);
-		if (!idx) return;
-		const gone = new Set<ConversationId>();
-		for (const list of Object.values(idx.personas)) for (const e of list) if (e.archived && !(await this.harness.conversation(e.conv, context))) gone.add(e.conv);
-		for (const conv of Object.values(idx.workers)) if (!(await this.harness.conversation(conv, context))) gone.add(conv);
-		if (!gone.size) return;
-		await this.harness.commit(async (tx) => {
-			const ix = await tx.doc(IndexDoc);
-			for (const [p, list] of Object.entries(ix.personas)) if (list.some((e) => e.archived && gone.has(e.conv))) ix.personas[p] = list.filter((e) => !(e.archived && gone.has(e.conv))).map((e) => ({ ...e }));
-			for (const [w, conv] of Object.entries(ix.workers)) if (gone.has(conv)) delete ix.workers[w];
-		}, context);
-		this.log(`EVENT dropped ${gone.size} pruned sessions from the index`);
 	}
 
 	/**
@@ -1012,32 +1017,20 @@ export class Runtime {
 			// so a kill between them left those undone: each is safe to repeat and is done again here, then the mark.
 			const gone = this.givenUp(run, conv.id);
 			if (gone) {
-				const step = (what: string, fn: () => void) => this.step(run.runId, what, fn);
-				step("moving the handled messages", () => this.moveHandled(run));
-				if (gone.worker) step("delivering the report", () => this.deliverReport(gone, undefined));
-				if (run.goal) step("ending the goal's round", () => this.goals.runOver(run, "failed", "", conv.id));
-				step("the plugins", () => this.houses.runEnded(run.key, run.messages, run.stopped ? "stopped" : "failed"));
-				try {
-					await conv.commit(async (tx) => {
-						const doc = await tx.doc(RunDoc, conv.id);
-						if (doc.current?.runId === run.runId) doc.current.reported = true;
-					}, context);
-					this.log(`EVENT recovered ${run.runId} ${run.key} (given up before; marked reported)`);
-				} catch (e) {
-					this.log(`ERROR marking ${run.runId} reported: ${(e as Error).message}`);
-				}
+				this.life.failedEnd(gone, run, conv.id, run.stopped === true);
+				if (await this.life.markReported(conv, run.runId)) this.log(`EVENT recovered ${run.runId} ${run.key} (given up before; marked reported)`);
 				continue;
 			}
 			const persona = this.personas.personas.get(run.worker?.parent ?? run.key);
 			this.queue.adopt(run.key);
-			const timeoutMs = run.deadline - run.started;
+			const timeoutMs = run.deadline - run.started - (run.slept ?? 0);
 			const model = this.modelOf(persona?.id).name;
 			this.active.set(run.key, { conv, run, timeoutMs, model, key: this.modelKeyNow(model) });
 			writeRecord(this.house.runsDir(), runningRecord(run, this.house.root, conv.id));
-			this.moveHandled(run);
+			this.life.moveHandled(run);
 			if (run.continues) this.finishContinued(run.continues);
 			this.log(`EVENT recovered ${run.runId} ${run.key}${persona ? "" : " (persona gone)"}`);
-			void this.watch(run.key);
+			void this.life.watch(run.key);
 		}
 		// A session upkeep asked for and not done yet runs (again): it is held in ConvDoc until it is.
 		for (const [p, list] of Object.entries(idx?.personas ?? {})) {
@@ -1050,7 +1043,7 @@ export class Runtime {
 	start(): void {
 		// Unref'd: the web server keeps the process alive, and a test that fails before close() still exits.
 		this.timer = setInterval(() => this.kick(), this.opts.sweepMs ?? 2000).unref();
-		this.watchdog = setInterval(() => this.watch1(), this.opts.watchdogMs ?? 1000).unref();
+		this.watchdog = setInterval(() => this.life.tick(), this.opts.watchdogMs ?? 1000).unref();
 		// The MCP servers the personas use, connected in the background; a dispatch waits for its own persona's.
 		void this.mcp.ensure(serversOf([...this.personas.personas.values()].flatMap((p) => p.mcp)));
 		// The search index, built once now; each search brings it up to date with what changed since.
@@ -1150,15 +1143,6 @@ export class Runtime {
 		while (this.ticking) await this.ticking;
 	}
 
-	/** One step of a run's wind-down: a failure is logged against the run, and the steps after it still go. */
-	private step(runId: string, what: string, fn: () => void): void {
-		try {
-			fn();
-		} catch (e) {
-			this.log(`ERROR ${what} for ${runId}: ${(e as Error).message}`);
-		}
-	}
-
 	/** One step of a pass, caught and logged as `ERROR <label> <stack>`: whether it went through. */
 	private async attempt(label: string, f: () => unknown): Promise<boolean> {
 		try {
@@ -1178,7 +1162,7 @@ export class Runtime {
 		const step = (name: string, f: () => unknown) => this.attempt(`tick ${name}`, f);
 		// A sweep cut short may not have reached the pause read; dispatch must not run on a pause list older than the files.
 		if (!(await step("sweep", () => this.sweep()))) await step("sweep-paused", () => this.holds.refreshPaused());
-		await step("retryFinalizers", () => this.retryFinalizers());
+		await step("retryFinalizers", () => this.life.retryFinalizers());
 		await step("reconcile", () => this.reconcile());
 		await this.dispatch();
 	}
@@ -1231,9 +1215,9 @@ export class Runtime {
 		return (TOOL_INFO as Record<string, { label: string } | undefined>)[tool]?.label ?? this.plugins.catalog.get(tool)?.label ?? tool;
 	}
 
-	/** The loaded plugin that adds apps (`apps: true`) and keeps this name for them: its own name, or one that starts with it and a -. */
+	/** The loaded plugin that keeps this app name: one that adds apps (`apps: true`), its own name or one that starts with it and a -; or the name a plugin's `secret: true` is stored under. */
 	appPluginOf(name: string): string | undefined {
-		return this.plugins.active.find((a) => a.plugin.apps === true && (name === a.name || name.startsWith(`${a.name}-`)))?.name;
+		return this.plugins.active.find((a) => (a.plugin.apps === true && (name === a.name || name.startsWith(`${a.name}-`))) || (a.plugin.secret === true && name === pluginSecretName(a.plugin)))?.name;
 	}
 
 	/** The name of an installed plugin's tool that starts with `<server>_`, or undefined: such a server would take the tool's name. */
@@ -1308,7 +1292,7 @@ export class Runtime {
 		}
 		// A schedule pass that fails (a job, a fire that cannot be written) must not stop the inboxes, workers and builds from being read.
 		try {
-			this.schedulePass(this.now());
+			this.schedules.pass(this.now());
 		} catch (err) {
 			this.log(`ERROR schedule pass: ${(err as Error).stack ?? err}`);
 		}
@@ -1386,95 +1370,6 @@ export class Runtime {
 		}
 	}
 
-	/**
-	 * Writes the schedule fires due since the last pass into the inboxes: each persona's own (schedule.json) and the owner's
-	 * (persona.md). A fire whose id is in the inbox or done/ is not written again, and a recurring schedule with an
-	 * unhandled fire waits for it to be handled. At startup the window reaches CATCH_UP_MS back.
-	 */
-	private schedulePass(now: number): void {
-		// The window moves on for everyone but a persona whose own pass failed: that one keeps its start (its fires are
-		// de-duplicated by id, so a retry is safe), never further back than a startup reaches. The others, the jobs and the
-		// reviews must not see a slot twice: a slot they skipped on purpose left no record to stop a second look.
-		const base = Math.max(this.scheduleChecked, now - CATCH_UP_MS);
-		for (const id of this.scheduleRetry.keys()) if (!this.personas.personas.has(id)) this.scheduleRetry.delete(id);
-		const all = new Map<string, Own>();
-		for (const [id, p] of this.personas.personas) {
-			// Never back past the end of an owner's pause: what fell inside it was skipped, and a restart must not write it now.
-			const since = Math.max(this.scheduleRetry.get(id) ?? base, now - CATCH_UP_MS, this.holds.resumedAt(id) ?? -Infinity);
-			const held = this.holds.scheduleHeld(id);
-			const heldWhy = this.isMuted(id) && this.holds.pausedSince(id) === undefined ? "muted" : "paused";
-			// One persona's failure must not drop the others' fires.
-			try {
-				const own = loadOwn(this.house.personaDir(id), now);
-				const fires = due(own, since, now);
-				const alex = alexDue(p.schedule, since, now);
-				const waiting = new Set<string>();
-				let alexWaiting = false;
-				if (alex.length || fires.some((f) => !f.once))
-					for (const m of this.house.scan(id).messages) {
-						if (m.meta.schedule) waiting.add(m.meta.schedule);
-						if (m.meta.id.startsWith(`cron-${id}-`)) alexWaiting = true;
-					}
-				const skipped = fires.some((f) => f.once) ? new Set(readSkipped(this.house.runsDir())[id] ?? []) : new Set<string>();
-				for (const f of fires) {
-					if (this.house.exists(id, fireId(f)) || (!f.once && waiting.has(f.id)) || (f.once && skipped.has(fireId(f)))) continue;
-					// Paused by the owner: the fire is skipped, not saved up for the resume. A one-time entry stays due, so its skip is kept.
-					if (held) {
-						if (f.once) {
-							noteSkipped(this.house.runsDir(), id, fireId(f), fires.filter((x) => x.once).map(fireId));
-							skipped.add(fireId(f));
-						}
-						this.log(`EVENT schedule-skip ${id} ${fireId(f)}: ${heldWhy}`);
-						continue;
-					}
-					const m = writeFire(this.house, id, f);
-					this.log(`EVENT schedule-fire ${id} ${m.id}`);
-				}
-				if (!alexWaiting)
-					for (const a of alex) {
-						if (this.house.exists(id, alexFireId(id, a.due))) continue;
-						if (held) {
-							this.log(`EVENT schedule-skip ${id} ${alexFireId(id, a.due)}: ${heldWhy}`);
-							continue;
-						}
-						const m = writeAlexFire(this.house, id, a.expr, a.due, now);
-						this.log(`EVENT cron-fire ${id} ${m.id}`);
-					}
-				all.set(id, own);
-				this.scheduleRetry.delete(id);
-			} catch (err) {
-				this.scheduleRetry.set(id, since);
-				// Its schedule as last read stays, so the page does not see it vanish and come back.
-				const old = this.own.get(id);
-				if (old) all.set(id, old);
-				this.log(`ERROR schedule ${id}: ${(err as Error).message}`);
-			}
-		}
-		const since = base;
-		// Before the jobs and the reviews: if one of them throws, its slot is lost, not looked at again (a slot skipped on purpose left no record to stop a second look).
-		this.scheduleChecked = now;
-		// A paused persona's jobs are skipped like its schedule fires (docs/runs.md, Pause).
-		this.jobs.pass(this.personas.personas.values(), since, now, { held: (id) => this.holds.scheduleHeld(id), resumed: (id) => this.holds.resumedAt(id) });
-		// The weekly reviews: reflect_at, then each persona 10 minutes after the one before (id order). Outside the rate.
-		const weekly = [...this.personas.personas.values()].filter((p) => p.reflect === "weekly").map((p) => p.id);
-		for (const r of reflectDue(this.config.reflectAt, weekly, since, now)) {
-			if (this.house.exists(r.persona, reflectFireId(r.persona, r.due)) || firedRecently(this.house, r.persona, now)) continue;
-			if (this.holds.scheduleHeld(r.persona) || (this.holds.resumedAt(r.persona) ?? -Infinity) >= r.due) {
-				this.log(`EVENT schedule-skip ${r.persona} ${reflectFireId(r.persona, r.due)}: ${this.isMuted(r.persona) ? "muted" : "paused"}`);
-				continue;
-			}
-			const m = writeReflectFire(this.house, r.persona, r.due, now);
-			this.log(`EVENT reflect-fire ${r.persona} ${m.id}`);
-		}
-		noticeNewSchedules(this.house.runsDir(), all, (text, nid, about) => this.notice(text, nid, about));
-		for (const [id, own] of all) {
-			const old = this.own.get(id);
-			if (!old || old.raw !== own.raw || old.errors.join("\n") !== own.errors.join("\n")) this.bus.emitBots("schedule.changed", id, null, {});
-		}
-		this.own = all;
-		this.reviews.backstop(now);
-	}
-
 	/** Probes the models now (src/model-health.ts); a change kicks the dispatcher. */
 	probeNow(): Promise<void> {
 		return this.health.probeNow();
@@ -1484,84 +1379,6 @@ export class Runtime {
 	private modelKeyNow(name?: string): string | undefined {
 		const s = name === undefined ? this.opts.modelChoice?.settings : this.runModels.get(name)?.settings;
 		return s ? modelApiKey(s, this.opts.env) : undefined;
-	}
-
-	/** Aborts runs past their deadline: marks the RunDoc timedOut first, then aborts without waiting for it. A run still going a grace period after that is given up on. */
-	private watch1(): void {
-		const now = this.now();
-		for (const [key, a] of [...this.active]) {
-			if (!a.settled && !a.finalizing && !this.closing && now >= (a.abortedAt ?? a.run.deadline) + (this.opts.abortGraceMs ?? ABORT_GRACE_MS)) {
-				this.abandon(key, a, a.abortWhy ?? "timedOut");
-				continue;
-			}
-			if (now < a.run.deadline || a.settled || this.aborting.has(key) || this.aborted.has(a.run.runId) || this.closing) continue;
-			this.aborting.add(key);
-			void this.abortRun(key, a, "timedOut").finally(() => this.aborting.delete(key));
-		}
-	}
-
-	/** Marks the run, then aborts it; the finalizer turns the mark into status timeout or stopped. "ended": it was already over. */
-	private async abortRun(key: string, a: Active, why: "timedOut" | "stopped"): Promise<"aborted" | "ended" | "failed"> {
-		if (this.active.get(key) !== a || this.aborted.has(a.run.runId)) return "ended";
-		try {
-			// A run that already settled is being finalized: an abort now would cut off an upkeep's compaction.
-			if (await this.isOver(a)) {
-				a.settled = true;
-				return "ended";
-			}
-			await a.conv.commit(async (tx) => {
-				const doc = await tx.doc(RunDoc, a.conv.id);
-				if (doc.current?.runId !== a.run.runId) return;
-				// One mark at a time, the latest attempt's: a Stop whose abort threw must not turn a later timeout into a stop.
-				delete doc.current[why === "stopped" ? "timedOut" : "stopped"];
-				doc.current[why] = true;
-			}, context);
-			this.log(why === "timedOut" ? `EVENT timeout ${a.run.runId} ${key} after ${Math.round(a.timeoutMs / 1000)}s` : `EVENT stop ${a.run.runId} ${key}`);
-			// Test hook: die like kill -9 between Stop's mark and its abort; recovery must finish the stop.
-			if (why === "stopped" && process.env.BOTS_TEST_EXIT_AFTER_STOP) process.kill(process.pid, "SIGKILL");
-			// The run may have ended while the commit ran; a later run on this conversation must not be aborted.
-			if (this.active.get(key) !== a || a.settled) return "ended";
-			const doc = await this.harness.snapshot(RunDoc, a.conv.id, context);
-			if (doc?.current?.runId !== a.run.runId || doc.current.reported) return "ended";
-			// From here the grace runs: an abort that never returns (a tool deaf to its signal) is given up on by the watchdog.
-			// One that throws takes its mark back, so a second Stop tries the abort again and the watchdog does not give up on
-			// a run whose harness was never aborted.
-			const was = { at: a.abortedAt, why: a.abortWhy };
-			a.abortedAt ??= this.now();
-			a.abortWhy = why;
-			try {
-				await a.conv.abort(context);
-			} catch (err) {
-				a.abortedAt = was.at;
-				a.abortWhy = was.why;
-				throw err;
-			}
-			// Only an abort that went through counts; one that threw is tried again on the next tick. A run given up on meanwhile is not kept.
-			if (this.active.get(key) === a) this.aborted.add(a.run.runId);
-			return "aborted";
-		} catch (err) {
-			if (!this.closing) this.log(`ERROR aborting ${a.run.runId}: ${(err as Error).message}`);
-			return "failed";
-		}
-	}
-
-	/**
-	 * Whether the run has ended. The run's submission settling is not enough when the owner steered into it: a steer still
-	 * queued at the final answer starts a harness run of its own behind it.
-	 */
-	private async isOver(a: Active): Promise<boolean> {
-		const s = await (await this.harness.submission(a.run.submissionId, context))?.status(context);
-		if (s?.status !== "done" && s?.status !== "unanswered") return false;
-		if (!(await this.harness.snapshot(RunDoc, a.conv.id, context))?.current?.steers?.length) return true;
-		return (await this.harness.snapshot(LiveDoc, a.conv.id, context))?.run === undefined;
-	}
-
-	/**
-	 * The harness has settled the run's submission; if steers joined it, whatever they started behind it must end too
-	 * before this run counts as over, so the deadline and Stop still reach it.
-	 */
-	private async drainSteers(a: Active): Promise<void> {
-		if ((await this.harness.snapshot(RunDoc, a.conv.id, context))?.current?.steers?.length) await a.conv.waitForIdle(context);
 	}
 
 	/**
@@ -1620,7 +1437,7 @@ export class Runtime {
 	answerSurface(id: string, body: Record<string, unknown>): { status: number; body: Record<string, unknown> } {
 		return this.surfaces.answerSurface(id, body);
 	}
-	voiceAsk(persona: string, asked: string, opts: { session: string; thread?: string; tainted?: boolean; browsed?: boolean; agent?: string }): { ok: true; id: string; thread: string } | { ok: false; error: string } {
+	voiceAsk(persona: string, asked: string, opts: Parameters<SurfaceHost["voiceAsk"]>[2]): ReturnType<SurfaceHost["voiceAsk"]> {
 		return this.surfaces.voiceAsk(persona, asked, opts);
 	}
 	serviceEnv(config: unknown): Omit<ServiceEnv, "holdsToken"> {
@@ -1643,41 +1460,18 @@ export class Runtime {
 	}
 
 	/** The title of the surface a run was woken by his answer on, or undefined: the failure notice names it (the message is in done/ by then). */
-	private answeredTitle(key: string, run: { origin?: { via?: string }; messages: string[] }): string | { spoken: string; agent?: string } | undefined {
+	private answeredTitle(key: string, run: { origin?: { via?: string }; messages: string[] }): string | { spoken: string; agent?: string; channel?: true } | undefined {
 		if (run.origin?.via === "voice") {
 			const v = this.house.readDone(key, run.messages).find(isVoice)?.meta.voice;
-			return v === undefined ? undefined : { spoken: v.asked, ...(v.agent ? { agent: v.agent } : {}) };
+			return v === undefined ? undefined : { spoken: v.asked, ...(v.agent ? { agent: v.agent } : {}), ...(v.channel ? { channel: true as const } : {}) };
 		}
 		if (run.origin?.via !== "surface") return undefined;
 		return this.house.readDone(key, run.messages).find(isUiAction)?.meta.ui?.title;
 	}
 
 	/** The owner stops a persona's run or a worker. Builds run outside `active` and cannot be stopped this way. */
-	async stopRun(runId: string): Promise<{ status: number; body: unknown }> {
-		const found = [...this.active].find(([, x]) => x.run.runId === runId);
-		if (!found || found[1].settled || found[1].finalizing || this.closing) return { status: 409, body: { error: "there is nothing to stop" } };
-		const [key, a] = found;
-		// Aborted, and still going: a tool in it ignores the abort. A Stop a little later gives up on it, so its slot is free.
-		if (a.abortedAt !== undefined) {
-			if (this.now() - a.abortedAt < STOP_AGAIN_MS) return { status: 409, body: { error: "this run is already being stopped" } };
-			this.abandon(key, a, "stopped");
-			return { status: 202, body: { ok: true, stopping: false, abandoned: true } };
-		}
-		if (this.aborting.has(key)) return { status: 409, body: { error: "this run is already being stopped" } };
-		this.aborting.add(key);
-		const abort = this.abortRun(key, a, "stopped").finally(() => this.aborting.delete(key));
-		// The abort returns once the run is idle; a tool slow to answer it must not hold the request open. The mark is down by then.
-		let wait: NodeJS.Timeout | undefined;
-		const slow = new Promise<"slow">((r) => (wait = setTimeout(() => r("slow"), this.opts.stopWaitMs ?? 5000)));
-		try {
-			const first = await Promise.race([abort, slow]);
-			if (first === "slow" && a.abortedAt !== undefined) return { status: 202, body: { ok: true, stopping: true } };
-			const out = first === "slow" ? await abort : first;
-			if (out === "aborted") return { status: 202, body: { ok: true, stopping: true } };
-			return out === "failed" ? { status: 500, body: { error: "the run could not be stopped; try again" } } : { status: 409, body: { error: "there is nothing to stop" } };
-		} finally {
-			clearTimeout(wait);
-		}
+	stopRun(runId: string): Promise<{ status: number; body: unknown }> {
+		return this.life.stop(runId);
 	}
 
 	/** Whether the owner's pause holds a queue key (src/holds.ts). */
@@ -1872,36 +1666,6 @@ export class Runtime {
 	}
 
 	/**
-	 * After the dispatch commit the run belongs to the finalizer: the slot is held, the watch starts at once, and every
-	 * file effect that follows only logs when it fails (recovery and the finalizer redo them).
-	 */
-	private committed(key: string, a: Active, effects: [string, () => void][]): void {
-		this.busy.delete(key);
-		this.startFails.delete(key);
-		a.model = this.modelOf(a.run.worker?.parent ?? (buildId(key) !== undefined ? undefined : key)).name;
-		a.key = this.modelKeyNow(a.model);
-		this.health.keyUsed(a.key);
-		this.active.set(key, a);
-		void this.watch(key);
-		try {
-			this.opts.faults?.afterCommit?.(key);
-		} catch (err) {
-			this.log(`ERROR after the commit of ${a.run.runId} ${key}: ${(err as Error).message}`);
-		}
-		// Each on its own: a record that cannot be written must not keep the messages in the inbox, nor the reverse.
-		for (const [name, fn] of effects)
-			try {
-				this.opts.faults?.effect?.(name);
-				fn();
-			} catch (err) {
-				this.log(`ERROR after the commit of ${a.run.runId} ${key}, ${name}: ${(err as Error).message}`);
-			}
-		// The owner paused while this start was on its way (past the dispatcher's check, before the commit): pause() did not
-		// see it in `active`, so it is stopped here as pause() stops a run going.
-		if (this.ownerHeld(key)) void this.stopRun(a.run.runId);
-	}
-
-	/**
 	 * Starts runs while slots are free. A held key (a start or an upkeep that failed, or a persona.md that does not load) waits: its entry is taken
 	 * off the queue so the loop can look at the next one, and put back in its place when the loop ends.
 	 */
@@ -2041,20 +1805,21 @@ export class Runtime {
 		return { ...info, mcpDeferred };
 	}
 
-	/** Configures the conversation only when its model, thinking level, tools, instructions or turn limit differ. `newContext`: the caller resets it right after. */
-	private async configure(conv: Conversation, info: ConvInfo, persona: Persona | undefined, instructions: string, maxTurns = info.kind === "worker" ? MAX_TURNS : (persona?.turns ?? MAX_TURNS), newContext = false): Promise<void> {
+	/** Configures the conversation only when its model, thinking level, tools, instructions or turn limit differ. `newContext`: the caller resets it right after. `chat`: the owner's own message started the run (the model's `chat_thinking`). */
+	private async configure(conv: Conversation, info: ConvInfo, persona: Persona | undefined, instructions: string, maxTurns = info.kind === "worker" ? MAX_TURNS : (persona?.turns ?? MAX_TURNS), newContext = false, chat = false): Promise<void> {
 		const tools = this.tools.toolsFor(await this.mcpMode(conv, info, persona, newContext), persona);
 		const agent = await conv.agent(context);
 		const m = this.modelOf(persona?.id);
+		const thinking = (chat && m.chatThinking) || m.thinking;
 		const same =
 			agent.model?.provider === m.ref.provider &&
 			agent.model?.modelId === m.ref.modelId &&
-			agent.thinkingLevel === m.thinking &&
+			agent.thinkingLevel === thinking &&
 			agent.instructions === instructions &&
 			agent.maxTurns === maxTurns &&
 			agent.tools.map((t) => t.name).join(",") === tools.map((t) => t.name).join(",");
 		if (same) return;
-		const change: AgentChange = { model: m.ref, thinkingLevel: m.thinking, tools, instructions, maxTurns };
+		const change: AgentChange = { model: m.ref, thinkingLevel: thinking, tools, instructions, maxTurns };
 		await conv.configure(change, context);
 	}
 
@@ -2102,10 +1867,10 @@ export class Runtime {
 		// A run given up on with steers still undecided: decide them first, or a queued one is placed with this run's input and its message batched too.
 		const left = (await this.harness.snapshot(RunDoc, conv.id, context))?.current;
 		if (left?.reported && left.steers?.length) {
-			await this.foldSteers(conv, left.runId, undefined);
+			await this.life.foldSteers(conv, left.runId, undefined);
 			// The branches below may replace the RunDoc before the handled check further down sees what was folded.
 			const folded = (await this.harness.snapshot(RunDoc, conv.id, context))?.current;
-			if (folded) this.moveHandled(folded);
+			if (folded) this.life.moveHandled(folded);
 		}
 		// A persona that was fresh and is continuous now, or whose last run browsed: its conversation holds that run (a browsed page among it), which a continuous session must not carry on. A new session, as the owner's "New session" starts one.
 		const last = (await this.harness.snapshot(RunDoc, conv.id, context))?.current;
@@ -2115,6 +1880,19 @@ export class Runtime {
 			this.log(`EVENT session-new ${key}: continuous now, ${fresh ? "its last run was fresh" : "its last run used the browser"}`);
 			this.bus.emitBots("session.changed", key, null, { action: "new", reason: fresh ? "mode" : "browsed" });
 			conv = await this.personaConversation(key);
+		}
+		// A fresh persona's conversation holds every run it ever made, though no run reads the ones before it: a new one each week, so retention can take
+		// the old (src/session-prune.ts). Not under a Continue, which carries on in it. Archiving is one commit and the next start makes the
+		// conversation, so a crash between the two leaves nothing half done; what the last run handled leaves the inbox first, while its RunDoc says so.
+		if (persona.session === "fresh" && last && last.reported && !pending.triggers.includes("continue") && !pending.triggers.includes("upkeep")) {
+			const started = (await this.currentSession(key))?.started ?? 0;
+			if (this.now() - started >= FRESH_ROTATE_MS) {
+				this.life.moveHandled(last);
+				await conv.commit((tx) => this.archiveSession(tx, key, conv.id, "age"), context);
+				this.log(`EVENT session-new ${key}: a fresh persona's conversation is replaced each week`);
+				this.bus.emitBots("session.changed", key, null, { action: "new", reason: "age" });
+				conv = await this.personaConversation(key);
+			}
 		}
 		// A session that moves to another model goes on there (pi-ai carries a transcript across providers) when it fits under that model's
 		// threshold. One that does not (a model with a smaller window) starts over, as a mode change does: compacting it would ask the new model to
@@ -2155,7 +1933,7 @@ export class Runtime {
 		const { messages, errors } = this.house.scan(key);
 		for (const e of errors) this.log(`WARN unreadable message ${e}`);
 		for (const m of messages) {
-			if (handled.has(m.meta.id)) {
+			if (handled.has(m.meta.id) && !this.retries.wentBack(prev?.runId, m.meta.id)) {
 				this.house.moveToDone(m);
 				continue;
 			}
@@ -2221,63 +1999,54 @@ export class Runtime {
 			openQuestions: openTitles(this.house, key, now),
 		});
 		if (persona.mcp.length) await this.mcp.ensure(serversOf(persona.mcp), this.now());
-		await this.configure(conv, { kind: "persona", persona: key }, persona, persona.body, undefined, !continuous);
+		await this.configure(conv, { kind: "persona", persona: key }, persona, persona.body, undefined, !continuous, !goalStart && batch.some((m) => m.meta.from === this.house.owner.id || isUiAction(m) || (isVoice(m) && !m.meta.voice?.agent)));
 		this.opts.faults?.beforeCommit?.(key);
 		// A fresh persona sees only this prompt and its memory, as an opencode session per run; a continuous one goes on.
 		if (!continuous) await conv.reset(undefined, context);
-		const run = await conv.commit(async (tx) => {
-			const submissionId = await conv.admit(tx, {
-				type: "input",
-				requestId: runId,
-				content: images.length ? [{ type: "text", text: prompt }, ...images] : prompt,
-				whenBusy: "reject",
-				entry: { kind: "bots.run", data: { run: runId, messages: batch.map((m) => m.meta.id) } },
-			});
-			const state: RunState = {
-				runId,
-				submissionId,
-				key,
-				triggers: pending.triggers,
-				priority: pending.priority,
-				messages: batch.map((m) => m.meta.id),
-				senders: [...new Set(batch.map((m) => m.meta.from))],
-				hop: batch.length ? Math.max(...batch.map((m) => m.meta.hop)) : 0,
-				replyThreads,
-				trusted: isTrusted(batch, pending.triggers, this.house.owner.id),
-				// A run woken by his Allow on a browser card starts as one that browsed: the message names what the persona typed.
-				...(batch.some((m) => m.meta.kind === "mcp-result" && m.meta.from === "bots" && m.meta.origin?.tool === "browser") || ui?.browsed || voice?.browsed ? { browsed: true } : {}),
-				// A surface made in a run that read outside text carries that on to the run its answer wakes (src/surface.ts actionRecord).
-				...(ui?.tainted || ui?.browsed || voice?.tainted || voice?.browsed ? { tainted: true } : {}),
-				origin: runOrigin(batch, pending.triggers, this.house.owner),
-				...(heldGated ? { heldGated: true } : {}),
-				session: persona.session,
-				started: now,
-				deadline: now + persona.timeoutMs,
-				...(goalStart ? { goal: goalMark(goalStart.goal) } : {}),
-			};
-			(await tx.doc(RunDoc, conv.id)).current = state;
-			if (known) (await tx.doc(ConvDoc, conv.id)).aboutHash = known.aboutHash;
-			return state;
-		}, context);
-		if (pending.priority !== "alex") this.queue.noteRun(key, now);
-		this.log(`EVENT submitted ${runId} ${key} messages=${batch.length}`);
-		this.committed(key, { conv, run, timeoutMs: persona.timeoutMs }, [
-			["record", () => writeRecord(this.house.runsDir(), runningRecord(run, this.house.root, conv.id))],
-			[
-				"messages",
-				() => {
-					// Test hook: die like kill -9 between the committed submission and the move to done/.
-					if (process.env.BOTS_TEST_EXIT_AFTER_SUBMIT) process.kill(process.pid, "SIGKILL");
-					for (const m of batch)
-						try {
-							this.house.moveToDone(m);
-						} catch (err) {
-							this.log(`ERROR moving ${m.meta.id} to done: ${(err as Error).message}`);
-						}
-				},
+		const state: Omit<RunState, "submissionId"> = {
+			runId,
+			key,
+			triggers: pending.triggers,
+			priority: pending.priority,
+			messages: batch.map((m) => m.meta.id),
+			senders: [...new Set(batch.map((m) => m.meta.from))],
+			hop: batch.length ? Math.max(...batch.map((m) => m.meta.hop)) : 0,
+			replyThreads,
+			trusted: isTrusted(batch, pending.triggers, this.house.owner.id),
+			// A run woken by his Allow on a browser card starts as one that browsed: the message names what the persona typed.
+			...(batch.some((m) => m.meta.kind === "mcp-result" && m.meta.from === "bots" && m.meta.origin?.tool === "browser") || ui?.browsed || voice?.browsed ? { browsed: true } : {}),
+			// A surface made in a run that read outside text carries that on to the run its answer wakes (src/surface.ts actionRecord).
+			...(ui?.tainted || ui?.browsed || voice?.tainted || voice?.browsed ? { tainted: true } : {}),
+			origin: runOrigin(batch, pending.triggers, this.house.owner),
+			...(heldGated ? { heldGated: true } : {}),
+			session: persona.session,
+			started: now,
+			deadline: now + persona.timeoutMs,
+			...(goalStart ? { goal: goalMark(goalStart.goal) } : {}),
+		};
+		const run = await this.life.submit(conv, state, {
+			content: images.length ? [{ type: "text", text: prompt }, ...images] : prompt,
+			entry: { messages: state.messages },
+			...(known ? { aboutHash: known.aboutHash } : {}),
+			timeoutMs: persona.timeoutMs,
+			said: `messages=${batch.length}`,
+			effects: [
+				[
+					"messages",
+					() => {
+						// Test hook: die like kill -9 between the committed submission and the move to done/.
+						if (process.env.BOTS_TEST_EXIT_AFTER_SUBMIT) process.kill(process.pid, "SIGKILL");
+						for (const m of batch)
+							try {
+								this.house.moveToDone(m);
+							} catch (err) {
+								this.log(`ERROR moving ${m.meta.id} to done: ${(err as Error).message}`);
+							}
+					},
+				],
 			],
-			["events", () => this.bus.emitBots("run.started", key, runId, { triggers: run.triggers, consumed: run.messages })],
-		]);
+		});
+		if (pending.priority !== "alex") this.queue.noteRun(key, now);
 		this.goalEndedMeanwhile(key, run);
 	}
 
@@ -2331,43 +2100,39 @@ export class Runtime {
 				? continuePrompt({ runId, owner: this.house.owner, persona: key, name: persona.name, now, why, notes })
 				: buildPrompt({ runId, owner: this.house.owner, persona: key, name: persona.name, attachments, now, triggers: ["continue"], messages: originals, frame: (m: Message) => this.houses.frame(m), waiting: 0, session: persona.session, notes: [restartNote(why, card.summary, card.browsed === true), ...notes], noSave: heldGated });
 		if (persona.mcp.length) await this.mcp.ensure(serversOf(persona.mcp), this.now());
-		await this.configure(conv, { kind: "persona", persona: key }, persona, persona.body, undefined, !carryOn && persona.session === "fresh");
+		await this.configure(conv, { kind: "persona", persona: key }, persona, persona.body, undefined, !carryOn && persona.session === "fresh", !card.goal && card.senders.includes(this.house.owner.id));
 		this.opts.faults?.beforeCommit?.(key);
 		if (!carryOn && persona.session === "fresh") await conv.reset(undefined, context);
-		const run = await conv.commit(async (tx) => {
-			const submissionId = await conv.admit(tx, { type: "input", requestId: card.id, content: images.length ? [{ type: "text", text: prompt }, ...images] : prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: runId, messages: [], continues: card.id } } });
-			const state: RunState = {
-				runId,
-				submissionId,
-				key,
-				triggers: ["continue"],
-				priority: card.goal ? "message" : "alex",
-				messages: [],
-				senders: card.senders,
-				hop: card.hop,
-				replyThreads: card.replyThreads,
-				trusted: !(!carryOn && persona.session === "fresh") && card.trusted === true && persona.session === card.session,
-				origin: card.origin,
-				// What the stopped run had read stays read, whether this carries on or starts over.
-				...(card.tainted === true || (carryOn && prev?.tainted === true) ? { tainted: true } : {}),
-				...(card.browsed === true || (carryOn && prev?.browsed === true) ? { browsed: true } : {}),
-				...(heldGated ? { heldGated: true } : {}),
-				session: persona.session,
-				started: now,
-				deadline: now + persona.timeoutMs,
-				continues: card.id,
-				...(card.goal ? { goal: card.goal } : {}),
-			};
-			(await tx.doc(RunDoc, conv.id)).current = state;
-			if (known) (await tx.doc(ConvDoc, conv.id)).aboutHash = known.aboutHash;
-			return state;
-		}, context);
-		this.log(`EVENT submitted ${runId} ${key} continues ${card.run}`);
-		this.committed(key, { conv, run, timeoutMs: persona.timeoutMs }, [
-			["record", () => writeRecord(this.house.runsDir(), runningRecord(run, this.house.root, conv.id))],
-			["card", () => this.finishContinued(card.id)],
-			["events", () => this.bus.emitBots("run.started", key, runId, { triggers: run.triggers, consumed: [] })],
-		]);
+		const state: Omit<RunState, "submissionId"> = {
+			runId,
+			key,
+			triggers: ["continue"],
+			priority: card.goal ? "message" : "alex",
+			messages: [],
+			senders: card.senders,
+			hop: card.hop,
+			replyThreads: card.replyThreads,
+			trusted: !(!carryOn && persona.session === "fresh") && card.trusted === true && persona.session === card.session,
+			origin: card.origin,
+			// What the stopped run had read stays read, whether this carries on or starts over.
+			...(card.tainted === true || (carryOn && prev?.tainted === true) ? { tainted: true } : {}),
+			...(card.browsed === true || (carryOn && prev?.browsed === true) ? { browsed: true } : {}),
+			...(heldGated ? { heldGated: true } : {}),
+			session: persona.session,
+			started: now,
+			deadline: now + persona.timeoutMs,
+			continues: card.id,
+			...(card.goal ? { goal: card.goal } : {}),
+		};
+		const run = await this.life.submit(conv, state, {
+			requestId: card.id,
+			content: images.length ? [{ type: "text", text: prompt }, ...images] : prompt,
+			entry: { messages: [], continues: card.id },
+			...(known ? { aboutHash: known.aboutHash } : {}),
+			timeoutMs: persona.timeoutMs,
+			said: `continues ${card.run}`,
+			effects: [["card", () => this.finishContinued(card.id)]],
+		});
 		if (run.goal) {
 			this.queue.noteRun(key, now);
 			this.goalEndedMeanwhile(key, run);
@@ -2523,17 +2288,8 @@ export class Runtime {
 		const prompt = upkeepPrompt({ runId, owner: this.house.owner, persona: key, name: persona.name, now, action: up.action, why: up.why, tokens });
 		await this.configure(conv, { kind: "persona", persona: key }, persona, persona.body, MAX_TURNS);
 		this.opts.faults?.beforeCommit?.(key);
-		const run = await conv.commit(async (tx) => {
-			const submissionId = await conv.admit(tx, { type: "input", requestId: runId, content: prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: runId, upkeep: up.action } } });
-			const state: RunState = { runId, submissionId, key, triggers: ["upkeep"], priority: "alex", messages: [], senders: [], hop: 0, replyThreads: {}, started: now, deadline: now + persona.timeoutMs };
-			(await tx.doc(RunDoc, conv.id)).current = state;
-			return state;
-		}, context);
-		this.log(`EVENT submitted ${runId} ${key} upkeep ${up.action}`);
-		this.committed(key, { conv, run, timeoutMs: persona.timeoutMs }, [
-			["record", () => writeRecord(this.house.runsDir(), runningRecord(run, this.house.root, conv.id))],
-			["events", () => this.bus.emitBots("run.started", key, runId, { triggers: run.triggers, consumed: [] })],
-		]);
+		const state = { runId, key, triggers: ["upkeep" as const], priority: "alex" as const, messages: [], senders: [], hop: 0, replyThreads: {}, started: now, deadline: now + persona.timeoutMs };
+		await this.life.submit(conv, state, { content: prompt, entry: { upkeep: up.action }, timeoutMs: persona.timeoutMs, said: `upkeep ${up.action}` });
 	}
 
 	/**
@@ -2565,18 +2321,8 @@ export class Runtime {
 		this.opts.faults?.beforeCommit?.(key);
 		if (persona.session !== "continuous") await conv.reset(undefined, context);
 		const ids = fires.map((m) => m.meta.id);
-		const run = await conv.commit(async (tx) => {
-			const submissionId = await conv.admit(tx, { type: "input", requestId: runId, content: prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: runId, messages: ids, reflect: true } } });
-			const state: RunState = { runId, submissionId, key, triggers: ["reflect"], priority: "cron", messages: ids, senders: ["bots"], hop: 0, replyThreads: {}, started: now, deadline: now + persona.timeoutMs };
-			(await tx.doc(RunDoc, conv.id)).current = state;
-			return state;
-		}, context);
-		this.log(`EVENT submitted ${runId} ${key} reflect`);
-		this.committed(key, { conv, run, timeoutMs: persona.timeoutMs }, [
-			["record", () => writeRecord(this.house.runsDir(), runningRecord(run, this.house.root, conv.id))],
-			["messages", () => this.moveHandled(run)],
-			["events", () => this.bus.emitBots("run.started", key, runId, { triggers: run.triggers, consumed: run.messages })],
-		]);
+		const state = { runId, key, triggers: ["reflect" as const], priority: "cron" as const, messages: ids, senders: ["bots"], hop: 0, replyThreads: {}, started: now, deadline: now + persona.timeoutMs };
+		await this.life.submit(conv, state, { content: prompt, entry: { messages: ids, reflect: true }, timeoutMs: persona.timeoutMs, said: "reflect", effects: [["messages", (run) => this.life.moveHandled(run)]] });
 	}
 
 	/**
@@ -2690,252 +2436,6 @@ export class Runtime {
 		};
 	}
 
-	/** Messages a committed run lists are moved to done/, never batched again. */
-	private moveHandled(run: RunState): void {
-		const ids = new Set(run.messages);
-		for (const m of this.house.scan(run.key).messages) if (ids.has(m.meta.id)) this.house.moveToDone(m);
-	}
-
-	/** Waits for a run's submission to settle, then finalizes it. */
-	private async watch(key: string): Promise<void> {
-		const a = this.active.get(key);
-		if (!a) return;
-		let live: { stop(): Promise<unknown> } | undefined;
-		try {
-			live = await this.watchLive(key, a.conv);
-		} catch (err) {
-			// Progress lines and live text only; the run goes on without them.
-			this.log(`WARN no live view of ${a.run.runId} ${key}: ${(err as Error).message}`);
-		}
-		let sub: SettledSubmissionRecord;
-		try {
-			const s = await this.harness.submission(a.run.submissionId, context);
-			if (!s) throw new Error(`submission ${a.run.submissionId} is missing`);
-			sub = await s.wait(context);
-			await this.drainSteers(a);
-			a.settled = true;
-		} catch (err) {
-			await live?.stop().catch(() => {});
-			return this.watchFailed(key, a, err);
-		}
-		await live?.stop().catch(() => {});
-		await this.finalizeOnce(key, a, sub);
-	}
-
-	/**
-	 * Watching failed before the run was known to have settled. It is never given up: the run keeps its slot and its
-	 * deadline, and the tick watches it again, backing off to 30 s.
-	 */
-	private watchFailed(key: string, a: Active, err: unknown): void {
-		if (this.closing || this.active.get(key) !== a) return;
-		a.watchFails = (a.watchFails ?? 0) + 1;
-		this.log(`ERROR watching ${a.run.runId} ${key} (${a.watchFails}): ${(err as Error).message ?? err}; watching again`);
-		a.retryAt = this.now() + Math.min(30_000, (this.opts.finalizeBackoffMs ?? 2000) * 2 ** Math.min(a.watchFails - 1, 10));
-	}
-
-	/** One finalizer attempt on a settled submission; a failure is retried from the tick. */
-	private async finalizeOnce(key: string, a: Active, sub: SettledSubmissionRecord): Promise<void> {
-		if (this.active.get(key) !== a || a.finalizing) return;
-		a.finalizing = true;
-		try {
-			this.opts.faults?.finalize?.(key);
-			await this.finalize(key, sub);
-		} catch (err) {
-			a.finalizing = false;
-			return this.finalizeFailed(key, a, err, sub);
-		}
-		a.finalizing = false;
-	}
-
-	/** Counts a failed finalizer attempt (the run has settled): retried with backoff, given up after the last try. */
-	private finalizeFailed(key: string, a: Active, err: unknown, sub: SettledSubmissionRecord): void {
-		if (this.closing || this.active.get(key) !== a) return;
-		a.tries = (a.tries ?? 0) + 1;
-		this.log(`ERROR finalizing ${a.run.runId} ${key} (try ${a.tries}): ${(err as Error).message ?? err}`);
-		if (a.tries >= (this.opts.finalizeTries ?? 5)) {
-			void this.giveUp(key, a, err, sub);
-			return;
-		}
-		a.retryAt = this.now() + (this.opts.finalizeBackoffMs ?? 2000) * 2 ** (a.tries - 1);
-	}
-
-	/** Finalizes or watches again the runs whose retry time came. */
-	private async retryFinalizers(): Promise<void> {
-		for (const [key, a] of [...this.active]) {
-			if (a.retryAt === undefined || this.now() < a.retryAt) continue;
-			a.retryAt = undefined;
-			let rec;
-			let over = false;
-			try {
-				const s = await this.harness.submission(a.run.submissionId, context);
-				if (!s) throw new Error(`submission ${a.run.submissionId} is missing`);
-				rec = await s.status(context);
-				over = await this.isOver(a);
-			} catch (err) {
-				this.watchFailed(key, a, err);
-				continue;
-			}
-			if (over) {
-				a.settled = true;
-				await this.finalizeOnce(key, a, rec as SettledSubmissionRecord);
-			}
-			// Not over, or a steer's run still going behind it: the tick must not wait on that, so a watch does.
-			else void this.watch(key);
-		}
-	}
-
-	/**
-	 * An aborted run that did not end: a tool in it ignores its AbortSignal, so the submission never settles. It is given up on
-	 * like a run giveUp ends (a failed record with outcome faulted, so recovery does not adopt it; a worker's report, the goal's
-	 * round, the board, one notice, `reported`), and its slot is freed so the house goes on. Its conversation stays busy until
-	 * the tool returns or bots restarts; whatever the run does after this is not finalized.
-	 */
-	private abandon(key: string, a: Active, why: "timedOut" | "stopped"): void {
-		if (this.active.get(key) !== a || a.settled || a.finalizing) return;
-		this.active.delete(key);
-		this.aborted.delete(a.run.runId);
-		void this.browsers.close(a.run.runId);
-		this.boxes.endRun(a.run.runId);
-		this.tools.endRun(a.run.runId);
-		const now = this.now();
-		const after = Math.round((now - (a.abortedAt ?? a.run.deadline)) / 1000);
-		const was = why === "stopped" ? "it was stopped" : `it timed out after ${Math.round(a.timeoutMs / 1000)} s`;
-		const error = `${was} and did not end ${after} s after that (a tool in it does not answer its abort); bots gave up on it`;
-		const rec = runningRecord(a.run, this.house.root, a.conv.id);
-		Object.assign(rec, { status: "failed", error, outcome: "faulted", given_up: true, ended: localIso(now), duration_ms: now - a.run.started });
-		const step = (what: string, fn: () => void) => this.step(a.run.runId, what, fn);
-		step("writing the record", () => {
-			let onDisk: RunRecord | undefined;
-			try {
-				onDisk = JSON.parse(fs.readFileSync(recordPath(this.house.runsDir(), rec), "utf8"));
-			} catch {}
-			if (!onDisk || onDisk.status === "running") writeRecord(this.house.runsDir(), rec);
-		});
-		step("moving the handled messages", () => this.moveHandled(a.run));
-		if (rec.worker) step("delivering the report", () => this.deliverReport(rec, undefined));
-		if (a.run.goal) step("ending the goal's round", () => this.goals.runOver(a.run, "failed", "", a.conv.id));
-		step("the plugins", () => this.houses.runEnded(key, a.run.messages, why === "stopped" ? "stopped" : "failed"));
-		step("telling the owner", () => {
-			const who = rec.worker ? `${rec.worker.parent}'s worker ${rec.id}` : `${key}'s run`;
-			this.notice(
-				`${who} did not end after ${why === "stopped" ? "it was stopped" : "it timed out"}: a tool in it does not answer. bots gave up on it so other runs can start; ${rec.worker ? "the worker" : key} runs again once that tool returns or bots restarts. (run ${rec.id})`,
-				`run-failed-${rec.id}`,
-				rec.worker?.parent ?? key,
-			);
-		});
-		this.log(`EVENT run-end ${a.run.runId} ${key} failed ${error}`);
-		this.bus.emitBots("run.finished", key, rec.id, { status: rec.status, error: rec.error, session_id: null, summary: null });
-		this.queue.finish(key);
-		this.kick();
-		void a.conv
-			.commit(async (tx) => {
-				const doc = await tx.doc(RunDoc, a.conv.id);
-				if (doc.current?.runId === a.run.runId) doc.current.reported = true;
-			}, context)
-			.catch((e) => this.log(`ERROR marking ${a.run.runId} reported: ${(e as Error).message}`));
-	}
-
-	/**
-	 * A settled run the finalizer cannot finish: a failed record (unless one already ended it on disk), a worker's report,
-	 * one notice, `reported`, the run.finished event, and the slot back, each as far as it goes.
-	 */
-	private async giveUp(key: string, a: Active, err: unknown, sub: SettledSubmissionRecord): Promise<void> {
-		// A run that cannot be finalized must not keep its browser or its place among the house's two.
-		void this.browsers.close(a.run.runId);
-		this.boxes.endRun(a.run.runId);
-		this.tools.endRun(a.run.runId);
-		const msg = (err as Error).message ?? String(err);
-		const why = `bots could not finish this run: ${msg}`;
-		const now = this.now();
-		let run = a.run;
-		// Its steers are decided as far as that still works; what cannot be, the next start1 decides before it batches.
-		try {
-			await this.foldSteers(a.conv, a.run.runId, sub);
-			run = (await this.harness.snapshot(RunDoc, a.conv.id, context))?.current ?? a.run;
-			this.moveHandled(run);
-		} catch (e) {
-			this.log(`ERROR folding the steers of ${a.run.runId}: ${(e as Error).message}`);
-		}
-		const rec = runningRecord(run, this.house.root, a.conv.id);
-		Object.assign(rec, { status: "failed", error: why, outcome: "faulted", given_up: true, ended: localIso(now), duration_ms: now - a.run.started });
-		const step = (what: string, fn: () => void) => this.step(a.run.runId, what, fn);
-		step("writing the record", () => {
-			let onDisk: RunRecord | undefined;
-			try {
-				onDisk = JSON.parse(fs.readFileSync(recordPath(this.house.runsDir(), rec), "utf8"));
-			} catch {}
-			if (!onDisk || onDisk.status === "running") writeRecord(this.house.runsDir(), rec);
-		});
-		if (rec.worker) step("delivering the report", () => this.deliverReport(rec, undefined));
-		if (a.run.goal) step("ending the goal's round", () => this.goals.runOver(a.run, "failed", "", a.conv.id));
-		step("the plugins", () => this.houses.runEnded(run.key, run.messages, run.stopped ? "stopped" : "failed"));
-		step("telling alex", () => {
-			const who = rec.worker ? `${rec.worker.parent}'s worker ${rec.id}` : `${key}'s run`;
-			const senders = rec.worker || !rec.consumed.length ? [] : a.run.senders;
-			this.notice(`${who} could not be finished: ${escapeControls(msg)}.${senderTail(senders, this.answeredTitle(key, a.run))} (run ${rec.id})`, `run-failed-${rec.id}`, rec.worker?.parent ?? key);
-		});
-		try {
-			await a.conv.commit(async (tx) => {
-				const doc = await tx.doc(RunDoc, a.conv.id);
-				if (doc.current?.runId === a.run.runId) doc.current.reported = true;
-			}, context);
-		} catch (e) {
-			this.log(`ERROR marking ${a.run.runId} reported: ${(e as Error).message}`);
-		}
-		this.log(`EVENT run-end ${a.run.runId} ${key} failed ${why}`);
-		this.bus.emitBots("run.finished", key, rec.id, { status: rec.status, error: rec.error, session_id: null, summary: null });
-		if (this.active.get(key) === a) this.active.delete(key);
-		this.aborted.delete(a.run.runId);
-		this.queue.finish(key);
-		this.kick();
-	}
-
-	/** Progress lines from the run's LiveDoc: generation attempts, tool calls, a failure. The crash tests wait on them. */
-	private async watchLive(key: string, conv: Conversation): Promise<{ stop(): Promise<unknown> }> {
-		const live = await this.harness.watchDoc(LiveDoc, conv.id, context);
-		if (!live) return { stop: async () => {} };
-		let lastGen = "";
-		const tools = new Map<string, string>();
-		let liveTimer: NodeJS.Timeout | undefined;
-		let pendingLive: { text: string; tools: { name: string; status: string }[] } = { text: "", tools: [] };
-		live.start(async (call) => {
-			if (call.kind !== "value") return;
-			const v = call.value;
-			const g = v?.generation;
-			const gen = g ? `attempt=${g.attempt}${g.retry ? ` retry-at=${new Date(g.retry.at).toISOString()} error=${g.retry.error}` : ""}` : "";
-			if (gen && gen !== lastGen) this.log(`EVENT generation ${key} ${gen}`);
-			lastGen = gen;
-			let step = false;
-			for (const t of v?.tools ?? []) {
-				if (tools.get(t.callId) !== t.status) {
-					this.log(`EVENT tool ${key} ${t.name} ${t.status} call=${t.callId}`);
-					if (t.status === "done") step = true;
-				}
-				tools.set(t.callId, t.status);
-			}
-			const run = this.active.get(key)?.run.runId ?? null;
-			if (step) this.bus.emitBots("run.step", key, run, {});
-			// The answer being written and the round's tools, at most every 250 ms, for the web UI.
-			const msg = g?.message as { content?: { type: string; text?: string }[] } | undefined;
-			const textNow = (msg?.content ?? [])
-				.filter((c) => c.type === "text")
-				.map((c) => c.text ?? "")
-				.join("");
-			pendingLive = { text: textNow, tools: (v?.tools ?? []).map((t) => ({ name: t.name, status: t.status })) };
-			if (!liveTimer)
-				liveTimer = setTimeout(() => {
-					liveTimer = undefined;
-					this.bus.emitBots("run.live", key, run, pendingLive);
-				}, 250);
-		});
-		return {
-			stop: async () => {
-				clearTimeout(liveTimer);
-				await live.stop();
-			},
-		};
-	}
-
 	/** The worker's conversation: the one the index names, else a new one recorded with its ConvDoc in one commit. */
 	private async workerConversation(id: string, parent: string): Promise<Conversation> {
 		const idx = await this.harness.snapshot(IndexDoc, context);
@@ -2984,31 +2484,21 @@ export class Runtime {
 		this.opts.faults?.beforeCommit?.(key);
 		const now = this.now();
 		const prompt = workerPrompt(id, parent.id, req.brief, tools, now);
-		const run = await conv.commit(async (tx) => {
-			// requestId is the worker's id: a crash between this commit and the next start finds the same submission.
-			const submissionId = await conv.admit(tx, { type: "input", requestId: id, content: prompt, whenBusy: "reject", entry: { kind: "bots.run", data: { run: id, worker: id } } });
-			const state: RunState = {
-				runId: id,
-				submissionId,
-				key,
-				triggers: ["worker"],
-				priority: pending.priority,
-				messages: [],
-				senders: [parent.id],
-				hop: req.hop,
-				replyThreads: {},
-				started: now,
-				deadline: now + parent.timeoutMs,
-				worker: { parent: parent.id, parent_run: req.run, brief: req.brief, hop: req.hop },
-			};
-			(await tx.doc(RunDoc, conv.id)).current = state;
-			return state;
-		}, context);
-		this.log(`EVENT submitted ${id} ${key} worker of ${parent.id}`);
-		this.committed(key, { conv, run, timeoutMs: parent.timeoutMs }, [
-			["record", () => writeRecord(this.house.runsDir(), runningRecord(run, this.house.root, conv.id))],
-			["events", () => this.bus.emitBots("run.started", key, id, { triggers: run.triggers, worker: { id, parent: parent.id } })],
-		]);
+		const state: Omit<RunState, "submissionId"> = {
+			runId: id,
+			key,
+			triggers: ["worker"],
+			priority: pending.priority,
+			messages: [],
+			senders: [parent.id],
+			hop: req.hop,
+			replyThreads: {},
+			started: now,
+			deadline: now + parent.timeoutMs,
+			worker: { parent: parent.id, parent_run: req.run, brief: req.brief, hop: req.hop },
+		};
+		// The request's id is the worker's: a crash between this commit and the next start finds the same submission.
+		await this.life.submit(conv, state, { content: prompt, entry: { worker: id }, timeoutMs: parent.timeoutMs, said: `worker of ${parent.id}`, started: { worker: { id, parent: parent.id } } });
 	}
 
 	/**
@@ -3125,56 +2615,11 @@ export class Runtime {
 		this.log(`EVENT worker-report ${reportId} to ${w.parent}`);
 	}
 
-	/**
-	 * The run is over: its steers are settled. One the model saw joins the run's messages and moves to done/ with them; one
-	 * it never saw (a queued steer the run ended without placing, or an abort withdrew) leaves the ledger and its message
-	 * stays in the inbox for the next batch. Returns the submission that ended the run, the last that placed a steer.
-	 */
-	private async foldSteers<T extends SettledSubmissionRecord | undefined>(conv: Conversation, runId: string, first: T): Promise<SettledSubmissionRecord | T> {
-		const settled = async (id: SubmissionId) => {
-			const rec = await (await this.harness.submission(id, context))?.status(context);
-			return rec?.status === "done" || rec?.status === "unanswered" ? (rec as SettledSubmissionRecord) : undefined;
-		};
-		const cur = (await this.harness.snapshot(RunDoc, conv.id, context))?.current;
-		if (cur?.runId !== runId) return first;
-		// Folded by an earlier attempt, which may have crashed or failed after it: the ledger is gone, the end is not.
-		if (!cur.steers?.length) return (cur.endedBy !== undefined ? await settled(cur.endedBy) : undefined) ?? first;
-		let last: SettledSubmissionRecord | T = first;
-		let endedBy: SubmissionId | undefined;
-		const seen: string[] = [];
-		for (const s of cur.steers) {
-			let rec = await (await this.harness.submission(s.submission, context))?.status(context);
-			// The run ended before a boundary placed it (afterFailedRun keeps it queued): take it back, or the next run would place it too.
-			if (rec?.status === "queued" && (await this.harness.abortSubmission(s.submission, context, conv.id)) === "aborted") rec = await (await this.harness.submission(s.submission, context))?.status(context);
-			if (!rec || rec.entry === undefined) continue;
-			seen.push(s.message);
-			if (rec.status === "done" || rec.status === "unanswered") {
-				last = rec as SettledSubmissionRecord;
-				endedBy = s.submission;
-			}
-		}
-		await conv.commit(async (tx) => {
-			const doc = await tx.doc(RunDoc, conv.id);
-			if (doc.current?.runId !== runId) return;
-			if (seen.length) {
-				doc.current.messages = [...doc.current.messages, ...seen];
-				doc.current.senders = [...new Set([...doc.current.senders, this.house.owner.id])];
-			}
-			if (endedBy !== undefined) doc.current.endedBy = endedBy;
-			delete doc.current.steers;
-		}, context);
-		return last;
-	}
-
 	/** Final record, then notices, then `reported` (which frees the slot). Each step is idempotent. */
-	private async finalize(key: string, sub: SettledSubmissionRecord): Promise<void> {
-		const a = this.active.get(key);
-		if (!a) return;
-		// The run's browser dies with it, before any await that can throw. Not awaited: the close is bounded but slow, and this holds the persona's slot.
-		void this.browsers.close(a.run.runId);
-		this.boxes.endRun(a.run.runId);
-		this.tools.endRun(a.run.runId);
-		const last = await this.foldSteers(a.conv, a.run.runId, sub);
+	private async finalize(key: string, a: Active, sub: SettledSubmissionRecord): Promise<void> {
+		// The run's browser dies with it, before any await that can throw.
+		this.life.endTools(a.run.runId);
+		const last = await this.life.foldSteers(a.conv, a.run.runId, sub);
 		const latest = (await this.harness.snapshot(RunDoc, a.conv.id, context))?.current ?? a.run;
 		const entries = sub.entry ? await runEntries(a.conv, sub.entry, last.status === "done" ? last.answer : undefined, context) : [];
 		const { summary, tokens } = summarize(entries);
@@ -3221,32 +2666,45 @@ export class Runtime {
 			rec.limit = { card: card.id, stopped: card.stopped, ...(card.decision ? { decision: card.decision } : {}) };
 			rec.tool_calls = toolCalls(entries);
 		}
+		// Why it failed (src/failure.ts): the model's server and the network are an outage, not a broken run or the persona's.
+		const failure = classify(end);
+		if (failure) rec.failure = failure.class;
+		const refusal = failure?.cause === "refused";
+		// Nobody waits on it and it did nothing that stays: the same messages run once more when the model answers. A task's run is the Board's to retry.
+		const again = failure?.cause !== undefined && !!persona && !up && !latest.goal && !latest.senders.includes(this.house.owner.id) && !latest.triggers.some((t) => t === "manual" || t === "continue") && !this.houses.retries(latest.messages) && keptWork(entries, this.tools.isRead) === 0 && this.retries.putBack(key, latest.runId, latest.messages, now);
+		if (again) {
+			rec.retried = true;
+			this.log(`EVENT retry-later ${key} ${latest.runId}: ${latest.messages.length} messages wait for the model`);
+		}
 		writeRecord(this.house.runsDir(), rec);
 		if (rec.worker) removeRequest(this.house, rec.id);
-		this.moveHandled(latest);
+		this.life.moveHandled(latest);
 		// Before `reported` is committed: a finalizer that runs again finds the plugin's state already moved (a task's, say).
-		this.houses.runEnded(key, latest.messages, end.status);
-		// A refusal of the key is an outage of the model, not a broken run: the probe may be up (a public model list), and a session is not restarted for it.
-		const refusal = end.outcome === "model_error" ? refusalStatus(end.detail) : undefined;
+		this.houses.runEnded(key, latest.messages, end.status, failure?.class);
 		// The owner stopped it himself, so there is nothing to tell him; a refusal has its one notice, the outage's.
-		// A task's run that filled its context is tried again on its own: the board's notice, when its attempts are used up, is the one this task gets.
-		const taskRetried = end.outcome === CONTEXT_FULL && !!this.houses.retries(latest.messages);
-		if (end.status !== "succeeded" && end.status !== "stopped" && !rec.worker && !refusal && !taskRetried) {
+		// A task's run that filled its context, or that the model's server failed, is tried again on its own: the board's notice, when its attempts are used up, is the one this task gets.
+		const taskRetried = (end.outcome === CONTEXT_FULL || failure?.cause !== undefined) && !!this.houses.retries(latest.messages);
+		if (end.status !== "succeeded" && end.status !== "stopped" && !rec.worker && !refusal && !taskRetried && !again) {
 			this.notice(failureNotice(key, rec.id, end, a.timeoutMs, rec.consumed.length ? latest.senders : [], !!card, card && originLine(card.origin, this.displayName, this.house.owner.id), this.answeredTitle(key, latest)), `run-failed-${rec.id}`, key);
 		}
 		// A persona's own failed run counts toward its mute, as the scorecard counts a bad run: infra failures are left out.
 		if (persona && !up && !latest.triggers.includes("reflect") && isBad(rec) && !isInfra(rec)) this.holds.noteFailed(key, rec.id, now);
 		// Before `reported`: a crash from here finalizes again, and goalRunOver is a no-op for a round already moved on.
-		if (latest.goal) this.goals.runOver(latest, end.status, goalReply(entries, this.house.owner.id), a.conv.id, progress);
+		if (latest.goal) this.goals.runOver(latest, end.status, goalReply(entries, this.house.owner.id), a.conv.id, progress, failure?.cause !== undefined ? failure.class : undefined);
 		this.log(`EVENT run-end ${rec.id} ${key} ${end.status}${end.error ? ` ${end.error}` : ""}`);
 		// The key the refused run started with, not today's: a key written meanwhile is not held.
-		this.health.runEnded(a.model, a.key, refusal, end.status === "succeeded", end.outcome, now);
+		this.health.runEnded(a.model, a.key, failure, end.status === "succeeded", end.outcome, now);
 		// What the run read, for the voice desk: a request spoken to a voice model carries that on to the next one.
 		this.bus.emitBots("run.finished", key, rec.id, { status: rec.status, error: rec.error, session_id: null, summary: rec.summary, tainted: latest.tainted === true || latest.browsed === true, browsed: latest.browsed === true });
 		const known = persona?.session === "continuous" ? this.known(persona, now) : undefined;
 		// A session that keeps failing while the model answers others is started over, without a save turn.
-		const failures = known && !up && !refusal && BROKEN.includes(end.outcome) ? ((await this.harness.snapshot(ConvDoc, a.conv.id, context))?.failures ?? 0) + 1 : 0;
-		const restart = failures >= BROKEN_RUNS && (await this.health.up(a.model));
+		const info = known && !up && failure ? await this.harness.snapshot(ConvDoc, a.conv.id, context) : undefined;
+		// A server's error that keeps coming back in this conversation, while runs in others succeed on the same model, is the conversation's after all.
+		const serverSince = failure?.cause === "server" ? (info?.serverSince ?? now) : undefined;
+		const broken = failure?.class === "conversation" || (serverSince !== undefined && this.health.answeredSince(a.model, serverSince));
+		// An outage in between says nothing either way: the count stays.
+		const failures = known && !up ? (broken ? (info?.failures ?? 0) + 1 : failure?.class === "infra" ? (info?.failures ?? 0) : 0) : 0;
+		const restart = broken && failures >= BROKEN_RUNS && (await this.health.up(a.model));
 		const upkeepNow = await a.conv.commit(async (tx) => {
 			const doc = await tx.doc(RunDoc, a.conv.id);
 			if (doc.current?.runId !== latest.runId) return false;
@@ -3268,6 +2726,8 @@ export class Runtime {
 			else info.unfinished = end.error ?? end.outcome;
 			if (failures) info.failures = failures;
 			else delete info.failures;
+			if (serverSince !== undefined) info.serverSince = serverSince;
+			else delete info.serverSince;
 			if (restart) {
 				await this.archiveSession(tx, key, a.conv.id, "recovery");
 				return false;
@@ -3294,10 +2754,7 @@ export class Runtime {
 			this.queue.push(key, "upkeep", now);
 			this.bus.emitBots("session.changed", key, rec.id, { upkeep: "compact" });
 		}
-		this.active.delete(key);
-		this.aborted.delete(a.run.runId);
-		this.queue.finish(key);
-		this.kick();
+		this.life.release(key, a);
 	}
 
 	/** A stopped run's continue card, once by its id, or undefined when the persona already has its limit of them waiting. */
@@ -3989,6 +3446,7 @@ export class Runtime {
 		this.health.stop();
 		for (const w of this.watchers) w.close();
 		while (this.ticking) await this.ticking;
+		this.schedules.close();
 		await this.jobs.close();
 		await this.mcpCards.close();
 		await this.goals.close();

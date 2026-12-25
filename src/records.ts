@@ -10,6 +10,7 @@ import type { GoalMark } from "./goals.ts";
 import { readJson, readJsonDir, writeAtomic } from "./fsx.ts";
 import { READ_ONLY_TOOLS, STOPPED } from "./budget.ts";
 import { clip, escapeControls, pad, truncateBytes } from "./text.ts";
+import { relayedAs } from "./voice-ask.ts";
 import type { PluginRunRecord } from "./plugin-api.ts";
 
 export type Status = "running" | "succeeded" | "failed" | "timeout" | "interrupted" | "stopped";
@@ -37,6 +38,10 @@ export type RunRecord = {
 	duration_ms: number | null;
 	consumed: string[];
 	outcome: string | null;
+	/** Why it did not succeed (src/failure.ts): `infra`, `conversation` or `persona`; absent for a run that did, or that the owner stopped. */
+	failure?: "infra" | "conversation" | "persona";
+	/** The model's server failed it, nobody waited on it and it had done nothing that stays: its messages went back to the inbox for one more run. */
+	retried?: true;
 	summary: string | null;
 	tokens: Tokens | null;
 	error: string | null;
@@ -298,7 +303,7 @@ const span = (ms: number) => (ms >= 60_000 && ms % 60_000 === 0 ? `${ms / 60_000
 export const people = (xs: string[]) => (xs.length <= 1 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
 
 /** What alex is told when a run did not succeed, in plain words, naming whose messages it was handling, or that he can continue it and whose run it was. */
-export function failureNotice(key: string, runId: string, end: Settled, timeoutMs: number, senders: string[], continuable = false, origin?: string, answered?: string | { spoken: string; agent?: string }): string {
+export function failureNotice(key: string, runId: string, end: Settled, timeoutMs: number, senders: string[], continuable = false, origin?: string, answered?: string | { spoken: string; agent?: string; channel?: true }): string {
 	const d = end.detail ? escapeControls(end.detail) : "";
 	let what: string;
 	if (end.status === "timeout") what = `${key} timed out after ${span(timeoutMs)}.`;
@@ -313,10 +318,10 @@ export function failureNotice(key: string, runId: string, end: Settled, timeoutM
 }
 
 /** ` It was handling messages from alex and chief; send again or use Run now ...`, or a run woken by his answer on a surface (`answered` is its title), or nothing. */
-export function senderTail(senders: string[], answered?: string | { spoken: string; agent?: string }): string {
+export function senderTail(senders: string[], answered?: string | { spoken: string; agent?: string; channel?: true }): string {
 	const from = senders.filter((s) => s !== "bots");
 	// A run woken only by a request he spoke: say what it was, since a transcript of speech is not something he can send again by pressing.
-	if (!from.length && typeof answered === "object" && answered.agent) return ` It was handling a request ${escapeControls(answered.agent)} passed on over MCP: ${escapeControls(JSON.stringify(clip(answered.spoken, 120)))}; the agent can ask again.`;
+	if (!from.length && typeof answered === "object" && answered.agent) return ` It was handling ${escapeControls(relayedAs(answered))}: ${escapeControls(JSON.stringify(clip(answered.spoken, 120)))}; ${answered.channel ? "ask again there, or write to it in chat" : "the agent can ask again"}.`;
 	if (!from.length && typeof answered === "object") return ` It was handling your spoken request ${escapeControls(JSON.stringify(clip(answered.spoken, 120)))}; ask again, or write to it in chat.`;
 	// A run woken only by his answer on a surface has no sender but bots: say what it was handling, since he cannot press the same button again.
 	if (!from.length && typeof answered === "string") return ` It was handling your answer on ${escapeControls(JSON.stringify(clip(answered, 120)))}; reply in your own words if it still needs one.`;

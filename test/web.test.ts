@@ -13,7 +13,7 @@ import type { RuntimeOptions } from "../src/runtime.ts";
 import { listen, setupJson } from "../src/web.ts";
 import { writeLimit } from "../src/limits.ts";
 import { localDate, localIso, readDay, writeRecord, type RunRecord } from "../src/records.ts";
-import { House, parse, render } from "../src/house.ts";
+import { House, parse, render, ulid } from "../src/house.ts";
 import { logMemoryChange } from "../src/memory-log.ts";
 import { isTrusted } from "../src/gate.ts";
 import { makeHouse, message, openRuntime, persona, replier, until } from "./helpers.ts";
@@ -175,9 +175,32 @@ test("guards: Host, token, open routes", async () => {
 		assert.match(await page.text(), /<title>/);
 		const st = await (await call("/api/status", { token: null })).json();
 		assert.equal(st.model, "ok");
-		assert.deepEqual(Object.keys(st).sort(), ["approvals", "house", "model", "model_configured", "model_error", "pending", "running", "runtime", "sha", "version", "build"].sort());
+		assert.deepEqual(Object.keys(st).sort(), ["approvals", "needs_you", "house", "model", "model_configured", "model_error", "pending", "running", "runtime", "sha", "version", "build", "update"].sort());
 		assert.equal(st.sha, execFileSync("git", ["rev-parse", "HEAD"], { cwd: import.meta.dirname, encoding: "utf8" }).trim(), "the commit this process runs");
 		assert.equal((await call("/api/nope")).status, 404);
+	} finally {
+		await web.close();
+		await rt.close();
+	}
+});
+
+test("a message a schedule's own run sent and that asks nothing is marked routine; a question, a run a message started and an unknown run are not", async () => {
+	const { house, rt, web, call } = await setup();
+	try {
+		const rec = (id: string, triggers: string[]) => writeRecord(house.runsDir(), { id, persona: "plain", triggers, priority: "cron", session_id: null, prompt_id: null, prompt_time: null, prompt_sent: true, location: "", status: "succeeded", started: localIso(Date.now()), deadline: localIso(Date.now()), paused_since: null, approvals: {}, ended: localIso(Date.now()), duration_ms: 1, consumed: [], outcome: null, summary: null, tokens: null, error: null });
+		const [cron, asked] = [ulid(), ulid()];
+		rec(cron, ["cron"]);
+		rec(asked, ["cron", "alex"]);
+		const owner = house.owner.id;
+		const ids = {
+			report: message(house, owner, "All fine.", "plain", { run: cron }),
+			question: message(house, owner, "All fine.\nShall I go on?", "plain", { run: cron }),
+			asked: message(house, owner, "Done.", "plain", { run: asked }),
+			unknown: message(house, owner, "Done.", "plain", { run: ulid() }),
+			none: message(house, owner, "Done.", "plain"),
+		};
+		const ms = ((await (await call("/api/messages")).json()) as { messages: { id: string; routine?: boolean }[] }).messages;
+		assert.deepEqual(Object.entries(ids).map(([k, id]) => [k, ms.find((m) => m.id === id)?.routine ?? false]), [["report", true], ["question", false], ["asked", false], ["unknown", false], ["none", false]]);
 	} finally {
 		await web.close();
 		await rt.close();

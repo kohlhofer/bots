@@ -28,7 +28,7 @@ export function hcBin(): string | undefined {
 	return candidates.find((p) => p && fs.existsSync(p));
 }
 
-export type Terminal = { address: string; agent?: string; status?: string; where?: string; cwd?: string; turn?: number; state?: string };
+export type Terminal = { address: string; agent?: string; status?: string; where?: string; cwd?: string; turn?: number; state?: string; /** Which terminal the address is now: when it was started and its first process. */ born?: string };
 type Hc = (args: string[], signal?: AbortSignal) => Promise<{ ok: true; out: string } | { ok: false; error: string }>;
 
 /** Runs hc with fixed arguments (no shell) and reads its JSON error when it fails. */
@@ -77,11 +77,23 @@ async function terminal(hc: Hc, address: string, signal?: AbortSignal): Promise<
 	const r = await hc(["get", address, "--json"], signal);
 	if (!r.ok) return r.error;
 	try {
-		const v = JSON.parse(r.out) as { address?: string; state?: string; cwd?: string; turn?: number; labels?: { where?: string }; status?: { app?: string; state?: string } | null };
-		return { address: v.address ?? address, agent: v.status?.app, status: v.status?.state, where: v.labels?.where, cwd: v.cwd, turn: v.turn, state: v.state };
+		const v = JSON.parse(r.out) as { address?: string; state?: string; cwd?: string; turn?: number; created_ms?: number; pid?: number; labels?: { where?: string }; status?: { app?: string; state?: string } | null };
+		return { address: v.address ?? address, agent: v.status?.app, status: v.status?.state, where: v.labels?.where, cwd: v.cwd, turn: v.turn, state: v.state, ...(v.created_ms !== undefined || v.pid !== undefined ? { born: `${v.created_ms ?? ""}/${v.pid ?? ""}` } : {}) };
 	} catch {
 		return "hc answered something that is not JSON";
 	}
+}
+
+/**
+ * The terminal a card is for: the terminal itself, the agent in it and its folder, so an address herdr gave to another terminal, or one where another
+ * agent or folder is now, is not the one the card described. Its state may change (idle to done), and so may the name of its space.
+ */
+export async function targetOf(hc: Hc, args: Record<string, unknown>): Promise<string> {
+	const address = String(args.terminal ?? "");
+	if (!ADDRESS.test(address)) throw new Error("not a terminal address");
+	const t = await terminal(hc, address);
+	if (typeof t === "string") throw new Error(t);
+	return JSON.stringify([t.address, t.born ?? `in ${t.where ?? ""}`, t.agent ?? "", t.cwd ?? ""]).slice(0, 1000);
 }
 
 /** Types a direction, once: the terminal must hold an agent that is not mid-turn or blocked on a question. */
@@ -204,6 +216,7 @@ export function herdrTools(env: PluginEnv, hc: Hc = runHc): PluginTool[] {
 					const t = await terminal(hc, address);
 					return typeof t === "string" ? `Types into ${address} (${t}) and presses Enter.` : `Types into ${describe(t)} and presses Enter.`;
 				},
+				target: (args) => targetOf(hc, args),
 				run: (args, signal) => send(hc, args, signal),
 			},
 		},
@@ -212,7 +225,7 @@ export function herdrTools(env: PluginEnv, hc: Hc = runHc): PluginTool[] {
 
 const plugin: Plugin = {
 	name: "herdr",
-	api: 17,
+	api: 19,
 	description: "Your coding agents in Herdr: list them, read their screens, and send a direction you approve.",
 	tools: (env) => herdrTools(env),
 };

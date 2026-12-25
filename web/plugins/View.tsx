@@ -13,7 +13,7 @@ import "../blocks/blocks.css";
 function Drawn({ p, view, persona, path }: { p: PluginPage; view: NonNullable<PluginView>; persona: string | null; path: readonly string[] }) {
 	return (
 		<div className="bk pv">
-			<CardView card={view} label={p.label} act={(b) => runAction(p.plugin, b, persona, path)} />
+			<CardView card={view} label={p.label} act={(b, text) => runAction(p.plugin, b, persona, path, text)} />
 		</div>
 	);
 }

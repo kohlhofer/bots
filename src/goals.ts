@@ -6,6 +6,7 @@ import path from "node:path";
 import type { AssistantMessage, Context as ModelContext } from "@earendil-works/pi-ai";
 import type { EntryRecord } from "@earendil-works/pi-durable";
 import type { RunState } from "./docs.ts";
+import type { FailureClass } from "./failure.ts";
 import { ulid, type House, type Message, type Meta } from "./house.ts";
 import { readJson, readJsonDir, writeAtomic } from "./fsx.ts";
 import { finishLimit, readLimit, writeLimit, type ContinueCard } from "./limits.ts";
@@ -289,7 +290,7 @@ export class Goals {
 	 * to the judge; a run that did not finish counts toward GOAL_FAILURES and otherwise moves on, because the round cap
 	 * has to bound every run, finished or not.
 	 */
-	runOver(run: RunState, status: Status, reply: string, conv: number, progress?: RoundProgress): void {
+	runOver(run: RunState, status: Status, reply: string, conv: number, progress?: RoundProgress, failure?: FailureClass): void {
 		const g = readGoal(this.env.house, run.key);
 		if (!run.goal || !isCurrent(g, run.goal)) return;
 		g.last_run = { id: run.runId, started: localIso(run.started), conversation: conv, session: run.session ?? "continuous" };
@@ -305,6 +306,12 @@ export class Goals {
 			this.env.changed();
 			this.env.kick();
 			return;
+		}
+		// The model's server or the network failed the round: that says nothing of the goal. It costs the round, so a model that never comes back ends it.
+		if (failure === "infra") {
+			g.failure = "the model did not answer";
+			delete g.reply;
+			return this.advance(g);
 		}
 		g.failures += 1;
 		g.failure = { failed: "it failed", timeout: "it timed out", interrupted: "it was interrupted" }[status as "failed" | "timeout" | "interrupted"] ?? status;

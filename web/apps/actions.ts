@@ -152,6 +152,10 @@ export async function setGrant(x: Connection, g: Grant, on: boolean, confirm: bo
 	}
 }
 
+/** A server whose sign-in is with a provider on another site: both hosts. */
+export type Crossing = { server: string; provider: string };
+export const crossingWords = (o: Crossing) => `${o.server} will get access to your ${o.provider} account. Add it only if you trust ${o.server} with that account.`;
+
 const awayMsg = "Add it from the computer bots runs on, or your own device on its tailnet.";
 const homeHere = () => { const i = connInfo(); return !!(i && (i.here || i.local)); };
 
@@ -165,8 +169,15 @@ export async function addFromCard(card: { name: string; url: string; description
 	if (!info || !homeHere()) return { ok: false, msg: awayMsg };
 	let d: { next?: string } | undefined;
 	if (!connections().some((c) => c.name === card.name)) {
+		const add = (confirm?: string) => api("/api/connections/mcp", { method: "POST", body: JSON.stringify({ name: card.name, url: card.url, description: card.description, version: info.version, ...(confirm ? { confirm_provider: confirm } : {}) }) }) as Promise<{ next?: string }>;
 		try {
-			d = (await api("/api/connections/mcp", { method: "POST", body: JSON.stringify({ name: card.name, url: card.url, description: card.description, version: info.version }) })) as { next?: string };
+			d = await add().catch((e: Error & { data?: { needs_confirm?: boolean; found?: { crossing?: Crossing } } }) => {
+				// The sign-in is with another site than the server's: the owner reads both names first.
+				const over = e.data?.needs_confirm ? e.data.found?.crossing : undefined;
+				if (!over) throw e;
+				if (!window.confirm(crossingWords(over) + "\n\nAdd it?")) throw new Error("you did not confirm the sign-in with " + over.provider + ".");
+				return add(over.provider);
+			});
 		} catch (e) {
 			return { ok: false, msg: (e as Error).message };
 		}

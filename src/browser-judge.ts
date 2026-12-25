@@ -3,6 +3,7 @@
 // The model is called with the call handed in.
 import type { AssistantMessage, Context } from "@earendil-works/pi-ai";
 import { allowanceKey, clickKey, clock, present, sameForm, waitFor, WORDS_MAX, type BrowserCard, type BrowserCards, type CardReason } from "./browser-card.ts";
+import { relayedAs } from "./voice-ask.ts";
 import { effectLine, oneLine, sentences, type Effect, type FormEntry } from "./browser-page.ts";
 import { where } from "./browser-veto.ts";
 import type { Origin } from "./gate.ts";
@@ -84,7 +85,7 @@ export const startedBy = (run: ReturnType<JudgeEnv["run"]>, name: (id: string) =
 	if (run.goal && run.goal.round > 1) return "a goal's later round";
 	if (run.continues) return "a Continue";
 	if (run.origin?.via === "schedule") return "a scheduled run";
-	if (run.origin?.via === "voice" && run.origin.agent) return `a request ${run.origin.agent} passed on over MCP${run.origin.browsed ? ", after reading the web" : run.origin.tainted ? ", after reading outside text" : ""}`;
+	if (run.origin?.via === "voice" && run.origin.agent) return `${relayedAs(run.origin)}${run.origin.browsed ? ", after reading the web" : run.origin.tainted ? ", after reading outside text" : ""}`;
 	if (run.origin?.via === "voice") return `your spoken request, as a voice model heard it${run.origin.browsed ? ", after reading the web" : run.origin.tainted ? ", after reading outside text" : ""}`;
 	if (run.origin?.via === "surface") return `your answer on its question or form${run.origin.by ? `, made while working on ${run.origin.by === "bots" ? "a bots notice" : `a message from ${name(run.origin.by)}`}` : ""}${run.origin.browsed ? ", after reading the web" : run.origin.tainted ? ", after reading outside text" : ""}`;
 	if (run.origin && run.origin.from !== "bots" && run.origin.from !== ownerId) return `a message from ${name(run.origin.from)}`;

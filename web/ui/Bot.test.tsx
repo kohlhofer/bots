@@ -30,7 +30,7 @@ describe("the figures", () => {
 		s.S.housePaused = "2026-12-04T09:00:00Z";
 		expect(faceOf({ ...p, running: false, unread: 0, paused: null }), "and while the whole house is paused").toBe("asleep");
 		s.S.housePaused = null;
-		s.S.approvals = [{ id: "a1", kind: "script", persona: "ops", asked_at: "2026-12-04T10:00:00Z" }];
+		s.S.approvals = [{ id: "a1", kind: "script", persona: "ops", name: "job.sh", new: true, content: "echo hi\n", jobs_using: [], mentioned_by: [], origin: { from: "bots", hop: 0, quote: "q" }, asked_at: "2026-12-04T10:00:00Z" }];
 		expect(faceOf(p), "a card waiting on the owner beats working").toBe("waiting");
 		s.S.approvals = [{ id: "a2", kind: "browser", persona: "ops", state: "sent", asked_at: "2026-12-04T10:00:00Z" }];
 		expect(faceOf(p), "a browser card already sent waits on the persona, not the owner").toBe("working");
@@ -49,7 +49,7 @@ describe("the figures", () => {
 		s.S.personas = [persona({ id: "ops", running: true }), persona({ id: "chief", unread: 1 })];
 		expect(houseMood(), "news beats a run, and the swarm keeps swirling").toEqual({ mood: "needs", busy: true });
 		s.S.personas = [persona({ id: "ops" })];
-		s.S.approvals = [{ id: "a1", kind: "script", persona: "ops", asked_at: "2026-12-04T10:00:00Z" }];
+		s.S.approvals = [{ id: "a1", kind: "script", persona: "ops", name: "job.sh", new: true, content: "echo hi\n", jobs_using: [], mentioned_by: [], origin: { from: "bots", hop: 0, quote: "q" }, asked_at: "2026-12-04T10:00:00Z" }];
 		expect(houseMood()).toEqual({ mood: "needs", busy: false });
 	});
 

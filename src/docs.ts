@@ -6,9 +6,9 @@ import type { Origin } from "./gate.ts";
 import type { GoalMark } from "./goals.ts";
 import type { Priority } from "./queue.ts";
 
-/** Why a persona's conversation ended: the owner started a new session, a broken one started over, the upgrade to continuous sessions, or the persona was deleted. */
+/** Why a persona's conversation ended: the owner started a new session, a broken one started over, the upgrade to continuous sessions, the persona was deleted, or (`age`) a fresh persona's was replaced so retention can take it. */
 // "alex" in EndReason and upkeep's `why` is a state token, not the owner id (src/owner.ts): it is persisted, and old code reads it.
-export type EndReason = "alex" | "recovery" | "upgrade" | "deleted" | "mode" | "browsed" | "model";
+export type EndReason = "alex" | "recovery" | "upgrade" | "deleted" | "mode" | "browsed" | "model" | "age";
 export type IndexEntry = {
 	conv: ConversationId;
 	archived?: boolean;
@@ -68,8 +68,10 @@ export type ConvInfo = {
 	/** The context's size after the last run or compaction. */
 	tokens?: number;
 	upkeep?: Upkeep;
-	/** Runs in a row that ended model_error, faulted or restart_limit: at 2, with the model up, the session starts over. */
+	/** Runs in a row whose failure was the conversation's (src/failure.ts), those of an outage between them left out: at 2, with the model up, the session starts over. */
 	failures?: number;
+	/** Since when, epoch ms, the runs of this conversation in a row ended with an error of the server's own. */
+	serverSince?: number;
 	/**
 	 * Whether this context has mcp_search and mcp_call in place of each MCP tool. Decided once and held to the end of the
 	 * context (runtime.ts mcpMode): the tool list is part of the prompt head, and a server going down or coming back must
@@ -119,6 +121,8 @@ export type RunState = {
 	/** Epoch ms. */
 	started: number;
 	deadline: number;
+	/** Ms the computer slept during the run, already added to `deadline` (src/clock.ts). */
+	slept?: number;
 	/** The watchdog aborted it at its deadline. */
 	timedOut?: boolean;
 	/** The owner stopped it. */

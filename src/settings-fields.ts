@@ -2,7 +2,7 @@
 // the owner's name, the limits and the default model's entry (the keys every model has, and the fields its provider plugin declares). bind, port
 // and allowed_hosts decide who can open the page, so a wrong value locks the owner out: they are shown, never written. mcp_config, build_repo,
 // reflect_at, session_compact_tokens, a model's provider, api, compat, name and kind, and the models list itself stay by hand.
-// Every key here but the two token caps (`daily_tokens`, `monthly_tokens`, newer than the page) is one older code reads too.
+// Every key here but the two token caps (`daily_tokens`, `monthly_tokens`) and `check_updates`, all newer than the page, is one older code reads too.
 import { isDeepStrictEqual } from "node:util";
 import type { Op } from "./config-edit.ts";
 import { providers } from "./providers.ts";
@@ -14,21 +14,22 @@ import { formatDuration, type Config } from "./config.ts";
 export type LimitField = { key: string; label: string; kind: "int" | "duration"; min: number; help: string; optional?: true };
 
 export const LIMITS: readonly LimitField[] = [
-	{ key: "concurrency", label: "Runs at once", kind: "int", min: 1, help: "How many personas may work at once, sharing the one model." },
+	{ key: "concurrency", label: "Runs at once", kind: "int", min: 1, help: "How many bots may work at once, sharing the one model." },
 	{ key: "hop_limit", label: "Hops before a message comes to you", kind: "int", min: 0, help: "A message passed on more often than this comes to you." },
-	{ key: "runs_per_hour", label: "Runs an hour", kind: "int", min: 1, help: "More runs than this in an hour pauses a persona and asks you (a persona's own setting wins)." },
-	{ key: "turns", label: "Tool rounds in a run", kind: "int", min: 1, help: "Rounds of tool calls one run may take (a persona's own setting wins)." },
-	{ key: "timeout", label: "Longest run", kind: "duration", min: 1, help: "How long one run may take, like 15m or 1h (a persona's own setting wins)." },
+	{ key: "runs_per_hour", label: "Runs an hour", kind: "int", min: 1, help: "More runs than this in an hour pauses a bot and asks you (a bot's own setting wins)." },
+	{ key: "turns", label: "Tool rounds in a run", kind: "int", min: 1, help: "Rounds of tool calls one run may take (a bot's own setting wins)." },
+	{ key: "timeout", label: "Longest run", kind: "duration", min: 1, help: "How long one run may take, like 15m or 1h (a bot's own setting wins)." },
 	{ key: "max_messages_per_run", label: "Messages in a run", kind: "int", min: 1, help: "Inbox messages one run is given; the rest wait." },
-	{ key: "memory_chars", label: "Memory shown to a persona", kind: "int", min: 0, help: "A persona sees only the last this-many characters of its memory." },
-	{ key: "builds_daily", label: "Builds a day", kind: "int", min: 0, help: "Code changes personas may ask for in a day, together." },
+	{ key: "memory_chars", label: "Memory shown to a bot", kind: "int", min: 0, help: "A bot sees only the last this-many characters of its memory." },
+	{ key: "session_keep_days", label: "Days to keep ended conversations", kind: "int", min: 30, help: "After this, only the text that search reads is kept. Takes effect at the next start." },
+	{ key: "builds_daily", label: "Builds a day", kind: "int", min: 0, help: "Code changes bots may ask for in a day, together." },
 	{ key: "build_timeout", label: "Longest build", kind: "duration", min: 1, help: "How long a build may run, like 90m or 2h." },
-	{ key: "daily_tokens", label: "Tokens a day", kind: "int", min: 1, optional: true, help: "The model tokens the house may use in a day before schedules, jobs, messages between personas, goals and agents wait until midnight. Your own messages always run. Empty: no cap." },
+	{ key: "daily_tokens", label: "Tokens a day", kind: "int", min: 1, optional: true, help: "The model tokens the house may use in a day before schedules, jobs, messages between bots, goals and agents wait until midnight. Your own messages always run. Empty: no cap." },
 	{ key: "monthly_tokens", label: "Tokens a month", kind: "int", min: 1, optional: true, help: "The same over a calendar month. Empty: no cap." },
 ];
 
 /** A limit's value in a parsed bots.yaml, as the page shows it: a number, or a length of time such as 15m. */
-export function limitValue(c: Pick<Config, "concurrency" | "hopLimit" | "runsPerHour" | "turns" | "timeoutMs" | "maxMessagesPerRun" | "memoryChars" | "buildsDaily" | "buildTimeoutMs" | "dailyTokens" | "monthlyTokens">, key: string): number | string | null {
+export function limitValue(c: Pick<Config, "concurrency" | "hopLimit" | "runsPerHour" | "turns" | "timeoutMs" | "maxMessagesPerRun" | "memoryChars" | "sessionKeepDays" | "buildsDaily" | "buildTimeoutMs" | "dailyTokens" | "monthlyTokens">, key: string): number | string | null {
 	switch (key) {
 		case "concurrency": return c.concurrency;
 		case "hop_limit": return c.hopLimit;
@@ -37,6 +38,7 @@ export function limitValue(c: Pick<Config, "concurrency" | "hopLimit" | "runsPer
 		case "timeout": return formatDuration(c.timeoutMs);
 		case "max_messages_per_run": return c.maxMessagesPerRun;
 		case "memory_chars": return c.memoryChars;
+		case "session_keep_days": return c.sessionKeepDays;
 		case "builds_daily": return c.buildsDaily;
 		case "daily_tokens": return c.dailyTokens ?? null;
 		case "monthly_tokens": return c.monthlyTokens ?? null;
@@ -67,7 +69,7 @@ export function settingProblem(f: PluginSetting, v: unknown, personas: readonly 
 	if (f.kind === "yesno") return typeof v === "boolean" ? undefined : `${f.label} must be yes or no.`;
 	if (typeof v !== "string" || !v.trim() || /[\r\n]/.test(v) || v.length > 500) return `${f.label} must be one line of text.`;
 	if (f.kind === "choice" && !f.choices?.some(([c]) => c === v.trim())) return `${f.label} must be one of ${f.choices?.map(([c]) => c).join(", ")}.`;
-	if (f.kind === "persona" && !personas.includes(v.trim())) return `${f.label} must be one of the house's personas.`;
+	if (f.kind === "persona" && !personas.includes(v.trim())) return `${f.label} must be one of the house's bots.`;
 	if (f.kind === "server") {
 		let u: URL;
 		try {
@@ -133,7 +135,7 @@ function clashes(cfg: KeyCfg, plugged: readonly PluginField[]): { key: string; s
 }
 
 /** The keys of a model entry the page writes whatever its provider; a provider's own are its `fields`. */
-export const CORE_PAGE_MODEL_KEYS = ["id", "thinking", "context_window", "max_tokens", "images"] as const;
+export const CORE_PAGE_MODEL_KEYS = ["id", "thinking", "chat_thinking", "context_window", "max_tokens", "images"] as const;
 /** Every key of a model entry the page may write, in the order it lists them: the server's keys of every provider, then the core's. */
 export const MODEL_KEYS: readonly string[] = [...new Set(["kind", ...providers().flatMap((p) => p.fields.map((f) => f.key)).filter((k) => k === "base_url"), "id", ...providers().flatMap((p) => p.fields.map((f) => f.key)), ...CORE_PAGE_MODEL_KEYS])];
 /** The keys of an OpenAI-compatible entry that only a hand edit writes, and that a change of provider on the page removes with the rest. */
@@ -154,13 +156,16 @@ export function switchOps(explicit: ReadonlySet<string>, to: string, at: ModelAt
 }
 
 /** Core keys a model entry may lose by sending null: the rest are required or have a value the parser would otherwise default. */
-const MODEL_REMOVABLE = new Set<string>(["max_tokens", "context_window", "thinking", "images"]);
+const MODEL_REMOVABLE = new Set<string>(["max_tokens", "context_window", "thinking", "chat_thinking", "images"]);
 
 /** Plain words for a value that cannot be a limit. */
 export function limitProblem(f: LimitField, v: unknown): string | undefined {
 	if (f.kind === "duration") return typeof v === "string" && /^\d+[smh]$/.test(v.trim()) && Number(v.trim().slice(0, -1)) > 0 ? undefined : `${f.label} must be a length of time such as 15m, 90m or 2h.`;
 	return typeof v === "number" && Number.isInteger(v) && v >= f.min && v <= 1_000_000_000 ? undefined : `${f.label} must be a whole number${f.min ? `, at least ${f.min}` : ""}.`;
 }
+
+/** The label of `check_updates`, the switch on the Updates card. */
+export const CHECK_UPDATES = "Look for updates every week";
 
 /** Edits for `{key: value | null}` of the owner's name, the limits and the plugins' settings; a string is the sentence for the first value that cannot be one. */
 export function changeOps(set: Record<string, unknown>, plugged: readonly PluginField[] = [], personas: readonly string[] = []): Op[] | string {
@@ -182,6 +187,11 @@ export function changeOps(set: Record<string, unknown>, plugged: readonly Plugin
 			if (v === null) ops.push({ kind: "remove", path: ["owner", "name"] });
 			else if (typeof v === "string") ops.push({ kind: "set", path: ["owner", "name"], value: v.trim() });
 			else return "Your name must be text.";
+			continue;
+		}
+		if (key === "check_updates") {
+			if (typeof v !== "boolean") return `${CHECK_UPDATES} must be yes or no.`;
+			ops.push({ kind: "set", path: [key], value: v });
 			continue;
 		}
 		const f = LIMITS.find((l) => l.key === key);
@@ -233,7 +243,7 @@ export function modelOps(block: Record<string, unknown>, explicit: ReadonlySet<s
 // ---- what a staged file changes, read from the two files and not from anything the candidate says about itself ----
 
 /** The keys the page writes, as dotted paths: everything else in bots.yaml (bind, port, allowed_hosts, mcp_config, build_repo, model.compat ...) it never changes. */
-export const PAGE_KEYS: ReadonlySet<string> = new Set(["owner.name", ...LIMITS.map((l) => l.key), ...MODEL_KEYS.map((k) => `model.${k}`), "plugins", "plugins_off"]);
+export const PAGE_KEYS: ReadonlySet<string> = new Set(["owner.name", "check_updates", ...LIMITS.map((l) => l.key), ...MODEL_KEYS.map((k) => `model.${k}`), "plugins", "plugins_off"]);
 
 /** Whether a dotted key from changedKeys is one the page writes: PAGE_KEYS, a model key of an entry of `models:` (`models.<i>.<key>`), or a loaded plugin's setting. */
 export const pageKey = (k: string, plugged: readonly PluginField[] = []): boolean => PAGE_KEYS.has(k) || plugged.some((f) => f.id === k) || (/^models\.\d+\./.test(k) && MODEL_KEYS.includes(k.replace(/^models\.\d+\./, "")));
@@ -283,7 +293,7 @@ export function changeLabels(was: unknown, now: unknown, plugged: readonly Plugi
 	const keys = changedKeys(was, now, deepKeys(plugged));
 	const pf = (k: string) => plugged.findIndex((f) => f.id === k);
 	const entryKey = (k: string) => (k.startsWith("model.") ? k.slice(6) : /^models\.\d+\./.test(k) ? k.replace(/^models\.\d+\./, "") : undefined);
-	const label = (k: string): string => (k === "owner.name" ? "Your name" : pf(k) >= 0 ? plugged[pf(k)].label : entryKey(k) !== undefined ? `Model ${entryKey(k)}` : (LIMITS.find((l) => l.key === k)?.label ?? k));
+	const label = (k: string): string => (k === "owner.name" ? "Your name" : k === "check_updates" ? CHECK_UPDATES : pf(k) >= 0 ? plugged[pf(k)].label : entryKey(k) === "chat_thinking" ? "Thinking in chats" : entryKey(k) !== undefined ? `Model ${entryKey(k)}` : (LIMITS.find((l) => l.key === k)?.label ?? k));
 	const rank = (k: string): number => (k === "owner.name" ? 0 : LIMITS.findIndex((l) => l.key === k) >= 0 ? 1 + LIMITS.findIndex((l) => l.key === k) : pf(k) >= 0 ? 50 + pf(k) : entryKey(k) !== undefined && MODEL_KEYS.includes(entryKey(k)!) ? 100 + MODEL_KEYS.indexOf(entryKey(k)!) : k === "plugins" ? 200 : 300);
 	const out = keys.filter((k) => k !== "plugins" && k !== "plugins_off").sort((x, y) => rank(x) - rank(y)).map(label);
 	if (keys.includes("plugins")) {

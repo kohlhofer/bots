@@ -9,10 +9,10 @@ import type http from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type WebSocket } from "ws";
 import type { Asset } from "./ui-files.ts";
-import { checkActionArgs, checkPluginView, isBad } from "./block.ts";
+import { checkActionArgs, checkPluginView, isBad, MAX_REPLY } from "./block.ts";
 import type { Active } from "./plugin.ts";
-import type { PluginPage, PluginReply, PluginService, PluginSocket, ServiceEnv } from "./plugin-api.ts";
-import { sha256 } from "./text.ts";
+import type { PluginAccess, PluginPage, PluginReply, PluginService, PluginSocket, ServiceEnv } from "./plugin-api.ts";
+import { escapeControls, sha256 } from "./text.ts";
 
 export const TICKET_MS = 30_000;
 const MAX_TICKETS = 8;
@@ -26,6 +26,40 @@ export type PluginWebOpts = { ticketMs?: number; pingMs?: number };
 
 /** What the sidebar is told about each page: shown at #/p/<plugin>/<id>, loaded from /ui/plugins/<plugin>/<module>. */
 export type PageView = { plugin: string; id: string; label: string; /** A declarative page's view (API 9); a page has this or a module. */ query?: string; module?: string; styles: string[]; /** Where the page shows: the sidebar, a Settings tab (with the plugin's apps, or its own), or a section of Home or the chat. */ place: "sidebar" | "apps" | "home" | "chat" | "settings" | "navigation"; /** Its short address, #/<alias>. */ alias?: string; /** The sidebar's icon. */ icon?: string; /** What waits for the owner there (HouseHooks.badge). */ badge?: number };
+
+/** Someone a plugin let in, as Settings, Devices lists them. */
+export type AccessView = { plugin: string; id: string; name: string; kind: string; added: string; last_used: string | null; by?: string | null; stays: boolean };
+
+const RULE = /^(GET|POST) [A-Za-z0-9*._-]+(\/[A-Za-z0-9*._-]+)*$/;
+
+/** Why a service's `ownerDevice` cannot be read, or undefined. */
+export function ownerRuleProblem(rules: unknown): string | undefined {
+	if (rules === undefined || rules === true) return undefined;
+	if (!Array.isArray(rules)) return "ownerDevice must be true or a list";
+	const bad = rules.find((x) => typeof x !== "string" || !RULE.test(x));
+	return bad === undefined ? undefined : `ownerDevice: ${JSON.stringify(bad)?.slice(0, 80)} is not such as "POST clients"`;
+}
+
+/**
+ * Whether a request is one the service keeps for the owner's own device (PluginService.ownerDevice). The path is read as a plugin might read it, with
+ * its escapes decoded and empty parts left out, so another spelling of a route is the same route; one that cannot be decoded is kept.
+ */
+export function ownerOnly(service: Pick<PluginService, "ownerDevice"> | undefined, method: string, path: string): boolean {
+	const rules = service?.ownerDevice;
+	if (!rules) return false;
+	if (rules === true) return method === "POST";
+	let parts: string[];
+	try {
+		parts = decodeURIComponent(path).split("/").filter(Boolean);
+	} catch {
+		return true;
+	}
+	return rules.some((r) => {
+		const [m, p] = r.split(" ");
+		const want = p.split("/");
+		return m === method && want.length === parts.length && want.every((w, i) => w === "*" || w === parts[i]);
+	});
+}
 
 type Running = { active: Active; service?: PluginService; tickets: Map<string, number>; wss?: WebSocketServer };
 
@@ -62,7 +96,14 @@ export class PluginWeb {
 			this.running.set(a.name, run);
 			if (!a.plugin.start) continue;
 			try {
-				run.service = a.plugin.start(envOf(a.config, a)) ?? undefined;
+				const service = a.plugin.start(envOf(a.config, a)) ?? undefined;
+				// A guard that cannot be read guards nothing, so the service does not run.
+				const bad = ownerRuleProblem(service?.ownerDevice);
+				if (bad) {
+					service?.close?.();
+					throw new Error(bad);
+				}
+				run.service = service;
 			} catch (err) {
 				this.log(`ERROR plugin ${a.name}: start failed: ${String((err as Error)?.message ?? err).split("\n")[0]}`);
 				this.problem(a.name, `its service did not start: ${String((err as Error)?.message ?? err).split("\n")[0].slice(0, 200)}`);
@@ -133,11 +174,13 @@ export class PluginWeb {
 	 * /api/plugins/<plugin>/... after the bearer token: the socket's ticket, or the plugin's own route. Undefined when the URL is not a plugin's,
 	 * so the caller answers 404. `readBody` is called by the caller only for a POST.
 	 */
-	async route(method: string, route: string, query: URLSearchParams, readBody: () => Promise<unknown>, local = false, host = ""): Promise<{ status: number; body: unknown } | undefined> {
+	async route(method: string, route: string, query: URLSearchParams, readBody: () => Promise<unknown>, local = false, host = "", device?: string): Promise<{ status: number; body: unknown } | undefined> {
 		const m = /^\/api\/plugins\/([a-z][a-z0-9-]{0,31})\/(.+)$/.exec(route);
 		if (!m) return undefined;
 		const run = this.running.get(m[1]);
 		if (!run) return { status: 404, body: { error: `no plugin ${m[1]}` } };
+		if (!local && ownerOnly(run.service, method, m[2]))
+			return { status: 403, body: { error: `This is done from the computer bots runs on, or from your own devices through Tailscale Serve. Open http://127.0.0.1:${this.port}/#/settings there.` } };
 		if (m[2] === "socket/ticket") {
 			if (method !== "POST") return { status: 405, body: { error: "POST only" } };
 			if (!run.wss) return { status: 404, body: { error: `${m[1]} has no socket` } };
@@ -154,7 +197,7 @@ export class PluginWeb {
 		if (!service?.route) return { status: 404, body: { error: "not found" } };
 		let reply: PluginReply;
 		try {
-			reply = await service.route({ method, path: m[2], query: q, local, host, ...(method === "POST" ? { body: await readBody() } : {}) });
+			reply = await service.route({ method, path: m[2], query: q, local, host, ...(device ? { device } : {}), ...(method === "POST" ? { body: await readBody() } : {}) });
 		} catch (err) {
 			if ((err as { status?: number }).status) throw err;
 			this.log(`ERROR plugin ${m[1]}: route ${m[2]} failed: ${String((err as Error)?.message ?? err).split("\n")[0]}`);
@@ -181,7 +224,7 @@ export class PluginWeb {
 
 	/**
 	 * GET views/<name>?persona=&path= answers {view}: the plugin's view, checked against the plugin catalog (a refused one is a 500 that names
-	 * where and why, for the page to show). POST actions/<name> with {args, persona, path} answers the action's {ok, notice} or {ok: false, error}.
+	 * where and why, for the page to show). POST actions/<name> with {args, text, persona, path} answers the action's {ok, notice} or {ok: false, error}.
 	 */
 	private async viewOrAction(name: string, service: PluginService, kind: "views" | "actions", key: string, method: string, q: Record<string, string>, readBody: () => Promise<unknown>, local: boolean, host: string): Promise<{ status: number; body: unknown }> {
 		const fn = (kind === "views" ? service.views : service.actions)?.[key];
@@ -206,7 +249,10 @@ export class PluginWeb {
 			}
 			const given = checkActionArgs(body.args);
 			if (isBad(given)) return { status: 400, body: { error: `the action's arguments: ${given.path}: ${given.message}` } };
-			const reply = await (fn as NonNullable<PluginService["actions"]>[string])(Object.freeze({ ...where(body), args: Object.freeze({ ...given }) }));
+			// What the owner typed into a Reply (API 19): text, handed over as it is.
+			const typed = body.text;
+			if (typed !== undefined && (typeof typed !== "string" || [...typed].length > MAX_REPLY)) return { status: 400, body: { error: `the text must be a string of at most ${MAX_REPLY} characters` } };
+			const reply = await (fn as NonNullable<PluginService["actions"]>[string])(Object.freeze({ ...where(body), args: Object.freeze({ ...given }), ...(typed === undefined ? {} : { text: typed }) }));
 			const ok = reply && typeof reply === "object" && reply.ok === true;
 			const text = (v: unknown) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, 300) : "");
 			const shown = ok ? { ok: true, ...(text((reply as { notice?: unknown }).notice) ? { notice: text((reply as { notice?: unknown }).notice) } : {}) } : { ok: false, error: text((reply as { error?: unknown })?.error) || `${name} could not do that` };
@@ -215,6 +261,57 @@ export class PluginWeb {
 			this.log(`ERROR plugin ${name}: ${kind === "views" ? "view" : "action"} ${key} failed: ${String((err as Error)?.message ?? err).split("\n")[0]}`);
 			return { status: 500, body: { error: `${name} could not answer` } };
 		}
+	}
+
+	/** Who the plugins let in (PluginService.access), oldest first. A row a plugin gives in another shape is left out and logged. */
+	access(): AccessView[] {
+		const out: AccessView[] = [];
+		for (const [plugin, { service }] of this.running) {
+			if (!service?.access) continue;
+			try {
+				for (const a of service.access.list() as readonly PluginAccess[]) {
+					if (typeof a?.id !== "string" || !/^[A-Za-z0-9_-]{1,64}$/.test(a.id) || typeof a.name !== "string" || typeof a.added !== "string") {
+						this.log(`WARN plugin ${plugin}: someone it let in could not be listed`);
+						continue;
+					}
+					out.push({ plugin, id: a.id, name: escapeControls(a.name).slice(0, 80), kind: escapeControls(String(a.kind ?? "")).slice(0, 30), added: a.added, last_used: typeof a.last_used === "string" ? a.last_used : null, ...(a.by === null || typeof a.by === "string" ? { by: a.by } : {}), stays: a.stays === true });
+				}
+			} catch (err) {
+				this.log(`ERROR plugin ${plugin}: who it let in could not be read: ${String((err as Error)?.message ?? err).split("\n")[0]}`);
+			}
+		}
+		return out.sort((a, b) => a.added.localeCompare(b.added));
+	}
+
+	/** Shuts out one a plugin let in. False when there is none of that id, or the plugin could not. */
+	revokeAccess(plugin: string, id: string): boolean {
+		try {
+			return this.running.get(plugin)?.service?.access?.revoke(id) === true;
+		} catch (err) {
+			this.log(`ERROR plugin ${plugin}: ${id} could not be shut out: ${String((err as Error)?.message ?? err).split("\n")[0]}`);
+			return false;
+		}
+	}
+
+	private shut(which: (a: AccessView) => boolean): { revoked: number; left: string[] } {
+		const left: string[] = [];
+		let revoked = 0;
+		for (const a of this.access().filter(which)) if (this.revokeAccess(a.plugin, a.id)) revoked++;
+		else left.push(a.name);
+		return { revoked, left };
+	}
+
+	/** A device was removed: those it let in go too. `"all"` (Sign out everywhere): everyone but those that stay. `left` names those a plugin could not shut out. */
+	deviceGone(device: string | "all"): { revoked: number; left: string[] } {
+		return this.shut((a) => (device === "all" ? !a.stays : a.by === device));
+	}
+
+	/** At a start: what a plugin that was off then missed. Those let in by a device that is gone, or before the last Sign out everywhere, are shut out. */
+	reconcile(now: { ids: ReadonlySet<string>; out?: string } | undefined): void {
+		if (!now) return;
+		const out = now.out ? Date.parse(now.out) : Number.NaN;
+		const { revoked } = this.shut((a) => (typeof a.by === "string" && !now.ids.has(a.by)) || (!a.stays && Date.parse(a.added) < out));
+		if (revoked) this.log(`INFO devices: ${revoked} let in by a removed device, or before everything was signed out, shut out`);
 	}
 
 	private ticket(run: Running): { ticket: string; expires_in: number } | undefined {

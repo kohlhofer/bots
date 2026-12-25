@@ -2,6 +2,35 @@
 
 What changed in each release, in the words of someone who uses bots. A release is a tag `vX.Y.Z` with a GitHub release whose notes are its section here ([Releasing](docs/releasing.md)).
 
+## 0.7.26
+
+The first signed release. Updating to it still goes the old, unsigned way once. From here on your copy takes only updates signed with the release key.
+
+- Home is the one inbox. Approvals, questions and blocked tasks are answered there, and one number says how many things need you. Reports from schedules are a line per bot, and Home offers a daily digest once there are four.
+- Write to Anyone and the page shows which bot gets it before you send. Asking for someone new goes to `admin`.
+- Four bots are ready to start from Home: a dinner planner, a writing editor, a language coach and a week planner. None needs a connection.
+- Approvals of the same call stack up. After you have approved a call three times, its card offers to always allow it.
+- Write to your bots from Telegram and read their answers there, with no Tailscale. Turn on `telegram` in Settings, Plugins and pair your phone on its tab. Telegram can read these messages, and nothing can be approved from there ([Telegram](docs/telegram.md)).
+- A schedule missed while the computer slept or bots was off runs once when it is back, up to a day late, and says it is late. Home lists what did not run.
+- Sleep no longer makes a bot time out in the middle of its work.
+- When the model's server is busy or down, bots waits for it. Conversations stay and tasks lose no attempts.
+- Thinking in chats is a setting of its own (Settings, Model), so a bot can answer you quickly and still think hard on scheduled work.
+- `bots backup` copies the house into one file and `bots restore` brings it back. The file is not encrypted, and keys are left out ([Running](docs/running.md#backup-and-restore)).
+- `bots uninstall` takes bots off the computer and leaves your house.
+- Settings, System can look for a new version once a week. It is off until you turn it on.
+- The conversation store no longer grows without end. After 90 days an ended conversation keeps only the text that search reads. Days to keep ended conversations changes that, and what is cut cannot be brought back.
+- Search by meaning no longer gets stuck on one text the model refuses.
+- A bot that has read outside text can no longer change its memory, skills or schedule unseen when it can also act outside. The change waits for your Keep.
+- Always allow covers only the fields its card showed. A call with another field, a `bcc` for example, asks again.
+- Adding an MCP server says so when its sign-in is on another site, and refuses a sign-in borrowed from another server.
+- Removing a lost phone in Settings also removes the agents and links it made. Devices lists everything that can get in, and Sign out everywhere shuts out agents too.
+- Agents are let in only from your own devices, and a Herdr direction goes only to the terminal its card described.
+- Bots.app repairs an install that stopped halfway, offers Start when bots is not running and copies diagnostics for a bug report. The app and the `bots` command show your token only to a program that proves it is your bots.
+- Running the installer again keeps your house and port.
+- The page has stronger contrast, bigger touch targets and better screen reader support. On a phone the Board opens where it needs you.
+- Going back to 0.7.25: first remove `chat_thinking`, `session_keep_days`, `check_updates` and the `telegram` plugin from `bots.yaml`, if you set them. 0.7.25 does not start with a key it does not know.
+- For plugin authors: plugin API 19 has a secret of the plugin's own, a channel on `relay`, who a plugin let in, and `Reply` in a declarative view ([Plugins](docs/plugins.md)).
+
 ## 0.7.25
 
 - `voice` and `companion` no longer come with bots for now. They need a voice server and a desk device that few people have. If you use one, bots still starts after this update: you get a notice, and it does nothing until you put a copy of its folder from the 0.7.24 source in your house's `plugins/`.

@@ -30,25 +30,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 		watch.changed = { [weak self] in
 			guard let self else { return }
 			self.refresh()
-			if self.watch.answered { self.page.retry() }
+			if self.watch.answered { self.page.retry() } else { self.page.refresh() }
 		}
-		if place.installed {
-			watch.start()
-			page.show()
-		} else {
-			setup.done = { [weak self] in
-				guard let self else { return }
-				self.watch.start()
-				// The login agent was just loaded: give bots a moment to listen before the window signs in.
-				DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.page.show() }
-			}
-			setup.show()
+		page.stopped = { [weak self] in
+			guard let self else { return false }
+			return !self.busy && Service.control(agentInstalled: self.place.agentInstalled, loaded: self.watch.loaded, answering: self.watch.last != nil) == .start
 		}
+		page.start = { [weak self] in self?.startBots() }
+		setup.done = { [weak self] in
+			guard let self else { return }
+			self.watch.start()
+			// The login agent was just loaded: give bots a moment to listen before the window signs in.
+			DispatchQueue.main.asyncAfter(deadline: .now() + 3) { self.page.show() }
+		}
+		if place.install != .none { watch.start() }
+		openMain()
 		refresh()
 	}
 
+	/** The window for the state bots is in: its page, or Setup when it is not installed or not completely. */
+	private func openMain() {
+		switch place.install {
+		case .whole: page.show()
+		case .none: setup.show()
+		// Whatever is missing, a bots that answers is worth more than a window about repairs; the menu keeps offering Repair….
+		case .broken(let why): watch.answered ? page.show() : setup.show(repair: why)
+		}
+	}
+
 	func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-		if !flag { place.installed ? page.show() : setup.show() }
+		if !flag { openMain() }
 		return true
 	}
 
@@ -63,7 +74,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 		menu.removeAllItems()
 		let s = watch.last
 		let agentInstalled = place.agentInstalled
-		let state = Service.stateLine(installed: place.installed, agentInstalled: agentInstalled, loaded: watch.loaded, status: s)
+		let install = place.install
+		let state = Service.stateLine(install: install, agentInstalled: agentInstalled, loaded: watch.loaded, status: s)
 		menu.addItem(NSMenuItem(title: state, action: nil, keyEquivalent: ""))
 		if let n = s?.approvals, n > 0 {
 			let a = NSMenuItem(title: n == 1 ? "1 approval waiting…" : "\(n) approvals waiting…", action: #selector(openApprovals), keyEquivalent: "")
@@ -71,9 +83,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 			menu.addItem(a)
 		}
 		menu.addItem(.separator())
-		add(place.installed ? "Open bots" : "Set up bots…", #selector(openPage), "o")
-		if place.installed { add("Settings", #selector(openSettings), ",") }
-		if place.installed && agentInstalled {
+		add(install == .none ? "Set up bots…" : "Open bots", #selector(openPage), "o")
+		if install == .whole { add("Settings", #selector(openSettings), ",") }
+		if Service.offersRepair(install: install, agentInstalled: agentInstalled, answering: s != nil) {
+			let r = add("Repair…", #selector(repair), "")
+			r.toolTip = "Runs the installer again. It keeps your personas and settings, fetches what is missing and starts bots."
+		}
+		if install == .whole && agentInstalled {
 			menu.addItem(.separator())
 			if busy { menu.addItem(NSMenuItem(title: busyTitle, action: nil, keyEquivalent: "")) }
 			else {
@@ -99,6 +115,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 		login.state = SMAppService.mainApp.status == .enabled ? .on : .off
 		menu.addItem(.separator())
 		add("Show the log", #selector(openLog), "")
+		let copy = add("Copy diagnostics", #selector(copyDiagnostics), "")
+		copy.toolTip = "Versions and what runs, to paste into a bug report. No log, no keys, nothing your personas wrote."
 		add("Quit (bots keeps running)", #selector(quit), "q")
 		item?.button?.appearsDisabled = s == nil
 	}
@@ -111,7 +129,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 		return i
 	}
 
-	@objc private func openPage() { place.installed ? page.show() : setup.show() }
+	@objc private func openPage() { openMain() }
+	@objc private func repair() {
+		if case .broken(let why) = place.install { setup.show(repair: why) } else { setup.show(repair: "nothing keeps bots running on this Mac") }
+	}
+
+	@objc private func copyDiagnostics() {
+		Task {
+			let text = await Diagnostics.gather(place, watch: watch).text
+			NSPasteboard.general.clearContents()
+			NSPasteboard.general.setString(text, forType: .string)
+		}
+	}
+
 	@objc private func openApprovals() { page.show(hash: "#/approvals") }
 	@objc private func openSettings() { page.show(hash: "#/settings") }
 	@objc private func openLog() { NSWorkspace.shared.open(place.home.appendingPathComponent("Library/Logs/bots.log")) }
@@ -146,8 +176,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 				let alert = NSAlert()
 				alert.messageText = sub == "start" ? "bots did not start" : "bots did not stop"
 				alert.informativeText = said.isEmpty ? "bots service \(sub) failed. Show the log says more." : said
+				alert.addButton(withTitle: "OK")
+				if sub == "start" { alert.addButton(withTitle: "Repair…") }
 				NSApp.activate(ignoringOtherApps: true)
-				alert.runModal()
+				if alert.runModal() == .alertSecondButtonReturn { setup.show(repair: "bots did not start") }
 			}
 		}
 	}

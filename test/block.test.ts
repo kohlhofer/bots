@@ -162,10 +162,15 @@ test("the tasks plugin's views: Home lists what waits on the owner with who has 
 	const where = (persona: string | null) => ({ persona, path: [], local: true, host: "" });
 	const many = [t("a", "blocked", { question: "which repo?" }), t("b", "review", { reviewer: "alex", message: "m" }), t("c", "running"), t("d", "review", { reviewer: "news", message: "m2" })];
 	const home = checkPluginView(homeView(host(many))) as { children: { items: { title: string; meta: string; href: string; persona: string }[] }[] };
-	assert.deepEqual(home.children[0].items.map((i) => i.href), ["#/board/a", "#/board/b"]);
+	assert.deepEqual(home.children.flatMap((c) => c.items ?? []).map((i) => i.href), ["#/board/a", "#/board/b"]);
 	assert.equal(home.children[0].items[0].meta, "Ops · Blocked: which repo?");
 	assert.equal(home.children[0].items[0].persona, "ops");
 	assert.equal(homeView(host([t("a", "ready")])), null);
+	// What one line settles is settled there: a question takes an answer, a task that gave up goes again; the rest is the Board's.
+	const acts = (over: Partial<Task>) => (checkPluginView(homeView(host([t("a", "blocked", over)]))) as { children: { c: string; label?: string; action?: string; args?: unknown }[] }).children.slice(1).map((c) => [c.c, c.label, c.action, c.args]);
+	assert.deepEqual(acts({ block: "question", question: "which repo?" }), [["Reply", "Answer", "answer", { id: "a" }]]);
+	assert.deepEqual(acts({ block: "attempts" }), [["Button", "Try again", "answer", { id: "a" }]]);
+	assert.deepEqual(acts({ block: "reviews" }), []);
 	const lots = Array.from({ length: 7 }, (_, i) => t("x" + i, "blocked"));
 	assert.deepEqual((checkPluginView(homeView(host(lots))) as { children: { c: string; label?: string }[] }).children.at(-1), { c: "Link", label: "and 2 more on the Board", href: "#/board" });
 	const chat = checkPluginView(chatView(host([t("a", "ready"), t("b", "done"), t("c", "review", { assignee: "news", reviewer: "ops" })]), where("ops"))) as { children: { items: { meta: string }[] }[] };

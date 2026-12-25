@@ -13,13 +13,17 @@ import { embeddingKey, parseEmbeddingsBlock, type EmbeddingSettings } from "./co
 const TEXT_MAX = 8000;
 /** How long one request may take. */
 const REQUEST_MS = 120_000;
+/** What is left of a text the server refused, for its second try: under the 512 tokens a small model takes. */
+const TEXT_SHORT = 1200;
+/** Answers that are about what was sent, or may be (llama.cpp says 500 to a text past its batch size): the others are the server's trouble. */
+const REFUSES = new Set([400, 413, 422, 500]);
 /** Waits after a failed request, doubling up to the last. */
 const BACKOFF_MS = [15_000, 60_000, 300_000, 600_000];
 /** Query vectors kept, by the query's text. */
 const QUERY_CACHE = 64;
 
 export type EmbedOpts = { fetch?: typeof fetch; env?: NodeJS.ProcessEnv; backoff?: readonly number[] };
-type Status = { model: string; server: string; vectors: number; queued: number; error: string | null; error_at: string | null };
+type Status = { model: string; server: string; vectors: number; queued: number; /** Texts the server refused on their own: found by words only, tried again at the next start. */ set_aside: number; error: string | null; error_at: string | null };
 
 function normalize(v: number[]): Float32Array {
 	let n = 0;
@@ -28,12 +32,16 @@ function normalize(v: number[]): Float32Array {
 	return Float32Array.from(v, (x) => x * s);
 }
 
+/** The server answered, and refused what it was sent. */
+class Refused extends Error {}
+
 /** The vectors, the queue of texts still to embed, and the one loop that works it off. */
 export class Embedder {
 	private readonly s: EmbeddingSettings;
 	private readonly db: DatabaseSync;
 	private readonly vectors = new Map<string, Float32Array>();
 	private readonly queue = new Map<string, string>();
+	private readonly aside = new Set<string>();
 	private readonly queries = new Map<string, Float32Array>();
 	private readonly fetch: typeof fetch;
 	private readonly env: NodeJS.ProcessEnv;
@@ -53,7 +61,12 @@ export class Embedder {
 		this.backoff = opts.backoff ?? BACKOFF_MS;
 		this.db = new DatabaseSync(path.join(dataDir, "vectors.sqlite"));
 		this.db.exec("PRAGMA journal_mode = WAL; CREATE TABLE IF NOT EXISTS vectors (key TEXT PRIMARY KEY, model TEXT NOT NULL, v BLOB NOT NULL) STRICT;");
-		// A vector of another model is of no use to this one: it is made again when its text is synced.
+		// A vector of another model is of no use to this one, and its text is embedded again when it is synced: those of a former model go.
+		const old = Number(this.db.prepare("DELETE FROM vectors WHERE model <> ?").run(s.id).changes);
+		if (old) {
+			this.db.exec("VACUUM");
+			log(`INFO embeddings: ${old} vectors of a former model deleted`);
+		}
 		for (const r of this.db.prepare("SELECT key, v FROM vectors WHERE model = ?").all(s.id) as { key: string; v: Uint8Array }[])
 			this.vectors.set(r.key, new Float32Array(r.v.buffer.slice(r.v.byteOffset, r.v.byteOffset + r.v.byteLength)));
 	}
@@ -61,9 +74,10 @@ export class Embedder {
 	sync(added: readonly { key: string; text: string }[], removed: readonly string[]): void {
 		for (const k of removed) {
 			this.queue.delete(k);
+			this.aside.delete(k);
 			if (this.vectors.delete(k)) this.db.prepare("DELETE FROM vectors WHERE key = ?").run(k);
 		}
-		for (const a of added) if (!this.vectors.has(a.key)) this.queue.set(a.key, a.text);
+		for (const a of added) if (!this.vectors.has(a.key) && !this.aside.has(a.key)) this.queue.set(a.key, a.text);
 		this.kick();
 	}
 
@@ -85,7 +99,7 @@ export class Embedder {
 	}
 
 	status(): Status {
-		return { model: this.s.id, server: this.s.baseUrl, vectors: this.vectors.size, queued: this.queue.size, error: this.error?.text ?? null, error_at: this.error?.at ?? null };
+		return { model: this.s.id, server: this.s.baseUrl, vectors: this.vectors.size, queued: this.queue.size, set_aside: this.aside.size, error: this.error?.text ?? null, error_at: this.error?.at ?? null };
 	}
 
 	close(): void {
@@ -113,12 +127,45 @@ export class Embedder {
 			body: JSON.stringify({ model: this.s.id, input: input.map((t) => t.slice(0, TEXT_MAX)) }),
 			signal: AbortSignal.timeout(REQUEST_MS),
 		});
-		if (!res.ok) throw new Error(`HTTP ${res.status} from ${new URL(this.s.baseUrl).host}`);
+		if (!res.ok) throw new (REFUSES.has(res.status) ? Refused : Error)(`HTTP ${res.status} from ${new URL(this.s.baseUrl).host}`);
 		const body = (await res.json()) as { data?: { index?: number; embedding?: unknown }[] };
 		const data = Array.isArray(body.data) ? [...body.data].sort((a, b) => (a.index ?? 0) - (b.index ?? 0)) : [];
 		if (data.length !== input.length || data.some((d) => !Array.isArray(d.embedding) || !d.embedding.length || d.embedding.some((x) => typeof x !== "number")))
 			throw new Error(`the server answered with ${data.length} vectors for ${input.length} texts`);
 		return data.map((d) => normalize(d.embedding as number[]));
+	}
+
+	/**
+	 * Embeds a batch and hands each vector on. A refused batch is halved until the text the server will not take is alone: that one is tried once
+	 * more cut short, then set aside, so it holds up nothing else. First one word is sent, so a server that refuses everything is an outage and no
+	 * text is set aside for it.
+	 */
+	private async embedAll(batch: [string, string][], done: (key: string, v: Float32Array) => void, answers = false): Promise<void> {
+		try {
+			const vs = await this.embed(batch.map(([, t]) => t));
+			batch.forEach(([key], i) => done(key, vs[i]));
+			return;
+		} catch (err) {
+			if (!(err instanceof Refused) || this.closed) throw err;
+		}
+		if (!answers) await this.embed(["ok"]);
+		if (batch.length > 1) {
+			const half = Math.ceil(batch.length / 2);
+			await this.embedAll(batch.slice(0, half), done, true);
+			await this.embedAll(batch.slice(half), done, true);
+			return;
+		}
+		const [key, text] = batch[0];
+		if (text.length > TEXT_SHORT) {
+			try {
+				const [v] = await this.embed([text.slice(0, TEXT_SHORT)]);
+				return done(key, v);
+			} catch (err) {
+				if (!(err instanceof Refused)) throw err;
+			}
+		}
+		if (this.queue.delete(key)) this.aside.add(key);
+		this.log(`WARN embeddings: the server refused a text of ${text.length} characters; it is left out of search by meaning until the next start`);
 	}
 
 	/** Starts the loop unless it runs or waits out a failure. */
@@ -135,10 +182,15 @@ export class Embedder {
 		const before = this.vectors.size;
 		while (this.queue.size && !this.closed) {
 			const batch = [...this.queue].slice(0, this.s.batch);
-			let vs: Float32Array[];
 			try {
-				vs = await this.embed(batch.map(([, t]) => t));
+				await this.embedAll(batch, (key, v) => {
+					// Removed while it was being embedded: not kept.
+					if (this.closed || !this.queue.delete(key)) return;
+					this.vectors.set(key, v);
+					put.run(key, this.s.id, new Uint8Array(v.buffer));
+				});
 			} catch (err) {
+				if (this.closed) return;
 				const wait = this.backoff[Math.min(this.failures, this.backoff.length - 1)];
 				if (!this.failures) this.log(`WARN embeddings: ${(err as Error).message}; ${this.queue.size} texts wait, trying again in ${Math.round(wait / 1000)} s`);
 				this.failures++;
@@ -154,12 +206,6 @@ export class Embedder {
 			if (this.failures) this.log("INFO embeddings: the server answers again");
 			this.failures = 0;
 			this.error = null;
-			batch.forEach(([key], i) => {
-				// Removed while it was being embedded: not kept.
-				if (!this.queue.delete(key)) return;
-				this.vectors.set(key, vs[i]);
-				put.run(key, this.s.id, new Uint8Array(vs[i].buffer));
-			});
 		}
 		if (this.vectors.size !== before) this.log(`INFO embeddings: ${this.vectors.size} texts embedded with ${this.s.id}`);
 	}

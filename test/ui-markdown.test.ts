@@ -75,3 +75,11 @@ test("a message body is drawn by markdown in two places only, the chat's two dir
 	assert.equal(legacy, 0, "no legacy page draws a message body with md() any more");
 	assert.equal(react, 2, "nothing else renders a message body");
 });
+
+test("a quote and a callout render as a quote block, without their marks", async (t) => {
+	const md = await makeMd(t);
+	const root = md("> [!tip] The figs are ripe\n> - pick them\n\nafter");
+	assert.equal(tags(root, "blockquote").length, 1);
+	assert.equal(tags(tags(root, "blockquote")[0], "li").length, 1, "what it quotes is Markdown too");
+	assert.doesNotMatch(root.textContent, />|\[!/);
+});

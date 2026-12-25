@@ -15,8 +15,63 @@ struct Place: Sendable {
 		agent = self.home.appendingPathComponent("Library/LaunchAgents/\(env["BOTS_SERVICE_LABEL"] ?? "local.bots").plist")
 	}
 
-	/** Whether the installer has put a version in place. */
-	var installed: Bool { FileManager.default.fileExists(atPath: appRoot.appendingPathComponent("current/src/cli.ts").path) }
+	/** How far the installer got. */
+	enum Install: Equatable, Sendable {
+		/** Nothing of it is here. */
+		case none
+		/** It began and did not finish, or something it made is gone: Repair runs it again. The words say what is missing. */
+		case broken(String)
+		case whole
+	}
+
+	/** What the installer leaves when it ends well (install/install.sh): a finished version (`.bots-release` is written last), the Node that
+	 *  version names, the two commands in bin/ and, before there is a login agent, a house. */
+	var install: Install {
+		let fm = FileManager.default
+		func there(_ p: String) -> Bool { fm.fileExists(atPath: appRoot.appendingPathComponent(p).path) }
+		func runs(_ p: String) -> Bool { fm.isExecutableFile(atPath: appRoot.appendingPathComponent(p).path) }
+		if !there("current/src/cli.ts") {
+			let begun = !((try? fm.contentsOfDirectory(atPath: appRoot.path)) ?? []).filter { !$0.hasPrefix(".") }.isEmpty
+			return begun || agentInstalled ? .broken("the download did not finish") : .none
+		}
+		if !there("current/.bots-release") || !there("current/node_modules") { return .broken("its packages are not all there") }
+		guard let node = nodeVersion, runs("node/\(node)/bin/node") else { return .broken("the Node it runs on is missing") }
+		if !runs("bin/bots") || !runs("bin/launch") { return .broken("its commands are missing") }
+		if !agentInstalled && !fm.fileExists(atPath: house.path) { return .broken("your house was not made yet") }
+		return .whole
+	}
+
+	/** Whether the installer finished. */
+	var installed: Bool { install == .whole }
+
+	/** The Node the installed version names. */
+	var nodeVersion: String? {
+		(try? String(contentsOf: appRoot.appendingPathComponent("current/.node-version"), encoding: .utf8))?.trimmingCharacters(in: CharacterSet(charactersIn: "v \n"))
+	}
+
+	/** The tag `current` or `previous` points at. */
+	func linked(_ name: String) -> String? {
+		(try? FileManager.default.destinationOfSymbolicLink(atPath: appRoot.appendingPathComponent(name).path)).map { URL(fileURLWithPath: $0).lastPathComponent }
+	}
+
+	/** The version of the code on disk that the login agent runs: a clone's own folder when the agent names one, else the installed version. */
+	var codeVersion: String? {
+		var dir = appRoot.appendingPathComponent("current")
+		if let data = try? Data(contentsOf: agent), let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+			let cli = (plist["ProgramArguments"] as? [String])?.first(where: { $0.hasSuffix("/src/cli.ts") }) {
+			dir = URL(fileURLWithPath: cli).deletingLastPathComponent().deletingLastPathComponent()
+		}
+		guard let data = try? Data(contentsOf: dir.appendingPathComponent("package.json")) else { return nil }
+		return (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["version"] as? String
+	}
+
+	/** Whether a version answers GET /api/prove: 0.7.26 and newer. An unknown one counts as new, so nothing is sent on a guess. */
+	static func proves(_ version: String?) -> Bool {
+		guard let version else { return true }
+		let n = version.split(separator: "-")[0].split(separator: ".").map { Int($0) ?? 0 }
+		guard n.count == 3 else { return true }
+		return (n[0], n[1], n[2]) >= (0, 7, 26)
+	}
 
 	/** The `bots` command the installer puts in place. */
 	var command: URL { appRoot.appendingPathComponent("bin/bots") }

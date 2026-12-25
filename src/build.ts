@@ -251,17 +251,20 @@ export function parseRaw(raw: string): DiffEntry[] {
  */
 const RUNS_ON_CHECKOUT = new Set([".claude", ".mcp.json", ".cursor", ".vscode", ".zed", ".idea", ".devcontainer", ".githooks", ".husky", ".envrc", ".mise.toml", "mise.toml"]);
 
+/** A path's part as a Mac's disk compares it: case and compatibility forms folded (`ſystemd` is systemd there), characters nobody sees left out. */
+const fold = (s: string) => s.normalize("NFKC").replace(/\p{Default_Ignorable_Code_Point}/gu, "").toLowerCase();
+
 /** Why a change is refused: it touches .github/, launchd/, systemd/ or a file a tool runs on checkout, adds a symlink or a submodule, or names a path outside. */
 export function forbidden(entries: DiffEntry[]): string[] {
 	const out: string[] = [];
 	for (const e of entries) {
 		const p = e.path;
 		const segs = p.split("/");
-		const runs = segs.find((x) => RUNS_ON_CHECKOUT.has(x.toLowerCase()));
-		if (p.startsWith("/") || segs.includes("..") || segs.some((x) => x.toLowerCase() === ".git")) out.push(`${p} (outside the repo)`);
-		else if (segs[0].toLowerCase() === ".github") out.push(`${p} (.github/ is off limits)`);
-		else if (segs[0] === "launchd") out.push(`${p} (launchd/ is off limits)`);
-		else if (segs[0] === "systemd") out.push(`${p} (systemd/ is off limits)`);
+		const runs = segs.find((x) => RUNS_ON_CHECKOUT.has(fold(x)));
+		if (p.startsWith("/") || segs.includes("..") || segs.some((x) => fold(x) === ".git")) out.push(`${p} (outside the repo)`);
+		else if (fold(segs[0]) === ".github") out.push(`${p} (.github/ is off limits)`);
+		else if (fold(segs[0]) === "launchd") out.push(`${p} (launchd/ is off limits)`);
+		else if (fold(segs[0]) === "systemd") out.push(`${p} (systemd/ is off limits)`);
 		else if (runs) out.push(`${p} (${runs} runs on checkout)`);
 		else if (e.newMode === "120000") out.push(`${p} (a symlink)`);
 		else if (e.newMode === "160000") out.push(`${p} (a submodule)`);
@@ -276,7 +279,8 @@ const SENSITIVE_FILES = new Set(["package.json", "package-lock.json", "tsconfig.
 export function sensitive(entries: DiffEntry[]): string[] {
 	const out: string[] = [];
 	for (const e of entries) {
-		if (SENSITIVE_FILES.has(e.path) || e.path.split("/").at(-1) === ".npmrc" || e.path.startsWith("install/") || e.path === "mac/build.sh") out.push(e.path);
+		const p = fold(e.path);
+		if (SENSITIVE_FILES.has(p) || p.split("/").at(-1) === ".npmrc" || p.startsWith("install/") || p === "mac/build.sh") out.push(e.path);
 		else if (isTest(e.path) && e.status === "D") out.push(`${e.path} (deleted)`);
 	}
 	return out;

@@ -1,5 +1,6 @@
 ---
-description: Example persona. Answers whoever writes to it.
+name: Example
+description: An example bot. Answers whoever writes to it.
 bots:
   # A cron expression or a list of them; none means it wakes only for messages.
   schedule: []

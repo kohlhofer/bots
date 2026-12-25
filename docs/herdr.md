@@ -22,6 +22,7 @@ Every `herdr_send` call becomes an approval card, except in a run you started yo
 
 When the card runs, the plugin checks the terminal again and types only when all of these hold:
 
+- it is still the terminal the card described: the same terminal (an address can come to name another one), with the same agent in the same folder. If not, the card goes stale and says so, and the persona has to ask again;
 - the address is a local terminal address (`t2d`), not a name or another machine's (`box/t7`);
 - the terminal is running and holds a coding agent, not a plain shell;
 - the agent is `idle` or `done`, not `working` or blocked on a question;

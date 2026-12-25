@@ -68,6 +68,7 @@ test("the model block shows what runs and says only whether its key was found, w
 		id: "qwen",
 		base_url: "http://127.0.0.1:11434/v1",
 		thinking: "off",
+		chat_thinking: null,
 		context_window: 131072,
 		max_tokens: 16384,
 		images: false,
@@ -127,7 +128,7 @@ test("a plugin's tool is shown with what it declares, whether it is available no
 	assert.equal(first.in_repo, true);
 	assert.equal(first.description, "About moon.");
 	const [phase, x] = first.tools;
-	assert.equal(phase.says, "says it only reads, workers may use it");
+	assert.equal(phase.says, "says it changes nothing outside the house, workers may use it");
 	assert.equal(phase.available, null);
 	assert.deepEqual(phase.used_by, [{ id: "ops", name: "OPS" }]);
 	assert.deepEqual(phase.helpers_of, [{ id: "ops", name: "OPS" }]);

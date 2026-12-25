@@ -1,5 +1,5 @@
 // The JSON and SSE API and the web page, on node:http: every route of the retired Rust daemon. Every route checks the Host header;
-// every route except GET /, GET /api/status, GET /oauth/callback, GET /favicon.ico and the page's own files (GET /ui/css/*.css, GET /ui/app/*.{js,css})
+// every route except GET /, GET /api/status, GET /oauth/callback, GET /favicon.ico, GET /api/prove (this computer only) and the page's own files (GET /ui/css/*.css, GET /ui/app/*.{js,css})
 // needs the bearer token from ~/.config/bots/token, or a device's own (src/devices.ts). GET /api/settings and POST /api/settings/model/check serve the Settings page. A connection's secret is
 // written only by the routes under /api/connections/:name/secrets (src/web-connections.ts), and a set only from the owner's own device.
 // The owner answers a surface (a question with buttons or a form a persona made, src/surface.ts) through GET /api/surfaces and
@@ -7,6 +7,9 @@
 // Here: the server, the Host and token checks, the page's files, the plugins' open routes and the owner's smaller routes. The rest are
 // modules this dispatches to by prefix once those checks pass: src/web-connections.ts (Apps), src/web-personas.ts (personas and Setup),
 // src/web-messages.ts (messages, feed, surfaces) and src/settings-write.ts (Settings). src/web-http.ts is what they share.
+import { copyOf } from "./release.ts";
+import { NONCE, proofOf } from "./prove.ts";
+import { UpdateCheck } from "./update-check.ts";
 import { decisionText, runDecisions } from "./decisions.ts";
 import { undoNote } from "./notes.ts";
 import { randomBytes } from "node:crypto";
@@ -26,8 +29,8 @@ import { SESSION_KEEP_DAYS } from "./session-prune.ts";
 import { aboutJson, saveAbout } from "./about.ts";
 import { sseWrite } from "./sse.ts";
 import { settingsWrites, type SettingsHooks } from "./settings-write.ts";
-import { holdsPiece, PluginWeb, type PluginWebOpts } from "./plugin-web.ts";
-import { pluginProblem } from "./plugin.ts";
+import { holdsPiece, PluginWeb, type PageView, type PluginWebOpts } from "./plugin-web.ts";
+import { pluginProblem, pluginSecretName } from "./plugin.ts";
 import { findAsset, newRelist, sendFile, uiAssets, uiBuild } from "./ui-files.ts";
 import { connectionRoutes, type McpDeps } from "./web-connections.ts";
 import { personaRoutes } from "./web-personas.ts";
@@ -57,7 +60,10 @@ const DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 const iso = (ms: number | undefined) => (ms === undefined ? null : localIso(ms));
 
-export function status(rt: Runtime) {
+/** The badges of the plugins that list what waits on Home: a plugin without a section there keeps its own number, and is not in the count. */
+const homeBadges = (pages: readonly PageView[]) => pages.filter((p) => p.badge && p.place === "sidebar" && pages.some((q) => q.plugin === p.plugin && q.place === "home")).reduce((n, p) => n + p.badge!, 0);
+
+export function status(rt: Runtime, pages: readonly PageView[] = []) {
 	const worker = (key: string) => rt.workerInfo(key) ?? rt.buildInfo(key);
 	const pending = [...rt.queue.pending].map(([persona, p]) => ({ persona, priority: p.priority, triggers: p.triggers, since: iso(p.since), ...worker(persona) }));
 	const running = [
@@ -76,6 +82,8 @@ export function status(rt: Runtime) {
 		running,
 		pending,
 		approvals: rt.approvalCount(),
+		// What waits on the owner in all, as Home's count says it: the cards, the open questions and what plugins with a section on Home hold (a blocked task).
+		needs_you: rt.approvalCount() + rt.surfacesOpen().length + homeBadges(pages),
 	};
 }
 
@@ -114,10 +122,12 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		removeSubscriptionsOf(d, pushEnv);
 		for (const [s, by] of streams) if (d === "all" || by === d) s.end();
 	};
-	const deviceApi = deviceRoutes({ config, devices, main: () => main, rotate: () => (main = rotateToken(tokenPath(home))), dropped });
-	const settings = settingsWrites({ config, hooks: opts, tokens });
+	const deviceApi = deviceRoutes({ config, devices, main: () => main, rotate: () => (main = rotateToken(tokenPath(home))), dropped, access: { list: () => plugins?.access() ?? [], revoke: (p, id) => plugins?.revokeAccess(p, id) ?? false, gone: (d) => plugins?.deviceGone(d) ?? { revoked: 0, left: [] } } });
+	let weekly: UpdateCheck | undefined;
+	const settings = settingsWrites({ config, hooks: opts, tokens, weekly: () => weekly });
 	const connections = connectionRoutes({ config, tokens, deps: opts.mcp });
-	const personas = personaRoutes({ tokens, pages: () => plugins?.pages((plugin, page) => rt!.houses.badge(plugin, page)) ?? [], relist: connections.relist, fetch: opts.share?.fetch });
+	const pageList = () => plugins?.pages((plugin, page) => rt!.houses.badge(plugin, page)) ?? [];
+	const personas = personaRoutes({ tokens, pages: pageList, relist: connections.relist, fetch: opts.share?.fetch });
 	const messages = messageRoutes({ tokens });
 	/** Which module answers under which prefixes: each says whether the route was one of its own. */
 	const modules: { prefixes: readonly string[]; handle: (r: Runtime, req: http.IncomingMessage, res: Res, method: string, route: string, url: URL) => Promise<boolean> }[] = [
@@ -179,6 +189,13 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		const asset = method === "GET" ? (route.startsWith("/ui/plugins/") ? plugins?.asset(route) : findAsset(UI_DIR, assets, route, relist)) : undefined;
 		// The sign-in link of `bots open` carries a one-time code, not the token: it is traded for the token here, once, by this computer's own browser.
 		if (method === "POST" && route === "/api/signin") return signIn(req, res);
+		// GET /api/prove?nonce=<64 hex>: that this process holds the token, for a program on this computer that is about to send it (src/prove.ts).
+		if (method === "GET" && route === "/api/prove") {
+			const nonce = url.searchParams.get("nonce") ?? "";
+			if (!fromThisMac(config, req)) return error(res, 403, "only for this computer");
+			if (!NONCE.test(nonce)) return error(res, 400, "nonce must be 64 hex digits");
+			return json(res, 200, { proof: proofOf(main, req.socket.localPort ?? config.port, nonce) }, { "cache-control": "no-store" });
+		}
 		const appFile = method === "GET" ? APP_FILES[route] : undefined;
 		if (appFile) return sendFile(req, res, path.join(UI_DIR, appFile.file), appFile.type, { "x-content-type-options": "nosniff", ...(appFile.headers ?? {}) });
 		// A plugin's open route (PluginService.open) is for another program, an agent's MCP client: the plugin checks who asks. Never a web page's request.
@@ -218,7 +235,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 		const r = rt;
 		let m: RegExpExecArray | null;
 
-		if (method === "GET" && route === "/api/status") return json(res, 200, { ...status(r), build: pageBuild() });
+		if (method === "GET" && route === "/api/status") return json(res, 200, { ...status(r, pageList()), build: pageBuild(), update: weekly?.notice() ?? null });
 
 		// POST /api/signin/code {}: a code for `bots open`'s link, good once for SIGNIN_MS. Only the CLI on this computer has the token to ask.
 		if (method === "POST" && route === "/api/signin/code") {
@@ -471,7 +488,7 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 					const got = await jsonOf(req, { max: 64 * 1024, ms: 10_000, empty: true });
 					if (!got.ok) throw Object.assign(new Error(got.error), { status: got.status });
 					return got.value;
-				}, fromOwnerDevice(config, req), req.headers.host ?? "");
+				}, fromOwnerDevice(config, req), req.headers.host ?? "", device?.id);
 			} catch (err) {
 				const st = (err as { status?: number }).status;
 				if (st === 400) return error(res, 400, "The body is not valid JSON.");
@@ -499,13 +516,17 @@ export async function listen(config: Config, token: string, opts: ListenOpts = {
 			rt = x;
 			approvalPush = new ApprovalPush(() => x.approvalCount(), (note) => pushAll(note, { env: pushEnv, ...(opts.push?.fetch ? { fetch: opts.push.fetch } : {}), log: (l) => x.log(l) }));
 			approvalPush.start(opts.push?.everyMs);
+			weekly = new UpdateCheck({ house: config.house, copy: opts.copy ?? copyOf(), on: config.checkUpdates === true, now: () => x.now(), log: (l) => x.log(l), ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+			weekly.start();
 			const holdsToken = (t: string) => holdsPiece(t, main);
 			plugins = new PluginWeb({ port: config.port, hostAllowed: (host) => hostAllowed(config, host), holdsToken, now: () => x.now(), log: (l) => x.log(l), problem: (n, t) => pluginProblem(x.plugins.report, n, t), ...(opts.plugins ? { opts: opts.plugins } : {}) });
-			plugins.start(x.plugins.active, (c, a) => Object.freeze({ ...x.serviceEnv(c), holdsToken, ...(a.plugin.apps === true ? connections.pluginApps(x, a.name) : {}) }));
+			plugins.start(x.plugins.active, (c, a) => Object.freeze({ ...x.serviceEnv(c), holdsToken, ...(a.plugin.apps === true ? connections.pluginApps(x, a.name) : a.plugin.secret === true ? { secret: connections.pluginSecret(x, a.name, pluginSecretName(a.plugin)) } : {}) }));
+			plugins.reconcile(devices.standing());
 		},
 		close: () =>
 			new Promise((resolve) => {
 				approvalPush?.stop();
+				weekly?.stop();
 				plugins?.close();
 				for (const s of streams.keys()) s.end();
 				server.close(() => resolve());

@@ -53,6 +53,8 @@ export type ToolEnv = {
 	notHere?(tool: "shell" | "build"): string | undefined;
 	/** A queued or running build that does not stand before a new one (src/build.ts, openBuild): given up on until a restart, or its persona paused. */
 	buildPassedOver?(b: Build): boolean;
+	/** Whether bots gave up on this run (it did not end after its abort): no tool runs in it any more. */
+	isOver?(run: string): boolean;
 	/** The tools the installed plugins give (src/plugin.ts); absent in tests that build tools by hand. */
 	plugins?: Installed;
 	/** Which calls need the owner's approval, built from the MCP read lists and the connections' definitions. */

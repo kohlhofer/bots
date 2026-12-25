@@ -84,9 +84,16 @@ enum Service {
 		}
 	}
 
+	/** Whether the menu offers Repair…: the installer did not finish, or it finished without its last step (no login agent) and nothing answers. */
+	static func offersRepair(install: Place.Install, agentInstalled: Bool, answering: Bool) -> Bool {
+		if case .broken = install { return true }
+		return install == .whole && !agentInstalled && !answering
+	}
+
 	/** The menu's first line. Pure, so a test covers it. */
-	static func stateLine(installed: Bool, agentInstalled: Bool, loaded: Bool?, status: Status?) -> String {
-		if !installed { return "bots is not installed yet" }
+	static func stateLine(install: Place.Install, agentInstalled: Bool, loaded: Bool?, status: Status?) -> String {
+		if install == .none { return "bots is not installed yet" }
+		if case .broken = install, status == nil { return "bots is not completely installed" }
 		guard let s = status else {
 			if agentInstalled && loaded == true { return "bots is starting, or not answering" }
 			if agentInstalled && loaded == false { return "bots is stopped" }

@@ -11,16 +11,24 @@ import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import type { ConversationId, Harness } from "@earendil-works/pi-durable";
+import { createRegistry, Harness, type ConversationId } from "@earendil-works/pi-durable";
+import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { IndexDoc, RunDoc } from "./docs.ts";
 import { isOpen, readGoals } from "./goals.ts";
 import type { House } from "./house.ts";
 import { readPendingLimits } from "./limits.ts";
+import { ulidTime } from "./outcome.ts";
 import { localDate } from "./records.ts";
 import { renderEntry, transcriptsDir } from "./transcripts.ts";
 
-/** A session that ended (or a worker whose run started) longer ago than this is pruned at the next start. */
+/** A session that ended (or a worker whose run started) longer ago than this is pruned at the next start; bots.yaml's `session_keep_days` changes it. */
 export const SESSION_KEEP_DAYS = 90;
+/** A persona with `session: fresh` gets a new conversation once its own is this old (runtime start1): it is never "ended" otherwise, so nothing of it could be pruned. */
+export const FRESH_ROTATE_MS = 7 * 86_400_000;
+/** What trimStore leaves of a tool result: more than recall reads of one (RESULT_MAX in src/transcripts.ts), so what recall finds stays the same. */
+const TRIM_KEEP = 2000;
+/** Entries smaller than this are not worth rewriting. */
+const TRIM_MIN = 6000;
 /** A start spends at most this long deleting; what is left waits for the next start. */
 const BUDGET_MS = 10_000;
 /** Pages the incremental vacuum frees per step, between which the event loop runs. */
@@ -210,6 +218,84 @@ export async function pruneStore(file: string, runsDir: string, targets: readonl
 	return res;
 }
 
+type Part = { type?: string; text?: string };
+type Rec = { kind?: string; data?: { run?: unknown }; model?: { role?: string; content?: string | Part[] }[] };
+
+/** The entry with its images dropped and, for a tool result, its text cut to TRIM_KEEP characters; undefined when there is nothing to gain. */
+function trimmed(raw: string): string | undefined {
+	let rec: Rec;
+	try {
+		rec = JSON.parse(raw) as Rec;
+	} catch {
+		return undefined;
+	}
+	if (rec.kind !== "pi.tool-result" && rec.kind !== "bots.run" && rec.kind !== "bots.steer") return undefined;
+	let changed = false;
+	for (const m of rec.model ?? []) {
+		if (!Array.isArray(m.content)) continue;
+		let left = TRIM_KEEP;
+		m.content = m.content.map((p) => {
+			if (p.type === "image") {
+				changed = true;
+				return { type: "text", text: "[an image, removed because it is old]" };
+			}
+			if (rec.kind !== "pi.tool-result" || p.type !== "text" || typeof p.text !== "string") return p;
+			const keep = Math.max(0, left);
+			left -= p.text.length;
+			if (p.text.length <= keep) return p;
+			changed = true;
+			return { ...p, text: `${p.text.slice(0, keep)}\n[the rest was removed because it is old]` };
+		});
+	}
+	return changed ? JSON.stringify(rec) : undefined;
+}
+
+/**
+ * Cuts the long tool results and drops the images in sessions that go on, in runs older than `keepDays` and behind the newest head marker (a
+ * compaction, or a fresh persona's reset): Pi Durable derives a context from the newest marker's head on, and heads only move forward, so no
+ * run reads those entries again; only a run's page does, and it says what was removed. The entries, their ids and what the model said stay.
+ * A conversation with work that did not end is left alone. Like pruneStore, only while no Harness has the file open.
+ */
+export async function trimStore(file: string, targets: readonly PruneTarget[], now: number, keepDays: number, log: (line: string) => void, budgetMs = BUDGET_MS): Promise<{ entries: number; bytes: number }> {
+	const res = { entries: 0, bytes: 0 };
+	if (!targets.length) return res;
+	const cutoff = now - keepDays * 86_400_000;
+	const db = new DatabaseSync(file);
+	try {
+		db.exec("PRAGMA busy_timeout = 2000");
+		const start = Date.now();
+		for (const { conv } of targets) {
+			const live = (db.prepare("SELECT (SELECT count(*) FROM tasks WHERE conversation_id = ?1 AND status != 'terminal') + (SELECT count(*) FROM submissions WHERE conversation_id = ?1 AND status IN ('queued', 'placed')) n").get(conv) as { n: number }).n;
+			const marker = db.prepare("SELECT head FROM entries WHERE conversation_id = ? AND head IS NOT NULL ORDER BY id DESC LIMIT 1").get(conv) as { head: number } | undefined;
+			if (live || !marker) continue;
+			// The first run inside the window: everything before its input is older. Without one, the session is quiet and all of it is.
+			let below = marker.head;
+			for (const r of db.prepare("SELECT id, json_extract(record, '$.data.run') run FROM entries WHERE conversation_id = ? AND id < ? AND json_extract(record, '$.kind') = 'bots.run' ORDER BY id").iterate(conv, marker.head) as Iterable<{ id: number; run: unknown }>) {
+				const at = typeof r.run === "string" ? ulidTime(r.run) : NaN;
+				if (at >= cutoff || Number.isNaN(at)) {
+					below = r.id;
+					break;
+				}
+			}
+			const ids = (db.prepare("SELECT id FROM entries WHERE conversation_id = ? AND id < ? AND length(record) > ? ORDER BY id").all(conv, below, TRIM_MIN) as { id: number }[]).map((r) => r.id);
+			for (const id of ids) {
+				if (Date.now() - start > budgetMs) break;
+				const raw = (db.prepare("SELECT record FROM entries WHERE id = ?").get(id) as { record: string }).record;
+				const next = trimmed(raw);
+				if (next === undefined || next.length >= raw.length) continue;
+				db.prepare("UPDATE entries SET record = ? WHERE id = ?").run(next, id);
+				res.entries++;
+				res.bytes += raw.length - next.length;
+				if (res.entries % 50 === 0) await tick();
+			}
+		}
+		if (res.entries) await vacuum(db, file, log);
+	} finally {
+		db.close();
+	}
+	return res;
+}
+
 /** Gives the free pages back. auto_vacuum 2 (incremental): in steps. 0 (none, Pi Durable's default): converted once with a VACUUM, which blocks for as long as it copies the file. */
 async function vacuum(db: DatabaseSync, file: string, log: (line: string) => void): Promise<void> {
 	const pragma = (p: string) => Object.values(db.prepare(`PRAGMA ${p}`).get() as Record<string, number>)[0];
@@ -234,4 +320,52 @@ async function vacuum(db: DatabaseSync, file: string, log: (line: string) => voi
 			await tick();
 		}
 	db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+}
+
+/**
+ * At a start, before the runtime opens the store: the sessions that ended more than SESSION_KEEP_DAYS ago (bots.yaml `session_keep_days`) are found through a read-only Harness, which
+ * is closed again, then deleted with SQL, each after its runs' transcripts are kept in runs/transcripts/; and in the sessions that go on, the
+ * long tool results as old as that behind a compaction are cut. Never stops a start.
+ */
+export async function pruneSessions(file: string, env: { house: House; models: Parameters<typeof Harness.open>[1]["models"]; days: number; now(): number; log(line: string): void }): Promise<void> {
+	if (!fs.existsSync(file)) return;
+	const { house, days, log } = env;
+	try {
+		const ro = await Harness.open(await openNodeSqliteStorage(file), { models: env.models, registry: createRegistry(), readOnly: true }, context);
+		let targets: PruneTarget[];
+		const current: PruneTarget[] = [];
+		try {
+			targets = await planPrune(ro, house, env.now(), days);
+			for (const [who, list] of Object.entries((await ro.snapshot(IndexDoc, context))?.personas ?? {})) for (const e of list) if (!e.archived) current.push({ conv: e.conv, who });
+		} finally {
+			await ro.close(context);
+		}
+		const t = await trimStore(file, current, env.now(), days, log);
+		if (t.entries) log(`EVENT cut ${t.entries} tool results and images older than ${days} days, behind a compaction: ${(t.bytes / 1048576).toFixed(1)} MB freed in the session store`);
+		if (!targets.length) return;
+		const r = await pruneStore(file, house.runsDir(), targets, env.now(), log);
+		const mb = (n: number) => (n / 1048576).toFixed(1);
+		if (r.sessions || r.skipped)
+			log(
+				`EVENT pruned ${r.sessions} sessions older than ${days} days: ${r.conversations} conversations, ${r.entries} entries, ${r.tasks} tasks, ${r.submissions} submissions, ${r.documents} documents; ${r.transcripts} run transcripts kept; store ${mb(r.before)} MB to ${mb(r.after)} MB${r.skipped ? `; ${r.skipped} skipped` : ""}${r.left ? `; ${r.left} left for the next start` : ""}`,
+			);
+	} catch (err) {
+		log(`WARN sessions not pruned: ${(err as Error).message}`);
+	}
+}
+
+/** The index entries of pruned sessions (archived ones and workers whose conversation is gone) leave the index: also those of a prune cut off before this commit. */
+export async function dropPruned(harness: Harness, log: (line: string) => void): Promise<void> {
+	const idx = await harness.snapshot(IndexDoc, context);
+	if (!idx) return;
+	const gone = new Set<ConversationId>();
+	for (const list of Object.values(idx.personas)) for (const e of list) if (e.archived && !(await harness.conversation(e.conv, context))) gone.add(e.conv);
+	for (const conv of Object.values(idx.workers)) if (!(await harness.conversation(conv, context))) gone.add(conv);
+	if (!gone.size) return;
+	await harness.commit(async (tx) => {
+		const ix = await tx.doc(IndexDoc);
+		for (const [p, list] of Object.entries(ix.personas)) if (list.some((e) => e.archived && gone.has(e.conv))) ix.personas[p] = list.filter((e) => !(e.archived && gone.has(e.conv))).map((e) => ({ ...e }));
+		for (const [w, conv] of Object.entries(ix.workers)) if (gone.has(conv)) delete ix.workers[w];
+	}, context);
+	log(`EVENT dropped ${gone.size} pruned sessions from the index`);
 }

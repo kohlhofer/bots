@@ -9,6 +9,9 @@ import { pluginMessage } from "./plugin.ts";
 import type { PluginEnv, PluginPersonaState, ServiceEnv } from "./plugin-api.ts";
 import type { BotsEvent } from "./events.ts";
 
+/** A message id a plugin may bring (RelayOpts.id). */
+const ULID = /^[0-7][0-9A-HJKMNP-TV-Z]{25}$/;
+
 export type SurfaceHostEnv = {
 	house: House;
 	log: (line: string) => void;
@@ -124,24 +127,29 @@ export class SurfaceHost {
 	 * A request the owner spoke, passed on by the voice model: one message from bots to the persona, kind voice (an agent's: relay). Like an answer on a surface it is
 	 * never his words and grants nothing, and the sweep wakes the persona at his priority. `thread` continues an earlier request's thread; none starts a new one.
 	 * `session` names the voice session, and `tainted` and `browsed` say that a reply the session spoke earlier came from a run that read outside text or browsed.
-	 * A saved secret in the request is replaced before anything is written.
+	 * A saved secret in the request is replaced before anything is written. `id` is one the plugin kept before it asked, so a request it sends again after a crash
+	 * is written once.
 	 */
-	voiceAsk(persona: string, asked: string, opts: { session: string; thread?: string; tainted?: boolean; browsed?: boolean; agent?: string }): { ok: true; id: string; thread: string } | { ok: false; error: string } {
+	voiceAsk(persona: string, asked: string, opts: { session: string; thread?: string; tainted?: boolean; browsed?: boolean; agent?: string; channel?: boolean; id?: string }): { ok: true; id: string; thread: string } | { ok: false; error: string } {
 		if (this.env.closing()) return { ok: false, error: "bots is shutting down" };
 		if (!this.env.house.isPersona(persona)) return { ok: false, error: `${persona} is not a persona of this house` };
 		const loadError = this.env.loadError(persona);
 		if (loadError !== undefined) return { ok: false, error: `${persona} has an error in persona.md: ${loadError}` };
 		if (!TOKEN.test(opts.session) || (opts.thread !== undefined && !TOKEN.test(opts.thread))) return { ok: false, error: "bad session or thread id" };
 		if (opts.agent !== undefined && !AGENT_NAME.test(opts.agent)) return { ok: false, error: "bad agent name" };
+		if (opts.channel && opts.agent === undefined) return { ok: false, error: "a channel needs a name (agent)" };
+		if (opts.id !== undefined && !ULID.test(opts.id)) return { ok: false, error: "bad request id" };
+		const before = opts.id === undefined ? undefined : findMessage(this.env.house, persona, opts.id);
+		if (before) return { ok: true, id: before.meta.id, thread: before.meta.thread };
 		let text = opts.agent ? cleanAgentAsked(asked) : cleanAsked(asked);
 		text = this.env.redact(text);
 		if (!text) return { ok: false, error: "the request is empty" };
-		const id = ulid(this.env.now());
+		const id = opts.id ?? ulid(this.env.now());
 		const at = new Date(this.env.now()).toISOString();
-		const voice: VoiceMeta = { session: opts.session, asked: text, ...(opts.tainted || opts.browsed ? { tainted: true as const } : {}), ...(opts.browsed ? { browsed: true as const } : {}), ...(opts.agent ? { agent: opts.agent } : {}) };
+		const voice: VoiceMeta = { session: opts.session, asked: text, ...(opts.tainted || opts.browsed ? { tainted: true as const } : {}), ...(opts.browsed ? { browsed: true as const } : {}), ...(opts.agent ? { agent: opts.agent, ...(opts.channel ? { channel: true as const } : {}) } : {}) };
 		const thread = opts.thread ?? id;
-		this.env.deliver({ id, from: "bots", to: persona, thread, hop: 0, created: at, kind: opts.agent ? RELAY_KIND : "voice", voice }, voiceBody(text, this.env.house.owner, opts.agent));
-		this.env.log(opts.agent ? `EVENT agent-asked ${persona} ${id} by ${opts.agent}` : `EVENT voice-asked ${persona} ${id}`);
+		this.env.deliver({ id, from: "bots", to: persona, thread, hop: 0, created: at, kind: opts.agent ? RELAY_KIND : "voice", voice }, voiceBody(text, this.env.house.owner, opts.agent, opts.channel === true));
+		this.env.log(opts.channel ? `EVENT channel-asked ${persona} ${id} through ${opts.agent}` : opts.agent ? `EVENT agent-asked ${persona} ${id} by ${opts.agent}` : `EVENT voice-asked ${persona} ${id}`);
 		return { ok: true, id, thread };
 	}
 

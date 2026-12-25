@@ -421,7 +421,7 @@ test("Apps: a last error shows only while the row's state says the last call fai
 
 test("Apps: an app no persona holds says who to ask, with a link to Admin", async () => {
 	const p = await appsPage({ connections: [app("gh", { status: "not_set", slots: [{ slot: "secret", set: false }], host: "api.example.com" })] });
-	expect(pageText(p.row("gh"))).toMatch(/No persona yet\.\s+Ask Admin\s+to give it to one\./);
+	expect(pageText(p.row("gh"))).toMatch(/No bot yet\.\s+Ask Admin\s+to give it to one\./);
 	expect(p.row("gh").querySelectorAll('a[href="#/p/admin"]').length).toBe(1);
 });
 
@@ -543,6 +543,28 @@ test("Add MCP server: a name from the address, Look asks the server and shows on
 	await settle();
 	expect(pageText(form())).toContain("The server could not be reached (ENOTFOUND).");
 	expect(p.button("Add server")).toBe(undefined);
+});
+
+test("Add MCP server: a sign-in with a provider on another site is added only once the owner ticked the box that names both", async () => {
+	const p = await appsPage();
+	const form = () => p.root.querySelector('section[aria-label="Add MCP server"]') as HTMLElement;
+	await p.press("Add MCP server");
+	await fire(form().querySelector('[aria-label="Server address or setup"]')!, "input", { target: { value: "https://mcp.shop.example/mcp" } });
+	p.on("POST", "/api/connections/look", () => ({ found: { kind: "oauth", url: "https://mcp.shop.example/mcp", register: true, provider: "auth.other.example", scopes: [], pkce: "s256", crossing: { server: "mcp.shop.example", provider: "auth.other.example" } }, redirects: [] }));
+	await p.press("Look");
+	await settle();
+	expect(pageText(form())).toContain("mcp.shop.example will get access to your auth.other.example account.");
+	p.calls.length = 0;
+	await p.press("Add server");
+	await settle();
+	expect(p.calls.filter((c) => c.method === "POST")).toEqual([]);
+	expect(pageText(form())).toContain("Tick the box about your auth.other.example account first");
+	p.on("POST", "/api/connections/mcp", () => ({ connection: "shop", version: "v2", kind: "oauth", next: "ready" }));
+	const box = [...form().querySelectorAll("label")].find((l) => l.textContent!.includes("will get access"))!.querySelector("input")!;
+	await fire(box, "click");
+	await p.press("Add server");
+	await settle();
+	expect((p.calls.find((c) => c.path === "/api/connections/mcp")!.body as { confirm_provider?: string }).confirm_provider).toBe("auth.other.example");
 });
 
 test("Add MCP server from a paste: the server tries it and adds it, says how many tools; a refused key is typed again in place, a taken name changed, and a setup with no key goes on to Look", async () => {

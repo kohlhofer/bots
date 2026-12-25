@@ -24,7 +24,7 @@ test("the Review page: a route and a view over /api/outcomes", async () => {
 	assert.deepEqual(route(), { view: "review" }, "the route: a tab of Settings");
 	assert.ok(s.calls.some((c) => c.path === "/api/outcomes?weeks=8"), "the page loads the scorecards");
 	assert.deepEqual(s.S.review, []);
-	assert.match(pageText(s.view()), /Nothing yet: a line is written for each persona/);
+	assert.match(pageText(s.view()), /Nothing yet: a line is written for each bot/);
 });
 
 test("the cast: one Ask Admin button per flagged persona that posts to /api/cast/ask, and repeats and probation under a week's row", async () => {

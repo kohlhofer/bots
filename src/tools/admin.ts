@@ -267,7 +267,7 @@ export function adminTools(env: AdminEnv) {
 		description: `Ask ${env.house.owner.name} to change settings the Settings page changes, on a card: the name, a limit, the model's keys, or a plugin's setting such as the voice or embedding model. Read bots_settings_read first for the names and what they are now. ${cap(env.house.owner.name)} stages it from the card and applies it with a restart; nothing changes before. You never set or see a key: a key_file names a file ${env.house.owner.name} fills. Use it only when ${env.house.owner.name} asks for the change. End your turn after proposing.`,
 		parameters: obj({
 			set: opt({ type: "object", additionalProperties: true, description: "Settings by their dotted names (owner.name, concurrency, voice.id, embeddings.base_url, ...): text, a number, yes/no, or null to leave the field out. May be left out when model is given." } as never),
-			model: opt({ type: "object", additionalProperties: true, description: "Keys of the default model's entry (id, thinking, context_window, max_tokens, images, base_url, key_file, ...), or null to leave one out. May be left out." } as never),
+			model: opt({ type: "object", additionalProperties: true, description: "Keys of the default model's entry (id, thinking, chat_thinking, context_window, max_tokens, images, base_url, key_file, ...), or null to leave one out. May be left out." } as never),
 			why: str({ description: `One line: why, in ${env.house.owner.name}'s words where there are some.` }),
 		}),
 		replay: "safe",

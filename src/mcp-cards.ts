@@ -4,11 +4,12 @@
 // filed yet.
 import fs from "node:fs";
 import { cardJson, cardNotice, finishCard, readCard, readDetails, readPendingCards, writeCard, type McpCard } from "./approval.ts";
+import { approvedBefore } from "./approved-before.ts";
 import type { Broker } from "./broker.ts";
 import type { CardKind } from "./cards.ts";
 import { recordDecision } from "./decisions.ts";
 import { viaOutcome } from "./gate.ts";
-import { addGrant, grantProblem, type Grant } from "./grants.ts";
+import { addGrant, grantProblem, learnNames, type Grant } from "./grants.ts";
 import { TOKEN, type House, type Meta } from "./house.ts";
 import { entriesGive, type Mcp } from "./mcp.ts";
 import { cap } from "./owner.ts";
@@ -64,7 +65,10 @@ export class McpCards {
 			id: /^mcp_[0-9A-Z]{26}$/,
 			logs: "all",
 			pending: () => readPendingCards(env.house),
-			json: (c) => cardJson(c, env.name, env.house.owner.id),
+			json: (c) => {
+				const before = approvedBefore(env.house, c);
+				return { ...cardJson(c, env.name, env.house.owner.id), ...(before ? { approved_before: before } : {}) };
+			},
 			who: (c) => ({ persona: c.persona, run: c.run }),
 			notice: (c) => ({ text: cardNotice(c, env.name, env.house.owner.id), id: `card-${c.id}` }),
 			answer: (id, decision, body) => this.answer(id, decision, body),
@@ -165,6 +169,11 @@ export class McpCards {
 		try {
 			const gone = this.stale(c);
 			if (gone) return this.staleCard(c, gone);
+			const target = c.via === "plugin" ? this.env.pluginTool?.(c.tool)?.ask?.target : undefined;
+			if (target) {
+				const now = await Promise.resolve(target(c.args)).catch(() => "");
+				if (!now || now !== c.target) return this.staleCard(c, c.target ? `what ${c.server}/${c.tool} would act on is not what it was when this card was made` : `what ${c.server}/${c.tool} would act on was not known when this card was made`);
+			}
 			if (c.details) {
 				await this.env.mcp.ensure([c.server]);
 				const { details } = await readDetails(this.env.mcp, c.server, c.tool, c.args);
@@ -192,6 +201,12 @@ export class McpCards {
 				this.env.emit("grant.changed", c.persona, null, { id: grant.id });
 			} catch (err) {
 				this.env.log(`ERROR writing the grant for card ${c.id}: ${(err as Error).message}`);
+			}
+		else
+			try {
+				learnNames(this.env.house, c);
+			} catch (err) {
+				this.env.log(`ERROR writing the argument names of a grant from card ${c.id}: ${(err as Error).message}`);
 			}
 		this.run(c);
 		return { status: 202, body: { ok: true, running: true, ...(always ? { grant: grant?.id ?? null } : {}) } };

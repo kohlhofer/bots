@@ -79,6 +79,7 @@ export function settingsView(env: SettingsEnv) {
 				id: s.id,
 				base_url: plainUrl(s.baseUrl),
 				thinking: s.thinking,
+				chat_thinking: s.chatThinking ?? null,
 				context_window: s.contextWindow,
 				max_tokens: s.maxTokens,
 				images: s.images,

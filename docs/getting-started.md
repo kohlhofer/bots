@@ -24,8 +24,8 @@ If the browser did not open, open a new Terminal window and type `bots open`. Th
 
 bots has no model of its own, so Home first asks how your bots should think: a ChatGPT plan, Claude, a model on this computer or another service. Press one and the form for it opens. ([Model](model.md) says more about each.)
 
-- **Your ChatGPT plan, no key.** If you pay for ChatGPT Plus or Pro, choose ChatGPT plan and press Sign in with ChatGPT. OpenAI's page opens; sign in there and come back. Pick a model (gpt-5 is a good start). Use counts against your plan's limits.
-- **Claude, paid per use.** Make a key at [console.anthropic.com](https://console.anthropic.com), and give the account a spending limit. Choose Anthropic, paste the key (bots keeps it in a file only you can read and never shows it again), and pick a model.
+- **Your ChatGPT plan, no key.** If you pay for ChatGPT Plus or Pro, choose ChatGPT plan and press Sign in with ChatGPT. OpenAI's page opens; sign in there and come back. Pick a model (`gpt-6.2-sol` is a good start). Use counts against your plan's limits.
+- **Claude, paid per use.** Make a key at [console.anthropic.com](https://console.anthropic.com), and give the account a spending limit. Choose Anthropic, paste the key (bots keeps it in a file only you can read and never shows it again), and pick a model (`claude-sonnet-5-5` is a good start).
 - **On this Mac, free and private.** Install [LM Studio](https://lmstudio.ai), download a model whose page lists tool use, load it with a context length of 131072, and start its server (Developer, Start Server). In bots choose OpenAI-compatible server: when LM Studio is running, the form finds it and offers Use LM Studio, which lists its models. A Mac with 32 GB of memory or more is comfortable; a smaller one needs a smaller model, which makes more mistakes.
 - **Another hosted model.** OpenRouter, the OpenAI API and the Gemini API are buttons under OpenAI-compatible server: press one, paste its key, press List models and pick one.
 
@@ -35,7 +35,7 @@ On your own server the model must be able to call tools, and the server must giv
 
 ## 3. Say hello
 
-The Home page has a box in the middle. It starts on `example`. Under it are two first steps you can press, which write the message for you to send: say hello to `example`, or have `admin` ask what you want help with. Write a line, press Enter, and the page takes you to the conversation, where the answer appears as it is written. A message is how you give a persona work, and a persona answers in the same conversation.
+The Home page has a box in the middle. It starts on `example`. Under it are two first steps you can press, which write the message for you to send: say hello to `example`, or have `admin` ask what you want help with. Below them are four bots that are ready, like a dinner planner; press one and approve the card that appears. Later the box starts on Anyone and shows which bot your words go to before you send them. Write a line, press Enter, and the page takes you to the conversation, where the answer appears as it is written. A message is how you give a persona work, and a persona answers in the same conversation.
 
 To get a persona of your own, write to `admin` and say what it should do. It does not make it on the spot: it proposes the persona and waits for you.
 
@@ -47,7 +47,9 @@ Not everything asks. A write you started yourself, by a persona whose session is
 
 ## Updating
 
-Settings, System, Updates has Check for updates. When a new version is out it says so, links to what changed, and Update installs it next to the one you run, waits until nothing is running and restarts on it. If the new version does not start, bots goes back to the one before by itself and tells you. An update never touches your house or your settings. In Terminal, `bots update` does the same. [Running](running.md#updating) says more.
+Settings, System, Updates has Check for updates. When a new version is out it says so, links to what changed, and Update installs it next to the one you run, waits until nothing is running and restarts on it. If the new version does not start, bots goes back to the one before by itself and tells you. An update never touches your house or your settings. In Terminal, `bots update` does the same. bots looks for a new version by itself only if you turn on Every week there. [Running](running.md#updating) says more.
+
+`bots backup` puts your whole house in one file ([Backup and restore](running.md#backup-and-restore)). `bots uninstall` takes bots off this computer and leaves your house.
 
 ## Where to go next
 
@@ -55,6 +57,7 @@ Settings, System, Updates has Check for updates. When a new version is out it sa
 - [Running](running.md): the `bots` commands, the login agent, updating and uninstalling.
 - [Home](home.md) and [Setup Page](setup-page.md): what the page shows and how to turn a persona's tools on or off.
 - [Connections](connections.md): give a persona an outside service, with its secret kept by bots.
+- [What Can Go Wrong](what-can-go-wrong.md): one page to read before you connect your mail.
 - [Troubleshooting](troubleshooting.md): when something does not work.
 - [The threat model](threat-model.md) and [known issues](known-issues.md): what is protected, what is not, and what is yours to do.
 

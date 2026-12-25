@@ -490,6 +490,30 @@ describe("reading a chat", () => {
 	});
 });
 
+describe("what is heard and measured", () => {
+	test("a message that comes in while the chat is open is said politely, in words; what was there before is not", async () => {
+		const s = await shellPage();
+		const m = (id: string, body: string, created: string) => ({ id, from: "ops", to: LEGACY_OWNER.id, thread: "t", hop: 0, created, kind: "message", body, done: true });
+		s.S.messages = [m("m1", "Old", "2026-11-21T10:00:00Z")];
+		await chat("ops", s);
+		const live = () => main(s).querySelector('[aria-live="polite"][role="log"]')!;
+		expect(live().textContent).toBe("");
+		s.S.messages = [m("m1", "Old", "2026-11-21T10:00:00Z"), m("m2", "> **Water** the plants\nand more", "2026-11-21T10:01:00Z")];
+		await s.draw();
+		await settle();
+		expect(live().textContent).toBe("Ops: Water the plants");
+	});
+
+	test("how full the conversation is reads as a share of the chat's memory, with the numbers on hover", async () => {
+		const s = await shellPage();
+		s.S.personas = [persona({ session: { mode: "continuous", tokens: 9200, window: 131072, compact_at: 100000 } })];
+		await chat("ops", s);
+		const meter = s.root.querySelector(".meter")!;
+		expect(words(meter)).toBe("chat memory: 7% full");
+		expect(meter.querySelector("span")!.getAttribute("title")).toMatch(/9k of 131k tokens/);
+	});
+});
+
 describe("a working persona", () => {
 	test("moves in the sidebar only: the chat's bar shows its plain face, still, and the working line has a plain spinner", async () => {
 		const s = await shellPage();

@@ -34,6 +34,8 @@ export type ModelSettings = {
 	baseUrl: string;
 	id: string;
 	thinking: ModelThinkingLevel;
+	/** The level of a run the owner's own message started, when it is another one. */
+	chatThinking?: ModelThinkingLevel;
 	contextWindow: number;
 	maxTokens: number;
 	images: boolean;
@@ -56,7 +58,7 @@ export const NO_MODEL = "no model configured: choose one in Settings, Model (or 
 
 export const LEVELS: readonly ModelThinkingLevel[] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 /** The keys of a model entry the core reads, whatever its provider; every other key is the provider's. */
-export const CORE_MODEL_KEYS: ReadonlySet<string> = new Set(["name", "kind", "id", "thinking", "context_window", "max_tokens", "images"]);
+export const CORE_MODEL_KEYS: ReadonlySet<string> = new Set(["name", "kind", "id", "thinking", "chat_thinking", "context_window", "max_tokens", "images"]);
 export const MODEL_NAME = /^[a-z][a-z0-9-]{0,31}$/;
 /** Below this window a tool-rich persona's context after a run can be past the session threshold: it compacts after most runs. */
 export const COMFORTABLE_WINDOW = 131_072;
@@ -110,6 +112,11 @@ export function parseModelEntry(raw: unknown, file: string, at = "model", find: 
 	const thinking = own("thinking") ? ((typeof raw.thinking === "string" ? raw.thinking.trim() : "") as ModelThinkingLevel) : "off";
 	if (!LEVELS.includes(thinking)) bad("thinking", `must be one of ${LEVELS.join(", ")}`);
 	if (known && !known.reasoning && thinking !== "off") bad("thinking", `must be off: ${id} does not think`);
+	const chatThinking = own("chat_thinking") ? ((typeof raw.chat_thinking === "string" ? raw.chat_thinking.trim() : "") as ModelThinkingLevel) : undefined;
+	if (chatThinking !== undefined && !LEVELS.includes(chatThinking)) bad("chat_thinking", `must be one of ${LEVELS.join(", ")}`);
+	if (known && !known.reasoning && chatThinking !== undefined && chatThinking !== "off") bad("chat_thinking", `must be off: ${id} does not think`);
+	/** The key that makes this a thinking model, for the two bounds below: both levels run in one conversation. */
+	const thinks = thinking !== "off" ? "thinking" : chatThinking !== undefined && chatThinking !== "off" ? "chat_thinking" : undefined;
 	const int = (k: string, fallback: number): number => {
 		if (!own(k)) return fallback;
 		return Number.isInteger(raw[k]) ? (raw[k] as number) : bad(k, "must be a whole number");
@@ -117,19 +124,19 @@ export function parseModelEntry(raw: unknown, file: string, at = "model", find: 
 	// A hosted model's default is its own window, up to HOSTED_WINDOW: a larger one costs more per run and is rarely needed.
 	const contextWindow = int("context_window", known ? Math.min(known.contextWindow, HOSTED_WINDOW) : COMFORTABLE_WINDOW);
 	if (known && contextWindow > known.contextWindow) bad("context_window", `must be at most ${known.contextWindow}, the most ${id} holds`);
-	const minWindow = thinking === "off" ? MIN_WINDOW : MIN_THINKING_WINDOW;
+	const minWindow = !thinks ? MIN_WINDOW : MIN_THINKING_WINDOW;
 	if (contextWindow < minWindow)
 		bad(
 			"context_window",
-			`must be at least ${minWindow}${thinking === "off" ? "" : ` when ${at}.thinking is not off`}: a persona's prompt, tools and summary do not fit a smaller window; use a model and a server context length of at least ${minWindow}`,
+			`must be at least ${minWindow}${!thinks ? "" : ` when ${at}.${thinks} is not off`}: a persona's prompt, tools and summary do not fit a smaller window; use a model and a server context length of at least ${minWindow}`,
 		);
 	const maxTokens = int("max_tokens", Math.min(32_768, Math.floor(contextWindow / 8), known?.maxTokens ?? Infinity));
 	if (known && maxTokens > known.maxTokens) bad("max_tokens", `must be at most ${known.maxTokens}, the longest reply ${id} writes`);
 	if (maxTokens < 4_096) bad("max_tokens", "must be at least 4096");
 	const ceiling = Math.min(Math.floor(contextWindow / 4), maxTokensCeiling(contextWindow));
 	if (maxTokens > ceiling) bad("max_tokens", `must be at most ${ceiling} for a context_window of ${contextWindow}: a larger value leaves a persona's session no room to save before it compacts`);
-	if (thinking !== "off" && maxTokens < MIN_THINKING_MAX_TOKENS)
-		bad("max_tokens", `must be at least ${MIN_THINKING_MAX_TOKENS} when ${at}.thinking is not off: a compaction's summary runs at the same thinking level and spends 0.8 of it`);
+	if (thinks && maxTokens < MIN_THINKING_MAX_TOKENS)
+		bad("max_tokens", `must be at least ${MIN_THINKING_MAX_TOKENS} when ${at}.${thinks} is not off: a compaction's summary runs at the same thinking level and spends 0.8 of it`);
 	if (own("images") && typeof raw.images !== "boolean") bad("images", "must be true or false");
 	if (known && raw.images === true && !known.input.includes("image")) bad("images", `must be false: ${id} does not take pictures`);
 	return {
@@ -140,12 +147,13 @@ export function parseModelEntry(raw: unknown, file: string, at = "model", find: 
 		baseUrl: endpoint.baseUrl,
 		id,
 		thinking,
+		...(chatThinking !== undefined ? { chatThinking } : {}),
 		contextWindow,
 		maxTokens,
 		images: own("images") ? raw.images === true : !!known?.input.includes("image"),
 		compat: { ...(endpoint.compat as Compat | undefined) },
 		// pi-ai offers xhigh and max only with a non-null entry; a catalog model has its own map.
-		...(!known && (thinking === "xhigh" || thinking === "max") ? { thinkingMap: { [thinking]: thinking } } : {}),
+		...(!known && [thinking, chatThinking].some((l) => l === "xhigh" || l === "max") ? { thinkingMap: Object.fromEntries([thinking, chatThinking].filter((l) => l === "xhigh" || l === "max").map((l) => [l, l])) } : {}),
 		...(endpoint.keyFile ? { keyFile: endpoint.keyFile } : {}),
 		...(endpoint.catalog ? { catalog: endpoint.catalog } : {}),
 		...(endpoint.signIn ? { signIn: true } : {}),
@@ -279,7 +287,7 @@ export function modelObject(s: ModelSettings): Model<Api> {
 		api: s.api,
 		provider: s.provider,
 		baseUrl: s.baseUrl,
-		reasoning: s.thinking !== "off",
+		reasoning: s.thinking !== "off" || (s.chatThinking ?? "off") !== "off",
 		input: s.images ? ["text", "image"] : ["text"],
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 		contextWindow: s.contextWindow,
@@ -348,7 +356,7 @@ export function houseModels(given: ModelSettings | readonly ModelSettings[] | un
 /** The model as the token-gated GET /api/model shows it. Never the key; the base URL without any user, query or fragment. */
 export function modelView(s: ModelSettings) {
 	const u = new URL(s.baseUrl);
-	return { api: s.api, provider: s.provider, id: s.id, base_url: `${u.origin}${u.pathname}`, thinking: s.thinking, context_window: s.contextWindow };
+	return { api: s.api, provider: s.provider, id: s.id, base_url: `${u.origin}${u.pathname}`, thinking: s.thinking, ...(s.chatThinking ? { chat_thinking: s.chatThinking } : {}), context_window: s.contextWindow };
 }
 
 /** What Pi Durable stores in a conversation: the provider and the model id. With no model, a pair that no conversation is ever given a run under. */

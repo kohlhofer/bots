@@ -161,7 +161,7 @@ function current(now: SettingsNow, key: string): Value {
 		const p = providerFor(m.kind);
 		// The endpoint as src/settings-write.ts endpointOf gives it to the provider.
 		const endpoint = { api: m.api, baseUrl: m.baseUrl, ...(m.keyFile ? { keyFile: m.keyFile } : {}), compat: m.compat, label: m.provider, ...(m.catalog ? { catalog: m.catalog } : {}), ...(m.signIn ? { signIn: true } : {}) };
-		const values: Record<string, unknown> = { ...(p ? p.values(endpoint as never) : {}), id: m.id, thinking: m.thinking, context_window: m.contextWindow, max_tokens: m.maxTokens, images: m.images };
+		const values: Record<string, unknown> = { ...(p ? p.values(endpoint as never) : {}), id: m.id, thinking: m.thinking, chat_thinking: m.chatThinking, context_window: m.contextWindow, max_tokens: m.maxTokens, images: m.images };
 		const v = values[k];
 		return v === undefined ? null : (v as Value);
 	}
@@ -183,7 +183,7 @@ function labelOf(now: SettingsNow, key: string): string {
 	if (l) return l.label;
 	if (key.startsWith("model.")) {
 		const k = key.slice(6);
-		const words: Record<string, string> = { id: "Model", thinking: "Thinking", context_window: "Context window", max_tokens: "Longest reply", images: "Pictures", base_url: "Model server", key_file: "Model key file" };
+		const words: Record<string, string> = { id: "Model", thinking: "Thinking", chat_thinking: "Thinking in chats", context_window: "Context window", max_tokens: "Longest reply", images: "Pictures", base_url: "Model server", key_file: "Model key file" };
 		return words[k] ?? `Model ${k}`;
 	}
 	const f = now.fields.find((x) => x.id === key);

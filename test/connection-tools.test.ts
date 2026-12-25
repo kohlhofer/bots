@@ -288,3 +288,18 @@ test("the Setup page JSON lists each granted operation as a read or a write, nev
 	assert.ok(!JSON.stringify(j).includes(SECRET));
 	await rt.close();
 });
+
+test("a run Alex started that read through a connection saves nothing itself when its persona holds a gated tool, and saves as before when it holds none", async () => {
+	const { opts } = await setup();
+	const h = makeHouse({ dev: FRESH, reader: persona("Reads.", "  session: fresh\n  connections: {github: [get_issue]}\n") });
+	const saves: [string, JsonObject][] = [["bots_remember", { note: "from the issue" }], ["bots_skill_save", { name: "digest", summary: "s", content: "1. step" }], ["bots_schedule_set", { id: "daily", note: "round", when: "0 9 * * *" }], ["bots_rewrite_memory", { content: "all new" }]];
+	const before = await callTools(h, "dev", [saves[0]], "alex", opts);
+	assert.match(before[0].text, /^Saved to memory/, "nothing read yet");
+	const r = await callTools(h, "dev", [READ, ...saves], "alex", opts);
+	for (const i of [1, 2, 3]) assert.match(r[i].text, /^Held for Alex: this run read text from outside/);
+	assert.match(r[4].text, /Not saved: this run read text from outside/);
+	assert.doesNotMatch(h.memory("dev"), /all new/);
+	const free = await callTools(h, "reader", [READ, ...saves], "alex", opts);
+	assert.match(free[1].text, /^Saved to memory/);
+	assert.doesNotMatch(free[2].text, /Held/);
+});

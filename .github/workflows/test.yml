@@ -1,13 +1,15 @@
-# Typecheck and the suite on Ubuntu and on macOS, and on Ubuntu a start-up check. Read-only on purpose: persona builds push bots/* branches
+# Typecheck and the suite, with the installer and a start of what it installed: on Ubuntu for every pull request and push to main, on macOS
+# (scarcer and slower) for main, a release branch and by hand (Actions, test, Run workflow). Read-only on purpose: persona builds push bots/* branches
 # and open pull requests, so this runs model-written code. It never gains write scope or a secret, and never runs on the triggers that give a
 # workflow write scope or secrets (AGENTS.md). Actions are pinned by commit SHA; the version is in the comment.
 name: test
 
 on:
-  # Branches only: a release tag is a commit main has already run.
+  # Another branch runs through its pull request. release/<tag> is what release.sh pushes before it publishes; the tag itself has then run.
   push:
-    branches: ["**"]
+    branches: [main, "release/**"]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -84,6 +86,38 @@ jobs:
             sleep 1
           done
           curl -fsS http://127.0.0.1:7798/api/status
+      - name: Keep the installed copy running with bots service, under the runner's own systemd
+        run: |
+          set -euo pipefail
+          scratch="$(mktemp -d)"
+          mkdir -p "$scratch/home"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          sudo loginctl enable-linger "$USER" || true
+          for i in $(seq 1 20); do systemctl --user show-environment > /dev/null 2>&1 && break; sleep 1; done
+          if ! systemctl --user show-environment > /dev/null 2>&1; then
+            echo "::warning::this runner has no systemd user session, so bots service was not tried"
+            exit 0
+          fi
+          export BOTS_HOUSE="$scratch/my house" BOTS_PORT=7796 BOTS_SERVICE_LABEL=local.bots-ci
+          # The unit goes where the user's systemd reads it, so HOME stays the runner's; the app folder and the house are scratch ones.
+          export BOTS_APP_ROOT="$scratch/app"
+          bash install/install.sh --from-dir "$GITHUB_WORKSPACE" --no-open --name Sam || { journalctl --user -u local.bots-ci --no-pager | tail -50; exit 1; }
+          systemctl --user is-active local.bots-ci
+          curl -fsS http://127.0.0.1:7796/api/status
+          # Installed again with nothing said, it keeps the house and the port it has.
+          env -u BOTS_HOUSE -u BOTS_PORT bash install/install.sh --from-dir "$GITHUB_WORKSPACE" --no-open
+          systemctl --user cat local.bots-ci | grep -F 'BOTS_PORT=7796'
+          systemctl --user cat local.bots-ci | grep -F "BOTS_HOUSE=$BOTS_HOUSE"
+          # Killed, it is started again: Restart=always.
+          systemctl --user kill --signal=KILL local.bots-ci
+          sleep 3
+          for i in $(seq 1 60); do curl -fsS http://127.0.0.1:7796/api/status > /dev/null 2>&1 && break; sleep 1; done
+          curl -fsS http://127.0.0.1:7796/api/status > /dev/null
+          "$BOTS_APP_ROOT/bin/bots" uninstall --yes
+          if systemctl --user is-active --quiet local.bots-ci; then echo "the unit still runs"; exit 1; fi
+          test ! -e "$BOTS_APP_ROOT"
+          test -f "$BOTS_HOUSE/bots.yaml"
+          rm -rf "$HOME/.config/bots"
       - name: Test, listing what is skipped and why
         run: |
           set -o pipefail
@@ -94,6 +128,7 @@ jobs:
           exit "$rc"
 
   macos:
+    if: github.event_name != 'pull_request'
     runs-on: macos-15
     timeout-minutes: 45
     steps:

@@ -242,6 +242,18 @@ function linkRuns(runsDir: string, messages: Record<string, unknown>[], now: num
 	}
 }
 
+/**
+ * Whether a bot wrote this unread message in a run its schedule alone started, and asks nothing in it: Home gathers these as reports. From the run
+ * the message names, on the day it was written or the one before; a question, a line that ends in a question mark and an unknown run are no report.
+ */
+function isRoutine(runsDir: string, m: { run?: string; kind?: string; created: string; body: string; surface?: unknown }): boolean {
+	if (!m.run || (m.kind && m.kind !== "message") || m.surface || /\?\s*[*_"”)]*\s*$/m.test(m.body)) return false;
+	const at = Date.parse(m.created);
+	if (Number.isNaN(at)) return false;
+	const run = readRecord(runsDir, localDate(at), m.run) ?? readRecord(runsDir, localDate(addLocalDays(at, -1)), m.run);
+	return !!run && run.triggers.length > 0 && run.triggers.every((t) => t === "cron");
+}
+
 function limitOf(url: URL, fallback: number): number | undefined {
 	const l = url.searchParams.get("limit");
 	if (l === null) return fallback;
@@ -300,6 +312,7 @@ export function messageRoutes(o: { tokens: PageTokens }) {
 			const receipts = receiptStates(r.house, [...page, ...waiting].flatMap((x) => (x.receipt ? [x.receipt] : [])));
 			const out = [...page, ...waiting].map((x) => {
 				if (x.receipt) return { ...x, receipt_undo: receipts.get(x.receipt) ?? null };
+				if (x.to === r.house.owner.id && !x.done && isRoutine(r.house.runsDir(), x)) return { ...x, routine: true };
 				if (typeof x.surface !== "string" || x.to !== r.house.owner.id) return x;
 				const file = readSurface(r.house, x.from, x.surface);
 				return file && shownBy(r.house, file)?.meta.id === x.id ? { ...x, surface_view: surfaceView(r.house, file, now, listSurfaces(r.house, x.from)) } : x;

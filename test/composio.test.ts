@@ -106,11 +106,11 @@ async function start(opts: { block?: boolean } = {}) {
 	const { rt } = await openRuntime(house, [], { plugins: [load], connections: { config: readConnections(file), secrets: store, file }, mcp: { config: { file: "(test)", servers: new Map(), skipped: [] } } });
 	const web: Web = await listen({ ...rt.config, port }, TOKEN);
 	web.attach(rt);
-	const call = async (route: string, init: { method?: string; body?: unknown } = {}) => {
-		const res = await fetch(`http://127.0.0.1:${port}${route}`, { method: init.method ?? "GET", headers: { authorization: `Bearer ${TOKEN}`, ...(init.body === undefined ? {} : { "content-type": "application/json" }) }, ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }) });
+	const call = async (route: string, init: { method?: string; body?: unknown; headers?: Record<string, string> } = {}) => {
+		const res = await fetch(`http://127.0.0.1:${port}${route}`, { method: init.method ?? "GET", headers: { authorization: `Bearer ${TOKEN}`, ...init.headers, ...(init.body === undefined ? {} : { "content-type": "application/json" }) }, ...(init.body === undefined ? {} : { body: JSON.stringify(init.body) }) });
 		return { status: res.status, body: (await res.json().catch(() => ({}))) as Record<string, any> };
 	};
-	const plug = (p: string, init: { method?: string; body?: unknown } = {}) => call(`/api/plugins/composio/${p}`, init);
+	const plug = (p: string, init: Parameters<typeof call>[1] = {}) => call(`/api/plugins/composio/${p}`, init);
 	const close = async () => {
 		await web.close();
 		await rt.close();
@@ -156,6 +156,11 @@ test("key, catalogue, Connect, sign-in, app; given to a bot from Apps with the c
 	try {
 		assert.deepEqual((await s.plug("status")).body, { key: false, local: true, port: s.rt.config.port, apps: [], pending: [] });
 		// A key Composio refuses is not kept.
+		// From elsewhere (a proxy that is not Serve), the page may look and change nothing: the core refuses before the plugin is asked.
+		const away = { headers: { "x-forwarded-for": "192.168.1.9" } };
+		assert.equal((await s.plug("status", away)).body.local, false);
+		for (const p of ["key", "connect", "remove", "forget"]) assert.equal((await s.plug(p, { method: "POST", body: { value: KEY, toolkit: "gmail" }, ...away })).status, 403, p);
+		assert.equal((await s.plug("poll?account=x", away)).status, 403);
 		const wrong = await s.plug("key", { method: "POST", body: { value: "ak_wrong" } });
 		assert.equal(wrong.status, 409);
 		assert.match(wrong.body.error, /refused the API key/);

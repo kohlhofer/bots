@@ -42,8 +42,8 @@ export function runsPaused() {
 export function modelWords(st: Status) {
 	const none = st.model_configured === false;
 	const ready = /^(no model key|the model's server (does not list|answered|refused))/.test(st.model_error || "");
-	const title = none ? "No model configured" : ready ? "Model not ready" : "Model unreachable";
-	const why = none ? (st.model_error || "").replace(/^no model configured: /, "").replace(/^./, (c) => c.toUpperCase()) : st.model_error || "";
+	const title = none ? "No model yet" : ready ? "Model not ready" : "Model unreachable";
+	const why = none ? "Choose the model your bots think with. Messages wait until then." : st.model_error || "";
 	return { title, line: title + " · runs wait", why };
 }
 export const TRIGGER: Record<string, string> = { alex: "your message", message: "a message", cron: "its schedule", manual: "Run now", worker: "a brief", reflect: "its weekly review" };
@@ -126,11 +126,25 @@ export const runStatus = (r: { status: string; context_stopped?: boolean }) => (
 export const runOwner = (r: Any): string => (r.worker ? r.worker.parent : r.build && r.build.persona ? r.build.persona : r.persona);
 export function runWho(r: Any): string { return r.worker ? who(r.worker.parent) + "’s worker" : r.build && r.build.persona ? who(r.build.persona) + "’s build" : who(r.persona); }
 export function firstLine(s: string | null | undefined) { return (s || "").split("\n").map((x) => x.trim()).find(Boolean) || ""; }
+/** A text's first line as plain words, for a one-line preview: no quote bar, callout, heading, bullet, bold or link marks. */
+export function plainLine(s: string | null | undefined) {
+	const bare = (s || "").split("\n").filter((l) => !/^\s*(```|\|?\s*:?-{3,})/.test(l)).map((l) => l.replace(/^\s*(?:>\s*)*(?:\[![\w-]+\][+-]?\s*)?(?:#{1,6}\s+|[-*•]\s+)?/, "").replace(/\*\*([^*]+)\*\*/g, "$1").replace(/`([^`]+)`/g, "$1").replace(/\[([^[\]]+)\]\([^()\s]*\)/g, "$1").trim());
+	return bare.find(Boolean) || "";
+}
 export const plural = (n: number, one: string, many?: string) => n + " " + (n === 1 ? one : many || one + "s");
 const KIND: Record<string, string> = { goal: "goal", question: "asks you", notice: "notice", "worker-report": "worker report", "build-report": "build report", "workspace-job": "background command", schedule: "schedule", feedback: "feedback", job: "script output", voice: "asked by voice" };
 /** What kind of message it is, in a few words, or nothing: a request an agent passed on over MCP names the agent. */
-export const kindLabel = (m: Message & { voice?: { agent?: unknown } }) => ((m.kind === "voice" || m.kind === "relay") && m.voice && typeof m.voice.agent === "string" ? "asked by " + m.voice.agent : m.agent_thread && m.kind === "message" ? "for " + m.agent_thread : KIND[m.kind ?? ""]);
+export const kindLabel = (m: Message & { voice?: { agent?: unknown; channel?: unknown } }) => ((m.kind === "voice" || m.kind === "relay") && m.voice && typeof m.voice.agent === "string" ? (m.voice.channel === true ? "asked through " : "asked by ") + m.voice.agent : m.agent_thread && m.kind === "message" ? "for " + m.agent_thread : KIND[m.kind ?? ""]);
 /** What counts as waiting on the owner: a browser card already sent waits for a persona, not the owner. */
 export function needsApproval(a: { kind?: string; state?: string }) { return !(a.kind === "browser" && a.state !== "waiting" && a.state !== "later"); }
+/** The number of things that need the owner, the one count the page shows (Home's place, the tab's title) and GET /api/status gives as
+ * `needs_you`: the cards that wait, the open questions, and what a plugin with a section on Home holds for him (a blocked task). */
+export function needsYou(): number {
+	const pages = (S.pages || []) as Any[];
+	const held = pages.filter((p) => p.badge && countedOnHome(p)).reduce((n, p) => n + p.badge, 0);
+	return (S.approvals as Any[]).filter(needsApproval).length + S.surfaces.length + held;
+}
+/** Whether what waits on a plugin's page is listed on Home too, so its place in the rail shows no second number. */
+export const countedOnHome = (p: { plugin: string; place?: string }) => (!p.place || p.place === "sidebar") && ((S.pages || []) as Any[]).some((q) => q.plugin === p.plugin && q.place === "home");
 /** A count of tokens as the bar shows it: 12k. */
 export const kTokens = (n: number) => (n < 1000 ? String(n) : Math.round(n / 1000) + "k");

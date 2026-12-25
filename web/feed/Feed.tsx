@@ -1,6 +1,6 @@
 // The Activity page: the house's whole traffic and what the personas changed, newest first, by kind (#/feed/<kind>); the pane lists the kinds.
 import type { ReactNode } from "react";
-import { api, hopLine, kindLabel, plural, route, S, soon, today, who, type FeedItem } from "../lib/index.ts";
+import { api, hopLine, kindLabel, plainNotice, plural, route, S, soon, today, toolWords, who, type FeedItem } from "../lib/index.ts";
 import { useFeed, useHouse, usePersonas, useRuns } from "../data/queries.ts";
 import { ui, useUi } from "../state/ui.ts";
 import { Avatar } from "../shell/Avatar.tsx";
@@ -142,7 +142,7 @@ function ToolsItem({ m }: { m: FeedItem }) {
 	const what = tool === "runs_on"
 		? <>You moved <NameLink id={m.persona} />’s shell {m.after && m.after[0] === "container" ? "into a container" : m.after && m.after[0] === "workspace" ? "into a workspace of its own" : "back to this Mac"}</>
 		: tool.startsWith("app:") ? <>{m.action === "on" ? "You gave the app " : "You took the app "}<span className="mono">{tool.slice(4)}</span>{m.action === "on" ? " to " : " from "}<NameLink id={m.persona} /></>
-		: <>{"You turned " + m.action + " " + m.label + " ("}<span className="mono">{tool}</span>{") for "}<NameLink id={m.persona} /></>;
+		: <><span title={tool}>{"You turned " + m.action + " " + (m.label && m.label !== tool ? m.label : toolWords(tool))}</span>{" for "}<NameLink id={m.persona} /></>;
 	return (
 		<div className="item">
 			<Avatar id={owner.id} />
@@ -157,7 +157,7 @@ function GrantItem({ m }: { m: FeedItem }) {
 		<div className="item">
 			<Avatar id={m.persona} />
 			<div>
-				<div className="head"><span className="name"><NameLink id={m.persona} /> ran <span className="mono">{m.server + "/" + m.tool}</span> without asking</span><Time at={m.created} /></div>
+				<div className="head"><span className="name"><NameLink id={m.persona} /> ran <span title={m.server + "/" + m.tool}>{toolWords(String(m.tool), m.server)}</span> without asking</span><Time at={m.created} /></div>
 				{m.because ? <div className="note muted">{"Your words in that run: “" + m.because + "”"}</div> : m.grant === "words" ? <div className="note muted">Your own words in that run asked for it</div> : null}
 				{m.args ? <Disclose k={"grantargs:" + m.id} className="change" summary={<span>What it ran with</span>}><pre className="diff">{m.args}</pre></Disclose>
 					: m.keys && m.keys.length ? <div className="note muted">{"With " + m.keys.join(", ") + "; its run shows the values"}</div> : null}
@@ -190,7 +190,7 @@ function MessageItem({ m }: { m: FeedItem }) {
 					<Time at={m.created} />
 				</div>
 				{m.to !== owner.id && m.passed_on ? <div className="note muted">You passed it on after the hop limit</div> : m.rerouted_from ? <div className="note">{hopLine(m)}</div> : m.note ? <div className="note">{m.note}</div> : null}
-				{m.receipt ? <div>{m.body}</div> : <Clamped id={m.id} text={m.body} lines={3} />}
+				{m.receipt ? <div>{m.body}</div> : <Clamped id={m.id} text={m.from === "bots" ? plainNotice(m.body) : m.body} lines={3} />}
 				<Files m={m} />
 				{runs.length ? <div className="actions">{runs}</div> : null}
 			</div>
@@ -212,12 +212,12 @@ export const FEED_KINDS = [["all", "All"], ["messages", "Messages"], ["skill", "
 type Kind = (typeof FEED_KINDS)[number][0];
 const kindOf = (m: FeedItem): Kind => (m.kind === "skill" || m.kind === "memory" || m.kind === "tools" || m.kind === "grant" ? m.kind : "messages");
 const LINE: Record<Kind, string> = {
-	all: "Every message in the house, every skill and memory the personas changed, every tool you turned on or off and every call you allowed always, newest first.",
+	all: "Every message in the house, every skill and memory the bots changed, every tool you turned on or off and every call you allowed always, newest first.",
 	messages: "Every message in the house, newest first.",
-	skill: "Every skill the personas saved, changed or deleted, newest first.",
-	memory: "Every time a persona rewrote its memory, kept a note without asking, or had older notes moved to its archive, and every edit you made to one, newest first.",
-	tools: "Every tool you turned on or off for a persona, newest first.",
-	grant: "Every call a persona made without asking, because you allowed it always or your own words in that run asked for it, newest first.",
+	skill: "Every skill the bots saved, changed or deleted, newest first.",
+	memory: "Every time a bot rewrote its memory, kept a note without asking, or had older notes moved to its archive, and every edit you made to one, newest first.",
+	tools: "Every tool you turned on or off for a bot, newest first.",
+	grant: "Every call a bot made without asking, because you allowed it always or your own words in that run asked for it, newest first.",
 };
 const EMPTY: Record<Kind, string> = { all: "Nothing yet.", messages: "No messages yet.", skill: "No skill changes yet.", memory: "No memory rewrites yet.", tools: "No tool changes yet.", grant: "Nothing ran on a standing permission yet." };
 

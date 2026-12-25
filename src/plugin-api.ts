@@ -35,8 +35,13 @@ export type Effect = "read" | "write";
  * 15: Panel in the page SDK. 16: Plugin.headers, a header its messages carried before they were a plugin's, read as its plugin message.
  * 17: PluginTool.ask, a write tool whose call the core puts on an approval card where it would refuse it.
  * 18: SDK navigation slots and the readJson, quarantine and isObj helpers.
+ * 19: Plugin.secret, one secret of the plugin's own without adding apps; RelayOpts.channel, a request that came in through a channel the owner paired
+ * (a messenger) instead of an agent's; RelayOpts.id, a relay written once by the plugin's own id; PluginService.ownerDevice, routes the core answers only for the
+ * owner's own device, PluginRequest.device, PluginService.access, who a plugin let in, for Settings, Devices, and PluginAsk.target, what a card's call acts on, checked again at the approval.
+ * `failure` in HouseHooks.runEnded: why a run failed (src/failure.ts).
+ * Reply in a declarative view, a line the owner types that goes to an action as ActionRequest.text.
  */
-export const PLUGIN_API = 18;
+export const PLUGIN_API = 19;
 
 /** The run a call is in: its id, its deadline, the ids of the messages it holds, and its hop (how many hands the work passed through). */
 export type PluginRun = { readonly id: string; readonly deadline: number; readonly messages: readonly string[]; readonly hop: number };
@@ -91,7 +96,7 @@ export type PluginTool = {
 	readonly line: string;
 	/** Undeclared: "write". */
 	readonly effect?: Effect;
-	/** Its results carry text a third party wrote (a web page, a mail, a feed). Undeclared: true. It marks the run, which stops later writes there; a tainted run of a persona that holds a `write` tool also saves nothing to memory, skills or schedules itself (a note, a skill or a schedule change waits for the owner's Keep); for a persona that holds none, only a browsed run stops saves. */
+	/** Its results carry text a third party wrote (a web page, a mail, a feed). Undeclared: true. It marks the run, which stops later writes there; a tainted run of a persona that holds a gated tool (a `write` tool, a gated MCP tool or a connection write) also saves nothing to memory, skills or schedules itself (a note, a skill or a schedule change waits for the owner's Keep); for a persona that holds none, only a browsed run stops saves. */
 	readonly taints?: boolean;
 	/** Why it cannot run on this computer now (a program that is not installed), or undefined. It still is offered to a persona that holds it. */
 	available?(): string | undefined;
@@ -113,6 +118,11 @@ export type PluginTool = {
 export type PluginAsk = {
 	/** One plain line the card shows above the arguments: what the call will do, in the owner's terms (where it goes, what it sends). Read when the card is made; a throw shows that it could not be said. */
 	show(args: Record<string, unknown>): string | Promise<string>;
+	/**
+	 * What the call would act on, as one short text that is the same only while it is the same thing (API 19): read when the card is made, before
+	 * `show`, and again at the approval. Another answer, or a throw at either, ends the card as stale and nothing runs.
+	 */
+	target?(args: Record<string, unknown>): string | Promise<string>;
 	/** Makes the approved call, once. A throw, or isError, is a failed call; the owner hears of a failure, the persona of every outcome. */
 	run(args: Record<string, unknown>, signal: AbortSignal): Promise<{ readonly text: string; readonly isError?: boolean }>;
 };
@@ -192,6 +202,16 @@ export type RelayOpts = {
 	 * at most 40 characters). The persona is told who passed it on and that it is not the owner's words; the request keeps its lines, up to 16,000 characters.
 	 */
 	readonly agent?: string;
+	/**
+	 * API 19, with `agent`: `agent` is the name of a channel the owner paired (Telegram), not of an agent. The persona, the cards and the notices say
+	 * the request came in through it, from the paired account, and that this does not make it the owner's words. Trust is an agent's: none.
+	 */
+	readonly channel?: boolean;
+	/**
+	 * API 19: the message's id, a ULID (`env.ulid()`) the plugin wrote down before it asked. A relay of an id the persona already has writes nothing
+	 * and answers with that message, so a request sent again after a crash is asked once.
+	 */
+	readonly id?: string;
 };
 
 /** What a change of an app answers: done, or the Apps page's own refusal with its HTTP status. */
@@ -227,8 +247,9 @@ export type PluginSecret = {
 
 /** What `start` gets: the tools' env, the plugin's parsed config, and read access to the house with one write, `relay`. */
 export type ServiceEnv = PluginEnv & {
-	/** For a plugin that declares `apps: true`: its apps and its own secret. Absent for any other. */
+	/** For a plugin that declares `apps: true`: its apps. Absent for any other. */
 	readonly apps?: PluginApps;
+	/** For a plugin that declares `apps: true` or `secret: true` (API 19): its own secret. Absent for any other. */
 	readonly secret?: PluginSecret;
 	/** What `config.parse` returned, or undefined when bots.yaml has no such key. */
 	readonly config: unknown;
@@ -267,6 +288,24 @@ export type PluginRequest = {
 	readonly local: boolean;
 	/** The Host the page was opened on, one the house allows (127.0.0.1:<port>, or an allowed host such as a Tailscale name): for a link back to it. */
 	readonly host: string;
+	/** The id of the device whose token the request carried (API 19); absent for this computer's own token. What `PluginAccess.by` takes. */
+	readonly device?: string;
+};
+
+/** Someone a plugin let in with a token of its own (API 19): a row of Settings, Devices. */
+export type PluginAccess = {
+	/** Letters, digits, `-` and `_`, at most 64. */
+	readonly id: string;
+	readonly name: string;
+	/** What it is, one word the page shows: "agent". */
+	readonly kind: string;
+	/** ISO time. */
+	readonly added: string;
+	readonly last_used?: string | null;
+	/** The device that let it in (`PluginRequest.device`), null for this computer's token, absent when it is not known. */
+	readonly by?: string | null;
+	/** Sign out everywhere leaves it in, and says so: for a thing that would have to be set up by hand again. Default false. */
+	readonly stays?: boolean;
 };
 /** Sent as JSON with `cache-control: no-store`. Default status 200. */
 export type PluginReply = { readonly status?: number; readonly body: unknown };
@@ -276,8 +315,8 @@ export type PluginReply = { readonly status?: number; readonly body: unknown };
  * (`["t1"]` on `#/board/t1`), and the request's `local` and `host` as a route has them.
  */
 export type ViewRequest = { readonly persona: string | null; readonly path: readonly string[]; readonly local: boolean; readonly host: string };
-/** A Button pressed on a declarative page: where it was, and the plain arguments the view gave it. */
-export type ActionRequest = ViewRequest & { readonly args: Readonly<Record<string, string | number | boolean>> };
+/** A Button pressed on a declarative page, or a Reply sent (API 19): where it was, the plain arguments the view gave it, and what the owner typed into the Reply. */
+export type ActionRequest = ViewRequest & { readonly args: Readonly<Record<string, string | number | boolean>>; readonly text?: string };
 /** What an action answers: done (with a short line the page shows), or a refusal in one sentence. The page reads its views again either way. */
 export type ActionReply = { readonly ok: true; readonly notice?: string } | { readonly ok: false; readonly error: string };
 
@@ -296,6 +335,18 @@ export type PluginService = {
 	nav?(): boolean;
 	/** Answers /api/plugins/<plugin>/<path>. Absent: every such route is 404. */
 	route?(req: PluginRequest): PluginReply | Promise<PluginReply>;
+	/**
+	 * Which requests the core answers with a 403 and a sentence unless they come from the owner's own device (`local`), before the plugin hears of
+	 * them (API 19): `true` for every POST (routes, actions and the socket's ticket), or a list of `"POST clients"`, `"GET poll"`, with `*` for one
+	 * part of the path. For what lets someone in, spends or changes something at a provider, or stores a secret.
+	 */
+	readonly ownerDevice?: true | readonly string[];
+	/**
+	 * Who this plugin let in with a token of its own (API 19). Settings, Devices lists them beside the browsers. The core calls `revoke` for one the
+	 * owner removes there, for those a removed device let in, and for all but the ones that `stay` at Sign out everywhere; it takes effect at that
+	 * one's next request. False: there is none of that id.
+	 */
+	readonly access?: { list(): readonly PluginAccess[]; revoke(id: string): boolean };
 	/** A WebSocket for the plugin's pages: POST /api/plugins/<plugin>/socket/ticket, then a socket to /api/plugins/<plugin>/socket with the ticket. */
 	socket?: { /** The largest frame in bytes, at most 1 MB. */ readonly maxPayload?: number; accept(s: PluginSocket): void };
 	/**
@@ -312,7 +363,7 @@ export type PluginService = {
 	 * The page reads a view again when it is opened and on each of the plugin's own events (`HouseEnv.emit`).
 	 */
 	views?: Readonly<Record<string, (req: ViewRequest) => PluginView | Promise<PluginView>>>;
-	/** What a view's Button runs (API 9), by the `action` it names: POST /api/plugins/<plugin>/actions/<name>, after the bearer token. */
+	/** What a view's Button (API 9) or Reply (API 19) runs, by the `action` it names: POST /api/plugins/<plugin>/actions/<name>, after the bearer token. */
 	actions?: Readonly<Record<string, (req: ActionRequest) => ActionReply | Promise<ActionReply>>>;
 	/** At shutdown: close what it opened. */
 	close?(): void;
@@ -347,7 +398,7 @@ export type PluginPage = {
  * description and sends what the owner typed to the provider's `parse`, so a provider gets a form with no page code of its own.
  */
 export type ProviderField = {
-	/** The key in the model entry: a-z, 0-9 and _, at most 32, never one the core reads (name, kind, id, thinking, context_window, max_tokens, images). */
+	/** The key in the model entry: a-z, 0-9 and _, at most 32, never one the core reads (name, kind, id, thinking, chat_thinking, context_window, max_tokens, images). */
 	readonly key: string;
 	readonly label: string;
 	/** "text" a line, "url" an address, "file" a file name in ~/.config/bots/ (a key file: the page never takes or shows a key), "choice" one of `choices`. */
@@ -550,8 +601,10 @@ export type HouseHooks = {
 	/**
 	 * A run ended, with the ids of the messages it held: act only on ids you wrote. Called before the run's record is final, and again for the same
 	 * run after a crash between the two, so it must find its own earlier write and do nothing twice. `status` is succeeded, failed, timeout or stopped.
+	 * `failure` (API 19), for a run that did not succeed: `infra` the model's server or the network failed it, so it says nothing of the work;
+	 * `conversation` its conversation was turned down; `persona` it did not do the work.
 	 */
-	runEnded?(run: { readonly persona: string; readonly messages: readonly string[]; readonly status: string }): void;
+	runEnded?(run: { readonly persona: string; readonly messages: readonly string[]; readonly status: string; readonly failure?: "infra" | "conversation" | "persona" }): void;
 	/** A run whose messages the plugin retries itself: why, in one sentence. The run gets no Continue card, and Retry answers with this. */
 	retries?(messages: readonly string[]): string | undefined;
 	/** The words above one of its messages in the run's input: what it is and how to end it. The body follows, quoted, as another author's words. */
@@ -603,6 +656,8 @@ export type Plugin = {
 	readonly pages?: readonly PluginPage[];
 	/** It adds apps to connections.json (ServiceEnv.apps) named `<name>-...`, and may place a page in the Apps tab. Needs `start`. */
 	readonly apps?: true;
+	/** It keeps one secret of its own (a service's token) in the house's store: ServiceEnv.secret (API 19). Needs `start`, and a name of at most 25 characters. A plugin with `apps` has one already. */
+	readonly secret?: true;
 	/** A folder in the plugin's own folder whose .js and .css files (lower-case names, no subfolders) are served at /ui/plugins/<plugin>/<file>. */
 	readonly ui?: string;
 };

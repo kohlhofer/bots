@@ -7,6 +7,7 @@ import path from "node:path";
 import { MAX_PLUGIN_DATA, PERSONA, TOKEN, type House, type Message, type Meta } from "./house.ts";
 import type { HouseEnv, HouseHooks, PluginEnv, PluginOwnMessage, PluginPersona, PluginReport, PluginRunRecord, PluginWaiting } from "./plugin-api.ts";
 import type { Active } from "./plugin.ts";
+import type { FailureClass } from "./failure.ts";
 
 type Hooked = { name: string; kinds: ReadonlySet<string>; hooks: HouseHooks };
 
@@ -184,8 +185,8 @@ export class Houses {
 		}
 	}
 
-	runEnded(persona: string, messages: readonly string[], status: string): void {
-		this.each("runEnded", (h) => h.hooks.runEnded?.({ persona, messages: [...messages], status }));
+	runEnded(persona: string, messages: readonly string[], status: string, failure?: FailureClass): void {
+		this.each("runEnded", (h) => h.hooks.runEnded?.({ persona, messages: [...messages], status, ...(failure ? { failure } : {}) }));
 	}
 
 	/** Why a plugin retries this run itself, or undefined. */

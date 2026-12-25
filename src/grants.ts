@@ -2,12 +2,12 @@
 // operation) without a card whenever the arguments the owner pinned have the values they had on the card; the arguments left free may be anything.
 // Only the owner's approve route writes runs/grants.json (a persona's file tools and shell cannot reach runs/), so a grant is the owner's own rule,
 // never a persona's claim. It holds in a run the owner did not start and in one that read outside text, which is what it is for, and never in a run
-// that opened a web page. Each use is an `allowed` line in the decision log (src/decisions.ts) with its id, and a grant used GRANT_PER_HOUR times in
+// that opened a web page, nor for a call with an argument the card did not have (the owner never saw it). Each use is an `allowed` line in the decision log (src/decisions.ts) with its id, and a grant used GRANT_PER_HOUR times in
 // the last hour asks on a card again. Uses from before the log held them are lines in runs/grants/<local date>.jsonl, read and never written now.
 import fs from "node:fs";
 import path from "node:path";
 import type { JsonObject } from "@earendil-works/pi-durable";
-import { canonical, isStr, type McpCard } from "./approval.ts";
+import { canonical, isStr, readCard, type McpCard } from "./approval.ts";
 import { recordDecision, scanBack, writeDecision, type Decision } from "./decisions.ts";
 import { ulid, type House } from "./house.ts";
 import { writeAtomic } from "./fsx.ts";
@@ -32,7 +32,12 @@ export type Grant = {
 	def_hash?: string;
 	/** Top-level arguments that must have exactly these values (compared as canonical JSON). Every other argument is free. */
 	pinned: Record<string, unknown>;
-	/** Free arguments that must never hold one of these values: a list must contain none of them, a single value must be none of them. */
+	/**
+	 * The names of the arguments the card had: a call with any other asks on a card. A grant from before names were kept has none in the file;
+	 * readGrants reads them off its finished card, and one whose card is gone covers no call until the owner approves a card for it (learnNames).
+	 */
+	names?: string[];
+	/** Free arguments that must never hold one of these values, alone or in a list (see `holds`). */
 	deny?: Record<string, unknown[]>;
 	/** For an n8n call that runs or publishes a workflow: the version the card showed. A workflow changed since then ends the grant's use. */
 	details?: { updatedAt: string; version: string };
@@ -64,6 +69,7 @@ export function isGrant(g: unknown): g is Grant {
 	if (g.via !== undefined && g.via !== "connection") return false;
 	if (g.via === "connection" && !isStr(g.def_hash)) return false;
 	if (g.deny !== undefined && !(isObj(g.deny) && Object.values(g.deny).every(Array.isArray))) return false;
+	if (g.names !== undefined && !(Array.isArray(g.names) && g.names.every(isStr))) return false;
 	return true;
 }
 
@@ -75,7 +81,14 @@ export function readGrants(house: House): Grant[] {
 	} catch {
 		return [];
 	}
-	return isObj(raw) && Array.isArray(raw.grants) ? raw.grants.filter(isGrant) : [];
+	return isObj(raw) && Array.isArray(raw.grants) ? raw.grants.filter(isGrant).map((g) => (g.names ? g : named(house, g))) : [];
+}
+
+/** A grant with no argument names on file, with those of the finished card it was made from when that card is there and is of the same call. */
+function named(house: House, g: Grant): Grant {
+	const found = readCard(house, g.card);
+	const c = found?.card;
+	return c && found.done && c.persona === g.persona && c.server === g.server && c.tool === g.tool && isObj(c.args) ? { ...g, names: Object.keys(c.args).sort() } : g;
 }
 
 const save = (house: House, grants: Grant[]) => writeAtomic(file(house), JSON.stringify({ grants }, null, 2));
@@ -110,14 +123,31 @@ export function addGrant(house: House, c: McpCard, keys: string[], now: number, 
 		...(c.via === "connection" ? { via: "connection" as const, def_hash: c.def_hash } : {}),
 		...(c.details ? { details: { updatedAt: c.details.updatedAt, version: c.details.version } } : {}),
 		pinned,
+		names: Object.keys(c.args).sort(),
 		...(refused ? { deny: refused } : {}),
 		card: c.id,
 		created_at: localIso(now),
 	};
 	const same = (x: Grant) => x.persona === g.persona && x.server === g.server && x.tool === g.tool && (x.via ?? "") === (g.via ?? "") && canonical(x.pinned) === canonical(g.pinned) && canonical(x.deny ?? {}) === canonical(g.deny ?? {});
-	save(house, [...readGrants(house).filter((x) => !same(x)), g]);
+	const all = readGrants(house);
+	// The arguments of the grant it replaces stay allowed: the owner saw those on that one's card.
+	const old = all.filter((x) => same(x) && x.def_hash === g.def_hash).flatMap((x) => x.names ?? []);
+	g.names = [...new Set([...g.names!, ...old])].sort();
+	save(house, [...all.filter((x) => !same(x)), g]);
 	return g;
 }
+
+/**
+ * A card the owner approved gives its argument names to a grant that has none (its own card is gone) and covers the call but for that, so such a
+ * grant asks once and not every time. It can only narrow what the grant allowed before names were kept.
+ */
+export function learnNames(house: House, c: McpCard): void {
+	const all = readGrants(house);
+	const g = findGrant(all.filter((x) => !x.names), callOf(c), "names");
+	if (g) save(house, all.map((x) => (x.id === g.id ? { ...x, names: Object.keys(c.args).sort() } : x)));
+}
+
+const callOf = (c: McpCard): Call => ({ persona: c.persona, server: c.server, tool: c.tool, args: c.args, ...(c.via === "connection" ? { via: "connection" as const, ...(c.def_hash ? { def_hash: c.def_hash } : {}) } : {}) });
 
 /** Removes every grant of a persona that was deleted, so one made again under its id starts with none. Returns the grants removed. */
 export function forgetGrants(house: House, persona: string): Grant[] {
@@ -138,24 +168,68 @@ export function revokeGrant(house: House, id: string): boolean {
 
 export type Call = { persona: string; server: string; tool: string; args: JsonObject; via?: "connection"; def_hash?: string };
 
-/** The grant that covers a call: same persona, call and kind, the definition unchanged for a connection, and every pinned argument equal. `anyDef` leaves the definition out: the decision log's "a grant would have, but the definition changed". */
-export function matchGrant(grants: readonly Grant[], call: Call, anyDef = false): Grant | undefined {
+/** The arguments of a call that the grant's card did not have: any at all when its names are not known. */
+export const newNames = (g: Grant, args: JsonObject): string[] => Object.keys(args).filter((k) => !g.names?.includes(k));
+
+/**
+ * The first grant that covers a call: same persona, call and kind, the definition unchanged for a connection, every pinned argument equal, no
+ * refused value and no argument its card did not have. `but` leaves one check out, for telling why a grant did not hold: `def` the definition,
+ * `names` the arguments.
+ */
+function findGrant(grants: readonly Grant[], call: Call, but?: "def" | "names"): Grant | undefined {
 	return grants.find(
 		(g) =>
 			g.persona === call.persona &&
 			g.server === call.server &&
 			g.tool === call.tool &&
 			(g.via ?? "") === (call.via ?? "") &&
-			(anyDef || g.via !== "connection" || (!!call.def_hash && g.def_hash === call.def_hash)) &&
+			(but === "def" || g.via !== "connection" || (!!call.def_hash && g.def_hash === call.def_hash)) &&
 			Object.entries(g.pinned).every(([k, v]) => Object.hasOwn(call.args, k) && canonical(call.args[k]) === canonical(v)) &&
-			Object.entries(g.deny ?? {}).every(([k, vals]) => !holds(call.args[k], vals)),
+			Object.entries(g.deny ?? {}).every(([k, vals]) => !holds(call.args[k], vals)) &&
+			(but === "names" || (!!g.names && !newNames(g, call.args).length)),
 	);
 }
 
-/** Whether a value is, or as a list contains, one of `vals` (compared as canonical JSON). */
+export const matchGrant = (grants: readonly Grant[], call: Call): Grant | undefined => findGrant(grants, call);
+
+/** Why no grant covers a call that one would have covered, for the decision log and the persona: its definition changed, or it has an argument the card did not have. */
+export function nearGrant(grants: readonly Grant[], call: Call): { grant: Grant; why: "def" | "names" } | undefined {
+	for (const why of ["names", "def"] as const) {
+		const grant = findGrant(grants, call, why);
+		if (grant) return { grant, why };
+	}
+	return undefined;
+}
+
+/**
+ * Whether a value is one of `vals` or holds one: in a list at any depth, in an object's values, or as an item of a text list separated by commas,
+ * semicolons or line breaks. Texts and numbers are compared trimmed and without case, and `Name <address>` counts as its address too.
+ */
 function holds(v: unknown, vals: readonly unknown[]): boolean {
-	const no = new Set(vals.map(canonical));
-	return (Array.isArray(v) ? v : [v]).some((x) => no.has(canonical(x)));
+	const plain = (x: unknown) => String(x).trim().toLowerCase();
+	const no = new Set(vals.map(plain));
+	const has = (x: unknown, depth = 0): boolean => {
+		// Too deep to look into: it counts as holding one, so the call asks.
+		if (depth > 32) return true;
+		if (Array.isArray(x)) return x.some((y) => has(y, depth + 1));
+		if (x && typeof x === "object") return Object.values(x).some((y) => has(y, depth + 1));
+		if (typeof x === "number") return no.has(plain(x));
+		if (typeof x !== "string") return false;
+		if (no.has(plain(x))) return true;
+		// A list sent as JSON text is read as the list it is.
+		if (/^\s*[[{]/.test(x)) {
+			let read: unknown;
+			try {
+				read = JSON.parse(x);
+			} catch {}
+			if (read !== undefined && has(read, depth + 1)) return true;
+		}
+		return x.split(/[,;\n]/).some((p) => {
+			const at = /<([^<>]*)>\s*$/.exec(p);
+			return [p, p.replace(/^[\s"'[]+|[\s"'\]]+$/g, ""), ...(at ? [at[1]] : [])].some((q) => no.has(plain(q)));
+		});
+	};
+	return has(v);
 }
 
 /** The uses in the older files (runs/grants/<date>.jsonl, from before the decision log held them) of the days from `since` to `now`, oldest first. */
@@ -292,6 +366,8 @@ export function grantJson(house: House, g: Grant, now: number, day: readonly Gra
 		via: g.via ?? null,
 		pinned: Object.entries(g.pinned).map(([k, v]) => ({ key: escapeControls(k), value: shown(v) })),
 		deny: Object.entries(g.deny ?? {}).map(([k, v]) => ({ key: escapeControls(k), values: v.map(shown) })),
+		/** The only arguments it may be called with, or null for an older grant whose card is gone, which asks once more. */
+		arguments: g.names ? g.names.map((k) => escapeControls(k)) : null,
 		created_at: g.created_at,
 		uses_today: uses.length,
 		last_used: uses.at(-1)?.at ?? null,

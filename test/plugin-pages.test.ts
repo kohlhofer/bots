@@ -421,6 +421,10 @@ test("a view is checked before the page gets it; an action gets its checked argu
 		assert.deepEqual(pressed.at(-1), { persona: "chief", path: ["t1"], local: true, host: (pressed.at(-1) as { host: string }).host, args: { id: "t1" } });
 		assert.deepEqual(await (await r.call("/api/plugins/dv/actions/go", { method: "POST", body: JSON.stringify({ args: { id: "zz" } }) })).json(), { ok: false, error: "No such task." });
 		assert.equal((await r.call("/api/plugins/dv/actions/go", { method: "POST", body: JSON.stringify({ args: { id: { deep: 1 } } }) })).status, 400, "arguments are plain values only");
+		// A Reply's line (API 19) comes as text, whole; it is text only, and has a longest.
+		await r.call("/api/plugins/dv/actions/go", { method: "POST", body: JSON.stringify({ args: { id: "t1" }, text: "the blue one" }) });
+		assert.equal((pressed.at(-1) as { text?: string }).text, "the blue one");
+		for (const text of [7, "x".repeat(4001)]) assert.equal((await r.call("/api/plugins/dv/actions/go", { method: "POST", body: JSON.stringify({ args: { id: "t1" }, text }) })).status, 400);
 		assert.equal((await r.call("/api/plugins/dv/actions/go")).status, 405, "POST only");
 		const boom = await r.call("/api/plugins/dv/actions/boom", { method: "POST", body: "{}" });
 		assert.equal(boom.status, 500);

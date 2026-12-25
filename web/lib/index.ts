@@ -5,12 +5,13 @@ export { appsTabHref, appsTabOf, appsTabs, appsTabSection, pageHref, pageOf, plu
 export { archivedBody, load, loadCast, loadConnections, loadSettings, loadSetup, S, setPaused, shownRuns, soon, unmute } from "../data/server.ts";
 export { draft, expanded, opened, picked, sending } from "../state/ui.ts";
 export { ICONS } from "../shell/icons.ts";
+export { plainNotice, toolWords } from "./plain.ts";
 export { focusOnRender } from "./late.ts";
 export { api, upload, type ApiError } from "./net.ts";
 export { inSettings, OWN_VIEW_TABS, route, runLink, scrollPage, toBottom } from "./router.ts";
 export { ago, clock, dayLabel, dur, fullDate, shortDay, soonAt, today, ulidDay } from "./time.ts";
 export { hue, who } from "./people.ts";
-export { canReply, faceOf, FAILED_PREFIX, houseMood, firstLine, isFailedNotice, kindLabel, kTokens, modelWords, needsApproval, ownerOf, pausedByOwner, plural, runningRun, runOwner, runsPaused, runStatus, runTask, runWho, stateOf, statusWord, taskName, taskVerb, TRIGGER, unreadFailures, unreadMessages, unreadNotices, workingOn, type BotState } from "./status.ts";
+export { canReply, countedOnHome, faceOf, FAILED_PREFIX, houseMood, firstLine, isFailedNotice, kindLabel, kTokens, modelWords, needsApproval, needsYou, ownerOf, pausedByOwner, plainLine, plural, runningRun, runOwner, runsPaused, runStatus, runTask, runWho, stateOf, statusWord, taskName, taskVerb, TRIGGER, unreadFailures, unreadMessages, unreadNotices, workingOn, type BotState } from "./status.ts";
 export { hopLine, passedHere, sendTo } from "./messages.ts";
 export { capHolds, spendNotes, tokensShort, usdWords, useWords, type SpendNote } from "./spend.ts";
 export { replyTo, scrollToMessage } from "./chat.ts";

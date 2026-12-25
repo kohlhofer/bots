@@ -11,12 +11,19 @@ final class Setup: NSObject, NSWindowDelegate {
 	private let button = NSButton(title: "Install bots", target: nil, action: nil)
 	private let said = NSTextField(labelWithString: "")
 	private var process: Process?
+	private let title = NSTextField(labelWithString: "")
+	private let line = NSTextField(wrappingLabelWithString: "")
+	private let ask = NSTextField(labelWithString: "What should the personas call you?")
+	/** Repairing: bots was installed before, so the button says Repair and the name is not asked for. */
+	private var repairing = false
 	var done: (() -> Void)?
 
 	/** The installer inside the app bundle. */
 	static var script: URL? { Bundle.main.url(forResource: "install", withExtension: "sh") }
 
-	func show() {
+	/** Opens the window for a first install, or to repair one: `missing` says what is not there. */
+	func show(repair missing: String? = nil) {
+		if process == nil { words(missing) }
 		if let window {
 			window.makeKeyAndOrderFront(nil)
 			return
@@ -25,10 +32,7 @@ final class Setup: NSObject, NSWindowDelegate {
 		w.title = "Set up bots"
 		w.isReleasedWhenClosed = false
 		w.delegate = self
-		let title = NSTextField(labelWithString: "bots runs your personas on this Mac")
 		title.font = .systemFont(ofSize: 20, weight: .semibold)
-		let line = NSTextField(wrappingLabelWithString: "It installs into your own folders, needs no admin password, and keeps running in the background after you close this window. Your personas and everything they keep live in a folder called Bots in your home folder.")
-		let ask = NSTextField(labelWithString: "What should the personas call you?")
 		name.stringValue = NSFullUserName().split(separator: " ").first.map(String.init) ?? ""
 		name.placeholderString = "Your first name"
 		button.target = self
@@ -63,6 +67,21 @@ final class Setup: NSObject, NSWindowDelegate {
 		w.makeKeyAndOrderFront(nil)
 	}
 
+	private func words(_ missing: String?) {
+		repairing = missing != nil
+		if let missing {
+			title.stringValue = "Repair bots"
+			line.stringValue = "\(missing.prefix(1).uppercased() + missing.dropFirst()). Repair runs the installer again: it keeps what is good, fetches the rest and starts bots. Your personas, their memory and your settings stay as they are."
+		} else {
+			title.stringValue = "bots runs your personas on this Mac"
+			line.stringValue = "It installs into your own folders, needs no admin password, and keeps running in the background after you close this window. Your personas and everything they keep live in a folder called Bots in your home folder."
+		}
+		ask.isHidden = repairing
+		name.isHidden = repairing
+		button.title = repairing ? "Repair" : "Install bots"
+		said.stringValue = ""
+	}
+
 	@objc private func install() {
 		guard process == nil, let script = Self.script else {
 			if Self.script == nil { said.stringValue = "This copy of the app has no installer inside it. Download the app again." }
@@ -71,11 +90,11 @@ final class Setup: NSObject, NSWindowDelegate {
 		let who = name.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
 		button.isEnabled = false
 		name.isEnabled = false
-		said.stringValue = "Installing. This takes a minute or two: it downloads bots and the Node it runs on."
+		said.stringValue = "\(repairing ? "Repairing" : "Installing"). This takes a minute or two: it downloads bots and the Node it runs on."
 		output.string = ""
 		let p = Process()
 		p.executableURL = URL(fileURLWithPath: "/bin/bash")
-		p.arguments = [script.path, "--no-open"] + (who.isEmpty ? [] : ["--name", who])
+		p.arguments = [script.path, "--no-open"] + (who.isEmpty || who.hasPrefix("-") ? [] : ["--name", who])
 		let pipe = Pipe()
 		p.standardOutput = pipe
 		p.standardError = pipe
@@ -112,7 +131,7 @@ final class Setup: NSObject, NSWindowDelegate {
 			window?.close()
 			done?()
 		} else {
-			said.stringValue = "The install stopped (status \(code)). The lines below say why; Install bots tries again and keeps what is done."
+			said.stringValue = "The install stopped (status \(code)). The lines below say why; Try again goes on and keeps what is done."
 			button.title = "Try again"
 			button.isEnabled = true
 			name.isEnabled = true

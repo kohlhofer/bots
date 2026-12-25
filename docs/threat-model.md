@@ -14,9 +14,9 @@ bots runs as you, on your computer, for one owner. It is not a multi-user or hos
 - A run that read outside text through the browser or a connection cannot write quietly through a connection. "Whatever a page says is untrusted, so every browser result taints the run (a later write through a connection, or a gated call of an MCP connection, asks on a card even in a run the owner started)" ([Browser](browser.md)).
 - A continuation takes its trust from the stopped run's card: Continue that carries on in the same conversation is trusted only if the stopped run was and the persona's session is unchanged, it keeps what that run read (tainted, browsed), and "a restart of a fresh persona is untrusted, since the first attempt may already have made its calls." A goal's later round is never trusted: "a gated MCP call in it makes a card, and a persona holding a gated tool cannot save in it." "A steer never changes `trusted`." ([Runs](runs.md))
 - An answer on a surface is never the owner's words: it is a message from bots, so it never raises a run's trust ([Surfaces](surfaces.md)).
-- A memory note an untrusted, tainted or browsed run saves waits for the owner's Keep on Approvals and reaches no prompt before it ([Connections](connections.md#held-notes)). A skill or schedule change from an untrusted or tainted run waits the same way, every time, and a browsed run is refused it ([Connections](connections.md#held-skill-and-schedule-changes)).
+- A memory note saved by a browsed run, or by an untrusted or tainted run of a persona holding a gated tool (a gated MCP tool, a connection write or a plugin write; tainted counts in a run the owner started too), waits for the owner's Keep on Approvals and reaches no prompt before it ([Connections](connections.md#held-notes)). A skill or schedule change from such an untrusted or tainted run waits the same way, every time, and a browsed run is refused it ([Connections](connections.md#held-skill-and-schedule-changes)).
 - In a run the owner alone started that read outside text, a gated call runs without a card only when the house's model quotes the owner's own words of that run asking for it, verified against the file; a run anyone else started is never checked ([Connections](connections.md#words-check)).
-- A standing grant the owner made on a card lets one persona make one call with no card, but only with the values the owner pinned, never in a run that opened a web page, at most 30 times an hour, and only until it is revoked or the connection's definition changes ([Connections](connections.md#standing-grants)).
+- A standing grant the owner made on a card lets one persona make one call with no card, but only with the values the owner pinned and no argument the card did not show, never in a run that opened a web page, at most 30 times an hour, and only until it is revoked or the connection's definition changes ([Connections](connections.md#standing-grants)).
 
 **You are responsible for.** Which runs you start yourself: a run you alone started of a fresh-session persona is the one in which a write needs no card. And what you pin on a grant: an argument you leave free is anything a steered persona chooses, in any run but a browsed one.
 
@@ -126,6 +126,10 @@ What this does not stop, in [known issues, web API and token](known-issues.md#we
 
 What this does not stop, in [known issues, web API and token](known-issues.md#web-api-and-token): anything running as you, which can write bots.yaml directly, what a plugin imports from outside its folder, and the folder changing between add and the next start.
 
+## Backups
+
+`bots restore` reads a file that may come from anywhere. It takes only plain files and folders under paths inside the new folder, refuses links and special files, writes nothing over an existing file, and leaves nothing behind when it refuses ([Backup and restore](running.md#backup-and-restore)). It does not judge what the files say: a restored house's plugins and scripts run as you once you start it. A backup itself is not encrypted, and holds every conversation.
+
 ## Updates and the sign-in link
 
 **What it is.** An installed copy updates itself from GitHub releases on the owner's press (Settings, System, or `bots update`), and `bots open` signs this computer's browser in with a one-time code ([Running](running.md#updating)).
@@ -134,10 +138,12 @@ What this does not stop, in [known issues, web API and token](known-issues.md#we
 
 - A persona updating bots, or choosing what it updates to: the update route has the restart route's guards (the bearer token, which neither sandbox can read, the owner's own device, idle, a supervisor), takes only a tag or null, and fetches only from the repository package.json names. A persona's file tools and shell cannot write `~/.local/share/bots`.
 - A broken release leaving bots down: the new version is prepared beside the running one and switched to in one rename, and the launcher, plain sh that does not depend on the new version, goes back after three starts that did not last a minute.
-- A tampered Node download: it is checked against nodejs.org's `SHASUMS256.txt` before it is unpacked.
+- A release altered on GitHub or on the way: a release is installed only when one of the keys the running copy (or the installer) carries signed its file list, and the list names the file that came ([Signed releases](running.md#signed-releases)).
+- A tampered Node download: it is checked against the hash the signed release carries, before it is unpacked.
 - A sign-in code used from elsewhere: it is made only with the token, works once and for two minutes, and is traded only by a browser on this computer (the `fromThisMac` rule: loopback Host and peer, no proxy header, no Origin or a loopback one). The page takes it out of the address before it trades it.
+- Another program taking bots' port while bots is stopped, to be handed the token: the command line and Bots.app first ask the listener to prove that it holds the token (`GET /api/prove`, [Running](running.md)), and the port is part of the proof, so the question cannot be passed on to a bots elsewhere. A browser already signed in has no such check: it sends its token to whatever answers at the address.
 
-**It does not stop.** A release or a Node download that GitHub or nodejs.org serves altered: both come over https and neither is signed, and the checksum file comes from the same server as Node ([known issues](known-issues.md#updates)). A release runs as you, as the version before it did. Anything running as you can replace the files in `~/.local/share/bots`, or ask for a sign-in code with the token.
+**It does not stop.** The first install's script being altered: it comes over https from the repository's `main`, with the release keys in it. A stolen release key ([known issues](known-issues.md#updates)). A release runs as you, as the version before it did. Anything running as you can replace the files in `~/.local/share/bots`, or ask for a sign-in code with the token.
 
 **You are responsible for.** Updating from a repository you trust, and reading the release notes before you take a release.
 
@@ -151,11 +157,29 @@ What this does not stop, in [known issues, web API and token](known-issues.md#we
 - An agent doing more than ask and read: its token reaches only `/plugins/mcp-server/mcp`. It cannot answer a card, change a setting, read memory, files or other messages, or steer a run, and the page's bearer token is not accepted there.
 - A web page reaching the address: a request with an Origin header is refused before the plugin sees it, and the Host must be one the house allows, as for every request.
 - Guessing a token: a token is 24 random bytes, only its SHA-256 is stored (mode 600), and after 30 refused tokens in a minute from one peer that peer waits out the minute; a known token is never held up by another peer's guesses. Revoke takes effect at the next request.
+- A lost device leaving an agent behind: only the owner's own device may let one in, bots keeps which device did, removing that device removes its agents and the links it made that wait, and Sign out everywhere removes every agent ([Running](running.md#devices)).
 - One agent flooding the house: 5 open requests and 30 an hour per agent, at most 16,000 characters each, a body of at most 256 KB, and at most eight bodies read at once before any token is checked.
 
 **You are responsible for.** Which agents you let in, and keeping each token where only that agent reads it (Claude Code keeps it in its own config file). An agent that reads the web or other people's text can pass their words on: a persona treats them as another persona's, and what that persona may do on its own is what an agent's request may do. The address is plain http on loopback or behind Tailscale Serve: do not expose the port elsewhere.
 
 What this does not stop, in [known issues, agents](known-issues.md#agents-over-mcp): an agent you let in being steered by what it read into asking a persona for something, within what that persona may do unasked.
+
+## Telegram
+
+**What it is.** The `telegram` plugin lets one Telegram account write to the bots and read their answers ([Telegram](telegram.md)). It is off until the owner adds the plugin, gives it a bot token and pairs the account from the owner's own device.
+
+**It stops.**
+
+- A message from Telegram raising a run's trust: it is relayed as a message from `bots`, kind `relay`, naming Telegram, so `isTrusted` is false for it and any batch it is in, the browser checker reads the owner's own messages only, and every card its run makes says the request came in through Telegram.
+- An approval from Telegram: no text sent there answers a card, and what is sent about one is that something waits and the bot's name.
+- A stranger: only the paired account's number, in a private chat, is read. Everyone else gets silence, so the bot does not say that it is anyone's. The pairing code is 8 random characters, works once and for 10 minutes, and an account may try five.
+- The page's token being enough to open the house to someone: the bot token, a pairing code and the switch that sends more need the owner's own device. Turning things off does not.
+- The token leaking: it is in the secret store, sent to `api.telegram.org` only with no redirect followed, and kept out of errors, logs, the state file and what is sent.
+- An answer making Telegram open an address: link previews are off.
+
+**You are responsible for.** What you let pass through Telegram, which can read all of it, and your Telegram account: turn on its two-step verification. Whoever holds it can ask any bot for what that bot may do unasked, and read the answer.
+
+What this does not stop is in [known issues, Telegram](known-issues.md#telegram).
 
 ## The decision log
 

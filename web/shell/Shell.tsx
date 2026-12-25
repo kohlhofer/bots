@@ -1,7 +1,7 @@
 // The shell: the rail of places, the pane beside it, the top bar, the banners and the token gate (ui.md, The shell). The pages draw
 // the rest: each frame (store.ts) names the page, and a plugin's page is its module's DOM, placed with <Legacy>.
 import { useEffect, useRef, useState, type AnchorHTMLAttributes } from "react";
-import { ask, faceOf, forget, houseMood, inSettings, modelWords, needsApproval, ownerOf, pageHref, pageOf, plural, pluginWide, sidebarPages, stateOf, unreadMessages, unreadNotices, who, type Route } from "../lib/index.ts";
+import { ask, faceOf, forget, houseMood, inSettings, modelWords, countedOnHome, needsYou, ownerOf, pageHref, pageOf, plural, pluginWide, sidebarPages, stateOf, unreadMessages, unreadNotices, who, type Route } from "../lib/index.ts";
 import { Navigation, BotLinks } from "./Navigation.tsx";
 import { Slot } from "../plugins/Slot.tsx";
 import { Avatar, Unread } from "./Avatar.tsx";
@@ -21,6 +21,13 @@ import { FeedNav } from "../feed/Feed.tsx";
 import { Swarm } from "../ui/Bot.tsx";
 import { SettingsNav } from "../settings/Settings.tsx";
 
+function skipToPage() {
+	const main = document.querySelector<HTMLElement>("#app .col main");
+	if (!main) return;
+	main.tabIndex = -1;
+	main.focus();
+}
+
 export function Shell() {
 	const frame = useFrame();
 	// Each new page settles into the sheet (web/ui/motion.ts). A plugin page's own path (a task opened on the Board) is the same page.
@@ -33,6 +40,8 @@ export function Shell() {
 	const page = frame.page && frame.page.kind !== "plugin" ? pageParts(frame.page) : declared && declared.query ? pluginViewParts(declared, (r as Route & { path?: string[] }).path || []) : null;
 	return (
 		<div id="app" className={"v-" + r.view + (pane ? " has-pane" : "") + (drawer ? " menu-open" : "")}>
+			{/* First in the page, seen when it has the focus: past the rail and the list, to the page itself. A link would change the address. */}
+			<button className="skip" onClick={skipToPage}>Skip to the page</button>
 			<Side r={r} pane={pane} />
 			{drawer ? <button className="scrim" aria-label="Close the menu" onClick={() => setMenu(false)} /> : null}
 			<div className="col">
@@ -75,14 +84,14 @@ function PluginPage({ r }: { r: Route }) {
 const unreadOf = (h: House, id: string, unread: number) => Math.max(unread, h.surfaces.filter((x) => x.persona === id).length);
 const unreadBots = (h: House) => h.personas.reduce((n, p) => n + unreadOf(h, p.id, p.unread), 0);
 
-function Place({ href, name, ic, on, n = 0, hot = false, says, drag }: { drag: AnchorHTMLAttributes<HTMLAnchorElement>; href: string; name: string; ic: string; on: boolean; n?: number; hot?: boolean; says?: string | null }) {
+function Place({ href, name, ic, on, n = 0, dot = false, says, drag }: { drag: AnchorHTMLAttributes<HTMLAnchorElement>; href: string; name: string; ic: string; on: boolean; n?: number; dot?: boolean; says?: string | null }) {
 	// The word comes first, so it is what a screen reader and a search read; the icon is drawn above it (pages.css).
 	return (
 		<a {...drag} href={href} className={on ? "on" : ""} aria-label={says || undefined} title={says || name} aria-current={on ? "page" : undefined}>
 			<span className="w">{name}</span>
 			<span className="ic">
 				<Icon name={ic} size={21} />
-				{n ? <span key={n} className={"n" + (hot ? " hot" : "")}>{n > 99 ? "99+" : String(n)}</span> : null}
+				{n ? <span key={n} className="n hot">{n > 99 ? "99+" : String(n)}</span> : dot ? <span className="n dot" /> : null}
 			</span>
 		</a>
 	);
@@ -91,21 +100,21 @@ function Place({ href, name, ic, on, n = 0, hot = false, says, drag }: { drag: A
 function Rail({ r }: { r: Route }) {
 	// The counts follow their queries: a Dismiss, a card answered or a question closed redraws the rail at once.
 	const h = useHouse();
-	const waiting = h.approvals.filter(needsApproval).length;
+	const waiting = needsYou();
 	const notices = unreadNotices().length;
 	const bots = unreadBots(h);
-	// The tab's title counts the cards that wait.
+	// One number says what needs the owner, on Home, where all of it is listed; the tab's title and the Dock say the same one.
 	useEffect(() => { document.title = waiting ? "(" + waiting + ") Bots" : "Bots"; }, [waiting]);
 	const house = houseMood();
 	const places = [
-		{ id: "home", href: "#/", name: "Home", ic: "home", on: r.view === "home", n: notices, says: notices ? "Home, " + plural(notices, "notice") : null },
-		{ id: "approvals", href: "#/approvals", name: "Approvals", ic: "approvals", on: r.view === "approvals", n: waiting, hot: true, says: waiting ? "Approvals, " + waiting + " waiting" : null },
-		{ id: "bots", href: "#/bots", name: "Bots", ic: "bots", on: r.view === "bots" || r.view === "persona" || r.view === "setup", n: bots, hot: true, says: bots ? "Bots, " + plural(bots, "unread message") : null },
+		{ id: "home", href: "#/", name: "Home", ic: "home", on: r.view === "home", n: waiting, dot: notices > 0, says: waiting || notices ? "Home" + (waiting ? ", " + waiting + (waiting === 1 ? " needs you" : " need you") : "") + (notices ? ", " + plural(notices, "notice") : "") : null },
+		{ id: "approvals", href: "#/approvals", name: "Approvals", ic: "approvals", on: r.view === "approvals" },
+		{ id: "bots", href: "#/bots", name: "Bots", ic: "bots", on: r.view === "bots" || r.view === "persona" || r.view === "setup", dot: bots > 0, says: bots ? "Bots, " + plural(bots, "unread message") : null },
 		{ id: "feed", href: "#/feed", name: "Activity", ic: "activity", on: r.view === "feed" || r.view === "run" },
 		{ id: "search", href: "#/search", name: "Search", ic: "search", on: r.view === "search" },
 		...sidebarPages().map((p) => ({
 			id: p.plugin + "/" + p.id, href: p.alias ? "#/" + p.alias : pageHref(p), name: p.label, ic: p.icon || "page",
-			on: r.view === "plugin" && r.plugin === p.plugin && r.page === p.id, n: p.badge || 0, hot: true, says: p.badge ? p.label + ", " + p.badge + " for you" : null,
+			on: r.view === "plugin" && r.plugin === p.plugin && r.page === p.id, n: countedOnHome(p) ? 0 : p.badge || 0, says: p.badge ? p.label + ", " + p.badge + " for you" : null,
 		})),
 		{ id: "settings", href: "#/settings", name: "Settings", ic: "settings", on: inSettings(r) },
 	];

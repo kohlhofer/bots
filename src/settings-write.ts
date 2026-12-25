@@ -32,6 +32,7 @@ import { CORE_OPT_INS } from "./persona.ts";
 import { headSha, type Runtime } from "./runtime.ts";
 import { CHECKOUT, realOr } from "./shell-box.ts";
 import { detectSupervisor, supervisorName, thisProcess, type Detected } from "./supervisor.ts";
+import type { UpdateCheck } from "./update-check.ts";
 import { checkView, copyOf, performUpdate, updateUnsettled, updateView, run as runProgram, type Copy, type Fetch, type UpdateView } from "./release.ts";
 import { fromOwnerDevice, json, jsonOf, type PageTokens } from "./web-http.ts";
 
@@ -127,6 +128,8 @@ export type Helpers = {
 	hooks: SettingsHooks;
 	/** The page's own tokens, so a model key that is one of them is refused. */
 	tokens?: PageTokens;
+	/** The weekly look for a newer release, once the runtime is attached (src/web.ts). */
+	weekly?: () => UpdateCheck | undefined;
 };
 
 /** A parser's sentence without the file it names, for the page. */
@@ -211,7 +214,10 @@ export function settingsWrites(h: Helpers) {
 		if (ask && (!checked || r.now() - checked.at > UPDATE_CHECK_MS || checked.view.error)) checked = { view: await checkView(copy, hooks.fetch, () => new Date(r.now()), undefined, r.house.root), at: r.now() };
 		// The Go back check is the house's own, read each time: a start of a newer version can change it.
 		const here = updateView(copy, undefined, r.house.root);
-		return checked ? { ...checked.view, previous: here.previous, previous_blocked: here.previous_blocked } : here;
+		if (checked) return { ...checked.view, previous: here.previous, previous_blocked: here.previous_blocked };
+		// Nobody pressed Check since the start: what the weekly look found (src/update-check.ts) is offered the same way.
+		const found = h.weekly?.()?.notice();
+		return found ? { ...here, latest: { ...found, version: found.tag.slice(1), notes: "", published_at: null }, available: true, checked_at: h.weekly!()!.checkedAt() } : here;
 	}
 
 	/** POST /api/settings/update {to}: downloads a release beside this one, switches to it and restarts, as Apply and restart does. */
@@ -506,6 +512,7 @@ export function settingsWrites(h: Helpers) {
 			fields: {
 				owner: { explicit: typeof raw.owner?.name === "string" ? raw.owner.name : null, file: cfg.owner.name, running: r.config.owner.name, fallback, legacy: cfg.owner.why === "legacy" },
 				limits: LIMITS.map((l) => ({ key: l.key, label: l.label, help: l.help, kind: l.kind, min: l.min, running: value(r.config, l.key), file: value(cfg, l.key) })),
+				check_updates: { file: cfg.checkUpdates ?? null, running: r.config.checkUpdates ?? null },
 				// Each loaded plugin's settings, raw from bots.yaml as staged (or the file) and as this process started with; null: left out, its default.
 				plugins: pluginSections(r, cfg),
 				model: s
@@ -518,6 +525,7 @@ export function settingsWrites(h: Helpers) {
 								id: s.id,
 								key_file: s.keyFile ?? null,
 								thinking: s.thinking,
+								chat_thinking: s.chatThinking ?? null,
 								context_window: s.contextWindow,
 								max_tokens: s.maxTokens,
 								images: s.images,
@@ -787,7 +795,7 @@ export function settingsWrites(h: Helpers) {
 			});
 			return true;
 		}
-		// POST /api/settings/model {block: {base_url, id, key_file, thinking, context_window, max_tokens, images}, confirm?}: the model block, key by key.
+		// POST /api/settings/model {block: {base_url, id, key_file, thinking, chat_thinking, context_window, max_tokens, images}, confirm?}: the model block, key by key.
 		if (route === "/api/settings/model") {
 			await guarded(r, req, res, ["block", "confirm"], async (b) => {
 				if (!b.block || typeof b.block !== "object" || Array.isArray(b.block)) return { status: 400, body: { error: 'The body must be {"block": {...}}.' } };
@@ -932,7 +940,7 @@ export function modelBlockOps(house: string, text: string, given: Record<string,
 		if (m) explicit = new Set(Object.keys(m));
 		const s = cfg.model;
 		const p = s && providerFor(s.kind);
-		if (s) now = { ...(p ? p.values(endpointOf(s)) : {}), id: s.id, thinking: s.thinking, context_window: s.contextWindow, max_tokens: s.maxTokens, images: s.images };
+		if (s) now = { ...(p ? p.values(endpointOf(s)) : {}), id: s.id, thinking: s.thinking, chat_thinking: s.chatThinking, context_window: s.contextWindow, max_tokens: s.maxTokens, images: s.images };
 	} catch {}
 	// {kind} moves the entry to another provider: the old one's keys go, and the new one's fields are written whole.
 	const block = { ...given };

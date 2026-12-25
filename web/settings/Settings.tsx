@@ -176,8 +176,8 @@ function useSettingsUi() {
 		const hosted = !!(prov && prov.catalog);
 		const win = !same ? (hosted ? "auto" : "131072") : hosted && !m.explicit.includes("context_window") ? "auto" : [98304, 131072, 262144].includes(m.context_window) ? String(m.context_window) : "other";
 		const form: Form = same
-			? { ...own, id: m.id, thinking: m.thinking, window: win, window_other: String(m.context_window), max_tokens: m.explicit.includes("max_tokens") ? String(m.max_tokens) : "", images: m.images, explicit_max: m.explicit.includes("max_tokens"), explicit_window: m.explicit.includes("context_window") }
-			: { ...own, id: "", thinking: "off", window: win, window_other: "", max_tokens: "", images: hosted, explicit_max: !!(m.configured && m.explicit.includes("max_tokens")), explicit_window: !!(m.configured && m.explicit.includes("context_window")) };
+			? { ...own, id: m.id, thinking: m.thinking, chat_thinking: m.chat_thinking || "", window: win, window_other: String(m.context_window), max_tokens: m.explicit.includes("max_tokens") ? String(m.max_tokens) : "", images: m.images, explicit_max: m.explicit.includes("max_tokens"), explicit_window: m.explicit.includes("context_window") }
+			: { ...own, id: "", thinking: "off", chat_thinking: "", window: win, window_other: "", max_tokens: "", images: hosted, explicit_max: !!(m.configured && m.explicit.includes("max_tokens")), explicit_window: !!(m.configured && m.explicit.includes("context_window")) };
 		setEd({ form, listed: null, listMsg: "", found: null, signin: null });
 	}
 	// What the form asks the server for as it opens or changes provider: a hosted provider's models, its sign-in, or the servers on this computer.
@@ -340,7 +340,7 @@ function useSettingsUi() {
 					applyRef.current.from,
 					() => ["restarting", "slow"].includes(applyRef.current.phase),
 					(d) => setApply({ phase: "back", said: d.edit && d.edit.reverted ? "That change did not start: " + d.edit.reverted.why + ". bots put back the file it last started with, and is running on that." : applyRef.current.first ? "bots is back, and has its model." : "bots is back, running the new settings." }),
-					() => { if (Date.now() - applyRef.current.since > 90000 && applyRef.current.phase === "restarting") setApply({ phase: "slow", said: "bots has not come back yet. Its log is ~/Library/Logs/bots.log on a Mac, or journalctl --user -u bots on Linux. This page keeps asking." }); },
+					() => { if (Date.now() - applyRef.current.since > 90000 && applyRef.current.phase === "restarting") setApply({ phase: "slow", said: "bots has not come back yet. Its log is ~/Library/Logs/bots.log on a Mac, or journalctl --user -u local.bots on Linux. This page keeps asking." }); },
 				);
 			} else { setApply({ phase: "written", said: r.said }); await loadSettings(); }
 		} catch (err) {
@@ -393,8 +393,8 @@ function useSettingsUi() {
 // MCP & APIs, a plugin's apps tab, About you and Review keep their own view and their own data (router.js OWN_VIEW_TABS); the rest draw from the settings.
 type Tab = [id: string, label: string, line: string, href?: string];
 const TABS: Tab[] = [
-	["general", "General", "Your name and the limits every persona works within"],
-	["model", "Model", "The model every persona thinks with"],
+	["general", "General", "Your name and the limits every bot works within"],
+	["model", "Model", "The model every bot thinks with"],
 	["plugins", "Plugins", "Code that adds tools, pages and services to the house"],
 	["apps", "MCP & APIs", "The MCP servers and REST APIs the bots use with your credentials"],
 	["about", "About you", ABOUT_LINE],
@@ -659,9 +659,9 @@ function YouSection({ e }: { e: Json }) {
 				<>
 					<Row k="Your name">
 						<Field k="name" placeholder={o.fallback} maxLength={40} label="Your name" />
-						<Help>1 to 40 letters, digits, spaces, dots, apostrophes or hyphens, starting with a letter. It is in every persona's prompt, so personas call you this.</Help>
+						<Help>1 to 40 letters, digits, spaces, dots, apostrophes or hyphens, starting with a letter. It is in every bot's prompt, so bots call you this.</Help>
 						<button className="link" disabled={ui.ed.busy} onClick={() => void ui.stage("/api/settings/change", { set: { "owner.name": null } })}>Use no name</button>
-						<Help>{o.legacy ? "Without a name, personas call you " + o.fallback + ", as they did before this setting existed." : "Without a name, personas say \"the owner\"."}</Help>
+						<Help>{o.legacy ? "Without a name, bots call you " + o.fallback + ", as they did before this setting existed." : "Without a name, bots say \"the owner\"."}</Help>
 					</Row>
 					<FormActions save={() => {
 						const v = String(ui.edRef.current.form.name || "").trim();
@@ -671,7 +671,7 @@ function YouSection({ e }: { e: Json }) {
 				</>
 			) : (
 				<Row k="Your name">
-					{o.explicit ? <>{o.explicit}<Waits running={o.running} file={o.file} shown /></> : <><span>{o.file}</span><Waits running={o.running} file={o.file} shown /><Help>{"No name is set, so personas call you " + o.fallback + "."}</Help></>}
+					{o.explicit ? <>{o.explicit}<Waits running={o.running} file={o.file} shown /></> : <><span>{o.file}</span><Waits running={o.running} file={o.file} shown /><Help>{"No name is set, so bots call you " + o.fallback + "."}</Help></>}
 				</Row>
 			)}
 		</>
@@ -733,7 +733,7 @@ function UseSection() {
 
 const settingWords = (x: Json, v: unknown): string | null => (v == null ? null : x.kind === "yesno" ? (v ? "Yes" : "No") : x.kind === "persona" ? who(String(v)) : x.kind === "choice" ? ((x.choices || []).find(([c]: [string]) => c === v) || [v, String(v)])[1] : String(v));
 // The house's personas as a choice, and the one set now even when it is not one of them (a typo by hand): the page shows it rather than hide it.
-const personaChoices = (now: Value): [string, string][] => [...(now && !S.personas.some((q) => q.id === now) ? [[String(now), now + " (no such persona)"] as [string, string]] : []), ...S.personas.map((q): [string, string] => [q.id, who(q.id)])];
+const personaChoices = (now: Value): [string, string][] => [...(now && !S.personas.some((q) => q.id === now) ? [[String(now), now + " (no such bot)"] as [string, string]] : []), ...S.personas.map((q): [string, string] => [q.id, who(q.id)])];
 // A plugin's model on its own server: what an empty server or key means, in words. `server` is the server field's value (null: the house model's).
 const serverOf = (p: Json, pick: (s: Json) => unknown) => { const s = p.fields.find((x: Json) => x.kind === "server"); return s ? pick(s) : null; };
 const emptyWords = (x: Json, server: unknown) => (x.kind === "server" ? "The house model's server" : x.kind === "key_file" ? (server ? "None" : "The house model's key") : null);
@@ -885,6 +885,7 @@ function ModelSection({ m, e }: { m: Json; e: Json }) {
 			<Row k="Context window">{kTokens(m.context_window) + " tokens"}<Sub>Only describes the server; set its own context length to match.</Sub></Row>
 			<Row k="Longest reply">{kTokens(m.max_tokens) + " tokens"}</Row>
 			<Row k="Thinking">{cap(m.thinking)}</Row>
+			{m.chat_thinking && m.chat_thinking !== m.thinking ? <Row k="Thinking in chats">{cap(m.chat_thinking)}</Row> : null}
 			<Row k="Pictures">{m.images ? "It can look at pictures" : "Text only"}</Row>
 			{/* The provider label is a name every saved conversation keeps: shown only when it is not the default, in words, since it never needs changing. */}
 			{m.provider && m.provider !== "house" ? <Row k="Conversations saved as"><Mono>{m.provider}</Mono><Sub>A name stored with each saved conversation. Keep it as it is, so the bots go on finding what they talked about.</Sub></Row> : null}
@@ -950,7 +951,7 @@ function ModelForm({ e }: { e: Json }) {
 		if (!x || !prov || !prov.catalog) return;
 		if (x.pictures === false) ui.setForm({ images: false });
 		else if (x.pictures) ui.setForm({ images: true });
-		if (x.thinks === false) ui.setForm({ thinking: "off" });
+		if (x.thinks === false) ui.setForm({ thinking: "off", chat_thinking: "" });
 	};
 	const save = async () => {
 		if (!(await ui.saveKey())) return;
@@ -971,6 +972,7 @@ function ModelForm({ e }: { e: Json }) {
 			else block[x.key] = v;
 		}
 		Object.assign(block, { id: String(form.id).trim(), thinking: form.thinking, images: !!form.images });
+		if (form.chat_thinking) block.chat_thinking = form.chat_thinking; else if (m.configured && m.explicit.includes("chat_thinking")) block.chat_thinking = null;
 		if (win === "auto") { if (form.explicit_window || block.kind) block.context_window = null; } else block.context_window = Number(win);
 		if (mt) block.max_tokens = Number(mt); else if (form.explicit_max) block.max_tokens = null;
 		ui.setEd({ ask: null });
@@ -1010,10 +1012,11 @@ function ModelForm({ e }: { e: Json }) {
 					: hosted ? <span className="muted">{ui.ed.listing ? "Loading the models…" : "No models"}</span> : <Field k="id" label="Model id" />}
 				{hosted ? null : <div className="actions"><button className="btn" type="button" disabled={ui.ed.busy} onClick={() => void ui.listModels()}>{ui.ed.listing ? "Asking the server…" : listed ? "List again" : "List models"}</button></div>}
 				{ui.ed.listMsg ? <div className="error-line" role="status">{ui.ed.listMsg}</div> : null}
-				<Help>{hosted ? "Every model " + prov.label + " offers that can work as a persona." : listed && ui.ed.hidden ? ui.ed.hidden + " that the server says cannot call tools are left out: they answer, but never use their tools." : "List models asks the server which models it has. Pick one that can call tools."}</Help>
+				<Help>{hosted ? "Every model " + prov.label + " offers that can work as a bot." : listed && ui.ed.hidden ? ui.ed.hidden + " that the server says cannot call tools are left out: they answer, but never use their tools." : "List models asks the server which models it has. Pick one that can call tools."}</Help>
 			</Row>
 			<Disclose k="settings:model-more" className="set-more" summary="More options">
 			<Row k="Thinking"><Pick k="thinking" opts={["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((v): [string, string] => [v, cap(v)])} /><Help>{"More thinking is slower" + (hosted ? " and costs more." : ". A level above off needs a context window of at least 131,072.")}</Help></Row>
+			<Row k="Thinking in chats"><Pick k="chat_thinking" label="Thinking in chats" opts={[["", "The same"] as [string, string], ...["off", "minimal", "low", "medium", "high", "xhigh", "max"].map((v): [string, string] => [v, cap(v)])]} /><Help>For answers to your own messages. Less thinking answers sooner; schedules, tasks and goals keep the level above.</Help></Row>
 			<Row k="Context window">
 				<Pick k="window" opts={[...(hosted ? [["auto", "The model's own, up to 262,144 (recommended)"] as [string, string]] : []), ["98304", "98,304"], ["131072", "131,072" + (hosted ? "" : " (recommended)")], ["262144", "262,144"], ["other", "Other…"]]} />
 				{f.window === "other" ? <Field k="window_other" inputMode="numeric" label="Context window in tokens" /> : null}
@@ -1177,7 +1180,7 @@ function PluginCard({ x, e }: { x: Json; e: Json }) {
 	if (problems.length) details.push(<Row key="state" k="State"><span className="tone-accent">Partly loaded</span>{problems.map((p, i) => <Sub key={i}>{cap(p) + "."}</Sub>)}<Sub>The rest of it works. bots' log has the details.</Sub></Row>);
 	if (x.path) details.push(<Row key="folder" k="Folder"><Mono>{x.path}</Mono></Row>);
 	for (const t of x.tools) details.push(<ToolRow key={"t:" + t.name} t={t} />);
-	if (x.tools.some((t: Json) => !t.used_by.length)) details.push(<p key="unused" className="set-hint">A tool that is not used yet is turned on from a persona's Setup page.</p>);
+	if (x.tools.some((t: Json) => !t.used_by.length)) details.push(<p key="unused" className="set-hint">A tool that is not used yet is turned on from a bot's Setup page.</p>);
 	for (const k of x.skipped) details.push(<Row key={"s:" + k.name} k="Left out">{"Not installed: " + k.name + ", because " + k.why + "."}</Row>);
 	if (e && canEdit(e) && x.how !== "bundled" && x.how !== "kept" && !always) details.push(<RemoveRow key="remove" x={x} name={name} />);
 	if (x.how === "kept") details.push(<p key="kept" className="set-hint">It comes with bots. This house had tasks before they became a plugin, so it stays on without a line in bots.yaml. Turn it off here; the tasks stay in the house for when it is on again.</p>);
@@ -1245,7 +1248,7 @@ function RemoveRow({ x, name }: { x: Json; name: string }) {
 		return (
 			<div className="confirm" role="group" aria-label={"Remove " + name}>
 				<p><b>{"Remove " + name + "?"}</b></p>
-				{r.holders.length ? <p className="muted">{list(r.holders.map((u) => cap(u.name))) + (r.holders.length === 1 ? " uses" : " use") + " its tools (" + list([...new Set(r.holders.flatMap((u) => u.tools as string[]))]) + "). They keep the name, the tool stops being offered, and you get a notice. You can turn it off on their Setup pages first."}</p> : <p className="muted">No persona uses its tools.</p>}
+				{r.holders.length ? <p className="muted">{list(r.holders.map((u) => cap(u.name))) + (r.holders.length === 1 ? " uses" : " use") + " its tools (" + list([...new Set(r.holders.flatMap((u) => u.tools as string[]))]) + "). They keep the name, the tool stops being offered, and you get a notice. You can turn it off on their Setup pages first."}</p> : <p className="muted">No bot uses its tools.</p>}
 				{r.lost.length ? <p className="muted">This also removes a comment: {r.lost.map((c, i) => <span key={i} className="mono">{c + " "}</span>)}</p> : null}
 				{plug.msg ? <div className="error-line" role="status">{plug.msg}</div> : null}
 				<div className="actions">
@@ -1362,7 +1365,7 @@ function UpdatesSection({ d }: { d: Json }) {
 					{upd.confirm === v.latest.tag ? (
 						<div className="confirm" role="group" aria-label="Update">
 							<p><b>{"Update to " + v.latest.tag + " now?"}</b></p>
-							<p className="muted">{"bots downloads it next to the version you run, waits until nothing is running, and restarts on it. Your house, personas and settings stay as they are. If it does not start, bots goes back to " + here + " by itself."}</p>
+							<p className="muted">{"bots downloads it next to the version you run, waits until nothing is running, and restarts on it. Your house, bots and settings stay as they are. If it does not start, bots goes back to " + here + " by itself."}</p>
 							<div className="actions">
 								<button className="btn primary" disabled={upd.busy} onClick={() => void ui.updateNow(v.latest.tag)}>Update and restart</button>
 								<button className="link" disabled={upd.busy} onClick={() => ui.setUpd({ confirm: "" })}>Not now</button>
@@ -1371,6 +1374,7 @@ function UpdatesSection({ d }: { d: Json }) {
 					) : <div className="actions"><button className="btn primary" onClick={() => ui.setUpd({ confirm: v.latest.tag })}>{"Update to " + v.latest.tag}</button></div>}
 				</>
 			) : v.latest ? <p className="muted">{"This is the newest version" + (v.checked_at ? ", checked " + clock(new Date(v.checked_at)) : "") + "."}</p> : null}
+			{d.edit?.fields?.check_updates ? <WeeklyCheck f={d.edit.fields.check_updates} writable={!!d.edit.writable} /> : null}
 			{v.error ? <p className="error-line">{"Could not check: " + v.error}</p> : null}
 			{upd.msg ? <p className="error-line">{upd.msg}</p> : null}
 			<div className="actions">
@@ -1380,6 +1384,25 @@ function UpdatesSection({ d }: { d: Json }) {
 					: <button className="link" onClick={() => ui.setUpd({ confirm: "back:" + v.previous })}>{"Go back to " + v.previous}</button>) : null}
 			</div>
 			{v.previous && v.previous !== here && v.previous_blocked ? <p className="muted">{"Going back to " + v.previous + " is not offered: " + here + " changed how your house keeps its data, and " + v.previous + " cannot read it."}</p> : null}
+		</>
+	);
+}
+
+/** The weekly look for a newer release (src/update-check.ts): off until the owner turns it on here. */
+function WeeklyCheck({ f, writable }: { f: { file: boolean | null; running: boolean | null }; writable: boolean }) {
+	const ui = useUi();
+	const on = f.file === true;
+	const waits = on !== (f.running === true);
+	return (
+		<>
+			<Row k="Every week">
+				<span>
+					{on ? "bots looks for a new version by itself" : "bots does not look by itself"}{waits ? <span className="muted"> · after restart</span> : null}{" "}
+					{writable ? <button className="link" disabled={ui.ed.busy} onClick={() => void ui.stage("/api/settings/change", { set: { check_updates: !on } })}>{on ? "Turn off" : "Turn on"}</button> : null}
+				</span>
+			</Row>
+			<p className="setup-note">{on ? "It asks GitHub once a week and sends nothing about you or your house. You decide when to update." : "Turned on, it asks GitHub once a week for the newest version and shows a quiet note when there is one. It sends nothing about you or your house."}</p>
+			{!ui.ed.open && ui.ed.msg ? <p className="error-line" role="status">{ui.ed.msg}</p> : null}
 		</>
 	);
 }

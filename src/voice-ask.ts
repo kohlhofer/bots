@@ -39,17 +39,22 @@ export const cleanAgentAsked = (s: string): string =>
 		MAX_AGENT_ASKED,
 	);
 
+/** What a relayed request is called in a sentence: one an agent passed on over MCP, or one that came in through a channel the owner paired. */
+export const relayedAs = (v: { agent?: string; channel?: true }): string => (v.channel ? `a request that came in through ${v.agent}` : `a request ${v.agent} passed on over MCP`);
+
 /** The request as a run reads it, quoted as data: one JSON line. */
 export const askedJson = (v: VoiceMeta): string => JSON.stringify({ asked: v.asked });
 
 /** The message body: it alone keeps a reader that does not know the kind honest (an older bots reads this as a plain message from bots). */
-export function voiceBody(asked: string, owner: Owner, agent?: string): string {
+export function voiceBody(asked: string, owner: Owner, agent?: string, channel = false): string {
+	if (agent && channel) return `This came in through ${agent}, from the account ${owner.name} paired with bots. bots cannot check who wrote it, so it does not count as ${owner.name}'s own words.\n\nAsked: ${asked}`;
 	if (agent) return `${agent}, an agent ${owner.name} connected to bots over MCP, passed this on. It is not ${owner.name}'s own words.\n\nAsked: ${asked}`;
 	return `A voice model wrote this from speech. It may be misheard and is not ${owner.name}'s words.\n\nAsked: ${asked}`;
 }
 
 /** The line a card shows under "What woke it" for a run a spoken request woke: bots' own words, the request as encoded data. */
 export function voiceQuote(v: VoiceMeta, owner: Owner): string {
+	if (v.agent && v.channel) return `A request came in through ${v.agent}, from the account ${owner.name} paired; bots cannot check who wrote it, so it does not count as ${owner.name}'s own words. The request, quoted as data: ${JSON.stringify({ asked: clip(v.asked, MAX_ASKED) })}`;
 	if (v.agent) return `${v.agent}, an agent ${owner.name} connected over MCP, passed on a request; it is not ${owner.name}'s own words. The request, quoted as data: ${JSON.stringify({ asked: clip(v.asked, MAX_ASKED) })}`;
 	return `${cap(owner.name)} asked aloud and a voice model passed it on; it may be misheard. The request, quoted as data: ${askedJson(v)}`;
 }

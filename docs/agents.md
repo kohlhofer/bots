@@ -12,7 +12,7 @@ Another AI agent, such as Claude Code or any program that speaks MCP, can ask yo
    ```
 
    Another MCP client takes the address (Streamable HTTP) and the token as a bearer token. An agent on another computer of your tailnet uses the address you open bots on, with the same path.
-3. Revoke on the Agents tab shuts an agent out at its next request. Only a hash of each token is kept (`runs/mcp-server/clients.json`), so a lost token is not shown again: revoke the agent and let it in anew.
+3. Revoke on the Agents tab, or Remove on Settings, System, Devices, shuts an agent out at its next request. Letting one in and revoking it need the owner's own device: a browser on the computer bots runs on, or one of your devices through Tailscale Serve. Removing a device shuts out the agents let in from it, and Sign out everywhere shuts out all of them ([Devices](running.md#devices)). Only a hash of each token is kept (`runs/mcp-server/clients.json`), so a lost token is not shown again: revoke the agent and let it in anew.
 
 ## What an agent can do
 

@@ -4,9 +4,10 @@
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import type { PluginAccess } from "../../src/plugin-api.ts";
 import { AGENT_NAME, writeAtomic } from "../../src/plugin-util.ts";
 
-export type Client = { id: string; name: string; hash: string; created: string; last_used?: string; requests: number };
+export type Client = { id: string; name: string; hash: string; created: string; last_used?: string; requests: number; /** The device that let it in, null for this computer's token; absent for one from before it was kept. */ by?: string | null };
 /** What the page is shown of one: never the hash. */
 export type ClientView = { id: string; name: string; created: string; last_used: string | null; requests: number };
 
@@ -50,14 +51,19 @@ export class Clients {
 		return this.list.map(viewOf);
 	}
 
+	/** For Settings, Devices (PluginService.access). */
+	access(): PluginAccess[] {
+		return this.list.map((c) => ({ id: c.id, name: c.name, kind: "agent", added: c.created, last_used: c.last_used ?? null, ...(c.by === null || typeof c.by === "string" ? { by: c.by } : {}) }));
+	}
+
 	/** Lets a new agent in: its token, shown once, and its row. A name already taken or not one is refused with a sentence. */
-	add(rawName: unknown): { ok: true; client: ClientView; token: string } | { ok: false; error: string } {
+	add(rawName: unknown, by: string | null = null): { ok: true; client: ClientView; token: string } | { ok: false; error: string } {
 		const name = typeof rawName === "string" ? rawName.trim().replace(/\s+/g, " ") : "";
 		if (!AGENT_NAME.test(name)) return { ok: false, error: "Give it a name of up to 40 letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit, such as Claude Code." };
 		if (this.list.some((c) => c.name.toLowerCase() === name.toLowerCase())) return { ok: false, error: `An agent is already called ${name}.` };
 		if (this.list.length >= MAX_CLIENTS) return { ok: false, error: `${MAX_CLIENTS} agents is the most; revoke one first.` };
 		const token = `${PREFIX}${randomBytes(24).toString("base64url")}`;
-		const c: Client = { id: this.ulid(), name, hash: hashOf(token), created: new Date(this.now()).toISOString(), requests: 0 };
+		const c: Client = { id: this.ulid(), name, hash: hashOf(token), created: new Date(this.now()).toISOString(), requests: 0, by };
 		this.list.push(c);
 		this.write();
 		return { ok: true, client: viewOf(c), token };

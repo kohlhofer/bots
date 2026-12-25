@@ -41,6 +41,8 @@ export type McpCard = {
 	def_hash?: string;
 	/** For a connection card: the method and URL template the call goes to, so the owner sees the destination. For a plugin's: what the plugin says the call does. */
 	request?: string;
+	/** For a plugin's card whose ask names a target: what the call acts on (PluginAsk.target), empty when it could not be read. Another one at the approval makes the card stale. */
+	target?: string;
 	/** For a call that runs or publishes a workflow, read when the card was made. */
 	details?: WorkflowDetails;
 	/** Why the details could not be read: the card can be approved only as an explicit unknown. */
@@ -85,7 +87,7 @@ export function isOrigin(o: unknown): o is Origin {
 export function isMcpCard(c: unknown): c is McpCard {
 	if (!isObj(c)) return false;
 	if (!isStr(c.id) || !isStr(c.persona) || !isStr(c.run) || !isStr(c.server) || !isStr(c.tool) || !isStr(c.key) || !isStr(c.hash) || !isStr(c.asked_at)) return false;
-	if (!isObj(c.args) || !isOrigin(c.origin) || !optStr(c.via) || !optStr(c.request) || !optStr(c.unknown) || !optStr(c.def_hash) || !optStr(c.approved_at)) return false;
+	if (!isObj(c.args) || !isOrigin(c.origin) || !optStr(c.via) || !optStr(c.request) || !optStr(c.unknown) || !optStr(c.def_hash) || !optStr(c.target) || !optStr(c.approved_at)) return false;
 	const d = c.details;
 	if (d !== undefined && (!isObj(d) || !isStr(d.name) || !isStrs(d.nodes) || !isStr(d.updatedAt) || !optStr(d.version))) return false;
 	return true;
@@ -217,6 +219,7 @@ export function askedLine(o: Origin, name: (id: string) => string, ownerId: stri
 		// What a voice model passed on is its transcript of speech, which may be misheard and may carry words it was given: not "you asked". The mark of what the session read comes first, as for a surface, then the chain.
 		const read = o.browsed ? " (after reading the web)" : o.tainted ? " (after reading outside text)" : "";
 		const chain = o.inherited ? (o.after ? ` Comes from ${o.after}'s output.` : " Follows up that request.") : "";
+		if (o.agent && o.channel) return `A request that came in through ${escapeControls(o.agent)}${read}.${chain}`;
 		return o.agent ? `${escapeControls(o.agent)}, an agent connected over MCP, passed on a request${read}.${chain}` : `A voice model passed on a request it heard${read}.${chain}`;
 	}
 	if (o.via === "surface") {
@@ -290,8 +293,8 @@ export async function requestCard(
 		tool: string;
 		args: JsonObject;
 		connection?: { def_hash: string; request: string };
-		/** A plugin's write tool that asks: `server` is the plugin, and `show` says what the call does. */
-		plugin?: { show(args: JsonObject): Promise<string> };
+		/** A plugin's write tool that asks: `server` is the plugin, `show` says what the call does and `target` what it acts on. */
+		plugin?: { show(args: JsonObject): Promise<string>; target?(args: JsonObject): Promise<string> };
 		/** Why the gate asks, for the decision log. */
 		why?: string;
 	},
@@ -313,6 +316,8 @@ export async function requestCard(
 		return `Not run: ${MAX_PENDING_CARDS} of your calls already wait for ${env.house.owner.name}'s approval. End your turn; ask again after they are answered.`;
 	}
 	// A connection or plugin card has no workflow to read: what it shows is the destination (or the plugin's line) and the arguments.
+	// The target first: one that changes while the card is made leaves a card that goes stale, never one that shows the old and runs on the new.
+	const target = req.plugin?.target ? await req.plugin.target(req.args).catch(() => "") : undefined;
 	const shows = req.plugin ? await req.plugin.show(req.args) : undefined;
 	const { details, unknown } = req.connection || req.plugin ? {} : env.mcp ? await readDetails(env.mcp, req.server, req.tool, req.args) : { details: undefined, unknown: "MCP is not set up" };
 	const card: McpCard = {
@@ -328,7 +333,7 @@ export async function requestCard(
 		origin: req.run?.origin ?? { from: "bots", hop: 0, quote: "(no run on record)" },
 		asked_at: fixed.asked_at,
 		...(req.connection ? { via: "connection" as const, def_hash: req.connection.def_hash, request: req.connection.request } : {}),
-		...(req.plugin ? { via: "plugin" as const, request: shows } : {}),
+		...(req.plugin ? { via: "plugin" as const, request: shows, ...(target !== undefined ? { target } : {}) } : {}),
 		...(details ? { details } : {}),
 		...(unknown ? { unknown } : {}),
 	};

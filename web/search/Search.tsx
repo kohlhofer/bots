@@ -21,7 +21,7 @@ export function SearchBar({ q }: { q: string }) {
 			<div className="row">
 				<div className="t">
 					<h1>Search</h1>
-					<div className="line">{q ? <span>{"“" + q + "” in every persona’s memory and skills, the messages, work/ and the runs’ summaries."}</span> : "Every persona’s memory and skills, the messages, work/ and the runs’ summaries."}</div>
+					<div className="line">{q ? <span>{"“" + q + "” in every bot’s memory and skills, the messages, work/ and the runs’ summaries."}</span> : "Every bot’s memory and skills, the messages, work/ and the runs’ summaries."}</div>
 				</div>
 			</div>
 		</div>

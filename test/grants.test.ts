@@ -7,6 +7,7 @@ import path from "node:path";
 import { after, test } from "node:test";
 import type { JsonObject } from "@earendil-works/pi-durable";
 import { readCard, readPendingCards, type McpCard } from "../src/approval.ts";
+import { approvedBefore } from "../src/approved-before.ts";
 import { connectionsOf } from "../src/connections.ts";
 import { GRANT_PER_HOUR, matchGrant, readGrants, recentUses, type Grant } from "../src/grants.ts";
 import { memoryStore } from "../src/keychain.ts";
@@ -62,7 +63,7 @@ async function grantFrom(s: Awaited<ReturnType<typeof setup>>, keys: string[]) {
 }
 
 test("matchGrant: the same persona and call with every pinned argument equal; free arguments may be anything; a changed definition matches nothing", () => {
-	const g: Grant = { id: "grant_1", persona: "dev", server: "github", tool: "create_issue", via: "connection", def_hash: "d1", pinned: { repo: "r", labels: ["a", "b"] }, card: "mcp_1", created_at: "" };
+	const g: Grant = { id: "grant_1", persona: "dev", server: "github", tool: "create_issue", via: "connection", def_hash: "d1", pinned: { repo: "r", labels: ["a", "b"] }, names: ["body", "labels", "repo"], card: "mcp_1", created_at: "" };
 	const call = { persona: "dev", server: "github", tool: "create_issue", via: "connection" as const, def_hash: "d1", args: { repo: "r", labels: ["a", "b"], body: { title: "x" } } };
 	assert.equal(matchGrant([g], call), g);
 	assert.equal(matchGrant([g], { ...call, args: { ...call.args, body: { title: "anything else" } } }), g, "a free argument");
@@ -78,6 +79,45 @@ test("matchGrant: the same persona and call with every pinned argument equal; fr
 	assert.equal(matchGrant([free], { ...call, args: { labels: ["Later", "TRASH"], repo: "r" } }), undefined, "a list holding a refused value");
 	assert.equal(matchGrant([free], { ...call, args: { labels: [], repo: "secret" } }), undefined, "a single value that is refused");
 	assert.equal(matchGrant([free], { ...call, args: { repo: "r" } }), free, "an argument left out holds nothing refused");
+	assert.equal(matchGrant([g], { ...call, args: { ...call.args, assignee: "x" } }), undefined, "an argument the card did not have");
+	const { names: _, ...old } = g;
+	assert.equal(matchGrant([old], call), undefined, "a grant whose card's arguments are not known covers nothing");
+});
+
+test("a refused value is found in nested lists, comma-joined text, JSON text and objects, whatever its case", () => {
+	const g: Grant = { id: "grant_1", persona: "p", server: "mail", tool: "send", pinned: {}, deny: { to: ["boss@x.pt", 7] }, names: ["to"], card: "mcp_1", created_at: "" };
+	const runs = (to: unknown) => matchGrant([g], { persona: "p", server: "mail", tool: "send", args: { to } as JsonObject }) === g;
+	for (const to of ["boss@x.pt", " Boss@X.pt ", "ana@x.pt, boss@x.pt", "ana@x.pt;boss@x.pt", "ana@x.pt\nboss@x.pt", "The Boss <boss@x.pt>", '["ana@x.pt","boss@x.pt"]', "[ana@x.pt,boss@x.pt]", [["ana@x.pt"], ["boss@x.pt"]], ["ana@x.pt, boss@x.pt"], [{ email: "boss@x.pt" }], 7, "7", [[7]]]) assert.equal(runs(to), false, JSON.stringify(to));
+	for (const to of ["ana@x.pt", "notboss@x.pt", ["ana@x.pt", ["bo@x.pt"]], "", 8, null, { email: "ana@x.pt" }]) assert.equal(runs(to), true, JSON.stringify(to));
+	let deep: unknown = "ana@x.pt";
+	for (let i = 0; i < 40; i++) deep = [deep];
+	assert.equal(runs(deep), false, "too deep to look into asks");
+});
+
+test("a call with an argument the card did not have asks; an older grant reads its names from its card, and with the card gone asks once", async () => {
+	const s = await setup();
+	const { card } = await grantFrom(s, ["repo"]);
+	const file = path.join(s.h.runsDir(), "grants.json");
+	const strip = () => fs.writeFileSync(file, JSON.stringify({ grants: (JSON.parse(fs.readFileSync(file, "utf8")) as { grants: Grant[] }).grants.map(({ names: _, ...g }) => g) }));
+	assert.deepEqual(readGrants(s.h)[0].names, ["body", "owner", "repo"]);
+	strip();
+	assert.deepEqual(readGrants(s.h)[0].names, ["body", "owner", "repo"], "read from the finished card");
+	await callTools(s.h, "dev", [write("r", "second")], "chief", s.opts);
+	assert.equal(readPendingCards(s.h).length, 0, "the grant holds with no new question");
+	// The card is gone: the first call asks, and approving it (once, no box ticked) gives the grant its names.
+	fs.rmSync(path.join(s.h.runsDir(), "proposals", "mcp", "done", `${card.id}.json`));
+	strip();
+	const [asked] = await callTools(s.h, "dev", [write("r", "third")], "chief", s.opts);
+	assert.match(asked.text, /does not say which arguments/);
+	const [again] = readPendingCards(s.h);
+	const { rt } = await openRuntime(s.h, [], s.opts);
+	assert.deepEqual((rt.grants()[0] as { arguments: unknown }).arguments, null);
+	assert.equal((await rt.answerApproval(again.id, { decision: "once", hash: again.hash })).status, 202);
+	await until(() => readCard(s.h, again.id)?.done === true, 5000, "the card to finish");
+	assert.deepEqual((rt.grants()[0] as { arguments: unknown }).arguments, ["body", "owner", "repo"]);
+	await rt.close();
+	await callTools(s.h, "dev", [write("r", "fourth")], "chief", s.opts);
+	assert.equal(readPendingCards(s.h).length, 0);
 });
 
 test("Always allow on a card: the grant pins what the owner kept, and a later untrusted call within it runs with no card; outside it, a card", async () => {
@@ -148,4 +188,32 @@ test("a bad Always allow approves nothing: an argument the call does not have, o
 
 test("the card's sentence names the same hourly cap as the gate", () => {
 	assert.ok(fs.readFileSync(new URL("../web/approvals/Approvals.tsx", import.meta.url), "utf8").includes(`const GRANT_HOUR = ${GRANT_PER_HOUR};`));
+});
+
+test("a call approved three times since the last refusal is told to its card, with the arguments that were the same each time", async () => {
+	const s = await setup();
+	const answer = async (title: string, decision: "once" | "reject", repo = "r") => {
+		await callTools(s.h, "dev", [write(repo, title)], "chief", s.opts);
+		const [card] = readPendingCards(s.h);
+		const { rt } = await openRuntime(s.h, [], s.opts);
+		await rt.answerApproval(card.id, decision === "once" ? { decision, hash: card.hash } : { decision });
+		await until(() => readCard(s.h, card.id)?.done === true, 5000, "the card to finish");
+		await rt.close();
+	};
+	const waiting = async () => {
+		await callTools(s.h, "dev", [write("r", "now")], "chief", s.opts);
+		const card = readPendingCards(s.h)[0] as McpCard;
+		const told = approvedBefore(s.h, card);
+		const { rt } = await openRuntime(s.h, [], s.opts);
+		await rt.answerApproval(card.id, { decision: "once", hash: card.hash });
+		await until(() => readCard(s.h, card.id)?.done === true, 5000, "the card to finish");
+		await rt.close();
+		return told;
+	};
+	await answer("a", "once");
+	await answer("b", "once");
+	assert.equal(await waiting(), undefined, "two approvals are no habit"); // and itself the third
+	assert.deepEqual(await waiting(), { times: 3, same: ["owner", "repo"] });
+	await answer("c", "reject");
+	assert.equal(await waiting(), undefined, "a refusal starts it over");
 });

@@ -2,7 +2,7 @@
 
 When something does not work, find what you see below. Each answer starts with what is safe, then gives one thing to check. Your house (`~/Bots`) holds your personas, their memory and their conversations: no step here deletes it, and none needs you to.
 
-The log says most. On a Mac it is `~/Library/Logs/bots.log`; on Linux, `journalctl --user -u bots`. `bots service status` says whether the login agent is there and running. These commands are typed in Terminal (in Applications, Utilities).
+The log says most. On a Mac it is `~/Library/Logs/bots.log`; on Linux, `journalctl --user -u local.bots`. `bots service status` says whether the login agent is there and running. These commands are typed in Terminal (in Applications, Utilities).
 
 ## The page does not open
 
@@ -44,12 +44,12 @@ After you sign in, OpenAI's page sends the browser to `127.0.0.1:1455` on the co
 
 ## The Mac slept and a schedule did not run
 
-A schedule runs only while the computer is awake and bots runs. After a sleep or a stop, each schedule that was due runs once, marked late; the ones missed in between do not each run again. Keep the Mac awake while it is plugged in (System Settings, Energy) if a schedule must run on time.
+A schedule runs only while the computer is awake and bots runs. After a sleep or a stop, each schedule that was due in the last 24 hours runs once, marked late; the times missed before that one do not each run again. A scheduled script runs only within 10 minutes of its time. Keep the Mac awake while it is plugged in (System Settings, Energy) if a schedule must run on time.
 
 ## Starting over
 
-Do not delete `~/Bots` to fix something: it is everything your personas know. To reinstall bots itself, run the installer again; it keeps the house. To remove bots: `bots service uninstall`, then delete `~/.local/share/bots` and `~/.local/bin/bots`. The house and `~/.config/bots` (the token, keys and sign-ins) stay until you delete them.
+Do not delete `~/Bots` to fix something: it is everything your personas know. `bots backup` puts all of it in one file, also while bots runs, and `bots restore <file> <new folder>` makes a house from one ([Backup and restore](running.md#backup-and-restore)). To reinstall bots itself, run the installer again; it keeps the house and the port you use. To remove bots: `bots uninstall`. It lists what goes, asks, and leaves your house and `~/.config/bots` (the token, keys and sign-ins).
 
 ## Reporting a problem
 
-Open an issue on GitHub with what you did, what you saw and the last lines of the log. Read them first: they name your folders and personas, so cut what you would rather not share. A security problem goes through GitHub's private reporting ([SECURITY.md](../SECURITY.md)).
+Open an issue on GitHub with what you did, what you saw, what `bots version` and `bots config check` print, and the last lines of the log. Read them first: they name your folders and personas, so cut what you would rather not share. A security problem goes through GitHub's private reporting ([SECURITY.md](../SECURITY.md)).

@@ -6,12 +6,6 @@ export const FEED_MEMORY_BYTES = 2 * 1024 * 1024;
 /** Recall indexes the memory ledger's last this many bytes. */
 export const RECALL_LEDGER_BYTES = 16 * 1024 * 1024;
 
-/**
- * Outcomes that say the host or the model failed, not the persona: a run with one of them (or any `interrupted` run) is
- * left out of a week's numbers. A `timeout` is not infra: the persona's run did not finish, and counts as bad, even
- * though the record's outcome for a timeout is `aborted` (only a stop by the owner, status `stopped`, is excluded as aborted).
- */
-export const INFRA_OUTCOMES = ["model_error", "no_model", "faulted", "restart_limit", "orphaned", "reset", "aborted"];
 /** A week's numbers cover the 14 days before the review: this week and the one before it. */
 export const OUTCOME_DAYS = 14;
 /** A verdict needs at least this many runs in each week. */

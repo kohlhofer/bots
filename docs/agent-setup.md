@@ -50,8 +50,8 @@ It exits 0 when it is done. The `bots` command is `~/.local/bin/bots`, which you
 Run the line for what the user chose:
 
 ```sh
-~/.local/bin/bots model set --kind chatgpt --id gpt-5
-~/.local/bin/bots model set --kind anthropic --id claude-sonnet-4-6 --key-file anthropic_key
+~/.local/bin/bots model set --kind chatgpt --id gpt-6.2-sol
+~/.local/bin/bots model set --kind anthropic --id claude-sonnet-5-5 --key-file anthropic_key
 ~/.local/bin/bots model set --url http://127.0.0.1:1234/v1 --id the-id-the-server-lists
 ```
 
@@ -86,7 +86,7 @@ It does not check that the model calls tools, or how long a context the server g
 ~/.local/bin/bots open
 ```
 
-`service install` keeps bots running and starts it at login. `open` signs the browser on this computer in. It prints a link too, which works once and for two minutes. Give the user that link if no browser opened.
+`service install` keeps bots running and starts it at login. It exits 0 once bots answers, and 1 when it did not within a minute: read the end of the log it names. `open` signs the browser on this computer in. It prints a link too, which works once and for two minutes. Give the user that link if no browser opened.
 
 For the ChatGPT plan, the user now goes to Settings, Model, presses Edit and then Sign in with ChatGPT.
 
@@ -130,4 +130,4 @@ Check with `~/.local/bin/bots plugins`, which exits 0 when every plugin loads. I
 
 ## Undoing it
 
-`~/.local/bin/bots service uninstall`, then delete `~/.local/share/bots` and `~/.local/bin/bots`. `~/Bots` and `~/.config/bots` hold the user's own data: leave them unless the user asks.
+`~/.local/bin/bots uninstall --yes` removes what the installer and `service install` made, and lists it. `~/Bots` and `~/.config/bots` hold the user's own data and stay: leave them unless the user asks.

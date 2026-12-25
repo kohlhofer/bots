@@ -28,6 +28,8 @@ export type Config = {
 	hopLimit: number;
 	maxMessagesPerRun: number;
 	memoryChars: number;
+	/** Days an ended session stays whole in the session store (src/session-prune.ts). */
+	sessionKeepDays: number;
 	/** The default model: the `model:` block, or the entry of `models:` that `default_model:` names (the only one when there is one). Absent: no model. */
 	model?: ModelSettings;
 	/** Every model entry, the default among them; empty with no model. A persona runs on the one its `bots.model` names, else the default. */
@@ -67,6 +69,8 @@ export type Config = {
 	dailyTokens?: number;
 	/** `monthly_tokens`: the same over a calendar month. Absent: no cap. */
 	monthlyTokens?: number;
+	/** `check_updates`: whether bots asks GitHub once a week for a newer release (src/update-check.ts). Absent: the owner was not asked, or did not say; it does not ask. */
+	checkUpdates?: boolean;
 };
 
 export type LimitDefaults = Pick<Config, "runsPerHour" | "turns" | "timeoutMs">;
@@ -88,6 +92,7 @@ export const CORE_KEYS: ReadonlySet<string> = new Set([
 	"max_messages_per_run",
 	"memory_chars",
 	"session_compact_tokens",
+	"session_keep_days",
 	"approval_timeout",
 	"allowed_hosts",
 	"opencode_accept_version",
@@ -101,6 +106,7 @@ export const CORE_KEYS: ReadonlySet<string> = new Set([
 	"timeout",
 	"daily_tokens",
 	"monthly_tokens",
+	"check_updates",
 ]);
 
 function uint(raw: Record<string, unknown>, key: string, fallback: number): number {
@@ -207,6 +213,7 @@ function parseConfigText(text: string, house: string, env: NodeJS.ProcessEnv): C
 		hopLimit: uint(raw, "hop_limit", 4),
 		maxMessagesPerRun: Math.max(1, uint(raw, "max_messages_per_run", 20)),
 		memoryChars: uint(raw, "memory_chars", 16000),
+		sessionKeepDays: Math.max(30, uint(raw, "session_keep_days", 90)),
 		...(model ? { model } : {}),
 		models,
 		...(shape ? { modelShape: shape } : {}),
@@ -223,6 +230,10 @@ function parseConfigText(text: string, house: string, env: NodeJS.ProcessEnv): C
 	};
 	for (const [key, field] of [["daily_tokens", "dailyTokens"], ["monthly_tokens", "monthlyTokens"]] as const)
 		if (raw[key] !== undefined && raw[key] !== null) cfg[field] = atLeastOne(raw, key, 0);
+	if (raw.check_updates !== undefined && raw.check_updates !== null) {
+		if (typeof raw.check_updates !== "boolean") throw new Error(`parsing ${file}: check_updates must be true or false`);
+		cfg.checkUpdates = raw.check_updates;
+	}
 	if (Object.keys(extra).length) cfg.extra = extra;
 	if (raw.plugins !== undefined && raw.plugins !== null) cfg.plugins = parsePlugins(raw.plugins, house, file, env.HOME ?? "/");
 	else if (raw.plugins === null) cfg.pluginsEmpty = true;

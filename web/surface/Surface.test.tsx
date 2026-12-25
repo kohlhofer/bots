@@ -476,12 +476,12 @@ describe("the model, and what the files keep true", () => {
 		expect(s.calls.some((c) => c.path.startsWith("/api/messages"))).toBe(true);
 	});
 
-	test("the chat is the surface's one caller, and the renderer builds no markup from text: no HTML sinks, no URL attributes, no style but the persona's hue", () => {
+	test("the chat and Home are the surface's callers, and the renderer builds no markup from text: no HTML sinks, no URL attributes, no style but the persona's hue", () => {
 		const root = path.join(import.meta.dirname, "..", "..");
 		const read = (f: string) => fs.readFileSync(path.join(root, f), "utf8");
 		const web = (fs.readdirSync(path.join(root, "web"), { recursive: true }) as string[]).filter((f) => /\.tsx?$/.test(f) && !/\.test\.tsx?$/.test(f));
 		const callers = web.filter((f) => /<Surface\b/.test(read("web/" + f))).map((f) => "web/" + f);
-		expect(callers).toEqual(["web/chat/Chat.tsx"]);
+		expect(callers).toEqual(["web/chat/Chat.tsx", "web/home/Home.tsx"]);
 		for (const f of ["web/surface/Surface.tsx", "web/surface/model.ts"]) {
 			const src = read(f);
 			for (const bad of ["innerHTML", "outerHTML", "insertAdjacentHTML", "dangerouslySetInnerHTML", "document.write", "eval(", "new Function", "createContextualFragment", "srcdoc", "setAttribute(\"style", "setAttribute(\"href", "setAttribute(\"src"]) expect(src.includes(bad), `${f} has ${bad}`).toBe(false);

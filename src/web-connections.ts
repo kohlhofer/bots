@@ -10,7 +10,7 @@ import type { Config } from "./config.ts";
 import type { Runtime } from "./runtime.ts";
 import { escapeControls } from "./text.ts";
 import { auditSummary } from "./broker.ts";
-import { look, mcpDefinition, probe, refusedRedirect, register, type Look, type Probe, type Registered } from "./mcp-discover.ts";
+import { crossing, look, mcpDefinition, probe, refusedRedirect, register, type Look, type Probe, type Registered } from "./mcp-discover.ts";
 import { credentialOf, headerWith, parsePaste, pasteDefinition } from "./mcp-paste.ts";
 import { ConnectionsFileError, CONN_NAME, isLoopback, ownItemSentence, parseConnection, readConnectionsFile, shellReach, slotsOf, uiDefinitionProblem, writeConnection, type Connection, type Slot } from "./connections.ts";
 import { gitDefinition, matchesCard, pendingGitCard } from "./git-card.ts";
@@ -287,6 +287,30 @@ export function connectionRoutes(o: { config: Config; tokens: PageTokens; deps?:
 		}
 	}
 
+	/** Why a value cannot be a plugin's secret, or undefined. */
+	const valueProblem = (v: string) => (!v || /[\0-\x1f\x7f]/.test(v) || v !== v.trim() ? "The value is empty, or has a control character or a space at either end." : tokens().some((t) => ctEq(v, t)) ? "That is this page's own access token." : undefined);
+
+	/** The one secret of a plugin's own (src/plugin-api.ts PluginSecret), under `name` in the house's store. */
+	function pluginSecret(r: ConnectionsHost, plugin: string, name: string): PluginSecret {
+		return Object.freeze({
+			get: () => r.broker.store.get(name, "secret"),
+			set: async (value: string) => {
+				const bad = valueProblem(value);
+				if (bad) throw new Error(bad);
+				try {
+					await r.broker.store.set(name, "secret", value);
+				} catch (err) {
+					// The page's own sentence for the store's failure, never `security`'s text.
+					const says = r.broker.store.kind === "file" ? FILE_SAYS : KEYCHAIN_SAYS;
+					const kind = (err as KeychainError).kind in says ? (err as KeychainError).kind : "failed";
+					r.log(`WARN plugin ${plugin}: its secret was not stored: ${kind}`);
+					throw new Error(says[kind][1](plugin, "secret"));
+				}
+			},
+			delete: () => r.broker.store.delete(name, "secret"),
+		});
+	}
+
 	/**
 	 * What a plugin that adds apps gets (src/plugin-api.ts PluginApps, PluginSecret): its apps changed through the page's own code, and one
 	 * secret of its own in the house's store under its name. The name is a connection name no app can have while the plugin is loaded.
@@ -294,7 +318,6 @@ export function connectionRoutes(o: { config: Config; tokens: PageTokens; deps?:
 	function pluginApps(r: ConnectionsHost, plugin: string): { apps: PluginApps; secret: PluginSecret } {
 		const answer = (o: { status: number; body: Record<string, unknown> }): PluginAppAnswer => (o.status < 300 ? { ok: true } : { ok: false, status: o.status, error: String(o.body.error ?? "refused") });
 		const mine = (name: string) => name.startsWith(`${plugin}-`);
-		const valueProblem = (v: string) => (!v || /[\0-\x1f\x7f]/.test(v) || v !== v.trim() ? "The value is empty, or has a control character or a space at either end." : tokens().some((t) => ctEq(v, t)) ? "That is this page's own access token." : undefined);
 		const setSecret = async (name: string, value: string): Promise<PluginAppAnswer> => {
 			const c = r.broker.get(name);
 			if (!mine(name) || !c) return { ok: false, status: 404, error: `No app ${name} of ${plugin}.` };
@@ -323,23 +346,7 @@ export function connectionRoutes(o: { config: Config; tokens: PageTokens; deps?:
 				},
 				setSecret,
 			}),
-			secret: Object.freeze({
-				get: () => r.broker.store.get(plugin, "secret"),
-				set: async (value: string) => {
-					const bad = valueProblem(value);
-					if (bad) throw new Error(bad);
-					try {
-						await r.broker.store.set(plugin, "secret", value);
-					} catch (err) {
-						// The page's own sentence for the store's failure, never `security`'s text.
-						const says = r.broker.store.kind === "file" ? FILE_SAYS : KEYCHAIN_SAYS;
-						const kind = (err as KeychainError).kind in says ? (err as KeychainError).kind : "failed";
-						r.log(`WARN plugin ${plugin}: its secret was not stored: ${kind}`);
-						throw new Error(says[kind][1](plugin, "secret"));
-					}
-				},
-				delete: () => r.broker.store.delete(plugin, "secret"),
-			}),
+			secret: pluginSecret(r, plugin, plugin),
 		};
 	}
 
@@ -392,10 +399,13 @@ export function connectionRoutes(o: { config: Config; tokens: PageTokens; deps?:
 		return b;
 	}
 
+	/** What the owner confirms before a server signs in at a provider that is not its own. */
+	const crossingSays = (o: { server: string; provider: string }) => `${o.server} will get access to your ${o.provider} account.`;
+
 	/** What discovery found, as the Add form reads it: never a token, and the provider's addresses only by host. */
 	const lookView = (found: Look) =>
 		found.kind === "oauth"
-			? { kind: "oauth", url: found.url, register: found.register, provider: new URL(found.oauth.authorize_url).host, scopes: found.oauth.scopes, pkce: found.oauth.pkce }
+			? { kind: "oauth", url: found.url, register: found.register, provider: new URL(found.oauth.authorize_url).host, scopes: found.oauth.scopes, pkce: found.oauth.pkce, ...(crossing(found.url, found.oauth) ? { crossing: crossing(found.url, found.oauth) } : {}) }
 			: found.kind === "failed"
 				? { kind: "failed", url: found.url, why: escapeControls(found.why) }
 				: found.kind === "none"
@@ -403,13 +413,14 @@ export function connectionRoutes(o: { config: Config; tokens: PageTokens; deps?:
 					: { kind: "token", url: found.url, scheme: found.scheme ?? null };
 
 	/**
-	 * POST /api/connections/mcp {name, url, description, version, client_id?, confidential?, use_token?}: adds an MCP server by its address. Discovery runs
+	 * POST /api/connections/mcp {name, url, description, version, client_id?, confidential?, use_token?, confirm_provider?}: adds an MCP server by its address. Discovery runs
 	 * again here (the page's answer is never trusted), the provider registers bots as a client where it can, and the app is defined through the
-	 * page's own code. A client secret the provider issued goes to the store; a token the owner types and the sign-in follow on the page.
+	 * page's own code. A sign-in with a provider on another site than the server's needs `confirm_provider`, the provider's host as the owner read it:
+	 * without it the answer is 409 {needs_confirm, error, found} and nothing is registered or added. A client secret the provider issued goes to the store; a token the owner types and the sign-in follow on the page.
 	 */
 	async function mcpAdd(r: ConnectionsHost, req: http.IncomingMessage, res: Res): Promise<void> {
 		const reply = (status: number, body: unknown) => json(res, status, body, { "cache-control": "no-store" });
-		const b = await appBody(req, res, ["name", "url", "description", "version"], ["client_id", "confidential", "use_token"]);
+		const b = await appBody(req, res, ["name", "url", "description", "version"], ["client_id", "confidential", "use_token", "confirm_provider"]);
 		if (!b) return;
 		const { name, url, description, version } = b;
 		if (typeof name !== "string" || typeof url !== "string" || typeof description !== "string" || typeof version !== "string") return reply(400, { error: "The name, address, description and version are text." });
@@ -424,6 +435,8 @@ export function connectionRoutes(o: { config: Config; tokens: PageTokens; deps?:
 		let client: Registered | undefined;
 		let loopbackOnly: string | undefined;
 		if (found.kind === "oauth") {
+			const over = crossing(found.url, found.oauth);
+			if (over && b.confirm_provider !== over.provider) return reply(409, { needs_confirm: true, error: crossingSays(over), found: lookView(found) });
 			if (typeof b.client_id === "string") client = { client_id: b.client_id.trim(), token_auth: b.confidential ? "post" : "none" };
 			else if (!found.register) return reply(422, { error: "This server's sign-in does not let bots register itself. Register a client with the provider (redirect addresses below), then type its client id.", found: lookView(found), redirects: callbackUrls(config) });
 			else {
@@ -742,6 +755,7 @@ export function connectionRoutes(o: { config: Config; tokens: PageTokens; deps?:
 		handle,
 		finishSignIn,
 		pluginApps,
+		pluginSecret,
 		/** A change elsewhere (a persona given or refused an app) makes the next listing a fresh one. */
 		relist: () => {
 			listing = undefined;

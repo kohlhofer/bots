@@ -27,7 +27,7 @@ test("a sweep and a reconcile that throw each log one ERROR and neither stops th
 		calls.push("sweep");
 		throw new Error("sweep broke");
 	};
-	rtx.retryFinalizers = async () => void calls.push("retryFinalizers");
+	rtx.life.retryFinalizers = async () => void calls.push("retryFinalizers");
 	rtx.reconcile = async () => {
 		calls.push("reconcile");
 		throw new Error("reconcile broke");
@@ -113,7 +113,7 @@ test("a persona whose schedule pass throws costs the others nothing, and its win
 	// After the open, so no sweep has written the fires yet.
 	for (const who of ["a", "b"]) fs.writeFileSync(path.join(house.root, "personas", who, "schedule.json"), JSON.stringify({ version: 1, entries: [{ id: "once", kind: "once", at, note: "Look" }] }));
 	const rtx = rt as Any;
-	const window = rtx.scheduleChecked;
+	const window = rtx.schedules.checked;
 	const rh = (rt as Any).house;
 	const exists = rh.exists.bind(rh);
 	rh.exists = (who: string, id: string) => {
@@ -124,14 +124,14 @@ test("a persona whose schedule pass throws costs the others nothing, and its win
 	assert.equal(house.scan("b").messages.length, 1, "b's fire is written");
 	assert.equal(house.scan("a").messages.length, 0);
 	assert.ok(logs.some((l) => l.includes("ERROR schedule a: disk trouble")), logs.join("\n"));
-	assert.ok(rtx.scheduleChecked > window, "the window moves on for the others, the jobs and the reviews");
-	assert.deepEqual([...rtx.scheduleRetry.keys()], ["a"], "only the persona that failed keeps the start of the window it still owes");
-	assert.ok(rtx.scheduleRetry.get("a") < rtx.scheduleChecked, "and that start is before where the others now are");
+	assert.ok(rtx.schedules.checked > window, "the window moves on for the others, the jobs and the reviews");
+	assert.deepEqual([...rtx.schedules.retry.keys()], ["a"], "only the persona that failed keeps the start of the window it still owes");
+	assert.ok(rtx.schedules.retry.get("a") < rtx.schedules.checked, "and that start is before where the others now are");
 	rh.exists = exists;
 	rt.sweep();
 	assert.equal(house.scan("a").messages.length, 1, "the retry writes a's fire");
 	assert.equal(house.scan("b").messages.length, 1, "and b's is not written twice");
-	assert.equal(rtx.scheduleRetry.size, 0, "a pass that worked owes nothing");
+	assert.equal(rtx.schedules.retry.size, 0, "a pass that worked owes nothing");
 });
 
 // 4. The restart scan of script cards agrees with the live path

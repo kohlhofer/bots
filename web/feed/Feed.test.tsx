@@ -38,7 +38,7 @@ describe("Activity", () => {
 		expect(items(s)).toBe(4);
 		await at(s, "#/feed/grant");
 		expect(items(s), "Allowed shows only the call a grant let through").toBe(1);
-		expect(words(main(s))).toMatch(/Ops\s+ran\s+gmail\/GMAIL_BATCH_MODIFY_MESSAGES\s+without asking/);
+		expect(words(main(s))).toMatch(/Ops\s+ran\s+“GMAIL BATCH MODIFY MESSAGES” in gmail\s+without asking/);
 		expect(words(main(s))).toMatch(/What it ran with/);
 		expect([...main(s).querySelectorAll("button")].filter((b) => words(b) === "Undo").length, "a use whose call can be taken back offers Undo").toBe(1);
 		s.on("POST", "/api/grants/uses/use_01J00000000000000000000000/undo", () => ({ ok: true }));
@@ -112,14 +112,14 @@ describe("Activity", () => {
 		expect(s.calls.some((c) => c.method === "POST" && c.path === "/api/notes/note_01J00000000000000000000003/undo")).toBe(true);
 	});
 
-	test("a tool the owner turned on or off is an item that says so, with the label and the id (the refresh on events: test/ui-setup.test.ts)", async () => {
+	test("a tool the owner turned on or off is an item that says so, with its label (the refresh on events: test/ui-setup.test.ts)", async () => {
 		const s = await feed([
 			{ id: "tools_1", kind: "tools", persona: "ops", tool: "oc", label: "Web reading", action: "on", created: "2026-11-17T10:00:00Z" },
 			{ kind: "tools", persona: "ops", tool: "shell", label: "Shell", action: "off" },
 		]);
 		await at(s, "#/feed");
 		const text = words(main(s));
-		expect(text).toMatch(/You turned on Web reading \(\s*oc\s*\) for\s+Ops/);
+		expect(text).toMatch(/You turned on Web reading\s+for\s+Ops/);
 		expect(text).toMatch(/You turned off Shell/);
 	});
 

@@ -7,13 +7,19 @@ const runs = ((globalThis as { askerRuns?: unknown[] }).askerRuns ??= []);
 
 export default definePlugin({
 	name: "asker",
-	api: 17,
+	api: 19,
 	tools: () => [
 		echo("asker_tool", {
 			effect: "write",
 			taints: false,
 			ask: {
 				show: (args) => `Writes “${String(args.note)}” to the test's list`,
+				// What the call acts on: globalThis.askerTarget, "gone" throwing as a target that cannot be read does.
+				target: () => {
+					const t = (globalThis as { askerTarget?: string }).askerTarget ?? "list 1";
+					if (t === "gone") throw new Error("no list");
+					return t;
+				},
 				run: async (args) => {
 					runs.push(args);
 					return args.note === "fail" ? { text: "it broke", isError: true } : { text: `asker ran with ${String(args.note)}` };

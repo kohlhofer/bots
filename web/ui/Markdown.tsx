@@ -75,6 +75,15 @@ export function blocks(text: string): ReactNode[] {
 			);
 			continue;
 		}
+		// A quote, as a callout's text is in Markdown: its lines without the marks (a quote in a quote is one quote), read as blocks of their own.
+		if (/^\s*>/.test(line)) {
+			flush();
+			const quoted: string[] = [];
+			for (; i < lines.length && /^\s*>/.test(lines[i]); i++) quoted.push(lines[i].replace(/^\s*(?:>\s?)+/, "").replace(/^\[![\w-]+\][+-]?\s*/, ""));
+			i--;
+			out.push(<blockquote key={key()}>{blocks(quoted.join("\n"))}</blockquote>);
+			continue;
+		}
 		const hd = /^\s*#{1,6}\s+(.*)$/.exec(line);
 		if (hd) { flush(); out.push(<p key={key()} className="hd">{inline(hd[1])}</p>); continue; }
 		if (!line.trim()) { flush(); continue; }

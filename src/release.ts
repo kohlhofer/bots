@@ -7,7 +7,9 @@
 //              version and switches back to `previous` after three that did not last a minute (`update-pending`, cleared by settleUpdate).
 //   git:       a clone. It is updated with git, by its owner: this module only says so.
 // The release list is the GitHub repository package.json names, read over https with no token. Nothing here runs at start-up: an owner's
-// Check on the Settings page or `bots update` asks.
+// Check on the Settings page or `bots update` asks, and once a week src/update-check.ts when the owner said yes (`check_updates`).
+// A release is taken only when it is signed: its SHA256SUMS file, signed with one of the keys install/install.sh lists (releaseKeys), names the
+// tarball and its hash. The Node it runs on is checked against the hash the release carries in .node-sha256.
 import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -78,13 +80,58 @@ export function compareTags(a: string, b: string): number {
 	return x[4] < y[4] ? -1 : 1;
 }
 
+/** The public keys a release may be signed with: the PEM blocks of install/install.sh, the one list, so a copy and its installer never differ. */
+export function releaseKeys(dir = CODE_ROOT): string[] {
+	try {
+		return fs.readFileSync(path.join(dir, "install", "install.sh"), "utf8").match(/-----BEGIN PUBLIC KEY-----[A-Za-z0-9+/=\s]+-----END PUBLIC KEY-----/g) ?? [];
+	} catch {
+		return [];
+	}
+}
+
+/** Whether `sig` (DER, ECDSA over SHA-256, as `openssl dgst -sha256 -sign` makes it) is one of `keys`' over `data`. */
+export function signedBy(data: Buffer, sig: Buffer, keys: readonly string[]): boolean {
+	return keys.some((k) => {
+		try {
+			return crypto.verify("sha256", data, k, sig);
+		} catch {
+			return false;
+		}
+	});
+}
+
+/** The hash a SHA256SUMS list gives for a file, or undefined. */
+export function sumOf(sums: string, file: string): string | undefined {
+	for (const l of sums.split("\n")) {
+		const m = /^([0-9a-f]{64}) [ *](\S+)$/.exec(l.trim());
+		if (m && m[2] === file) return m[1];
+	}
+	return undefined;
+}
+
+const sha256 = (b: Buffer): string => crypto.createHash("sha256").update(b).digest("hex");
+
 export type Fetch = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; json(): Promise<unknown>; arrayBuffer(): Promise<ArrayBuffer>; text(): Promise<string> }>;
 
 const HEADERS = { accept: "application/vnd.github+json", "user-agent": "bots-update" };
 
+/** Asks, and turns the two things that go wrong most into a sentence: no network, and too many requests from one address. */
+async function ask(fetcher: Fetch, url: string, ms: number, headers: Record<string, string> = HEADERS): ReturnType<Fetch> {
+	const host = new URL(url).host;
+	let res: Awaited<ReturnType<Fetch>>;
+	try {
+		res = await fetcher(url, { headers, signal: AbortSignal.timeout(ms) });
+	} catch (err) {
+		if ((err as Error).name === "TimeoutError") throw new Error(`${host} did not answer in time. Try again in a few minutes.`);
+		throw new Error(`This computer could not reach ${host}. Check that it is online, then try again.`);
+	}
+	if (res.status === 403 || res.status === 429) throw new Error(`${host} takes no more requests from your network for now (it answered ${res.status}). Wait an hour, then try again.`);
+	return res;
+}
+
 /** The newest published release of `repo` that is not a draft or a pre-release. Throws a sentence when GitHub cannot be asked. */
 export async function latestRelease(repo: string, fetcher: Fetch = fetch as unknown as Fetch): Promise<Release> {
-	const res = await fetcher(`https://api.github.com/repos/${repo}/releases/latest`, { headers: HEADERS, signal: AbortSignal.timeout(15_000) });
+	const res = await ask(fetcher, `https://api.github.com/repos/${repo}/releases/latest`, 15_000);
 	if (res.status === 404) throw new Error(`${repo} has no published release yet.`);
 	if (!res.ok) throw new Error(`GitHub answered ${res.status} when asked for the latest release of ${repo}.`);
 	return releaseOf(await res.json());
@@ -93,7 +140,7 @@ export async function latestRelease(repo: string, fetcher: Fetch = fetch as unkn
 /** One release by its tag. */
 export async function releaseByTag(repo: string, tag: string, fetcher: Fetch = fetch as unknown as Fetch): Promise<Release> {
 	if (!TAG.test(tag)) throw new Error(`${tag} is not a release tag (v1.2.3).`);
-	const res = await fetcher(`https://api.github.com/repos/${repo}/releases/tags/${tag}`, { headers: HEADERS, signal: AbortSignal.timeout(15_000) });
+	const res = await ask(fetcher, `https://api.github.com/repos/${repo}/releases/tags/${tag}`, 15_000);
 	if (res.status === 404) throw new Error(`${repo} has no release ${tag}.`);
 	if (!res.ok) throw new Error(`GitHub answered ${res.status} when asked for ${tag}.`);
 	return releaseOf(await res.json());
@@ -129,7 +176,7 @@ export function nodePlatform(platform = process.platform, arch = process.arch): 
 	return `${p}-${a}`;
 }
 
-export type UpdateDeps = { fetch: Fetch; run: Run; log: (line: string) => void; platform?: string; now?: () => Date };
+export type UpdateDeps = { fetch: Fetch; run: Run; log: (line: string) => void; platform?: string; now?: () => Date; /** The release keys; default: this copy's own (releaseKeys). */ keys?: readonly string[] };
 
 /** The Node version a release folder asks for, from its .node-version (e.g. "24.21.0"). */
 export function nodeVersionOf(dir: string): string {
@@ -138,14 +185,39 @@ export function nodeVersionOf(dir: string): string {
 	return v;
 }
 
-async function download(fetcher: Fetch, url: string, file: string): Promise<void> {
-	const res = await fetcher(url, { headers: { "user-agent": "bots-update" }, signal: AbortSignal.timeout(300_000) });
+const AGENT = { "user-agent": "bots-update" };
+
+/** The bytes at a URL, or undefined when there is nothing there (404). */
+async function bytes(fetcher: Fetch, url: string, ms = 300_000): Promise<Buffer | undefined> {
+	const res = await ask(fetcher, url, ms, AGENT);
+	if (res.status === 404) return undefined;
 	if (!res.ok) throw new Error(`${url} answered ${res.status}.`);
-	fs.writeFileSync(file, Buffer.from(await res.arrayBuffer()));
+	return Buffer.from(await res.arrayBuffer());
 }
 
-/** <root>/node/<version>, downloaded from nodejs.org and checked against its SHASUMS256.txt when it is not there yet. */
-export async function ensureNode(root: string, version: string, deps: UpdateDeps): Promise<string> {
+/**
+ * The tarball of release `tag`, once it is known to be the maintainer's: SHA256SUMS is signed with one of the keys, and names this tag's tarball
+ * with the hash of what was downloaded. The file's name carries the tag, so an older release's signed files do not pass for a newer one.
+ */
+export async function signedTarball(repo: string, tag: string, deps: UpdateDeps): Promise<Buffer> {
+	const keys = deps.keys ?? releaseKeys();
+	if (!keys.length) throw new Error("This copy of bots carries no release key, so it cannot check a download. Install a published release with the installer.");
+	const base = `https://github.com/${repo}/releases/download/${tag}`;
+	const file = `bots-${tag}.tar.gz`;
+	const sums = await bytes(deps.fetch, `${base}/SHA256SUMS`, 30_000);
+	const sig = sums && (await bytes(deps.fetch, `${base}/SHA256SUMS.sig`, 30_000));
+	if (!sums || !sig) throw new Error(`bots ${tag} carries no signature, so it was not installed and nothing was changed. Every release since v0.7.26 is signed; one from before can be gone back to only while its copy is still on this computer.`);
+	if (!signedBy(sums, sig, keys)) throw new Error(`The signature of bots ${tag} is not from a key this copy knows, so it was not installed and nothing was changed. The release page or a new installer may say why; if not, please report it.`);
+	const want = sumOf(sums.toString("utf8"), file);
+	if (!want) throw new Error(`The signed list of bots ${tag} does not name ${file}, so nothing was installed.`);
+	const tgz = await bytes(deps.fetch, `${base}/${file}`);
+	if (!tgz) throw new Error(`${repo} has no ${file}.`);
+	if (sha256(tgz) !== want) throw new Error(`The download of bots ${tag} is not the file that was signed, so nothing was installed. Try again; if it happens twice, please report it.`);
+	return tgz;
+}
+
+/** <root>/node/<version>, downloaded from nodejs.org when it is not there yet and checked against `pinned`, the release's own .node-sha256 (one from before that file: nodejs.org's SHASUMS256.txt). */
+export async function ensureNode(root: string, version: string, deps: UpdateDeps, pinned?: string): Promise<string> {
 	const dest = path.join(root, "node", version);
 	if (fs.existsSync(path.join(dest, "bin", "node"))) return dest;
 	const name = `node-v${version}-${deps.platform ?? nodePlatform()}`;
@@ -153,13 +225,14 @@ export async function ensureNode(root: string, version: string, deps: UpdateDeps
 	const tmp = fs.mkdtempSync(path.join(root, ".node-"));
 	try {
 		deps.log(`Downloading Node ${version}`);
-		const sums = await (await deps.fetch(`${base}/SHASUMS256.txt`, { signal: AbortSignal.timeout(30_000) })).text();
-		const want = sums.split("\n").find((l) => l.trim().endsWith(`  ${name}.tar.gz`))?.split(/\s+/)[0];
-		if (!want) throw new Error(`nodejs.org lists no ${name}.tar.gz.`);
+		const sums = pinned ?? (await bytes(deps.fetch, `${base}/SHASUMS256.txt`, 30_000))?.toString("utf8") ?? "";
+		const want = sumOf(sums, `${name}.tar.gz`);
+		if (!want) throw new Error(`No checksum is known for ${name}.tar.gz, so Node was not installed.`);
+		const got = await bytes(deps.fetch, `${base}/${name}.tar.gz`);
+		if (!got) throw new Error(`nodejs.org has no ${name}.tar.gz.`);
+		if (sha256(got) !== want) throw new Error(`The Node download does not match its checksum (${sha256(got).slice(0, 12)} for ${want.slice(0, 12)}).`);
 		const tgz = path.join(tmp, `${name}.tar.gz`);
-		await download(deps.fetch, `${base}/${name}.tar.gz`, tgz);
-		const got = crypto.createHash("sha256").update(fs.readFileSync(tgz)).digest("hex");
-		if (got !== want) throw new Error(`The Node download does not match nodejs.org's checksum (${got.slice(0, 12)} for ${want.slice(0, 12)}).`);
+		fs.writeFileSync(tgz, got);
 		const out = await deps.run("tar", ["-xzf", tgz, "-C", tmp], {});
 		if (out.code !== 0) throw new Error(`Node could not be unpacked: ${out.out.trim()}`);
 		fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -170,8 +243,17 @@ export async function ensureNode(root: string, version: string, deps: UpdateDeps
 	}
 }
 
+/** The hashes a release folder pins its Node to, or undefined for one from before .node-sha256. */
+const nodeSums = (dir: string): string | undefined => {
+	try {
+		return fs.readFileSync(path.join(dir, ".node-sha256"), "utf8");
+	} catch {
+		return undefined;
+	}
+};
+
 /**
- * Downloads `release` into <root>/versions/<tag>, installs its packages with its own Node, and marks it. Returns the folder. Nothing the running
+ * Downloads `release`, checks its signature (signedTarball), unpacks it into <root>/versions/<tag>, installs its packages with its own Node, and marks it. Returns the folder. Nothing the running
  * version reads is touched, and a folder that is already complete is used as it is.
  */
 export async function prepare(root: string, repo: string, tag: string, deps: UpdateDeps): Promise<string> {
@@ -179,7 +261,7 @@ export async function prepare(root: string, repo: string, tag: string, deps: Upd
 	const versions = path.join(root, "versions");
 	const dest = path.join(versions, tag);
 	if (fs.existsSync(path.join(dest, RELEASE_FILE))) {
-		await ensureNode(root, nodeVersionOf(dest), deps);
+		await ensureNode(root, nodeVersionOf(dest), deps, nodeSums(dest));
 		return dest;
 	}
 	fs.mkdirSync(versions, { recursive: true });
@@ -188,13 +270,14 @@ export async function prepare(root: string, repo: string, tag: string, deps: Upd
 	try {
 		deps.log(`Downloading bots ${tag}`);
 		const tgz = path.join(tmp, "release.tar.gz");
-		await download(deps.fetch, `https://codeload.github.com/${repo}/tar.gz/refs/tags/${tag}`, tgz);
+		fs.writeFileSync(tgz, await signedTarball(repo, tag, deps));
 		const tree = path.join(tmp, "tree");
 		fs.mkdirSync(tree);
 		const x = await deps.run("tar", ["-xzf", tgz, "-C", tree, "--strip-components=1"], {});
 		if (x.code !== 0) throw new Error(`The release could not be unpacked: ${x.out.trim()}`);
 		if (!fs.existsSync(path.join(tree, "src", "cli.ts"))) throw new Error(`${tag} does not hold bots (no src/cli.ts).`);
-		const node = await ensureNode(root, nodeVersionOf(tree), deps);
+		if (packageVersion(tree) !== tag.slice(1)) throw new Error(`The release ${tag} says it is ${packageVersion(tree)}, so it was not installed.`);
+		const node = await ensureNode(root, nodeVersionOf(tree), deps, nodeSums(tree));
 		deps.log("Installing packages");
 		const env = { ...process.env, PATH: `${path.join(node, "bin")}:${process.env.PATH ?? "/usr/bin:/bin"}`, npm_config_update_notifier: "false" };
 		const ci = await deps.run(path.join(node, "bin", "npm"), ["ci", "--omit=dev", "--no-audit", "--no-fund"], { cwd: tree, env, timeoutMs: 900_000 });

@@ -17,7 +17,7 @@ const failedNote = (run: string, who = "ops", over: Record<string, Any> = {}) =>
 const run = (id: string, status: string, over: Record<string, Any> = {}) => ({ id, persona: "ops", status, started: "2026-11-21T09:00:00+01:00", triggers: [], consumed: [], ...over });
 const limitCard = (r: string) => ({ id: "limit_" + r, kind: "limit", limit: "continue", persona: "ops", run: r, stopped: "timeout", summary: "ran out of time", asked_at: "2026-11-21T10:00:00" });
 
-const heads = (s: Page) => [...s.root.querySelectorAll("h3")].map(words);
+const heads = (s: Page) => [...s.root.querySelectorAll(".group-head > h3")].map(words);
 const dismissIds = (s: Page) => [...s.root.querySelectorAll("button[data-dismiss]")].map((b) => b.id);
 const byId = (s: Page, id: string) => s.root.querySelector(`[id="${id}"]`) as HTMLElement | null;
 const doneCalls = (s: Page) => s.calls.filter((c) => /\/done$/.test(c.path)).map((c) => c.path);
@@ -40,7 +40,7 @@ describe("Needs you", () => {
 	test("is in groups, Approvals, Questions, To fix, Messages, Failed runs, Notices (what only the owner can unblock first), each with its heading, its count and the line that says why its rows are there; an empty group is not drawn", async () => {
 		const s = await home();
 		s.S.messages = [msg("m1"), msg("m2", { from: "chief" }), notice("deploy"), failedNote("F1")];
-		s.S.approvals = [{ id: "a1", kind: "mcp", persona: "ops", server: "gh", tool: "create", asked: "x", asked_at: "2026-11-21T10:00:00" }];
+		s.S.approvals = [{ id: "a1", kind: "mcp", persona: "ops", server: "gh", tool: "create", args: { t: 1 }, args_text: "{}", origin: { from: "alex", hop: 0, quote: "q" }, details: null, unknown: null, hash: "h1", asked: "x", asked_at: "2026-11-21T10:00:00" }];
 		s.S.surfaces = [{ id: "s1", persona: "ops", kind: "choice", title: "Which day?", created: "2026-11-21T10:00:00" }];
 		s.S.errors = { broken: "bad front matter" };
 		s.S.runs = [run("F1", "failed")];
@@ -518,7 +518,7 @@ describe("Failed runs", () => {
 });
 
 describe("the first run", () => {
-	test("a house nobody has written to and no run has happened in says what to do first by its own persona names, and the composer is for the example persona", async () => {
+	test("a house nobody has written to and no run has happened in says what to do first by its own persona names, and the composer is for Anyone", async () => {
 		const s = await home();
 		s.S.personas = [persona({ id: "admin", name: "Norman" }), persona({ id: "example", name: "Example" })];
 		s.S.messages = [];
@@ -528,7 +528,7 @@ describe("the first run", () => {
 		expect(text).not.toMatch(/Nothing needs you/);
 		expect(text).toMatch(/Make my first bot\s*Norman asks what you want help with/);
 		expect(text).toMatch(/Say hello\s*Write to Example/);
-		expect((s.root.querySelector('select[aria-label="Send to"]') as HTMLSelectElement).value, "not admin, the first of the list").toBe("example");
+		expect((s.root.querySelector('select[aria-label="Send to"]') as HTMLSelectElement).value, "Anyone, which is the example until the text says otherwise").toBe("*");
 		await click([...s.root.querySelectorAll("button.starter")][0]);
 		await settle();
 		expect((s.root.querySelector('select[aria-label="Send to"]') as HTMLSelectElement).value, "a starter picks who it is for").toBe("admin");
@@ -558,7 +558,7 @@ describe("the first run", () => {
 			Object.assign(s.S, used);
 			await s.draw();
 			expect(s.text()).not.toMatch(/Make my first bot/);
-			expect((s.root.querySelector('select[aria-label="Send to"]') as HTMLSelectElement).value).toBe("admin");
+			expect((s.root.querySelector('select[aria-label="Send to"]') as HTMLSelectElement).value, "Anyone, not the admin").toBe("*");
 		}
 		const s = await home();
 		s.S.personas = [persona({ id: "ops", name: "Ops" })];

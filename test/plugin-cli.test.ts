@@ -27,9 +27,9 @@ test("plugins: lists each plugin and tool with what it declares, and exits 0 whe
 	assert.match(r.out.split("\n")[0], /^loading a plugin runs its code as you, so read a plugin before you list it$/);
 	assert.match(r.out, /^bots\.yaml plugins: 3 listed$/m);
 	assert.match(r.out, /^moon: loaded$/m);
-	assert.match(r.out, /^  moon_phase: says it only reads, workers may use it; available$/m);
-	assert.match(r.out, /^  reader_tool: says it only reads, brings in outside text, workers may use it; available$/m);
-	assert.match(r.out, /^  gone_prog: says it only reads; Gone needs the gone program, which is not installed on this Mac\.$/m);
+	assert.match(r.out, /^  moon_phase: says it changes nothing outside the house, workers may use it; available$/m);
+	assert.match(r.out, /^  reader_tool: says it changes nothing outside the house, brings in outside text, workers may use it; available$/m);
+	assert.match(r.out, /^  gone_prog: says it changes nothing outside the house; Gone needs the gone program, which is not installed on this Mac\.$/m);
 	// What the plugin warns and the timeout its tool needs are printed under it.
 	assert.match(r.out, /^    warning: reader_tool reads a feed on this Mac\.$/m);
 	assert.match(r.out, /^    needs a timeout of at least 20m$/m);
@@ -129,7 +129,7 @@ test("plugins --json: one line of JSON for what the words say, the exit code unc
 	assert.equal(j.listed, 2);
 	assert.deepEqual(j.plugins.map((p) => [p.name, p.state]), [["moon", "loaded"], ["reader", "loaded"]]);
 	assert.equal(j.plugins[0].tools[0].name, "moon_phase");
-	assert.equal(j.plugins[0].tools[0].says, "says it only reads, workers may use it");
+	assert.equal(j.plugins[0].tools[0].says, "says it changes nothing outside the house, workers may use it");
 	assert.deepEqual(j.persona_missing, [{ persona: "news", tools: ["nothing_gives_this"] }]);
 	assert.equal(judgePlugins(j), undefined, "a persona that names a missing tool does not stop a start");
 });

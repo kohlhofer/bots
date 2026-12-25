@@ -51,7 +51,7 @@ export const opened = new Set<string>();
 /** Clamped texts shown in full, by message id. */
 export const expanded = new Set<string>();
 
-export type Always = { on: boolean; free: string[]; never: Record<string, string> };
+export type Always = { on: boolean; free: string[]; never: Record<string, string>; /** Opened by the offer under the card, which fills it in. */ offered?: boolean };
 
 /** The page's own lines and choices. */
 export const ui = {

@@ -107,13 +107,13 @@ export function route(work: string, req: PluginRequest): PluginReply {
 
 const plugin: Plugin = {
 	name: "tasks",
-	api: 16,
-	description: "Tasks and the Board: personas hand each other work, the owner sorts it onto boards, one per project.",
+	api: 19,
+	description: "Tasks and the Board: bots hand each other work, the owner sorts it onto boards, one per project.",
 	kinds: ["task", "task-review"],
 	headers: [taskHeader],
 	config: {
 		key: "tasks_daily",
-		settings: [{ label: "Tasks a day", kind: "int", min: 0, default: DAILY, help: "Tasks one persona may make in a day. Yours do not count." }],
+		settings: [{ label: "Tasks a day", kind: "int", min: 0, default: DAILY, help: "Tasks one bot may make in a day. Yours do not count." }],
 		parse(raw, { file }) {
 			if (!Number.isInteger(raw) || (raw as number) < 0) throw new Error(`parsing ${file}: tasks_daily must be a whole number, 0 or more`);
 			return raw;
@@ -145,7 +145,7 @@ const plugin: Plugin = {
 		return {
 			sweep: ({ isRunning }) => b.pass(isRunning),
 			current: (m) => !b.stale(m),
-			runEnded: ({ messages, status }) => b.runEnded(messages, status),
+			runEnded: ({ messages, status, failure }) => b.runEnded(messages, status, failure),
 			retries: (messages) => (holdsTask(messages) ? "this run was working on a task; try the task again on the Board" : undefined),
 			frame: (m) => taskFrame(m, e.owner),
 			badge: (page) => (page === "board" ? b.readAll().filter(needsOwner(e.owner.id)).length : 0),
@@ -162,7 +162,14 @@ const plugin: Plugin = {
 	},
 	start: (e) => {
 		const host = (): ViewHost => ({ tasks: () => houseOf(e.work).board.readAll(), owner: houseOf(e.work).env.owner.id, name: (id) => e.name(id) });
-		return { route: (req) => route(e.work, req), views: { home: () => homeView(host()), chat: (req) => chatView(host(), req) } };
+		return { route: (req) => route(e.work, req), views: { home: () => homeView(host()), chat: (req) => chatView(host(), req) },
+			// Home's Answer to a blocked task: the Board's own answer, through the same checks (board.ts).
+			actions: {
+				answer: (req) => {
+					const o = houseOf(e.work).board.answer(String(req.args.id ?? ""), req.text);
+					return o.ok ? { ok: true, notice: `Answered. ${e.name(o.task.assignee)} goes on with it.` } : { ok: false, error: o.error };
+				},
+			} };
 	},
 	ui: "ui",
 	pages: [

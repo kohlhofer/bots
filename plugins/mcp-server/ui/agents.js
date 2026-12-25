@@ -77,7 +77,7 @@ export default function Agents() {
       h("button", { className: "btn primary", disabled: busy, onClick: add }, busy ? "Letting in…" : "Let in")),
     addError ? h("div", { className: "error-line", role: "alert" }, addError) : null);
 
-  const listView = clients => (!clients.length
+  const listView = (clients, can) => (!clients.length
     ? h("div", { className: "empty" }, "No agent is let in yet.")
     : h("ul", { className: "ag-list" }, clients.map(c =>
       h("li", { key: c.id, className: "ag-row" },
@@ -87,7 +87,7 @@ export default function Agents() {
             "Let in ", h(Time, { at: c.created }),
             c.last_used ? [" · last seen ", h(Time, { key: "t", at: c.last_used })] : " · not used yet",
             ` · ${plural(c.requests, "request")}`)),
-        h("button", { className: "btn danger", onClick: () => revoke(c) }, "Revoke")))));
+        can ? h("button", { className: "btn danger", onClick: () => revoke(c) }, "Revoke") : null))));
 
   let body;
   if (read.error) body = h("div", { className: "error-line" }, read.error);
@@ -96,8 +96,10 @@ export default function Agents() {
     h("p", { key: "intro", className: "ag-intro" },
       "Another agent, such as Claude Code, can ask your bots for things and read their answers over MCP. What it asks is its request, not yours: the bots say so, and a step that needs your OK waits on Approvals as it does for any request that is not yours."),
     made ? h("div", { key: "made" }, madeView()) : null,
-    h("div", { key: "list" }, listView(read.data.clients)),
-    h("div", { key: "add" }, addView()),
+    h("div", { key: "list" }, listView(read.data.clients, read.data.can !== false)),
+    h("div", { key: "add" }, read.data.can === false
+      ? h("p", { className: "muted" }, "Agents are let in and revoked on the computer bots runs on, or from your own devices through Tailscale Serve: http://127.0.0.1:" + read.data.port + "/#/settings")
+      : addView()),
   ];
   return h("div", { className: "ag-page" }, body);
 }

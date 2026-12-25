@@ -14,6 +14,8 @@
 //   node src/cli.ts browser setup        check the container tool, pull the browser's image, run a smoke test
 //   node src/cli.ts version | update [--check] [--to <tag>] | open | service install|uninstall|status
 //                                         what runs, a new release, a signed-in browser, the login agent (src/update-cli.ts, src/service.ts)
+//   node src/cli.ts uninstall [--yes] [--delete-house]   what the installer put on this computer, listed, confirmed and removed (src/uninstall.ts)
+//   node src/cli.ts backup [file] | restore <file> <new folder>   the house in one .tar.gz without keys, and a house from one (src/backup.ts)
 //   node src/cli.ts skill import <persona> <path> [--name x] [--summary y] [--replace]
 //                                         an agentskills.io SKILL.md, local and text only, as a persona's skill
 //   node src/cli.ts fixture [--dir d] [--port n] [--model-url u [--model-id i] | --no-model] [--keep] [--json]
@@ -24,6 +26,7 @@ import "./pool-size.ts";
 import fs from "node:fs";
 import path from "node:path";
 import { ensureToken, loadConfig, tokenPath } from "./config.ts";
+import { backupCommand, restoreCommand } from "./backup.ts";
 import { browserCommand } from "./browser-cli.ts";
 import { CMD } from "./cmd-name.ts";
 import { configCommand } from "./config-cli.ts";
@@ -33,10 +36,12 @@ import { initCommand } from "./init.ts";
 import { House, PERSONA, TOKEN, ulid } from "./house.ts";
 import { modelCommand } from "./model-cli.ts";
 import { pluginCommand } from "./plugin-cli.ts";
+import { checkListener } from "./prove.ts";
 import { migrateReflect } from "./reflect.ts";
 import { skillCommand } from "./skill-import.ts";
 import { personaCommand } from "./persona-share.ts";
-import { realServiceEnv, serviceCommand } from "./service.ts";
+import { realServiceEnv, serviceCommand, serviceShellEnv } from "./service.ts";
+import { uninstallCommand } from "./uninstall.ts";
 import { onCrash, startUp, type Started } from "./up.ts";
 import { openCommand, updateCommand, versionCommand } from "./update-cli.ts";
 
@@ -62,6 +67,9 @@ Running
   up                          run bots in this terminal
   update [--check] [--to <tag>]                 take the newest release
   version                     what is installed
+  backup [file]               the whole house in one file, also while bots runs; keys are not in it
+  restore <file> <folder>     a house from a backup, in a new folder
+  uninstall [--delete-house]  take bots off this computer; your house stays unless you say so
 
 Sharing
   persona export <persona> [folder|file.zip]    persona import <folder|file.zip|GitHub address>
@@ -76,10 +84,13 @@ const [cmd, ...args] = process.argv.slice(2);
 async function api(method: string, route: string, body?: unknown): Promise<unknown> {
 	const cfg = loadConfig(houseDir);
 	const token = ensureToken(tokenPath());
-	const host = `127.0.0.1:${cfg.port}`;
-	const res = await fetch(`http://${host}${route}`, {
+	// The status is open to anyone on this computer; everything else carries the token, and only to a listener that has it already.
+	const open = method === "GET" && route === "/api/status";
+	if (!open) await checkListener(token, cfg.port);
+	const res = await fetch(`http://127.0.0.1:${cfg.port}${route}`, {
 		method,
-		headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },
+		redirect: "error",
+		headers: { ...(open ? {} : { authorization: `Bearer ${token}` }), "content-type": "application/json" },
 		body: body === undefined ? undefined : JSON.stringify(body),
 	});
 	const out = await res.json();
@@ -88,12 +99,18 @@ async function api(method: string, route: string, body?: unknown): Promise<unkno
 }
 
 /** The port the house's bots listens on, or the default when bots.yaml cannot be read. */
-function portOf(): number {
+function portOf(house = houseDir, env = process.env): number {
 	try {
-		return loadConfig(houseDir).port;
+		return loadConfig(house, env).port;
 	} catch {
-		return Number(process.env.BOTS_PORT) || 7766;
+		return Number(env.BOTS_PORT) || 7766;
 	}
+}
+
+/** What `service` and `uninstall` work on: the house and port of the login agent that is there, unless this shell names others. */
+function serviceEnv() {
+	const env = serviceShellEnv();
+	return realServiceEnv(portOf(env.BOTS_HOUSE ?? houseDir, env), env);
 }
 
 async function up(): Promise<void> {
@@ -183,7 +200,16 @@ switch (cmd) {
 		process.exitCode = await openCommand({ api, out: (l) => console.log(l), err: (l) => console.error(l), port: portOf() });
 		break;
 	case "service":
-		process.exitCode = await serviceCommand(args, realServiceEnv(portOf()));
+		process.exitCode = await serviceCommand(args, serviceEnv());
+		break;
+	case "uninstall":
+		process.exitCode = await uninstallCommand(args, serviceEnv());
+		break;
+	case "backup":
+		process.exitCode = await backupCommand(houseDir, args, { out: (l) => console.log(l), err: (l) => console.error(l) });
+		break;
+	case "restore":
+		process.exitCode = await restoreCommand(args, { out: (l) => console.log(l), err: (l) => console.error(l) });
 		break;
 	case "model":
 		process.exitCode = await modelCommand(houseDir, args, { api, out: (l) => console.log(l), err: (l) => console.error(l) });

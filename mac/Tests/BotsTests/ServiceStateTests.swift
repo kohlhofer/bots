@@ -35,13 +35,15 @@ import Testing
 @Test func theMenuSaysWhatTheAgentIsDoing() throws {
 	let ok = try JSONDecoder().decode(Status.self, from: Data("{\"model\":\"ok\"}".utf8))
 	let checking = try JSONDecoder().decode(Status.self, from: Data("{\"model\":\"checking\"}".utf8))
-	#expect(Service.stateLine(installed: false, agentInstalled: false, loaded: nil, status: nil) == "bots is not installed yet")
-	#expect(Service.stateLine(installed: true, agentInstalled: true, loaded: true, status: ok) == "bots is running")
-	#expect(Service.stateLine(installed: true, agentInstalled: true, loaded: true, status: checking) == "bots runs, but its model is not ready")
-	#expect(Service.stateLine(installed: true, agentInstalled: true, loaded: true, status: nil) == "bots is starting, or not answering")
-	#expect(Service.stateLine(installed: true, agentInstalled: true, loaded: false, status: nil) == "bots is stopped")
-	#expect(Service.stateLine(installed: true, agentInstalled: true, loaded: false, status: ok) == "bots runs, but not from its login agent")
-	#expect(Service.stateLine(installed: true, agentInstalled: false, loaded: false, status: nil) == "bots is not answering")
+	#expect(Service.stateLine(install: .none, agentInstalled: false, loaded: nil, status: nil) == "bots is not installed yet")
+	#expect(Service.stateLine(install: .broken("x"), agentInstalled: false, loaded: nil, status: nil) == "bots is not completely installed")
+	#expect(Service.stateLine(install: .broken("x"), agentInstalled: true, loaded: true, status: ok) == "bots is running")
+	#expect(Service.stateLine(install: .whole, agentInstalled: true, loaded: true, status: ok) == "bots is running")
+	#expect(Service.stateLine(install: .whole, agentInstalled: true, loaded: true, status: checking) == "bots runs, but its model is not ready")
+	#expect(Service.stateLine(install: .whole, agentInstalled: true, loaded: true, status: nil) == "bots is starting, or not answering")
+	#expect(Service.stateLine(install: .whole, agentInstalled: true, loaded: false, status: nil) == "bots is stopped")
+	#expect(Service.stateLine(install: .whole, agentInstalled: true, loaded: false, status: ok) == "bots runs, but not from its login agent")
+	#expect(Service.stateLine(install: .whole, agentInstalled: false, loaded: false, status: nil) == "bots is not answering")
 }
 
 @Test func theAgentsLabelIsItsFileName() {
@@ -54,4 +56,12 @@ import Testing
 	// Read-only: launchctl print of a label nothing uses.
 	let place = Place(home: URL(fileURLWithPath: "/tmp/h"), env: ["BOTS_SERVICE_LABEL": "local.bots-test-\(UUID().uuidString.prefix(8))"])
 	#expect(await Service.loaded(place) == false)
+}
+
+@Test func repairIsOfferedForAHalfInstallAndForOneWithNothingToRunIt() {
+	#expect(Service.offersRepair(install: .broken("x"), agentInstalled: true, answering: true))
+	#expect(Service.offersRepair(install: .whole, agentInstalled: false, answering: false))
+	#expect(!Service.offersRepair(install: .whole, agentInstalled: false, answering: true), "bots up in a terminal is a choice")
+	#expect(!Service.offersRepair(install: .whole, agentInstalled: true, answering: false), "Start is the way there")
+	#expect(!Service.offersRepair(install: .none, agentInstalled: false, answering: false), "Set up is")
 }

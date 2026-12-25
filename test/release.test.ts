@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { checkView, compareTags, copyOf, ensureNode, linkTag, PENDING_FILE, performUpdate, prepare, RELEASE_FILE, repoOf, settleUpdate, switchTo, takeRollback, updateView, type Fetch, type Run, type UpdateDeps } from "../src/release.ts";
+import { checkView, compareTags, copyOf, ensureNode, latestRelease, linkTag, PENDING_FILE, performUpdate, prepare, RELEASE_FILE, releaseKeys, repoOf, settleUpdate, switchTo, takeRollback, updateView, type Fetch, type Run, type UpdateDeps } from "../src/release.ts";
 import { cannotRead, claimFormat, DATA_FORMAT, DataFormatError, formatOf, formatPath, readFormat } from "../src/data-format.ts";
 
 const LAUNCH = path.join(import.meta.dirname, "..", "install", "launch.sh");
@@ -89,6 +89,14 @@ function tarball(t: { after(f: () => void): void }, files: Record<string, string
 	return fs.readFileSync(path.join(d, "r.tgz"));
 }
 
+/** A throwaway release key, and what a release signed with it serves. */
+const KEY = crypto.generateKeyPairSync("ec", { namedCurve: "P-256", publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
+function signed(tag: string, tgz: Buffer, opts: { key?: string; name?: string } = {}): Record<string, Buffer> {
+	const base = `https://github.com/someone/bots/releases/download/${tag}`;
+	const sums = Buffer.from(`${crypto.createHash("sha256").update(tgz).digest("hex")}  ${opts.name ?? `bots-${tag}.tar.gz`}\n`);
+	return { [`${base}/bots-${tag}.tar.gz`]: tgz, [`${base}/SHA256SUMS`]: sums, [`${base}/SHA256SUMS.sig`]: crypto.sign("sha256", sums, opts.key ?? KEY.privateKey) };
+}
+
 function deps(served: Record<string, Buffer | string | unknown>, ran: string[][] = []): UpdateDeps {
 	const fetcher: Fetch = async (url) => {
 		const v = served[url];
@@ -105,7 +113,7 @@ function deps(served: Record<string, Buffer | string | unknown>, ran: string[][]
 		const r = spawnSync(cmd, args, { cwd: opts.cwd, encoding: "utf8" });
 		return { code: r.status ?? 1, out: `${r.stdout}${r.stderr}` };
 	};
-	return { fetch: fetcher, run, log: () => {}, platform: "darwin-arm64", now: () => new Date(0) };
+	return { fetch: fetcher, run, log: () => {}, platform: "darwin-arm64", now: () => new Date(0), keys: [KEY.publicKey] };
 }
 
 test("an update prepares the release beside the running one, switches current and previous in one step, and leaves the launcher a pending file", async (t) => {
@@ -116,7 +124,7 @@ test("an update prepares the release beside the running one, switches current an
 	fs.symlinkSync("versions/v1.2.0", path.join(root, "current"));
 	const tgz = tarball(t, { "src/cli.ts": "", ".node-version": "24.1.0\n", "package.json": JSON.stringify({ version: "1.3.0" }), "install/launch.sh": "#!/bin/sh\n", "install/bots.sh": "#!/bin/sh\n" });
 	const ran: string[][] = [];
-	const d = deps({ "https://api.github.com/repos/someone/bots/releases/latest": { tag_name: "v1.3.0" }, "https://codeload.github.com/someone/bots/tar.gz/refs/tags/v1.3.0": tgz }, ran);
+	const d = deps({ "https://api.github.com/repos/someone/bots/releases/latest": { tag_name: "v1.3.0" }, ...signed("v1.3.0", tgz) }, ran);
 	const done = await performUpdate(copyOf(dir), d, { dir });
 	assert.deepEqual([done.from, done.to], ["v1.2.0", "v1.3.0"]);
 	assert.equal(linkTag(root, "current"), "v1.3.0");
@@ -150,7 +158,7 @@ test("Node is downloaded once and checked against nodejs.org's checksum; a misma
 	const tgz = fs.readFileSync(path.join(d, "n.tgz"));
 	const sum = crypto.createHash("sha256").update(tgz).digest("hex");
 	const base = "https://nodejs.org/dist/v24.2.0";
-	await assert.rejects(ensureNode(root, "24.2.0", deps({ [`${base}/SHASUMS256.txt`]: `${"0".repeat(64)}  ${name}.tar.gz\n`, [`${base}/${name}.tar.gz`]: tgz })), /does not match nodejs\.org's checksum/);
+	await assert.rejects(ensureNode(root, "24.2.0", deps({ [`${base}/SHASUMS256.txt`]: `${"0".repeat(64)}  ${name}.tar.gz\n`, [`${base}/${name}.tar.gz`]: tgz })), /does not match its checksum/);
 	assert.equal(fs.existsSync(path.join(root, "node", "24.2.0")), false);
 	const got = await ensureNode(root, "24.2.0", deps({ [`${base}/SHASUMS256.txt`]: `${sum}  ${name}.tar.gz\n`, [`${base}/${name}.tar.gz`]: tgz }));
 	assert.ok(fs.existsSync(path.join(got, "bin", "node")));
@@ -161,10 +169,61 @@ test("a download that fails leaves no folder behind and the version that runs in
 	const root = scratch(t);
 	const dir = version(root, "v1.2.0");
 	fs.symlinkSync("versions/v1.2.0", path.join(root, "current"));
-	await assert.rejects(prepare(root, "someone/bots", "v1.3.0", deps({})), /answered 404/);
+	await assert.rejects(prepare(root, "someone/bots", "v1.3.0", deps({})), /carries no signature/);
 	assert.deepEqual(fs.readdirSync(path.join(root, "versions")), ["v1.2.0"]);
 	assert.equal(linkTag(root, "current"), "v1.2.0");
 	assert.ok(fs.existsSync(dir));
+});
+
+test("a newer release with no signature, another key's, a changed file, another release's list or another version is refused, and the version that runs stays", async (t) => {
+	const root = scratch(t);
+	const dir = version(root, "v1.2.0");
+	fakeNode(root, "24.0.0", "exit 0");
+	fs.symlinkSync("versions/v1.2.0", path.join(root, "current"));
+	const tree = (v: string) => tarball(t, { "src/cli.ts": "", ".node-version": "24.0.0\n", "package.json": JSON.stringify({ version: v }) });
+	const tgz = tree("1.3.0");
+	const other = crypto.generateKeyPairSync("ec", { namedCurve: "P-256", publicKeyEncoding: { type: "spki", format: "pem" }, privateKeyEncoding: { type: "pkcs8", format: "pem" } });
+	const url = "https://github.com/someone/bots/releases/download/v1.3.0/bots-v1.3.0.tar.gz";
+	const latest = { "https://api.github.com/repos/someone/bots/releases/latest": { tag_name: "v1.3.0" } };
+	const cases: [Record<string, unknown>, RegExp][] = [
+		[{ [url]: tgz }, /v1\.3\.0 carries no signature, so it was not installed and nothing was changed/],
+		[signed("v1.3.0", tgz, { key: other.privateKey }), /not from a key this copy knows/],
+		[{ ...signed("v1.3.0", tgz), [url]: Buffer.concat([tgz, Buffer.from("x")]) }, /not the file that was signed/],
+		[signed("v1.3.0", tgz, { name: "bots-v1.2.9.tar.gz" }), /does not name bots-v1\.3\.0\.tar\.gz/],
+		[signed("v1.3.0", tree("1.2.9")), /says it is 1\.2\.9/],
+	];
+	for (const [served, why] of cases) await assert.rejects(performUpdate(copyOf(dir), deps({ ...latest, ...served }), { dir }), why);
+	assert.equal(linkTag(root, "current"), "v1.2.0");
+	assert.deepEqual(fs.readdirSync(path.join(root, "versions")), ["v1.2.0"]);
+	await assert.rejects(performUpdate(copyOf(dir), { ...deps({ ...latest, ...signed("v1.3.0", tgz) }), keys: [] }, { dir }), /carries no release key/);
+	assert.equal((await performUpdate(copyOf(dir), { ...deps({ ...latest, ...signed("v1.3.0", tgz) }), keys: [other.publicKey, KEY.publicKey] }, { dir })).to, "v1.3.0", "any one of the keys is enough");
+});
+
+test("the release keys are read from the installer, every PEM block of it", (t) => {
+	const root = scratch(t);
+	fs.mkdirSync(path.join(root, "install"));
+	fs.writeFileSync(path.join(root, "install", "install.sh"), `RELEASE_KEYS='\n${KEY.publicKey}${KEY.publicKey}'\n`);
+	assert.deepEqual(releaseKeys(root).map((k) => `${k}\n`), [KEY.publicKey, KEY.publicKey]);
+	assert.deepEqual(releaseKeys(path.join(root, "nowhere")), []);
+});
+
+test("a release's own .node-sha256 decides about Node, whatever nodejs.org's list says, and this repository's covers its .node-version", async (t) => {
+	const root = scratch(t);
+	const name = "node-v24.2.0-darwin-arm64";
+	const tgz = Buffer.from("not the pinned one");
+	const sum = crypto.createHash("sha256").update(tgz).digest("hex");
+	const base = "https://nodejs.org/dist/v24.2.0";
+	const d = deps({ [`${base}/SHASUMS256.txt`]: `${sum}  ${name}.tar.gz\n`, [`${base}/${name}.tar.gz`]: tgz });
+	await assert.rejects(ensureNode(root, "24.2.0", d, `${"0".repeat(64)}  ${name}.tar.gz\n`), /does not match its checksum/);
+	const repo = path.join(import.meta.dirname, "..");
+	const v = fs.readFileSync(path.join(repo, ".node-version"), "utf8").trim();
+	const lines = fs.readFileSync(path.join(repo, ".node-sha256"), "utf8").split("\n").filter((l) => l && !l.startsWith("#"));
+	assert.deepEqual(lines.map((l) => l.replace(/^[0-9a-f]{64} {2}/, "")).sort(), ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"].map((p) => `node-v${v}-${p}.tar.gz`));
+});
+
+test("no network and too many requests are sentences an owner can act on", async () => {
+	await assert.rejects(latestRelease("someone/bots", async () => { throw new TypeError("fetch failed"); }), /This computer could not reach api\.github\.com\. Check that it is online/);
+	await assert.rejects(latestRelease("someone/bots", async () => ({ ok: false, status: 403 }) as never), /takes no more requests from your network for now.*Wait an hour/);
 });
 
 test("switching prunes every release folder and Node that neither current nor previous uses", (t) => {

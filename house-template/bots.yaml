@@ -1,6 +1,6 @@
 # bots settings. Every key is optional; these are the defaults.
 # Who the house belongs to, as prompts and the page call them. The page greets you by this name. The owner's id is
-# `owner` and is not a setting. Without a name, personas say "the owner".
+# `owner` and is not a setting. Without a name, bots say "the owner".
 # owner:
 #   name: Sam
 bind: 127.0.0.1

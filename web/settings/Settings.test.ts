@@ -48,14 +48,14 @@ test("going to #/settings asks for GET /api/settings, and its tabs draw the mode
 		text += " " + s.text();
 	}
 	for (const words of [
-		"Your name and the limits every persona works within.", "The model every persona thinks with.", "/Users/sam/Bots",
+		"Your name and the limits every bot works within.", "The model every bot thinks with.", "/Users/sam/Bots",
 		"Model", "Ready", "qwen3-30b", "http://127.0.0.1:11434/v1", "Key file", "model_key", "Found. The key itself is never shown here.",
 		"131k tokens", "16k tokens", "Off", "Text only", "house", "A run stops at 82k tokens, and a session compacts past 66k.",
 		"Plugins", "so add only code you have read",
 		"moon", "Comes with bots", "1 tool", "An example: the moon's phase on a date.", "/repo/plugins/moon",
 		"Moon", "moon_phase", "says it only reads, workers may use it", "Works on this computer", "Used by", "Ops", "Helpers of", "News", "may use it",
 		"Not installed: moon_x, because a core tool has this name.",
-		"weather", "~/code/weather", "Not available here: Needs the forecast program, which is not installed here.", "Its author adds: Sends the city to a weather service", "Needs runs of at least 10m", "Not used yet", "A tool that is not used yet is turned on from a persona's Setup page.",
+		"weather", "~/code/weather", "Not available here: Needs the forecast program, which is not installed here.", "Its author adds: Sends the city to a weather service", "Needs runs of at least 10m", "Not used yet", "A tool that is not used yet is turned on from a bot's Setup page.",
 		"News names oc, which no plugin gives. It still runs, without that tool.",
 		"This computer", "bots version", "7f9adf2", "House folder", "Kept in your login Keychain.",
 	]) assert.ok(text.includes(words), `the page says: ${words}`);
@@ -79,7 +79,7 @@ test("a tool reads as a compact group, and the hint to turn on an unused tool sh
 	const s = await shell(t, data);
 	await s.open("plugins");
 	const text = s.text();
-	const hint = "A tool that is not used yet is turned on from a persona's Setup page.";
+	const hint = "A tool that is not used yet is turned on from a bot's Setup page.";
 	assert.equal(text.split(hint).length - 1, 1, "once for the plugin with two unused tools, not per tool and not for the plugin whose tools are all used");
 	assert.equal(text.split("Not used yet").length - 1, 2, "each unused tool says so in its own group");
 	const rows = findAll(s.root, (n) => n.attrs.class === "set-row" && pageText(n).includes("a_one"));
@@ -226,7 +226,7 @@ test("Review and Apps are Settings tabs drawn from their modules (moved from tes
 	s.on("GET", "/api/cast", () => ({ personas: [] }));
 	s.on("GET", /^\/api\/outcomes/, () => ({ weeks: [] }));
 	await s.page.go("#/settings/review");
-	assert.match(s.text(), /Nothing yet: a line is written for each persona/, "the Review view");
+	assert.match(s.text(), /Nothing yet: a line is written for each bot/, "the Review view");
 	s.S.connInfo = { store: "", invalid: {}, local: true, version: "v1", writable: true, file: "f" };
 	await s.page.go("#/settings/apps");
 	assert.match(s.text(), /The services the bots use with your credentials/, "the Apps view");

@@ -32,7 +32,7 @@ test("a schedule pass that throws does not stop the sweep from reading the inbox
 	const house = makeHouse({ ops: persona("Ops.") });
 	const { rt, logs } = await openRuntime(house);
 	const rtx = rt as Any;
-	rtx.schedulePass = () => {
+	rtx.schedules.pass = () => {
 		throw new Error("schedule broke");
 	};
 	let board = 0;

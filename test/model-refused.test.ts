@@ -5,7 +5,7 @@ import http from "node:http";
 import path from "node:path";
 import { test } from "node:test";
 import { loadConfig } from "../src/config.ts";
-import { refusalStatus } from "../src/runtime.ts";
+import { refusalStatus } from "../src/failure.ts";
 import { localDate } from "../src/records.ts";
 import { listen } from "../src/web.ts";
 import net from "node:net";
@@ -139,13 +139,13 @@ test("a 402 holds the model down for 30 minutes, then the next probe lifts it; a
 		t.rt.start();
 		await until(() => typeof t.rt.model === "string", 20_000, "the model down");
 		assert.equal(t.rt.model, "the model's server refused the account (402): add credit; the next run checks again in 30 minutes");
-		const ref = (t.rt as unknown as { health: { refused: { at: number; status: number } } }).health.refused;
+		const ref = (t.rt as unknown as { health: { refused: { until: number; code: number } } }).health.refused;
 		await t.rt.probeNow();
 		assert.equal(typeof t.rt.model, "string", "just after: still held");
-		ref.at -= 31 * 60_000;
+		ref.until -= 31 * 60_000;
 		await t.rt.probeNow();
 		assert.equal(t.rt.model, true, "31 minutes on: the next run is the re-check");
-		const again = { status: 401, key: "none", at: Date.now() - 99 * 60_000 };
+		const again = { code: 401, key: "none", why: KEY_REFUSED };
 		(t.rt as unknown as { health: { refused: unknown } }).health.refused = again;
 		await t.rt.probeNow();
 		assert.equal(typeof t.rt.model, "string", "a 401 is not released by time");
@@ -261,14 +261,14 @@ test("a 402 after a lifted 401 is a new outage with its own notice; the same ref
 		(t.rt as unknown as { health: { refused: unknown } }).health.refused = undefined;
 		await t.rt.probeNow();
 		assert.equal(t.rt.model, true);
-		(t.rt as unknown as { health: { refused: unknown } }).health.refused = { status: 402, key: undefined, at: Date.now() };
+		(t.rt as unknown as { health: { refused: unknown } }).health.refused = { code: 402, key: undefined, until: Date.now() + 30 * 60_000, why: "the model's server refused the account (402): add credit; the next run checks again in 30 minutes" };
 		await t.rt.probeNow();
 		assert.equal(down().length, 2, "the 402 is told");
 		assert.match(down()[1].body, /refused the account \(402\)/);
 		// The window ends and the same 402 returns: one outage, one notice.
 		(t.rt as unknown as { health: { refused: unknown } }).health.refused = undefined;
 		await t.rt.probeNow();
-		(t.rt as unknown as { health: { refused: unknown } }).health.refused = { status: 402, key: undefined, at: Date.now() };
+		(t.rt as unknown as { health: { refused: unknown } }).health.refused = { code: 402, key: undefined, until: Date.now() + 30 * 60_000, why: "the model's server refused the account (402): add credit; the next run checks again in 30 minutes" };
 		await t.rt.probeNow();
 		assert.equal(down().length, 2, "no second notice for the same refusal");
 	} finally {

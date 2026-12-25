@@ -1,4 +1,4 @@
-// The Approvals page: every card that waits on the owner, folded to one line until it is opened, and the standing grants. A card is where a
+// The cards that wait on the owner, each folded to one line until it is opened, and the standing grants (the page is Page.tsx). A card is where a
 // persona's action is allowed, so it shows exactly what is approved: every string as text, never as Markdown unless the old page did too,
 // and the hash of what was shown goes with the answer.
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
@@ -16,13 +16,13 @@ import { render } from "../ui/rerender.ts";
 import { Time } from "../ui/Time.tsx";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
-type Card = Record<string, any> & { id: string; kind?: string; persona: string; asked_at: string; hash?: string; run?: string };
+export type Card = Record<string, any> & { id: string; kind?: string; persona: string; asked_at: string; hash?: string; run?: string };
 type Origin = { via?: string; quote?: string; from?: string; inherited?: boolean; senders?: unknown; thread?: string };
 
 const small = { fontSize: 14 };
 
 /** Posts an answer for a card; a refusal of the post is said on the card (the server's own words). Returns the server's answer, or undefined when it failed. */
-async function post(a: Card, body: object, failed: string): Promise<any> {
+export async function answerCard(a: Card, body: object, failed: string): Promise<any> {
 	try {
 		return (await api("/api/approvals/" + encodeURIComponent(a.id), { method: "POST", body: JSON.stringify(body) })) ?? {};
 	} catch (err) {
@@ -166,7 +166,7 @@ export function ProposalCard({ a }: { a: Card }) {
 		// Cancel in the reason prompt (null) rejects nothing; OK with no text rejects without one.
 		const reason = decision === "reject" ? reasonFor(who(a.persona)) : "";
 		if (reason === null) return false;
-		const out = await post(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.persona) + "’s proposal for " + who(a.target) + ": ");
+		const out = await answerCard(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.persona) + "’s proposal for " + who(a.target) + ": ");
 		soon("approvals", "status", "personas");
 		return out !== undefined;
 	};
@@ -174,7 +174,7 @@ export function ProposalCard({ a }: { a: Card }) {
 	const senders: string[] = a.requested_by || [];
 	return (
 		<section className="prop">
-			<Title id={a.persona}>{a.import ? "You asked to import " + a.target : who(a.persona) + " wants to " + (a.new ? "create " + a.target : "change " + who(a.target) + "’s persona")}</Title>
+			<Title id={a.persona}>{a.import ? "You asked to import " + a.target : who(a.persona) + " wants to " + (a.new ? "create " + a.target : "change " + who(a.target) + "’s setup")}</Title>
 			<div className="facts">
 				<span>asked <Time at={a.asked_at} /></span>
 				<span>{senders.length ? "requested by " + senders.map(who).join(", ") : "no message asked for it"}</span>
@@ -297,7 +297,7 @@ const noteAlways: Record<string, boolean> = {};
 export function NoteCard({ a }: { a: Card }) {
 	const [always, setAlways] = useState(!!noteAlways[a.id]);
 	const answer = async (decision: "once" | "reject") => {
-		const out = await post(a, { decision, hash: decision === "once" ? a.hash : undefined, ...(decision === "once" && noteAlways[a.id] ? { always: true } : {}) }, "Could not answer " + who(a.persona) + "’s note: ");
+		const out = await answerCard(a, { decision, hash: decision === "once" ? a.hash : undefined, ...(decision === "once" && noteAlways[a.id] ? { always: true } : {}) }, "Could not answer " + who(a.persona) + "’s note: ");
 		soon("approvals", "status", "personas");
 		return out !== undefined;
 	};
@@ -342,7 +342,7 @@ const SAVE_WHAT: Record<string, (c: Card) => string> = {
 /** A change to a persona's own skill or schedule from a run that could not make it itself (src/held-saves.ts): exactly what changes. Keep makes it. */
 export function SaveCard({ a }: { a: Card }) {
 	const answer = async (decision: "once" | "reject") => {
-		const out = await post(a, { decision, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.persona) + "’s change: ");
+		const out = await answerCard(a, { decision, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.persona) + "’s change: ");
 		soon("approvals", "status", "personas");
 		return out !== undefined;
 	};
@@ -386,7 +386,7 @@ function McpCard({ a }: { a: Card }) {
 		const reason = decision === "reject" ? reasonFor(who(a.persona)) : "";
 		if (reason === null) return false;
 		const always = decision === "once" ? alwaysBody(a) : undefined;
-		const out = await post(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined, unknown: decision === "once" && a.unknown ? true : undefined, always }, "Could not answer " + who(a.persona) + "’s call: ");
+		const out = await answerCard(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined, unknown: decision === "once" && a.unknown ? true : undefined, always }, "Could not answer " + who(a.persona) + "’s call: ");
 		if (out !== undefined) delete ui.always[a.id];
 		soon("approvals", "status", "personas");
 		return out !== undefined;
@@ -437,7 +437,7 @@ export function BrowserCard({ a }: { a: Card }) {
 	const answer = async (decision: "once" | "reject") => {
 		const reason = decision === "reject" && a.state !== "allowed" ? reasonFor(name) : "";
 		if (reason === null) return false;
-		const out = await post(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined, sends: decision === "once" ? a.sends : undefined }, "Could not answer " + name + "’s form: ");
+		const out = await answerCard(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined, sends: decision === "once" ? a.sends : undefined }, "Could not answer " + name + "’s form: ");
 		if (out !== undefined) ui.note = out.message || "";
 		soon("approvals", "status", "personas");
 		return out !== undefined;
@@ -516,7 +516,7 @@ function AboutCard({ a }: { a: Card }) {
 	const answer = async (decision: "once" | "reject") => {
 		const reason = decision === "reject" ? reasonFor(who(a.persona)) : "";
 		if (reason === null) return false;
-		const out = await post(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.persona) + "’s line: ");
+		const out = await answerCard(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.persona) + "’s line: ");
 		soon("approvals", "status", "personas");
 		return out !== undefined;
 	};
@@ -525,7 +525,7 @@ function AboutCard({ a }: { a: Card }) {
 			<Title id={a.persona}>{who(a.persona) + " wants to add a line to "}<a href="#/settings/about">About you</a></Title>
 			<div className="facts"><span>asked <Time at={a.asked_at} /></span><span>{a.asked}</span></div>
 			{a.untrusted ? <div className="error-line">{a.untrusted}</div> : null}
-			<h3>The exact line every persona would see</h3>
+			<h3>The exact line every bot would see</h3>
 			<pre>{a.line}</pre>
 			<h3>Why</h3>
 			<p className="reason">{a.reason}</p>
@@ -544,7 +544,7 @@ function PortCard({ a }: { a: Card }) {
 	const answer = async (decision: "once" | "reject") => {
 		const reason = decision === "reject" ? reasonFor(who(a.from)) : "";
 		if (reason === null) return false;
-		const out = await post(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.from) + "’s card: ");
+		const out = await answerCard(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.from) + "’s card: ");
 		if (out && out.url) ui.note = "Port " + a.port + " of " + who(a.from) + "’s workspace is at " + out.url;
 		soon("approvals", "status", "personas");
 		return out !== undefined;
@@ -579,7 +579,7 @@ function AppCard({ a }: { a: Card }) {
 			}
 			ui.note = out.msg ? a.name + " is added. " + out.msg : a.name + " is added.";
 		}
-		const out = await post(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.from) + "’s card: ");
+		const out = await answerCard(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.from) + "’s card: ");
 		soon("approvals", "status", "connections");
 		return out !== undefined;
 	};
@@ -629,7 +629,7 @@ function SettingsCard({ a }: { a: Card }) {
 	const refuse = async () => {
 		const reason = reasonFor(who(a.from));
 		if (reason === null) return false;
-		const out = await post(a, { decision: "reject", message: reason || undefined }, "Could not answer " + who(a.from) + "’s card: ");
+		const out = await answerCard(a, { decision: "reject", message: reason || undefined }, "Could not answer " + who(a.from) + "’s card: ");
 		soon("approvals", "status");
 		return out !== undefined;
 	};
@@ -671,7 +671,7 @@ function GitCard({ a }: { a: Card }) {
 			}
 			ui.note = a.name + " is added and its token is stored.";
 		}
-		const out = await post(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.from) + "’s card: ");
+		const out = await answerCard(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.from) + "’s card: ");
 		soon("approvals", "status", "connections");
 		return out !== undefined;
 	};
@@ -726,7 +726,7 @@ function ScriptCard({ a }: { a: Card }) {
 		const reason = decision === "reject" && !a.stale ? reasonFor(who(a.persona)) : "";
 		if (reason === null) return false;
 		ui.note = "";
-		const out = await post(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.persona) + "’s script " + a.name + ": ");
+		const out = await answerCard(a, { decision, message: reason || undefined, hash: decision === "once" ? a.hash : undefined }, "Could not answer " + who(a.persona) + "’s script " + a.name + ": ");
 		// From the server's answer, not the page's: the card may have gone stale between the two.
 		if (out !== undefined) ui.note = decision === "once" ? "Installed scripts/" + a.name + (a.job ? " and added job " + a.job.id + "." : ".") + (out.note ? " " + out.note + "." : "") : out.stale ? "The card for " + a.name + " was out of date; " + who(a.persona) + " is told it went stale." : "Refused " + a.name + "; " + who(a.persona) + " is told.";
 		// Back to the top, where the outcome shows: the next card must not land, already scrolled to its end, under the pointer.
@@ -743,7 +743,7 @@ function ScriptCard({ a }: { a: Card }) {
 			<div className="facts"><span>asked <Time at={a.asked_at} /></span><span>{a.asked}</span>{o.thread ? <span className="mono">{o.thread}</span> : null}</div>
 			<div className="error-line">This runs as you, with no sandbox. It can read and change your files, including the token that approves these cards.</div>
 			{a.untrusted ? <div className="error-line">This run was untrusted: you did not start it. Read every line as if an attacker wrote it.</div>
-				: <p className="muted" style={small}>{a.continuous ? "You started this run, but its conversation carries earlier text it may have read from others. Read every line as if an attacker wrote it." : "You started this run, but it may have read text from the web, files or other personas. Read every line as if an attacker wrote it."}</p>}
+				: <p className="muted" style={small}>{a.continuous ? "You started this run, but its conversation carries earlier text it may have read from others. Read every line as if an attacker wrote it." : "You started this run, but it may have read text from the web, files or other bots. Read every line as if an attacker wrote it."}</p>}
 			{a.not_executable_now ? <p className="muted" style={small}>{"scripts/" + a.name + " is not executable now; approving makes it executable."}</p> : null}
 			{a.stale ? <div className="error-line">{"Out of date: " + a.stale + ". Dismiss it; " + who(a.persona) + " can propose again."}</div> : null}
 			{a.job ? (
@@ -783,7 +783,7 @@ function ScriptCard({ a }: { a: Card }) {
 /** A limit a persona hit: Continue a run that stopped, or a pause that ends by itself. */
 function LimitCard({ a }: { a: Card }) {
 	const answer = async (decision: "once" | "reject") => {
-		const out = await post(a, { decision }, "Could not answer for " + who(a.persona) + ": ");
+		const out = await answerCard(a, { decision }, "Could not answer for " + who(a.persona) + ": ");
 		soon("approvals", "status", "personas");
 		return out !== undefined;
 	};
@@ -809,7 +809,7 @@ function LimitCard({ a }: { a: Card }) {
 			<Title id={a.persona}>{who(a.persona) + " hit its run limit"}</Title>
 			<div className="facts"><span>asked <Time at={a.asked_at} /></span><span>{plural(a.runs, "run") + " in the last hour"}</span></div>
 			<p className="reason">{"Paused until " + clock(new Date(a.until)) + ", resumes by itself."}</p>
-			<p className="muted" style={small}>Messages from other personas wait in its inbox. Yours still start runs.</p>
+			<p className="muted" style={small}>Messages from other bots wait in its inbox. Yours still start runs.</p>
 			<div className="actions"><Btn className="btn primary" onPress={() => answer("once")}>Keep going</Btn></div>
 		</section>
 	);
@@ -831,7 +831,7 @@ export function approvalLine(a: Card): string {
 	if (a.kind === "browser") return (a.state === "waiting" ? "Waiting for you until " + a.wait_at + ": " + (a.click ? "a step on " : "a form on ") : a.click ? "Allow a step on " : "Send a form on ") + a.site;
 	if (a.kind === "script") return (a.stale ? "Out of date: " : "") + (a.job_only ? "Add a job for" : a.new ? "Install" : "Replace") + " script " + a.name;
 	if (a.kind === "limit") return a.limit === "continue" ? "Continue a run that stopped" : "Paused until " + clock(new Date(a.until));
-	return a.action === "delete" ? "Delete " + who(a.target) : a.import ? "Import " + a.target : a.new ? "Create " + a.target : "Change " + who(a.target) + "’s persona";
+	return a.action === "delete" ? "Delete " + who(a.target) : a.import ? "Import " + a.target : a.new ? "Create " + a.target : "Change " + who(a.target) + "’s setup";
 }
 
 function CardBody({ a }: { a: Card }) {
@@ -886,32 +886,5 @@ export function CardView({ a, inChat = false }: { a: Card; inChat?: boolean }) {
 			{ui.cardError[a.id] ? <div className="error-line" role="status">{ui.cardError[a.id]}</div> : null}
 			<button className="ask-more" aria-expanded={open} onClick={() => show(!open)}>{open ? "Hide details" : "Show details"}</button>
 		</article>
-	);
-}
-
-export function ApprovalsBar() {
-	const h = useHouse();
-	return (
-		<div className="bar">
-			<div className="row">
-				<div className="t">
-					<h1>Approvals</h1>
-					<div className="line"><span>{h.approvals.length ? "Personas propose changes and ask to run tools that act on real systems; nothing happens until you approve." : "Nothing waits on you."}</span></div>
-				</div>
-			</div>
-		</div>
-	);
-}
-
-export function ApprovalsMain() {
-	const h = useHouse();
-	useUi();
-	return (
-		<main>
-			{ui.flash ? <div className="error-line">{ui.flash}</div> : null}
-			{ui.note ? <p className="muted" style={small}>{ui.note}</p> : null}
-			{(h.approvals as Card[]).map((a) => <CardView key={a.id} a={a} />)}
-			<Grants />
-		</main>
 	);
 }

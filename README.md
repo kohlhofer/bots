@@ -1,35 +1,38 @@
 # bots
 
-bots runs a house of AI personas on your own computer. Each persona is a folder with a prompt, a memory and the tools you gave it. One reads your mail and says what matters, another keeps the garden on schedule. They wake for messages, schedules and tasks, and when a step needs your say they stop and show you a card.
+"I want someone to plan dinners for the week and keep the shopping list."
+
+You write that to `admin`, the bot that makes other bots. It answers with a card: a new bot called `cook`, what it is told to do, the tools it gets and that it wakes on Sundays at 17:00. You press Approve. From then on a plan and a shopping list wait for you every Sunday evening. Tell `cook` that nobody likes fennel, and it remembers.
+
+![Writing the request on Home, approving the card for cook, then asking cook for a week without fennel](docs/images/demo.gif)
+
+The app in this clip is real and the model is scripted, so yours will take longer and say it differently.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/home-dark.png">
-  <img alt="The Home page: a box to write to a persona, a new persona waiting for approval, and messages from two others" src="docs/images/home.png" width="800">
+  <img alt="The Home page: a box to write to your bots, a new bot waiting for approval, and the messages below it" src="docs/images/home.png" width="800">
 </picture>
 
-You talk to them on a web page, from the computer or your phone. Your files, their memories and every conversation stay on your computer, except what is sent to the model and to the services you connect. Almost everything past that core is a [plugin](#plugins), and you can write your own in one file.
+bots runs a house of such personas on your own computer. Each is a folder with a prompt, a memory and the tools you gave it. They wake for messages, schedules and tasks, and when a step needs your say they stop and show you a card.
+
+You talk to them on a web page, from the computer or your phone. Your files, their memories and every conversation stay on your computer, except what is sent to the model and to the services you connect. Read [What can go wrong](docs/what-can-go-wrong.md) before you give one your mail.
 
 ## Install
 
-There are three ways in, and all of them end with the same install. None needs an admin password, Homebrew or Node.
+On a Mac, download [Bots.dmg](https://github.com/kohlhofer/bots/releases/latest/download/Bots.dmg), drag Bots to Applications, open it and press Install bots. It needs no admin password, Homebrew or Node ([The Mac App](docs/mac-app.md)).
 
-### The Mac app
-
-Download `Bots.dmg` from the latest [release](https://github.com/kohlhofer/bots/releases/latest), drag Bots to Applications and open it. Approvals arrive as notifications ([The Mac App](docs/mac-app.md)).
-
-### One line in a terminal
-
-On a Mac or Linux:
+On Linux, or if you would rather use a terminal:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/kohlhofer/bots/main/install/install.sh | bash
 ```
 
-It makes your house in `~/Bots`, keeps bots running in the background and opens the page in your browser.
+Both make your house in `~/Bots`, keep bots running in the background and open the page. Each release is signed, and the installer checks it.
 
-### Ask your agent
+<details>
+<summary>Or have your agent do it</summary>
 
-Paste this into Claude Code, Codex or another agent that can run commands on your computer:
+Paste this into Claude Code, Codex or another agent that can run commands on your computer. You paste any key yourself, so it stays out of the chat ([Setup by an Agent](docs/agent-setup.md)).
 
 ```text
 Set up bots on this computer for me. Read
@@ -37,15 +40,15 @@ https://raw.githubusercontent.com/kohlhofer/bots/main/docs/agent-setup.md
 and follow it. Ask me which model to use first.
 ```
 
-The agent installs bots, sets the model, checks that it answers and opens the page. You paste any key yourself, so it stays out of the chat ([Setup by an Agent](docs/agent-setup.md)).
+</details>
 
 ## First Steps
 
 1. Choose how your bots think. Home asks first: your ChatGPT plan (Plus or Pro, no key), Claude with an Anthropic API key, a model on your own computer through LM Studio or Ollama, or a hosted one such as OpenRouter.
 2. Say hello to `example`.
-3. Tell `admin` what you want help with: "I want someone to plan dinners for the week and keep the shopping list." It proposes a persona, and nothing is made until you approve the card.
+3. Tell `admin` what you want help with. It proposes a persona, and nothing is made until you approve the card.
 
-[Getting Started](docs/getting-started.md) has each step in detail. Updates are one button in Settings, System.
+[Getting Started](docs/getting-started.md) has each step in detail. Updates are one button in Settings, System, `bots backup` copies the whole house into one file, and `bots uninstall` takes bots off again and leaves your house.
 
 ## Plugins
 
@@ -63,6 +66,7 @@ These come with bots. Each is one button in Settings, Plugins (`embeddings` asks
 | `tasks` | A board. Personas hand each other work and you see where it is ([Tasks](docs/tasks.md)) |
 | `composio` | Gmail, Notion, Linear, Slack and the rest of Composio's catalogue, signed in once and given to the personas that need them ([Composio](docs/composio.md)) |
 | `mcp-server` | Claude Code and other agents can ask your personas for things, each with its own token ([Agents](docs/agents.md)) |
+| `telegram` | Write to your personas from Telegram and read their answers there, with no Tailscale. Telegram can read those messages ([Telegram](docs/telegram.md)) |
 | `digest` | A weekly account of what each persona did, and a daily one if you want it ([Digest](docs/digest.md)) |
 | `embeddings` | Recall by meaning as well as by words ([Learning](docs/learning.md)) |
 | `herdr` | A persona that looks after your coding agents in Herdr ([Herdr](docs/herdr.md)) |
@@ -141,7 +145,7 @@ bots is young, has one maintainer and is written with Claude. It is for one pers
 
 ## Documentation
 
-[docs/README.md](docs/README.md) lists one file per area. Good ones to read next are [Architecture](docs/architecture.md), [Running](docs/running.md), [Troubleshooting](docs/troubleshooting.md) and [known issues](docs/known-issues.md). See also [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
+[docs/README.md](docs/README.md) lists one file per area, in three parts: using bots, extending it, and how it works inside. Good ones to read next are [Running](docs/running.md), [Troubleshooting](docs/troubleshooting.md) and [known issues](docs/known-issues.md). See also [CHANGELOG.md](CHANGELOG.md), [CONTRIBUTING.md](CONTRIBUTING.md) and [SECURITY.md](SECURITY.md).
 
 ## License
 

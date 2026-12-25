@@ -1,0 +1,16 @@
+.tg-page { max-width: 760px; }
+.tg-intro { line-height: 1.5; margin: 8px 0 14px; }
+.tg-note { line-height: 1.5; margin: 0 0 20px; padding: 12px 16px; border-radius: 12px; background: var(--bg); }
+.tg-part { margin: 0 0 24px; }
+.tg-steps { margin: 0 0 12px; padding-left: 20px; line-height: 1.6; }
+.tg-line { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 0 0 6px; }
+.tg-line .app-in { flex: 1 1 240px; width: auto; margin: 0; }
+.tg-code-box p { margin: 0 0 8px; }
+.tg-code-box .actions { flex-wrap: wrap; margin: 12px 0; }
+.tg-code { font: 600 26px var(--mono); letter-spacing: 2px; user-select: all; }
+.tg-row { display: flex; align-items: center; gap: 16px; padding: 14px 0; border-bottom: 1px solid var(--rule); }
+.tg-what { flex: 1; min-width: 0; }
+.tg-name { font-weight: 600; overflow-wrap: anywhere; }
+.tg-row .btn, .tg-row .picker { flex: none; }
+.tg-end { margin-top: 20px; flex-wrap: wrap; }
+@media (max-width: 480px) { .tg-row .picker { max-width: 45%; } .tg-row .picker select { max-width: 100%; } }

@@ -4,7 +4,7 @@
 // plugin's `changed` event. The boards' tabs, Boards and New task sit in the page's bar. The chosen board is kept in this browser; a task
 // opened by its link shows its own board. The page's address is #/board, and #/board/<task id> opens a task in a side panel over it; New
 // task and Boards open side panels of their own. A card dragged onto a lane does what the task's panel would there, and nothing else.
-import { Avatar, confirm, h, Icon, Markdown, Page, Panel, plural, Time, useApi, useCall, useHouse, usePage, useRef, useState, who } from "/ui/app/sdk-v1.js";
+import { Avatar, confirm, h, Icon, Markdown, Page, Panel, plural, Time, useApi, useCall, useEffect, useHouse, usePage, useRef, useState, who } from "/ui/app/sdk-v1.js";
 
 export const sdk = 1;
 // The page wants the whole width of the column: the columns scroll sideways.
@@ -319,6 +319,16 @@ export default function Board() {
   };
   const many = boards.length > 1;
   const loaded = read.ready;
+  // A phone shows one lane at a time: it opens on the first that needs the owner, once, and is where he leaves it after that.
+  const lanes = useRef(null);
+  const placed = useRef(false);
+  const first = BOARD.map(([state]) => state).find(state => mine.some(t => t.state === state && needsYou(owner.id, t)));
+  useEffect(() => {
+    if (placed.current || !loaded || !lanes.current) return;
+    placed.current = true;
+    const lane = onPhone() && first ? lanes.current.querySelector("[data-state=\"" + first + "\"]") : null;
+    if (lane) lanes.current.scrollLeft = lane.offsetLeft - lanes.current.offsetLeft;
+  }, [loaded, mine.length > 0]);
   return h(Page, {
     title: "Board",
     line: h("span", null, counts ? plural(counts, "task waits", "tasks wait") + " for you." : mine.length ? "Tasks by state, newest first." : "Nothing on the board."),
@@ -333,6 +343,6 @@ export default function Board() {
     errLine("drop"),
     !mine.length ? h("div", { className: "empty" }, loaded ? (many ? "Nothing on " + boardName(board) + " yet. Start one with New task." : "No tasks yet. Start one with New task.") : read.error ? null : "Loading…") : null,
     open && loaded && !linked ? h("div", { className: "empty" }, "No such task.") : null,
-    mine.length ? h("div", { className: "kb" }, BOARD.map(column)) : null,
+    mine.length ? h("div", { className: "kb", ref: lanes }, BOARD.map(column)) : null,
     linked ? panel(linked) : side === "new" ? newPanel() : side === "boards" ? boardsPanel() : null);
 }

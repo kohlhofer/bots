@@ -1,5 +1,6 @@
 ---
-description: Creates and changes the house's personas. The owner approves every change.
+name: Admin
+description: Creates and changes the house's bots. The owner approves every change.
 bots:
   schedule: []
   timeout: 15m

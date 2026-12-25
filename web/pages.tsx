@@ -6,7 +6,7 @@ import { BotsBar, BotsMain, HomeMain } from "./home/Home.tsx";
 import { RunBar, RunMain, RunsBar, RunsMain } from "./runs/Runs.tsx";
 import { SearchBar, SearchMain } from "./search/Search.tsx";
 import { FeedBar, FeedMain } from "./feed/Feed.tsx";
-import { ApprovalsBar, ApprovalsMain } from "./approvals/Approvals.tsx";
+import { ApprovalsBar, ApprovalsMain } from "./approvals/Page.tsx";
 import { SetupBar, SetupMain } from "./setup/Setup.tsx";
 import { SettingsBar, SettingsMain } from "./settings/Settings.tsx";
 

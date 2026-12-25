@@ -67,3 +67,24 @@ test("Devices: a browser that is not the owner's own device reads the list and m
 	assert.equal(s.button("Sign out everywhere"), undefined);
 	assert.ok(s.button("Sign out this browser"));
 });
+
+test("Devices: agents are listed with who let them in; removing a device names what goes with it and what stays, and an agent is removed alone", async () => {
+	let agents = [{ plugin: "mcp-server", id: "A1", name: "Claude Code", kind: "agent", added: "2026-12-02T10:00:00.000Z", last_used: null, by: PHONE.id, stays: false }, { plugin: "companion", id: "C1", name: "Desk", kind: "companion", added: "2026-12-03T10:00:00.000Z", last_used: "2026-12-20T10:00:00.000Z", stays: true }];
+	const s = await shell(() => view({ devices: [PHONE, { ...PHONE, id: "bbbbbbbbbbbb", name: "Tablet", by: PHONE.id }], access: agents }));
+	assert.match(s.text(), /Claude Code\s*Agent\. Let in .*2026 from My phone, not used yet\./);
+	assert.match(s.text(), /Desk\s*Companion\. Let in .*2026, last used .*2026\./);
+	assert.match(s.text(), /Tablet\s*Let in .*2026 from My phone/);
+	fire(s.button("Remove"), "click");
+	await s.settle();
+	assert.match(s.text(), /Claude Code, which it let in, is shut out too\. It also let in Tablet, which stays: remove what you do not know\./);
+	fire(s.button("Cancel"), "click");
+	await s.settle();
+	const removes = findAll(s.root, (n) => n.tag === "button" && pageText(n).trim() === "Remove");
+	fire(removes[2], "click");
+	await s.settle();
+	s.page.on("POST", "/api/devices/access/mcp-server/A1/revoke", () => { agents = agents.slice(1); return { json: { removed: true } }; });
+	fire(s.button("Remove Claude Code"), "click");
+	await s.settle();
+	assert.equal(s.posts().length, 1);
+	assert.doesNotMatch(s.text(), /Claude Code/);
+});

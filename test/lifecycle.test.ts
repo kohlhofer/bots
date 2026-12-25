@@ -250,7 +250,7 @@ test("a run that ignores its abort is given up on after the grace: failed record
 				return fauxAssistantMessage([fauxText("ok")]);
 			},
 		],
-		{ watchdogMs: 50, now: () => Date.now() + skew, abortGraceMs: 120_000 },
+		{ watchdogMs: 50, now: () => Date.now() + skew, abortGraceMs: 120_000, sleepGapMs: Infinity },
 	);
 	rt.start();
 	await until(d.started, 5000, "the model to be asked");

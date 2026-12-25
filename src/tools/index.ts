@@ -9,7 +9,7 @@ import type { ConvInfo } from "../docs.ts";
 import { ConvDoc, RunDoc, type RunState } from "../docs.ts";
 import { keepResult } from "../kept-results.ts";
 import { readDetails, requestCard } from "../approval.ts";
-import { GRANT_PER_HOUR, matchGrant, readGrants, recordRan, recordUse, useGrant, type Call, type Grant } from "../grants.ts";
+import { GRANT_PER_HOUR, matchGrant, nearGrant, newNames, readGrants, recordRan, recordUse, useGrant, type Call, type Grant } from "../grants.ts";
 import { recordDecision, type DecisionInput } from "../decisions.ts";
 import { CALL_CHECKS_PER_RUN, checkCall } from "../call-check.ts";
 import { roomAt, SAVE_TOOLS, stopFor, type Budget } from "../budget.ts";
@@ -42,7 +42,8 @@ import { showTool } from "./show.ts";
 import { aboutTool } from "./about.ts";
 import { aboutSection, readAbout } from "../about.ts";
 import { docsTool } from "./manual.ts";
-import { BROWSED_REFUSAL } from "./save-rule.ts";
+import { BROWSED_REFUSAL, saveBlock } from "./save-rule.ts";
+import { escapeControls } from "../text.ts";
 
 // Test hook for the crash tests, off unless set: BOTS_TEST_TOOL_DELAY=bots_remember=30 holds that tool 30 s before it runs.
 const delays: Record<string, number> = Object.fromEntries(
@@ -321,6 +322,8 @@ export function botsExtension(env: AdminEnv) {
 					if (conn && "refused" in conn) return { block: conn.refused };
 					// A session upkeep turn keeps the conversation's tools (so the prompt head stays) and may only save.
 					const run = (await api.snapshot(RunDoc, api.conversationId, context))?.current;
+					// bots gave up on this run (it did not end after its abort) and its record says it failed: nothing it still tries may happen.
+					if (run && (run.reported || env.isOver?.(run.runId))) return { block: "This run is over: bots gave up on it. No tool runs in it any more." };
 					if (run && !run.reported && run.triggers.includes("upkeep") && !UPKEEP_TOOLS.includes(call.name))
 						return { block: `Not now: this turn is for saving to memory. Only ${UPKEEP_TOOLS.join(", ")} work in it.` };
 					// A weekly review keeps the tools too, and may only work on memory and skills.
@@ -337,9 +340,9 @@ export function botsExtension(env: AdminEnv) {
 						if (run?.browsed === true && SAVED.includes(call.name) && call.name !== "bots_remember")
 							return { block: BROWSED_REFUSAL };
 						// What a run read from outside (a connection, the browser, a plugin tool that brings in text) could later steer a tool that acts outside the house:
-						// a persona that holds one saves nothing in that run, as in a browsed one. Text saved by an earlier run, which was not marked, is not counted.
+						// a persona that holds one (a gated MCP tool, a connection write or a plugin write) saves nothing in that run, whoever started it. Text saved by an earlier run, which was not marked, is not counted.
 						// A skill or schedule change is held by its tool too (src/held-saves.ts), as a note is.
-						if (run?.tainted === true && SAVED.includes(call.name) && !HELD.includes(call.name) && persona.tools.some((t) => env.plugins?.catalog.get(t)?.effect === "write"))
+						if (run?.tainted === true && SAVED.includes(call.name) && !HELD.includes(call.name) && saveBlock(env, run, persona) === "tainted")
 							return { block: `Not saved: this run read text from outside, and ${persona.id} holds a tool that acts outside the house, so what it saved could later steer that tool. Finish the task without saving, and say what is worth keeping in your answer.` };
 						// A standing grant the owner made from a card (src/grants.ts) lets a gated call run without one, in any run but one that opened a web page.
 						// Past its hourly cap the call asks on a card again, with the reason told to the persona after the card's words.
@@ -382,9 +385,13 @@ export function botsExtension(env: AdminEnv) {
 								capped = " (Your standing permission was for the workflow as it was then; it has changed since, so this one asks.)";
 								decide({ kind: "grant-refused", source: "grant", op, grant: g.changed.id, reason: "the workflow changed since it was granted", args: c.args });
 							}
-							if (!g && c.via === "connection") {
-								const near = matchGrant(readGrants(env.house), c, true);
-								if (near) decide({ kind: "grant-refused", source: "grant", op, grant: near.id, reason: "the operation's definition changed since it was granted", args: c.args });
+							const near = g ? undefined : nearGrant(readGrants(env.house), c);
+							if (near) {
+								if (near.why === "names")
+									capped = near.grant.names
+										? ` (Your standing permission was for a call without ${newNames(near.grant, c.args).slice(0, 5).map((k) => escapeControls(k).slice(0, 60)).join(", ")}, so this one asks.)`
+										: " (Your standing permission does not say which arguments it was given for, so this one asks; approving it settles that.)";
+								decide({ kind: "grant-refused", source: "grant", op, grant: near.grant.id, reason: near.why === "names" ? "it has an argument the grant's card did not have" : "the operation's definition changed since it was granted", args: c.args });
 							}
 							// The words check (src/call-check.ts): only where the run would be free but for what it read through a connection.
 							if (!run || run.trusted !== true || !fresh || run.tainted !== true || !env.check || !env.modelReady?.()) return false;
@@ -435,7 +442,7 @@ export function botsExtension(env: AdminEnv) {
 									server: declared.plugin,
 									tool: call.name,
 									args: call.arguments as JsonObject,
-									plugin: { show: (a) => Promise.resolve(ask.show(a)) },
+									plugin: { show: async (a) => ask.show(a), ...(ask.target ? { target: async (a: JsonObject) => ask.target!(a) } : {}) },
 									why: whyAsk(run?.tainted === true),
 								}),
 							};

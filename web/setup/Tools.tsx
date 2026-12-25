@@ -110,7 +110,7 @@ function ToolSwitch({ id, r }: { id: string; r: Tool }) {
 	};
 
 	// A plugin's tool says where it comes from and what its plugin declares; Bots cannot check that, and the core enforces it.
-	const from = r.plugin ? "From the plugin " + r.plugin.name + " · " + (r.plugin.effect === "read" ? "says it only reads" : "acts outside the house") + (r.plugin.taints ? " · brings in outside text" : "") : null;
+	const from = r.plugin ? "From the plugin " + r.plugin.name + " · " + (r.plugin.effect === "read" ? "says it changes nothing outside the house" : "acts outside the house") + (r.plugin.taints ? " · brings in outside text" : "") : null;
 	const verb = r.on ? "Turn off " : "Turn on ";
 	const sentences: [string, boolean][] = [...r.warnings.map((w) => [w, false] as [string, boolean]), ...r.notes.map((w) => [w, true] as [string, boolean])];
 	return (
@@ -157,7 +157,7 @@ export function ToolsSection({ id, c }: { id: string; c: SetupData & { tools: No
 	const groups = joinWords(t.by_admin.map((g) => TOOL_GROUP[g.group]));
 	return (
 		<>
-			<Row k="Always on">Messages, memory, recall, its own schedules, skills and problem record, About you proposals, and files in its work folder<Sub>Every persona has these, and they cannot be turned off.</Sub></Row>
+			<Row k="Always on">Messages, memory, recall, its own schedules, skills and problem record, About you proposals, and files in its work folder<Sub>Every bot has these, and they cannot be turned off.</Sub></Row>
 			{t.rows.map((r) => <ToolSwitch key={r.tool} id={id} r={r} />)}
 			{t.by_admin.length ? (
 				<Row k={"Set by " + who("admin")}>
@@ -299,7 +299,7 @@ export function BrowserRow({ id, b, hasRunsOn }: { id: string; b: Probe; hasRuns
 			{b.state === "not_ready" ? <Sub>{b.why}</Sub> : null}
 			{/* The runs-on row has its own Start button; a persona with the browser and no shell gets it here. */}
 			{b.state === "not_ready" && b.startable && !hasRunsOn ? <StartButton id={id} /> : null}
-			{b.state === "ready" && b.check ? <Sub>{"Steps that could send or change something are checked by " + b.check.model + " (thinking " + b.check.level + "), the model every persona uses. It reads your words, the persona.md and the step as the browser read it: the control's label, the form's fields and where it goes, never the rest of the page. A form your words do not cover can be put to you on Approvals, with exactly what it sends."}</Sub> : null}
+			{b.state === "ready" && b.check ? <Sub>{"Steps that could send or change something are checked by " + b.check.model + " (thinking " + b.check.level + "), the model every bot uses. It reads your words, the persona.md and the step as the browser read it: the control's label, the form's fields and where it goes, never the rest of the page. A form your words do not cover can be put to you on Approvals, with exactly what it sends."}</Sub> : null}
 		</Row>
 	);
 }

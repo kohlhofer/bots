@@ -51,7 +51,7 @@ test("stop: a persona's run going ends stopped, with no card and no notice; a se
 	assert.ok(delivered(house, "slow").some((m) => m.meta.id === id));
 	assert.ok(logs.some((l) => l.includes(`EVENT stop ${run}`)));
 	assert.equal((await rt.stopRun(run)).status, 409, "stopped already");
-	assert.equal((rt as unknown as { aborted: Set<string> }).aborted.size, 0, "the abort is forgotten once the run is over");
+	assert.equal((rt as unknown as { life: { aborted: Set<string> } }).life.aborted.size, 0, "the abort is forgotten once the run is over");
 });
 
 test("stop: a worker can be stopped; its report says so and alex gets no notice", async () => {

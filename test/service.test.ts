@@ -4,7 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
-import { agentEnv, plist, programOf, serviceCommand, unit, type ServiceEnv } from "../src/service.ts";
+import { agentEnv, agentSettings, plist, programOf, serviceCommand, serviceShellEnv, unit, type ServiceEnv } from "../src/service.ts";
 import { detectSupervisor } from "../src/supervisor.ts";
 
 function env(t: { after(f: () => void): void }, { loaded: wasLoaded, busy, bootFails, ...o }: Partial<ServiceEnv> & { loaded?: boolean; busy?: boolean; bootFails?: boolean } = {}) {
@@ -30,6 +30,7 @@ function env(t: { after(f: () => void): void }, { loaded: wasLoaded, busy, bootF
 				loaded = true;
 			}
 			if (args[0] === "bootout") loaded = false;
+			if (args.includes("enable")) loaded = true;
 			return { code: 0, out: "" };
 		},
 		out: (l) => out.push(l),
@@ -192,4 +193,34 @@ test("start refuses while a bots from a terminal holds the port; on Linux stop a
 	assert.equal(await serviceCommand(["stop"], e), 0);
 	assert.equal(await serviceCommand(["start"], e), 0);
 	assert.deepEqual(ran.filter((r) => !r.includes("is-active")), [["systemctl", "--user", "stop", "local.bots"], ["systemctl", "--user", "start", "local.bots"]]);
+});
+
+test("install and start answer 1 when bots never answers, and say where the log is", async (t) => {
+	for (const [platform, log] of [["darwin", /~\/Library\/Logs\/bots\.log/], ["linux", /journalctl --user -u local\.bots/]] as const) {
+		const { e, err } = env(t, { platform, listening: async () => false });
+		assert.equal(await serviceCommand(["install"], e), 1);
+		assert.match(err.join("\n"), /has not answered on port 7801 within a minute/);
+		assert.match(err.join("\n"), log);
+	}
+});
+
+test("the settings an agent was installed with are read back from its own file, odd characters included, and this shell's win", (t) => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "bots-service-"));
+	t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+	const house = `/Users/a/my "own" <house> & $more`;
+	for (const platform of ["darwin", "linux"] as const) {
+		const file = platform === "darwin" ? path.join(home, "Library/LaunchAgents/local.bots.plist") : path.join(home, ".config/systemd/user/local.bots.service");
+		fs.mkdirSync(path.dirname(file), { recursive: true });
+		const written = agentEnv({ home, env: { BOTS_HOUSE: house, BOTS_PORT: "7911" }, platform });
+		fs.writeFileSync(file, platform === "darwin" ? plist("local.bots", ["/bin/sh"], written, "/l", "/c") : unit(["/bin/sh"], written, "/c"));
+		assert.deepEqual(agentSettings(home, platform, "local.bots"), { BOTS_HOUSE: house, BOTS_PORT: "7911" });
+		assert.equal(serviceShellEnv({ HOME: home }, platform).BOTS_HOUSE, house);
+		assert.equal(serviceShellEnv({ HOME: home, BOTS_HOUSE: "/other" }, platform).BOTS_HOUSE, "/other");
+	}
+	assert.deepEqual(agentSettings(home, "linux", "local.none"), {});
+});
+
+test("the unit names the log of its own label", () => {
+	assert.match(unit(["/bin/sh"], {}, "/x", "local.bots-two"), /`journalctl --user -u local\.bots-two`/);
+	assert.match(unit(["/bin/sh"], {}, "/x"), /`journalctl --user -u local\.bots`/);
 });

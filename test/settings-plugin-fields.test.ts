@@ -59,7 +59,7 @@ test("a value of the wrong kind, one the plugin's parse refuses, or a required f
 			[{ "dial.name": null }, /Name cannot be left out/],
 			[{ "dial.secret": "x" }, /not a setting this page changes/],
 			[{ tasks_daily: -1 }, /Tasks a day must be a whole number/],
-			[{ "dial.who": "nobody" }, /Who must be one of the house's personas/],
+			[{ "dial.who": "nobody" }, /Who must be one of the house's bots/],
 		];
 		for (const [set, why] of cases) {
 			const a = await change(r, set);

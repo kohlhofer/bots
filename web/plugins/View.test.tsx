@@ -1,6 +1,7 @@
 // A plugin's declarative page (web/plugins/View.tsx) over the real page: a sidebar page drawn from the view the plugin's service answers, a
 // Button that runs its action and reads the view again, the view read again on the plugin's own event, an error shown, and a Settings tab.
 import { act } from "react";
+import { fireEvent } from "@testing-library/react";
 import { describe, expect, test } from "vitest";
 import { settle, shellPage, words } from "../test/page.ts";
 
@@ -38,6 +39,28 @@ describe("a declarative page", () => {
 		expect(s.calls.find((c) => c.path === "/api/plugins/dv/actions/more")!.body).toEqual({ args: { by: 1 }, persona: null, path: [] });
 		expect(words(s.root.querySelector("main.plugin-page"))).toMatch(/Done 1/);
 		expect(words(s.root.querySelector("main.plugin-page [role=status]"))).toBe("Added one.");
+	});
+
+	test("a Reply sends the line the owner typed as text beside the action's arguments, keeps it when it is refused, and sends nothing empty", async () => {
+		const s = await desk();
+		s.on("GET", /views\/main/, () => ({ view: { c: "Card", children: [{ c: "Reply", label: "Answer", action: "answer", args: { id: "t1" }, placeholder: "Your answer" }] } }));
+		let ok = false;
+		s.on("POST", "/api/plugins/dv/actions/answer", () => (ok ? { ok: true } : { ok: false, error: "Not now." }));
+		await s.go("#/plugin/dv/main");
+		await settle(6);
+		const input = () => s.root.querySelector(".bk-reply input") as HTMLInputElement;
+		const send = async () => { await act(async () => { (s.root.querySelector(".bk-reply button") as HTMLButtonElement).click(); }); await settle(6); };
+		const sent = () => s.calls.filter((c) => c.path === "/api/plugins/dv/actions/answer");
+		await send();
+		expect(sent().length).toBe(0);
+		await act(async () => { fireEvent.change(input(), { target: { value: "the blue one" } }); });
+		await send();
+		expect(sent()[0].body).toEqual({ args: { id: "t1" }, persona: null, path: [], text: "the blue one" });
+		expect(input().value).toBe("the blue one");
+		expect(words(s.root.querySelector("main.plugin-page"))).toMatch(/Not now\./);
+		ok = true;
+		await send();
+		expect(input().value).toBe("");
 	});
 
 	test("the plugin's own event reads the view again; an error from the server is shown on the page", async () => {

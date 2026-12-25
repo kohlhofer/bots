@@ -203,6 +203,27 @@ test("a write tool that asks makes a card where it would be refused, and approvi
 	assert.equal(askerRuns().filter((a) => (a as { note: string }).note === "hello").length, 1, "once");
 });
 
+test("a card whose target is another thing at the approval, or could not be read at either end, goes stale and runs nothing", async () => {
+	const { readPendingCards, readCard } = await import("../src/approval.ts");
+	const at = (t: string | undefined) => void ((globalThis as { askerTarget?: string }).askerTarget = t);
+	for (const [made, answered, note] of [["list 1", "list 2", "moved"], ["list 1", "gone", "lost"], ["gone", "list 1", "unread"], ["gone", "gone", "never"]]) {
+		at(made);
+		const { house } = await run("  tools: [asker_tool]\n", [ASKER], [["asker_tool", { note }]], "other");
+		const [card] = readPendingCards(house);
+		const { rt } = await openRuntime(house, [], { plugins: await loadPlugins([ASKER], house.root) });
+		try {
+			at(answered);
+			const out = await rt.answerApproval(card.id, { decision: "once", hash: card.hash });
+			assert.equal(out.status, 409, `${note}: ${JSON.stringify(out.body)}`);
+			assert.equal(readCard(house, card.id)?.card.decision, "stale");
+			assert.ok(!askerRuns().some((a) => (a as { note: string }).note === note));
+		} finally {
+			at(undefined);
+			await rt.close();
+		}
+	}
+});
+
 test("a write tool that asks runs at once in the owner's own fresh run, and is not refused for a persona that keeps one conversation", async () => {
 	const fresh = await run("  session: fresh\n  tools: [asker_tool]\n", [ASKER], [["asker_tool", { note: "now" }]]);
 	assert.equal(fresh.results[0].text, "asker_tool says now", "execute runs, not ask.run");

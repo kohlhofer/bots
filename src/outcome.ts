@@ -3,6 +3,7 @@
 // (host and model failures are infra and are left out), and as Not right when the owner said so about the reply it wrote.
 // The verdict compares this week with the one before it, and needs enough runs in both.
 import path from "node:path";
+import { classify } from "./failure.ts";
 import { readFeedback, type FeedbackLine } from "./feedback.ts";
 import type { House } from "./house.ts";
 import { appendOnce, readMemoryChanges, readTailLines } from "./memory-log.ts";
@@ -10,7 +11,7 @@ import { localShort } from "./own-schedule.ts";
 import { liveRun, localDate, readAround, readDay, type RunRecord } from "./records.ts";
 import { repeatClusters, type Repeat } from "./learn.ts";
 import { probation, probationLines, type CountedRun, type ProbationRow, type SkillRead } from "./probation.ts";
-import { INFRA_OUTCOMES, MAX_SINCE_BYTES, OUTCOME_DAYS, REPEAT_DAYS, VERDICT_MIN_RUNS, WORSE_POINTS, WORSE_RUNS } from "./thresholds.ts";
+import { MAX_SINCE_BYTES, OUTCOME_DAYS, REPEAT_DAYS, VERDICT_MIN_RUNS, WORSE_POINTS, WORSE_RUNS } from "./thresholds.ts";
 import { readChanges, useFile, type SkillUse } from "./skills.ts";
 
 const DAY = 86_400_000;
@@ -72,8 +73,11 @@ export function ulidTime(id: string): number {
 /** A run of the persona that is a score: its own, not upkeep, a review, a worker or a build, and finished. */
 export const scored = (r: RunRecord, persona: string) => r.persona === persona && !r.worker && !r.build && !r.triggers.includes("upkeep") && !r.triggers.includes("reflect") && r.status !== "running";
 
-/** Infra: the host or the model failed (an interrupted run, or an outcome in INFRA_OUTCOMES), but a timeout is the persona's. */
-export const isInfra = (r: Pick<RunRecord, "status" | "outcome">): boolean => r.status === "interrupted" || (r.status !== "timeout" && r.outcome !== null && INFRA_OUTCOMES.includes(r.outcome));
+/** Not the persona's own: the host, the model or the conversation failed, or the owner stopped it (src/failure.ts). A timeout is the persona's. */
+export const isInfra = (r: Pick<RunRecord, "status" | "outcome">): boolean => {
+	const f = classify({ status: r.status, outcome: r.outcome });
+	return f ? f.class !== "persona" : r.status === "stopped" && r.outcome !== null;
+};
 export const isBad = (r: Pick<RunRecord, "status">) => r.status === "failed" || r.status === "timeout";
 
 /** The persona's records from `from` to `to` (epoch ms): one read of the local day directories those dates fall in, a day either side for linking. */

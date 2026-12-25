@@ -42,7 +42,7 @@ describe("the rail and the pane", () => {
 		expect(side.some(([h]) => h === "#/settings/connections")).toBe(false);
 	});
 
-	test("the rail always has Approvals, with a count only while something waits on you", async () => {
+	test("the rail always has Approvals, and what waits is counted on Home alone", async () => {
 		const s = await shellPage();
 		const approvals = () => links(q(s.root, ".side")).find((a) => a.getAttribute("href") === "#/approvals")!;
 		s.S.approvals = [];
@@ -52,9 +52,10 @@ describe("the rail and the pane", () => {
 		s.S.approvals = [{ kind: "browser", state: "done", id: "b1", persona: "ops" }];
 		await s.draw();
 		expect(approvals().textContent!.trim()).toBe("Approvals");
-		s.S.approvals = [{ kind: "script", id: "s1", persona: "ops" }];
+		s.S.approvals = [{ kind: "script", id: "s1", persona: "ops", name: "job.sh", jobs_using: [], mentioned_by: [], lines: 1, new: true, content: "echo hi\n", asked_at: "2026-11-21T10:00:00", origin: { from: "alex", hop: 0, quote: "q" } }];
 		await s.draw();
-		expect(approvals().textContent).toMatch(/Approvals\s*1/);
+		expect(approvals().textContent).toBe("Approvals");
+		expect(links(q(s.root, ".rail")).find((a) => a.getAttribute("aria-label") === "Home, 1 needs you")?.textContent).toMatch(/1\s*Home|Home\s*1/);
 		s.S.approvals = [];
 		s.at("#/approvals");
 		await s.draw();
@@ -73,6 +74,17 @@ describe("the rail and the pane", () => {
 	});
 });
 
+test("the first control of the page skips to the page itself, without changing the address", async () => {
+	const s = await shellPage();
+	s.at("#/bots");
+	await s.draw();
+	const skip = s.root.querySelector<HTMLElement>("button, a")!;
+	expect(skip.textContent).toBe("Skip to the page");
+	await act(async () => { skip.click(); });
+	expect(document.activeElement).toBe(s.root.querySelector("main"));
+	expect(location.hash).toBe("#/bots");
+});
+
 describe("the foot and the model banner", () => {
 	test("the foot and the banner say when no model is configured, is not ready or is unreachable, with one verb for the pause", async () => {
 		const s = await shellPage();
@@ -83,9 +95,9 @@ describe("the foot and the model banner", () => {
 			return { foot: q(s.root, ".foot")!.textContent!, line: q(s.root, ".health .line")?.textContent, why: q(s.root, ".health .why")?.textContent };
 		};
 		const none = await health({ model: "unreachable", model_configured: false, model_error: "no model configured: choose one in Settings, Model (or add a model block to bots.yaml), then restart bots" });
-		expect(none.foot).toContain("No model configured");
-		expect(none.line).toBe("No model configured · runs wait");
-		expect(none.why).toBe("Choose one in Settings, Model (or add a model block to bots.yaml), then restart bots");
+		expect(none.foot).toContain("No model yet");
+		expect(none.line).toBe("No model yet · runs wait");
+		expect(none.why).toBe("Choose the model your bots think with. Messages wait until then.");
 		expect((await health({ model: "unreachable", model_configured: true, model_error: "the model's server does not list the configured model: check model.id in bots.yaml, then restart bots" })).line).toBe("Model not ready · runs wait");
 		expect((await health({ model: "unreachable", model_configured: true, model_error: "no model key: ~/.config/bots/k is missing or empty" })).foot).toContain("Model not ready");
 		expect((await health({ model: "unreachable", model_configured: true, model_error: "the model's server refused the key (401)" })).foot).toContain("Model not ready");

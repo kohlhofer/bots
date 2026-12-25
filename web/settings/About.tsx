@@ -7,7 +7,7 @@ import { ui } from "../state/ui.ts";
 import { render } from "../ui/rerender.ts";
 
 /** The tab's line under the title. */
-export const ABOUT_LINE = "Durable facts about you that every persona should know: who you are, how you work, what you prefer. Personas can only add a line through your approval";
+export const ABOUT_LINE = "Durable facts about you that every bot should know: who you are, how you work, what you prefer. Bots can only add a line through your approval";
 
 type About = { text: string; max: number; hash: string };
 

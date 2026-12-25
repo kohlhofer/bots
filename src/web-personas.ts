@@ -28,7 +28,7 @@ import type { PageView } from "./plugin-web.ts";
 import { error, json, jsonOf, readJson, type PageTokens, type Res } from "./web-http.ts";
 
 /** What of the runtime these routes use. */
-export type PersonasHost = Pick<Runtime, "house" | "broker" | "browsers" | "bus" | "checker" | "currentSession" | "deletePersona" | "deleteRefusal" | "deleteSkill" | "gate" | "goals" | "housePaused" | "importPersona" | "log" | "markRead" | "mcp" | "mcpDeferred" | "memoryEditSetup" | "modelConfigured" | "modelIdOf" | "mutedView" | "now" | "own" | "ownerPausedSince" | "pausedUntil" | "personas" | "personaSettingsSetup" | "plugins" | "queue" | "requestUpkeep" | "restoreSkill" | "runsOnSetup" | "sessionsOf" | "sessionView" | "setGrant" | "setMemory" | "setPersonaSettings" | "setRunsOn" | "setTool" | "spend" | "spendCaps" | "toolsSetup" | "unreadAll" | "workspaceAction" | "workspaceSetup">;
+export type PersonasHost = Pick<Runtime, "house" | "broker" | "browsers" | "bus" | "checker" | "currentSession" | "deletePersona" | "deleteRefusal" | "deleteSkill" | "gate" | "goals" | "housePaused" | "importPersona" | "log" | "markRead" | "mcp" | "mcpDeferred" | "memoryEditSetup" | "missedSchedules" | "modelConfigured" | "modelIdOf" | "mutedView" | "now" | "own" | "ownerPausedSince" | "pausedUntil" | "personas" | "personaSettingsSetup" | "plugins" | "queue" | "requestUpkeep" | "restoreSkill" | "runsOnSetup" | "sessionsOf" | "sessionView" | "setGrant" | "setMemory" | "setPersonaSettings" | "setRunsOn" | "setTool" | "spend" | "spendCaps" | "toolsSetup" | "unreadAll" | "workspaceAction" | "workspaceSetup">;
 
 /** The largest body of POST /api/personas/import: a zip of MAX_ZIP in base64, with room. */
 const IMPORT_BODY_MAX = 4 * 1024 * 1024;
@@ -74,6 +74,8 @@ async function personasJson(rt: PersonasHost, pages: PageView[]) {
 			next_fire: s.next,
 			schedules: s.list,
 			schedule_errors: s.errors,
+			// Fires that passed while bots was off or the computer slept and were not made up for (src/schedule-state.ts), newest first.
+			missed_schedules: rt.missedSchedules(p.id),
 			runs_last_hour: rt.queue.runsInWindow(p.id, now),
 			paused: rt.pausedUntil(p.id),
 			// The owner's own pause of this persona (Pause on its page), apart from the rate's above and the house's below.
@@ -117,7 +119,7 @@ export function setupJson(rt: PersonasHost, p: Persona, mcpDeferred = false, too
 		// memory.archive.md: older notes moved out of memory.md when it was full or past their until date; read-only here.
 		memory_archive: escapeControls(readArchive(rt.house, p.id)),
 		// Whether its notes can be held for the owner (it holds a gated tool or a plugin tool that acts outside), and the owner's standing keep.
-		keep_notes: { applies: rt.gate.holdsGated(p) || p.tools.some((t) => rt.plugins.catalog.get(t)?.effect === "write"), on: keepsNotes(rt.house, p.id) },
+		keep_notes: { applies: rt.gate.holdsGated(p), on: keepsNotes(rt.house, p.id) },
 		mcp: p.mcp.map((entry) => {
 			const [server, tool] = entry.split("/");
 			// A glob shows what it matches now; the tools a server adds later are gated and asked about when called.

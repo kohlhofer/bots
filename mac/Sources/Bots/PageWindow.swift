@@ -15,7 +15,11 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 	/** The page asked for (#/approvals), kept until a signed-in page is put on it. */
 	private var wanted: String?
 	/** The explanation the window shows, so a retry that fails the same way does not reload it. */
-	private var shown: SignIn?
+	private var shown: Explained?
+	private struct Explained: Equatable { let why: SignIn; let start: Bool }
+	/** Whether bots is stopped and Start would start it (the menu's own rule), and what Start does; App sets both. */
+	var stopped: () -> Bool = { false }
+	var start: () -> Void = {}
 	private var saving: [ObjectIdentifier: URL] = [:]
 
 	init(client: Client) {
@@ -71,9 +75,15 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 	}
 
 	private func explain(_ why: SignIn) {
-		guard why != shown else { return }
-		shown = why
-		web?.loadHTMLString(Self.explanation(why, port: client.place.port), baseURL: nil)
+		let now = Explained(why: why, start: why == .notAnswering && stopped())
+		guard now != shown else { return }
+		shown = now
+		web?.loadHTMLString(Self.explanation(why, port: client.place.port, start: now.start), baseURL: nil)
+	}
+
+	/** The menu's poll found something out (bots was stopped or started): the explanation on show follows it. */
+	func refresh() {
+		if let shown, !signedIn { explain(shown.why) }
 	}
 
 	/** Puts a signed-in page on the hash asked for. Not while the window explains a failure: the target waits for the sign-in. */
@@ -128,6 +138,11 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 
 	func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
 		guard let url = action.request.url else { return decisionHandler(.cancel) }
+		// The Start button of the app's own explanation, never of a page bots or anyone else serves.
+		if url.scheme == "bots-app" {
+			if shown?.start == true, !signedIn, webView.url == nil || webView.url?.scheme == "about" { start() }
+			return decisionHandler(.cancel)
+		}
 		let ours = url.host == "127.0.0.1" && url.port == client.place.port
 		// A link with a download attribute: the page's own blob: and data: URLs too, which the default browser cannot open.
 		if action.shouldPerformDownload, ours || url.scheme == "blob" || url.scheme == "data" { return decisionHandler(.download) }
@@ -215,9 +230,15 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 	}
 
 	/** The page the window shows when it could not sign in: what went wrong, by kind. */
-	static func explanation(_ why: SignIn, port: Int) -> String {
+	static func explanation(_ why: SignIn, port: Int, start: Bool = false) -> String {
 		let (title, body): (String, String)
 		switch why {
+		case .notAnswering where start:
+			title = "bots is stopped"
+			body = "<p>Your personas do nothing until it runs again: schedules wait, and messages are kept.</p><p><a class=\"go\" href=\"bots-app:start\">Start bots</a></p>"
+		case .unproven:
+			title = "This window did not sign in"
+			body = "<p>Something answers on port \(port), but it could not show that it is your bots, so the app did not send it your token. If you just updated bots, Stop and then Start it in the menu.</p><p>Otherwise another program may have taken the port while bots was stopped: <code>lsof -nP -iTCP:\(port) -sTCP:LISTEN</code> in Terminal names it.</p>"
 		case .url, .notAnswering:
 			title = "bots is not answering"
 			body = "<p>Nothing answers on this Mac at port \(port) yet. This window signs in by itself once bots answers; if you just installed it or bots is restarting, that takes a few seconds.</p><p>Otherwise, in Terminal, <code>bots service status</code> says whether it runs, and its log is <code>~/Library/Logs/bots.log</code>.</p>"
@@ -238,7 +259,7 @@ final class PageWindow: NSObject, WKNavigationDelegate, WKUIDelegate, WKDownload
 			body = "<p>bots on port \(port) answered the sign-in with status \(status). This window tries again by itself; the log says more: <code>~/Library/Logs/bots.log</code>.</p>"
 		}
 		return """
-		<!doctype html><meta charset="utf-8"><style>body{font:15px -apple-system,sans-serif;margin:15vh auto;max-width:34em;padding:0 2em;color:#333}@media(prefers-color-scheme:dark){body{background:#1c1b1a;color:#ddd}}code{background:#8882;padding:1px 4px;border-radius:4px}</style>
+		<!doctype html><meta charset="utf-8"><style>body{font:15px -apple-system,sans-serif;margin:15vh auto;max-width:34em;padding:0 2em;color:#333}@media(prefers-color-scheme:dark){body{background:#1c1b1a;color:#ddd}}code{background:#8882;padding:1px 4px;border-radius:4px}.go{display:inline-block;background:#0a66d8;color:#fff;text-decoration:none;padding:8px 18px;border-radius:9px;font-weight:600}</style>
 		<h2>\(title)</h2>\(body)
 		"""
 	}

@@ -526,7 +526,7 @@ function DeleteDialog({ p, c, del, d, setD }: { p: SetupPersona; c: SetupData; d
 		["Its own schedules", (l.own_schedules || []).length ? (l.own_schedules || []).map((sc, i) => <span key={i} className="sub" style={{ color: "var(--fg)", fontSize: 15 }}>{sc.id + ", " + sc.what}</span>) : "None"],
 		["Your schedules", l.alex_schedules ? plural(l.alex_schedules, "schedule") + " in persona.md" : "None"],
 		["Unread messages", l.inbox_waiting ? plural(l.inbox_waiting, "message") + " waiting in its inbox" : "None"],
-		["Conversation", "Ends; a persona made later under this id starts a new one"],
+		["Conversation", "Ends; a bot made later under this id starts a new one"],
 	];
 	const go = async () => {
 		if (d.text !== id || d.busy) return;
@@ -601,7 +601,7 @@ export function SetupMain({ id, tab }: { id: string; tab: string }) {
 	useEscape(newSession || !!confirmSkill, 3, () => { setNewSession(false); setConfirmSkill(null); render(); });
 	useEscape(!!del && !del.busy, 1, () => { setDel(null); render(); });
 	const p = personaOf(id);
-	if (!p) return <main><p className="sub">There is no persona by that name.</p></main>;
+	if (!p) return <main><p className="sub">There is no bot by that name.</p></main>;
 	const c = setupOf(id);
 	const skills = skillsOf(id) || (c ? c.skills : []);
 	const count = (n: number) => (n ? <span className="count">{String(n)}</span> : null);

@@ -69,7 +69,7 @@ test("Your name: the field, the parser's sentence, and exactly {set: {owner.name
 	await s.press("Edit");
 	assert.ok(s.input("Your name"));
 	assert.match(s.text(), /1 to 40 letters, digits, spaces, dots, apostrophes or hyphens, starting with a letter\./);
-	assert.match(s.text(), /Without a name, personas call you Alex, as they did before this setting existed\./);
+	assert.match(s.text(), /Without a name, bots call you Alex, as they did before this setting existed\./);
 	await s.press("Save");
 	assert.equal(s.post("/api/settings/change").length, 0, "an empty name is not sent");
 	assert.match(s.text(), /Type a name, or press Use no name\./);
@@ -98,7 +98,7 @@ test("a new house's name copy says the owner, and a removal that loses a comment
 	let first = true;
 	s.page.on("POST", "/api/settings/change", (c) => { if (first && !c.body.confirm) { first = false; return { status: 409, json: { error: "x", needs_confirm: true, comments_lost: ["# who this is"] } }; } return { staged: true }; });
 	await s.press("Edit");
-	assert.match(s.text(), /Without a name, personas say "the owner"\./);
+	assert.match(s.text(), /Without a name, bots say "the owner"\./);
 	await s.press("Use no name");
 	assert.match(s.text(), /This removes a line that has a comment on it\./);
 	assert.match(s.text(), /# who this is/);
@@ -272,6 +272,23 @@ test("Model: with none yet the form says Add a model, and a bad context window o
 	assert.deepEqual(s.post("/api/settings/model")[0].body, { block: { base_url: "http://127.0.0.1:1234/v1", id: "m", key_file: null, thinking: "off", context_window: 131072, images: false, max_tokens: 20000 } });
 });
 
+test("Model: Thinking in chats sends nothing while it is the same, its level when chosen, and null to take it out", async (t) => {
+	const cases: [string | null, string, unknown][] = [[null, "", undefined], [null, "low", "low"], ["low", "", null]];
+	for (const [now, pick, want] of cases) {
+		const old = settings().edit.fields.model;
+		const model = { ...old, chat_thinking: now, explicit: now ? [...old.explicit, "chat_thinking"] : old.explicit };
+		const s = await shell(t, () => settings({ fields: { ...settings().edit.fields, model } }));
+		s.page.on("POST", "/api/settings/model", () => ({ staged: true }));
+		await s.tab("model");
+		fire(findAll(s.root, (n) => n.tag === "button" && pageText(n).trim() === "Edit")[0], "click");
+		await settle();
+		await fire(s.select("Thinking in chats"), "change", { target: { value: pick } });
+		await s.press("Save");
+		await settle();
+		assert.deepEqual((s.post("/api/settings/model").at(-1)!.body as { block: Record<string, unknown> }).block.chat_thinking, want);
+	}
+});
+
 const STAGED = { changes: ["Your name", "Runs at once"], at: "2026-11-22T10:00:00+01:00", stale: false, diff: { text: "@@ -1,2 +1,3 @@\n # the house\n-concurrency: 1\n+concurrency: 2\n+owner:\n", additions: 2, deletions: 1 } };
 const waiting = (over: Any = {}) => () => settings({ staged: STAGED, candidate: "c1", restart: { can: true, why_not: null, via: "launchd", supervised: true, min_uptime_s: 120 }, ...over });
 
@@ -341,7 +358,7 @@ test("after 90 seconds with no answer the page says where the log is, and keeps 
 		s.page.on("GET", "/api/settings", () => { throw new Error("fetch failed"); });
 		now += 91_000;
 		await s.timers.run();
-		assert.match(s.text(), /bots has not come back yet\. Its log is ~\/Library\/Logs\/bots\.log on a Mac, or journalctl --user -u bots on Linux\./);
+		assert.match(s.text(), /bots has not come back yet\. Its log is ~\/Library\/Logs\/bots\.log on a Mac, or journalctl --user -u local.bots on Linux\./);
 		assert.equal(s.timers.pending(), 1);
 	} finally {
 		Date.now = realNow;

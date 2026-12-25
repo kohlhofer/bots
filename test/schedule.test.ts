@@ -144,7 +144,7 @@ test("an own one-time schedule fires late at any age, once, and Alex is told it 
 	await rt.close();
 	const fire = delivered(house, "ops").find((m) => m.meta.schedule === "check-backup")!;
 	assert.equal(fire.meta.id, `sched-check-backup-202611010900`);
-	assert.equal(fire.meta.note, "late: the runtime was down");
+	assert.equal(fire.meta.note, "late: the computer was asleep or bots was off");
 	assert.match(fire.body, /Your note from 2026-10-3\d:\n\n> Check the backup/);
 	assert.match(prompt, /Your schedule check-backup fired/);
 	const told = delivered(house, "alex").filter((m) => /set itself a schedule/.test(m.body));

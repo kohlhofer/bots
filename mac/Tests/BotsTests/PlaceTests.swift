@@ -31,6 +31,7 @@ import Testing
 	#expect(dockMood(s("{\"model\":\"ok\",\"approvals\":0,\"running\":[]}")) == "quiet")
 	#expect(dockMood(s("{\"model\":\"ok\",\"approvals\":0,\"running\":[{\"persona\":\"ops\"}]}")) == "busy")
 	#expect(dockMood(s("{\"model\":\"ok\",\"approvals\":2,\"running\":[{\"persona\":\"ops\"}]}")) == "needs", "a card waiting wins over a run")
+	#expect(dockMood(s("{\"model\":\"ok\",\"approvals\":0,\"needs_you\":1,\"running\":[]}")) == "needs", "a question or a task counts as a card does")
 }
 
 @Test func onlyARiseInApprovalsNotifies() throws {
@@ -64,4 +65,45 @@ import Testing
 	#expect(PageWindow.interrupted(NSError(domain: "WebKitErrorDomain", code: 102)))
 	#expect(!PageWindow.interrupted(NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost)))
 	#expect(!PageWindow.interrupted(NSError(domain: NSURLErrorDomain, code: NSURLErrorNetworkConnectionLost)))
+}
+
+@Test func aHalfFinishedInstallIsToldFromAWholeOneAndFromNone() throws {
+	let fm = FileManager.default
+	let home = fm.temporaryDirectory.appendingPathComponent("bots-app-\(UUID().uuidString)")
+	defer { try? fm.removeItem(at: home) }
+	let place = Place(home: home, env: [:])
+	func put(_ path: String, _ text: String = "", mode: Int = 0o644) throws {
+		let file = place.appRoot.appendingPathComponent(path)
+		try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+		try text.write(to: file, atomically: true, encoding: .utf8)
+		try fm.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+	}
+	#expect(place.install == .none)
+	try put("node/24.1.0/bin/node", mode: 0o755)
+	#expect(place.install == .broken("the download did not finish"))
+	try put("versions/v0.7.26/src/cli.ts")
+	try put("versions/v0.7.26/package.json", "{\"version\": \"0.7.26\"}")
+	try put("versions/v0.7.26/.node-version", "24.1.0\n")
+	try fm.createSymbolicLink(atPath: place.appRoot.appendingPathComponent("current").path, withDestinationPath: "versions/v0.7.26")
+	#expect(place.install == .broken("its packages are not all there"))
+	try put("versions/v0.7.26/.bots-release", "{}")
+	try put("versions/v0.7.26/node_modules/x")
+	#expect(place.install == .broken("its commands are missing"))
+	try put("bin/bots", mode: 0o755)
+	try put("bin/launch", mode: 0o755)
+	#expect(place.install == .broken("your house was not made yet"))
+	try fm.createDirectory(at: home.appendingPathComponent("Bots"), withIntermediateDirectories: true)
+	#expect(place.install == .whole && place.installed)
+	#expect(place.codeVersion == "0.7.26" && place.linked("current") == "v0.7.26")
+	try fm.removeItem(at: place.appRoot.appendingPathComponent("node/24.1.0"))
+	#expect(place.install == .broken("the Node it runs on is missing"))
+}
+
+@Test func diagnosticsNameNoSecretNoPathAndNoModelError() throws {
+	let status = try JSONDecoder().decode(Status.self, from: Data("{\"model\":\"unreachable\",\"model_error\":\"secret detail\",\"approvals\":2,\"running\":[],\"pending\":[]}".utf8))
+	let d = Diagnostics(app: "0.7.26", macOS: "26.1.0", arch: "arm64", install: .broken("its commands are missing"), version: "0.7.26", previous: "v0.7.25", node: "24.21.0", agentInstalled: true, loaded: false, ownHouse: true, port: 7801, status: status, proof: .wrong)
+	#expect(d.text.contains("bots: 0.7.26, not complete: its commands are missing"))
+	#expect(d.text.contains("Login agent: installed, not loaded"))
+	#expect(d.text.contains("holds this Mac's token: NO"))
+	#expect(!d.text.contains("secret") && !d.text.contains(NSHomeDirectory()) && !d.text.contains("/Users/"))
 }

@@ -10,29 +10,43 @@ import { escapeControls } from "./text.ts";
 import { notReady } from "./model.ts";
 import { redact } from "./build.ts";
 import { buildId } from "./queue.ts";
+import type { Failure } from "./failure.ts";
 
-/**
- * The HTTP status of a provider's refusal of the key (401) or of the account (402) in a failed run's detail: pi-ai writes it first
- * (`401: {...}`, `401 status code (no body)`), and a failed compaction's summary step writes it after "Compaction failed: ". A 403 is not
- * one: a proxy, a firewall or a moderation filter on one persona's content answers 403 too, so it stays an ordinary broken run of that conversation.
- */
-export const refusalStatus = (detail: string | undefined): number | undefined => {
-	const m = /^(?:Compaction failed: )?(401|402)(?![0-9])/.exec(detail?.trimStart() ?? "");
-	return m ? Number(m[1]) : undefined;
-};
 /** A 402 is held this long, then the next run is the re-check: the owner may have added credit, and nothing else would tell bots. */
 const PAYMENT_HOLD_MS = 30 * 60_000;
+/**
+ * A limit, an error of the server's own or no answer holds the model this long, doubling with each failure in a row, so the runs that wait do
+ * not all fail against it: a minute first, half an hour for an allowance that is used up (it returns after hours).
+ */
+const HOLD_MS = 60_000;
+const HOLD_MAX_MS = 30 * 60_000;
+const USAGE_HOLD_MS = 30 * 60_000;
+const USAGE_HOLD_MAX_MS = 2 * 3_600_000;
+/** Holds in a row of a passing failure before the owner is told: the first ones are over in minutes, and what they stopped is tried again. */
+const QUIET_HOLDS = 2;
+const clock = (ms: number) => new Date(ms).toTimeString().slice(0, 5);
+
 /** What the health line, the log and /api/status say; it names the way out (the key is read when a run starts, so only a changed key or a restart lifts a 401). */
 const refusedWhy = (status: number) =>
 	status === 402
 		? "the model's server refused the account (402): add credit; the next run checks again in 30 minutes"
 		: `the model's server refused the key (${status}): fix the key file or the account, then restart bots`;
+const heldWhy = (f: Failure, until: number) => {
+	const code = f.status === undefined ? "" : ` (${f.status})`;
+	const what =
+		f.cause === "usage" ? `answered that the plan's or the account's usage limit is reached${code}` : f.cause === "limit" ? `answered that it takes no more requests for now${code}` : f.cause === "server" ? `answered with an error of its own${code}` : "did not answer a run";
+	return `the model's server ${what}; bots tries it again at ${clock(until)}`;
+};
 
 /** Probe pace: every 30 s while the model is down, every 5 min while it is up. */
 const PROBE_DOWN_MS = 30_000;
 const PROBE_UP_MS = 5 * 60_000;
 
-type Refused = { status: number; key: string | undefined; at: number };
+/**
+ * What a run met that holds a model down while its list may still answer. `code`: the status, or 0 for no answer; one outage is one code.
+ * `until`: when it is tried again, absent for a 401, which waits for another key. `quiet`: not told to the owner (yet).
+ */
+type Refused = { code: number; key: string | undefined; why: string; until?: number; quiet?: true };
 /**
  * A model other than the default that some persona runs on: whether it answers (undefined: not probed yet), its open outage's id, a refusal a
  * run met, and the status of the refusal its outage began with (that outage stays open, as the default's does, until a run on it succeeds).
@@ -81,6 +95,9 @@ export class ModelHealth {
 	private refused?: Refused;
 	/** The models other than the default that some persona runs on: whether each answers, and its outage. */
 	private others = new Map<string, OtherModel>();
+	/** By model name: the holds in a row since a run on it last succeeded, and when one last did. */
+	private holds = new Map<string, number>();
+	private answered = new Map<string, number>();
 	/** Every key a run has started with in this process: a key rotated after a leak is still cut from what a failed run echoed. */
 	private keysSeen = new Set<string>();
 	/** The probe in flight, and the one asked for while it runs: never two at once, and one timer. */
@@ -164,11 +181,29 @@ export class ModelHealth {
 		}
 	}
 
-	/** The reason a refusal a run met still holds, or undefined once it has lifted: a 401 until the key changes, a 402 for half an hour. */
+	/** The reason a refusal a run met still holds, or undefined once it has lifted: a 401 until the key changes, the others until their time. */
 	private stillRefused(r: Refused, name?: string): string | undefined {
-		if (r.status === 401 && this.env.keyNow(name) === r.key) return refusedWhy(401);
-		if (r.status === 402 && this.env.now() - r.at < PAYMENT_HOLD_MS) return refusedWhy(402);
+		if (r.until === undefined ? this.env.keyNow(name) === r.key : this.env.now() < r.until) return r.why;
 		return undefined;
+	}
+
+	/** What a failure of the model's means for the runs behind it: for how long the model is held, and why, as the owner reads it. */
+	private holdFor(name: string, f: Failure, key: string | undefined, at: number, open: Refused | undefined): Refused {
+		if (f.status === 401) return { code: 401, key, why: refusedWhy(401) };
+		if (f.status === 402) return { code: 402, key, why: refusedWhy(402), until: at + PAYMENT_HOLD_MS };
+		// A run that was going when the hold began ends after it: the hold stands, and is not counted twice.
+		if (open && this.stillRefused(open, name) !== undefined) return open;
+		const n = this.holds.get(name) ?? 0;
+		this.holds.set(name, n + 1);
+		const usage = f.cause === "usage";
+		const ms = Math.max(Math.min((usage ? USAGE_HOLD_MS : HOLD_MS) * 2 ** Math.min(n, 10), usage ? USAGE_HOLD_MAX_MS : HOLD_MAX_MS), f.waitMs ?? 0);
+		const until = at + ms;
+		return { code: f.status ?? 0, key, why: heldWhy(f, until), until, ...(usage || n >= QUIET_HOLDS ? {} : { quiet: true as const }) };
+	}
+
+	/** Whether a run on this model succeeded after `since`: what keeps failing in one conversation meanwhile is not the server. */
+	answeredSince(name: string | undefined, since: number): boolean {
+		return (this.answered.get(name ?? this.env.defaultName) ?? 0) > since;
 	}
 
 	/** A model other than the default answers (why undefined) or not: one notice when it goes down and one when it is back, a log line, and a kick. */
@@ -179,17 +214,18 @@ export class ModelHealth {
 		const who = [...this.env.personas()].filter((p) => p.model === name).map((p) => this.env.name(p.id));
 		const them = who.length ? who.join(", ") : "Its bots";
 		const wait = who.length === 1 ? "waits" : "wait";
-		const refusing = o.refused !== undefined && o.state === refusedWhy(o.refused.status);
-		if (typeof o.state === "string" && typeof was !== "string") {
+		const refusing = o.refused !== undefined && o.state === o.refused.why;
+		const quiet = refusing && o.refused?.quiet === true;
+		if (typeof o.state === "string" && typeof was !== "string" && !quiet) {
 			// As for the default: an outage a refusal opened stays open while the same refusal comes back (a 402 re-checked every half hour), so the
 			// owner hears of it once; any other cause is a new outage.
-			if (o.outage && !(refusing && o.outageStatus === o.refused!.status)) {
+			if (o.outage && !(refusing && o.outageStatus === o.refused!.code)) {
 				o.outage = undefined;
 				o.outageStatus = undefined;
 			}
 			if (!o.outage) {
 				o.outage = ulid(this.env.now());
-				if (refusing) o.outageStatus = o.refused!.status;
+				if (refusing) o.outageStatus = o.refused!.code;
 				this.env.notice(`The model ${name} ${notReady(o.state) ? "is not ready" : "is unreachable"}: ${escapeControls(o.state)}. ${them} ${wait} until it answers; the other bots run.`, `model-down-${name}-${o.outage}`);
 			}
 		} else if (o.state === true && o.outage && o.outageStatus === undefined) {
@@ -244,29 +280,36 @@ export class ModelHealth {
 			why = this.stillRefused(this.refused);
 			if (why === undefined) this.refused = undefined;
 		}
+		this.setDefault(why);
+		this.schedule(this.state === true && !this.othersDown() ? PROBE_UP_MS : PROBE_DOWN_MS);
+	}
+
+	/** The default model answers (why undefined) or not: the outage's notices, a log line and a kick on a change. */
+	private setDefault(why: string | undefined): void {
 		const was = this.state;
 		this.state = why === undefined ? true : why;
-		const refusing = this.refused !== undefined && this.state === refusedWhy(this.refused.status);
-		if (typeof this.state === "string" && typeof was !== "string") {
+		const refusing = this.refused !== undefined && this.state === this.refused.why;
+		const quiet = refusing && this.refused?.quiet === true;
+		if (typeof this.state === "string" && typeof was !== "string" && !quiet) {
 			// An outage a refusal opened stays open until a run succeeds. A different cause that begins after the refusal was lifted (the server
 			// unreachable, or a 402 after a 401) is a new outage with its own id, or its notice would be dropped as the old one's.
-			if (this.outageRefusal && !(refusing && (this.outageStatus === undefined || this.outageStatus === this.refused!.status))) {
+			if (this.outageRefusal && !(refusing && (this.outageStatus === undefined || this.outageStatus === this.refused!.code))) {
 				this.outage = undefined;
 				this.outageRefusal = false;
 				this.outageStatus = undefined;
 			}
 		}
-		if (refusing) {
+		if (refusing && !quiet) {
 			this.outageRefusal = true;
-			this.outageStatus ??= this.refused!.status;
+			this.outageStatus ??= this.refused!.code;
 		}
-		if (typeof this.state === "string" && typeof was !== "string") {
+		if (typeof this.state === "string" && typeof was !== "string" && !quiet) {
 			// One notice per outage, as the daemon sent for opencode; the id is the outage's. An outage a restart left in its file
 			// keeps its id, so its notice is not sent twice; the file is written first, so a crash before the notice sends it next start.
 			this.outage ??= ulid(this.env.now());
 			this.saveOutage(this.outage);
 			if (this.env.noModel) this.env.notice("No model is configured yet, so runs wait and nothing is lost. Choose one in Settings, Model, then Apply and restart.", `model-none-${this.outage}`);
-			else if (this.refused && this.state === refusedWhy(this.refused.status)) this.env.notice(this.refused.status === 402 ? "The model's server refused the account (402), so runs wait. Add credit; the next run checks again in 30 minutes." : "The model's server refused the key (401), so runs wait. Fix the key file or the account, then restart bots.", `model-down-${this.outage}`);
+			else if (refusing && (this.refused?.code === 401 || this.refused?.code === 402)) this.env.notice(this.refused.code === 402 ? "The model's server refused the account (402), so runs wait. Add credit; the next run checks again in 30 minutes." : "The model's server refused the key (401), so runs wait. Fix the key file or the account, then restart bots.", `model-down-${this.outage}`);
 			else if (notReady(this.state)) this.env.notice(`The model is not ready: ${escapeControls(this.state)}. Runs wait until it is.`, `model-down-${this.outage}`);
 			else this.env.notice(`The model is unreachable: ${escapeControls(this.state)}. Runs wait until it answers again.`, `model-down-${this.outage}`);
 		} else if (this.state === true && was !== true && this.outage && !this.outageRefusal) {
@@ -281,7 +324,6 @@ export class ModelHealth {
 			this.env.emit("model.changed", null, null, { ok: this.state === true, error: why ?? null });
 			this.env.kick();
 		}
-		this.schedule(this.state === true && !this.othersDown() ? PROBE_UP_MS : PROBE_DOWN_MS);
 	}
 
 	/** Some model other than the default that a persona runs on does not answer now. */
@@ -290,19 +332,29 @@ export class ModelHealth {
 	}
 
 	/**
-	 * A run ended on `model` (undefined: the default), started with `key`. A refusal of the key or the account holds that model: another model's
-	 * holds its personas only, the default's every run, until the probe finds it lifted. A run that succeeded after a refusal's outage ends it.
-	 * A model error asks for a probe now.
+	 * A run ended on `model` (undefined: the default), started with `key`; `failure` says why it failed (src/failure.ts). One of the server's or
+	 * the network's holds that model: another model's holds its personas only, the default's every run, until the probe finds it lifted. A run
+	 * that succeeded after such an outage ends it. A model error asks for a probe now.
 	 */
-	runEnded(model: string | undefined, key: string | undefined, refusal: number | undefined, succeeded: boolean, outcome: string, at: number): void {
+	runEnded(model: string | undefined, key: string | undefined, failure: Failure | undefined, succeeded: boolean, outcome: string, at: number): void {
 		const other = model !== undefined && model !== this.env.defaultName ? model : undefined;
-		if (refusal && other) {
-			const o = this.others.get(other) ?? { state: undefined };
-			this.others.set(other, o);
-			o.refused = { status: refusal, key, at };
-			this.setOther(other, o, refusedWhy(refusal));
-		} else if (refusal) this.refused = { status: refusal, key, at };
-		else if (succeeded && this.outageRefusal && !other) this.endRefusalOutage();
+		const name = other ?? this.env.defaultName;
+		if (succeeded) {
+			this.holds.delete(name);
+			this.answered.set(name, at);
+		}
+		if (failure?.class === "infra" && failure.cause) {
+			if (other) {
+				const o = this.others.get(other) ?? { state: undefined };
+				this.others.set(other, o);
+				o.refused = this.holdFor(other, failure, key, at, o.refused);
+				this.setOther(other, o, o.refused.why);
+			} else {
+				this.refused = this.holdFor(name, failure, key, at, this.refused);
+				// Now, not at the probe's answer: what this run leaves in the queue must not start against the same failure.
+				if (this.env.probe) this.setDefault(this.refused.why);
+			}
+		} else if (succeeded && this.outageRefusal && !other) this.endRefusalOutage();
 		else if (succeeded && other) this.endOtherRefusalOutage(other);
 		if (outcome === "model_error" || outcome === "no_model") void this.probeNow();
 	}

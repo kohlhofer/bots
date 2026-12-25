@@ -109,7 +109,8 @@ export default function Composio() {
   }
 
   // Each open sign-in is asked about every few seconds while the page is open; a finished one becomes an app in the table above.
-  const pending = st ? st.pending : [];
+  // Only the owner's own device may ask (the core refuses it elsewhere).
+  const pending = st && st.local ? st.pending : [];
   const pendingKey = pending.map(p => p.account).join(" ");
   useEffect(() => {
     if (!pending.length) return;

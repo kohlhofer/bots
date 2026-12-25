@@ -73,21 +73,28 @@ function service(env: ServiceEnv, house: HouseEnv) {
 		failures: new Map(),
 	};
 	r.desk.start();
+	const revoke = (id: string): boolean => {
+		const name = r.clients.all().find((c) => c.id === id)?.name;
+		if (!r.clients.revoke(id)) return false;
+		env.log(`EVENT mcp-server: agent ${name} revoked`);
+		return true;
+	};
 	return {
+		// Letting an agent in hands out a token that outlives the page's: only from the owner's own device, and so is revoking one.
+		ownerDevice: ["POST clients", "POST clients/*/revoke"],
+		access: { list: () => r.clients.access(), revoke },
 		route: (req: PluginRequest): PluginReply => {
 			const path = req.path.replace(/^\/+/, "");
-			if (req.method === "GET" && path === "clients") return { body: { clients: r.clients.all(), endpoint: ENDPOINT, port: env.port } };
+			if (req.method === "GET" && path === "clients") return { body: { clients: r.clients.all(), endpoint: ENDPOINT, port: env.port, can: req.local } };
 			if (req.method === "POST" && path === "clients") {
-				const out = r.clients.add((req.body as { name?: unknown } | undefined)?.name);
+				const out = r.clients.add((req.body as { name?: unknown } | undefined)?.name, req.device ?? null);
 				if (!out.ok) return { status: 400, body: { error: out.error } };
 				env.log(`EVENT mcp-server: agent ${out.client.name} let in`);
 				return { status: 201, body: { client: out.client, token: out.token, endpoint: ENDPOINT, port: env.port } };
 			}
 			const m = /^clients\/([A-Za-z0-9]{1,64})\/revoke$/.exec(path);
 			if (req.method === "POST" && m) {
-				const name = r.clients.all().find((c) => c.id === m[1])?.name;
-				if (!r.clients.revoke(m[1])) return { status: 404, body: { error: "no such agent" } };
-				env.log(`EVENT mcp-server: agent ${name} revoked`);
+				if (!revoke(m[1])) return { status: 404, body: { error: "no such agent" } };
 				return { body: { ok: true } };
 			}
 			return { status: 404, body: { error: "no such route" } };
@@ -119,7 +126,7 @@ function service(env: ServiceEnv, house: HouseEnv) {
 export const plugin: Plugin = {
 	name: "mcp-server",
 	description: "Let other agents, such as Claude Code, ask your bots for things over MCP, each with a token of its own.",
-	api: 11,
+	api: 19,
 	house(e: HouseEnv) {
 		houses.set(e.work, e);
 		return {};

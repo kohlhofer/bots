@@ -94,7 +94,9 @@ const COPIED = ["name", "description", "parameters", "replay", "prepareArguments
 /** Registration keys a plugin may not set: they would take the tool out of the model's and the gate's view. */
 const FORBIDDEN = ["callers", "deferred", "executionMode", "structuredOutputSchema"] as const;
 const TOOL_KEYS = new Set(["tool", "guide", "label", "line", "effect", "taints", "available", "workers", "minTimeoutMs", "warning", "ask"]);
-const PLUGIN_KEYS = new Set(["name", "description", "api", "tools", "optIns", "kinds", "headers", "house", "config", "start", "pages", "ui", "apps", "provider"]);
+const PLUGIN_KEYS = new Set(["name", "description", "api", "tools", "optIns", "kinds", "headers", "house", "config", "start", "pages", "ui", "apps", "secret", "provider"]);
+/** The name a plugin's own secret (`secret: true`) has in the store: `_` is in no plugin's name, so no app a plugin adds has it, and the Apps page refuses it while the plugin is loaded. */
+export const pluginSecretName = (p: Pick<Plugin, "name">): string => `plugin_${p.name}`;
 const OPT_IN_KEYS = new Set(["name", "label", "line", "guide", "tools", "warning"]);
 /** The message kinds the core writes or reads: a plugin's kinds are never one of these. */
 export const CORE_KINDS = new Set(["message", "notice", "goal", "mcp-result", "reflect", "schedule", "ui-action", "voice", "relay", "worker-report", "upkeep"]);
@@ -303,7 +305,7 @@ export async function loadPlugins(specs: readonly string[], houseRoot: string, o
 		}
 		const extra = Object.keys(p).filter((k) => !PLUGIN_KEYS.has(k));
 		const bad = extra.length
-			? `a plugin takes name, description, api, tools, optIns, kinds, headers, house, config, start, pages, ui, apps and provider, not ${extra.join(", ")}`
+			? `a plugin takes name, description, api, tools, optIns, kinds, headers, house, config, start, pages, ui, apps, secret and provider, not ${extra.join(", ")}`
 			: typeof p.name !== "string" || !PLUGIN_NAME.test(p.name)
 				? "its name must be a-z, 0-9 and -, at most 32, starting with a letter"
 				: p.api !== undefined && (!Number.isInteger(p.api) || (p.api as number) < 1)
@@ -324,6 +326,8 @@ export async function loadPlugins(specs: readonly string[], houseRoot: string, o
 							? "start must be a function"
 							: p.apps !== undefined && (p.apps !== true || typeof p.start !== "function")
 								? "apps must be true, and a plugin that adds apps needs a service (start) to add them"
+							: p.secret !== undefined && (p.secret !== true || p.apps !== undefined || typeof p.start !== "function" || (p.name as string).length > 25)
+								? "secret must be true, in a plugin with a service (start), no apps (they bring a secret) and a name of at most 25 characters"
 							: p.description !== undefined && (typeof p.description !== "string" || hasHidden(p.description))
 								? "description must be plain text"
 								: (configProblem(p.config) ?? pagesProblem(p, real));
@@ -509,7 +513,7 @@ function shapeProblem(t: unknown): string | undefined {
 	if (e.minTimeoutMs !== undefined && (!Number.isInteger(e.minTimeoutMs) || (e.minTimeoutMs as number) < 1 || (e.minTimeoutMs as number) > DAY_MS)) return `${name}: minTimeoutMs must be a whole number of ms up to 24 hours`;
 	if (e.ask !== undefined) {
 		const a = e.ask as Record<string, unknown> | null;
-		if (!a || typeof a !== "object" || typeof a.show !== "function" || typeof a.run !== "function") return `${name}: ask must be { show(args), run(args, signal) }`;
+		if (!a || typeof a !== "object" || typeof a.show !== "function" || typeof a.run !== "function" || (a.target !== undefined && typeof a.target !== "function")) return `${name}: ask must be { show(args), run(args, signal) }`;
 		if ((e.effect ?? "write") !== "write") return `${name}: ask is for a tool whose effect is write: a read never needs a card`;
 	}
 	if (e.workers === true && (e.effect ?? "write") === "write") return `${name}: a tool that acts outside the house (effect write, or none declared) cannot be given to workers`;
@@ -665,6 +669,16 @@ export function installPlugins(loads: readonly PluginLoad[], env: PluginEnv, res
 /** A plugin's ask as the core calls it: show answers a line even when the plugin's throws, run answers a failed call for a throw. */
 function safeAsk(a: PluginAsk): PluginAsk {
 	return {
+		// A throw is passed on: the core takes it as "not known", and such a card never runs.
+		...(a.target
+			? {
+					target: async (args: Record<string, unknown>) => {
+						const t: unknown = await a.target!.call(a, args);
+						if (typeof t !== "string" || !t || t.length > 1000) throw new Error("the plugin did not say what the call acts on");
+						return t;
+					},
+				}
+			: {}),
 		show: async (args) => {
 			try {
 				const line: unknown = await a.show.call(a, args);
@@ -732,9 +746,9 @@ export function claimRefusal(yaml: Claimable, installed: Pick<Installed, "active
 	return undefined;
 }
 
-/** What a tool's plugin declares about it, in words: whether it only reads or acts outside the house, and whether it brings in outside text or lets workers use it. `plugins` prints this and so does the page. */
+/** What a tool's plugin declares about it, in words: whether it leaves everything outside the house as it is (a read: it may still write in the house, as a task does) or acts outside it, and whether it brings in outside text or lets workers use it. `plugins` prints this and so does the page. */
 export function declarationWords(t: Pick<PluginReport["tools"][number], "effect" | "effectDeclared" | "taints" | "workers">): string {
-	return `${t.effect === "read" ? "says it only reads" : `acts outside the house (${t.effectDeclared ? "declared" : "not declared: counts as the same"})`}${t.taints ? ", brings in outside text" : ""}${t.workers ? ", workers may use it" : ""}`;
+	return `${t.effect === "read" ? "says it changes nothing outside the house" : `acts outside the house (${t.effectDeclared ? "declared" : "not declared: counts as the same"})`}${t.taints ? ", brings in outside text" : ""}${t.workers ? ", workers may use it" : ""}`;
 }
 
 /** A house message as a plugin reads it (ServiceEnv.message): the fields of its header a plugin may rely on, and its body. */

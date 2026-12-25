@@ -18,10 +18,34 @@ export const NOTE_MAX = 200;
 export const MAX_PER_DAY = 4;
 export const MAX_PER_DAY_TOTAL = 8;
 export const MAX_AHEAD_DAYS = 400;
-/** A fire written this long after its time is late: the runtime was not running. */
-const LATE_AFTER_MS = 5 * 60_000;
-/** At startup, fires due this far back are still written (their ids make it safe). */
+/** A fire written this long after its time is late: the computer slept or bots was not running. */
+export const LATE_AFTER_MS = 5 * 60_000;
+/** A scheduled script is started this long after its time at most: it has real effects, and none is run for a time long past. Also how far a first start looks back. */
 export const CATCH_UP_MS = 10 * 60_000;
+/** After a sleep or a stop, a schedule's latest fire is still written, late, when it is at most this old (their ids make it safe). */
+export const LATE_MAX_MS = 24 * 3_600_000;
+/** What a late fire says of why. */
+export const LATE_WHY = "the computer was asleep or bots was off";
+/** The most fires of one schedule that are looked through. */
+const MAX_LOOKED = 1000;
+
+/** The fires of a cron in (since, now], oldest first, at most MAX_LOOKED of them. */
+export function firesIn(cron: Cron, since: number, now: number): number[] {
+	const out: number[] = [];
+	for (let t = cron.nextRun(new Date(since))?.getTime(); t !== undefined && t <= now && out.length < MAX_LOOKED; t = cron.nextRun(new Date(t))?.getTime()) out.push(t);
+	return out;
+}
+
+/** The latest fire of a cron in (since, now]: looked for close to now first, so a cron of every minute is not walked through a whole day. */
+export function lastFire(cron: Cron, since: number, now: number): number | undefined {
+	for (const back of [10 * 60_000, 2 * 3_600_000, Number.POSITIVE_INFINITY]) {
+		const from = Math.max(since, now - back);
+		const last = firesIn(cron, from, now).at(-1);
+		if (last !== undefined) return last;
+		if (from === since) return undefined;
+	}
+	return undefined;
+}
 
 export type When = { kind: "cron"; cron: string } | { kind: "once"; at: string };
 export type Entry = { id: string; note: string; created?: string; updated?: string } & When;
@@ -236,9 +260,12 @@ export type Fire = { id: string; note: string; what: string; due: number; once: 
 
 export const fireId = (f: Pick<Fire, "id" | "due">) => `sched-${f.id}-${utcStamp(f.due)}`;
 
+/** Where the fires of a recurring entry begin: not before it was last set. */
+export const setSince = (e: Pick<Entry, "created" | "updated">, since: number): number => Math.max(Date.parse(e.updated ?? e.created ?? "") || -Infinity, since);
+
 /**
  * What is due at `now`: every one-time entry whose time has come, at any age (the caller skips the ones already
- * written), and each recurring entry with a fire in (since, now] that is also after the entry was last set.
+ * written), and the latest fire of each recurring entry in (since, now] that is also after the entry was last set.
  */
 export function due(own: Own, since: number, now: number): Fire[] {
 	const out: Fire[] = [];
@@ -248,9 +275,7 @@ export function due(own: Own, since: number, now: number): Fire[] {
 			const t = Date.parse(e.at);
 			if (t <= now) at = t;
 		} else if (e.cronJob) {
-			const from = e.updated ? Math.max(Date.parse(e.updated), since) : since;
-			const t = e.cronJob.nextRun(new Date(from))?.getTime();
-			if (t !== undefined && t <= now) at = t;
+			at = lastFire(e.cronJob, setSince(e, since), now);
 		}
 		if (at !== undefined)
 			out.push({ id: e.id, note: e.note, what: describe(e), due: at, once: e.kind === "once", late: now - at > LATE_AFTER_MS, written: e.updated ?? e.created });
@@ -286,11 +311,11 @@ export function noteSkipped(runsDir: string, persona: string, id: string, curren
 /** The fire as a message in the persona's inbox (the Rust daemon's schedule fire). */
 export function writeFire(house: House, persona: string, fire: Fire): Meta {
 	const id = fireId(fire);
-	const late = fire.late ? "late: the runtime was down" : undefined;
+	const late = fire.late ? `late: ${LATE_WHY}` : undefined;
 	const meta: Meta = { id, from: "bots", to: persona, thread: id, hop: 0, created: new Date().toISOString(), kind: "schedule", ...(late ? { note: late } : {}), schedule: fire.id };
 	// The note is the persona's own words, so it is quoted under a label, not said by bots.
 	let body = `Your schedule ${fire.id} fired (${fire.what}).`;
-	if (late) body += ` It fired ${late}.`;
+	if (late) body += ` It was due ${localShort(fire.due)} and fired late: ${LATE_WHY}.`;
 	body += ` ${noteLabel(fire.written)}\n\n> ${fire.note}\n`;
 	house.write(meta, body);
 	return meta;
@@ -300,9 +325,7 @@ export function writeFire(house: House, persona: string, fire: Fire): Meta {
 export function alexDue(exprs: string[], since: number, now: number): { expr: string; due: number }[] {
 	const out: { expr: string; due: number }[] = [];
 	for (const expr of exprs) {
-		const cron = parseCron(expr);
-		let last: number | undefined;
-		for (let t = cron.nextRun(new Date(since))?.getTime(), i = 0; t !== undefined && t <= now && i < 1000; t = cron.nextRun(new Date(t))?.getTime(), i++) last = t;
+		const last = lastFire(parseCron(expr), since, now);
 		if (last !== undefined) out.push({ expr, due: last });
 	}
 	return out.sort((a, b) => a.due - b.due);
@@ -314,8 +337,8 @@ export const alexFireId = (persona: string, due: number) => `cron-${persona}-${u
 export function writeAlexFire(house: House, persona: string, expr: string, dueAt: number, now: number): Meta {
 	const id = alexFireId(persona, dueAt);
 	const late = now - dueAt > LATE_AFTER_MS;
-	const meta: Meta = { id, from: "bots", to: persona, thread: id, hop: 0, created: new Date(now).toISOString(), kind: "schedule", note: `${house.owner.id} cron ${expr}${late ? "; late: the runtime was down" : ""}` };
-	house.write(meta, `${cap(house.owner.name)}'s schedule fired (cron ${expr}, due ${localShort(dueAt)}). It is ${house.owner.name}'s standing order in your persona.md: do what it says for a scheduled run.\n`);
+	const meta: Meta = { id, from: "bots", to: persona, thread: id, hop: 0, created: new Date(now).toISOString(), kind: "schedule", note: `${house.owner.id} cron ${expr}${late ? `; late: ${LATE_WHY}` : ""}` };
+	house.write(meta, `${cap(house.owner.name)}'s schedule fired (cron ${expr}, due ${localShort(dueAt)}${late ? `; it fired late: ${LATE_WHY}` : ""}). It is ${house.owner.name}'s standing order in your persona.md: do what it says for a scheduled run.\n`);
 	return meta;
 }
 

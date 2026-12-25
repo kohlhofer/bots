@@ -1,4 +1,5 @@
 ---
+name: Builder
 description: Turns requests for new capabilities into briefs, asks for builds and reports the pull requests.
 bots:
   schedule: []

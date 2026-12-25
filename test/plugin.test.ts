@@ -311,7 +311,7 @@ test("the folders of the plugins that are loaded are places no shell reads or wr
 });
 
 test("declarationWords says what a tool's plugin declared: a read, or an act outside the house with whether it said so, and the taint and worker flags", () => {
-	assert.equal(declarationWords({ effect: "read", effectDeclared: true, taints: false, workers: false }), "says it only reads");
+	assert.equal(declarationWords({ effect: "read", effectDeclared: true, taints: false, workers: false }), "says it changes nothing outside the house");
 	assert.equal(declarationWords({ effect: "write", effectDeclared: true, taints: true, workers: true }), "acts outside the house (declared), brings in outside text, workers may use it");
 	assert.equal(declarationWords({ effect: "write", effectDeclared: false, taints: false, workers: false }), "acts outside the house (not declared: counts as the same)");
 });

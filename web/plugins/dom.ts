@@ -98,6 +98,14 @@ export function md(text: string, cls?: string): HTMLElement {
         continue;
       }
     }
+    if (/^\s*>/.test(line)) {
+      flush();
+      const quoted: string[] = [];
+      for (; i < lines.length && /^\s*>/.test(lines[i]); i++) quoted.push(lines[i].replace(/^\s*(?:>\s?)+/, "").replace(/^\[![\w-]+\][+-]?\s*/, ""));
+      i--;
+      root.append(h("blockquote", {}, md(quoted.join("\n"))));
+      continue;
+    }
     const head = /^\s*#{1,6}\s+(.*)$/.exec(line);
     if (head) { flush(); root.append(h("p", { class: "hd" }, inline(head[1]))); continue; }
     if (!line.trim()) { flush(); continue; }

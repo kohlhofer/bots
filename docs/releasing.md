@@ -4,7 +4,7 @@ This is the maintainer's checklist for publishing. The public repository is fill
 
 ## The flow
 
-Each release is one commit on the public `main` whose tree is the private release tree without the paths `.private` lists: what is not ready to be public, with its docs and tests. `public-tree.sh` prints that tree. Public pull requests are applied in the private repository first, by cherry-pick or by re-applying the change, and reach the public one with the next release.
+[Publishing](#publishing) has the script that does it. Each release is one commit on the public `main` whose tree is the private release tree without the paths `.private` lists: what is not ready to be public, with its docs and tests. `public-tree.sh` prints that tree. Public pull requests are applied in the private repository first, by cherry-pick or by re-applying the change, and reach the public one with the next release.
 
 Before each release, `git diff public/main "$(bash public-tree.sh <private sha>)"` must show only the changes you intend. A change made only on the public side would otherwise be reverted silently, because the new commit replaces the tree.
 
@@ -41,9 +41,19 @@ Users install and update from GitHub releases, not from `main` ([Running](runnin
 - `version` in `package.json` raised (semver while it is 0.x: the patch number for most releases, the minor number for a large change a user has to act on);
 - `.node-version` naming the exact Node the release runs on (the installer and updates download it); raise it with the Node checks in [known issues](known-issues.md#before-upgrading-node-srt-or-the-browser-image);
 - a section in `CHANGELOG.md` for that version, in a user's words;
-- a tag `v<version>` on the public commit, and a published GitHub release of that tag (not a draft or a pre-release) whose notes are the CHANGELOG section. The installer and Check for updates read `releases/latest`, so a tag with no release is invisible to them.
+- `.node-sha256` with the hashes of that Node, from nodejs.org's `SHASUMS256.txt`: change the two files together;
+- a tag `v<version>` on the public commit, and a published GitHub release of that tag (not a draft or a pre-release) whose notes are the CHANGELOG section. The installer and Check for updates read `releases/latest`, so a tag with no release is invisible to them;
+- its files: `bots-v<version>.tar.gz` (the source), `Bots.dmg`, `SHA256SUMS` with the hash of both, and `SHA256SUMS.sig`, the signature over that list. Without them no installed copy takes the release ([Signed releases](running.md#signed-releases)).
 
 The repository the installer and updates use is the one `package.json` names (`repository.url`) and, in the installer, `BOTS_REPO` (default `kohlhofer/bots`): the public repository is `kohlhofer/bots`, and the private one it is filled from is `kohlhofer/bots-pi`. A fork that publishes its own releases changes both.
+
+## The release key
+
+`./release.sh key` makes the key once, `~/.config/bots-release/release-key.pem` (mode 600, ECDSA P-256), and prints its public half; `./release.sh key --pin` also writes that into `RELEASE_KEYS` at the top of `install/install.sh`, the one list every check reads. Commit it. Until a real key is there the list holds the word `RELEASE-KEY-NOT-SET`: the installer then downloads nothing, and `release.sh` refuses to go on.
+
+Keep a copy of the key somewhere that is not this computer. Without it no installed copy takes another release: their owners would have to run a new installer.
+
+To replace it, add the new public key to the list, make a release signed with the old key, and sign with the new one from the next release on. Take the old one out a few releases later. A stolen key cannot be called back in the copies that trust it, so replace it the same day, with a release, and say so in its notes.
 
 ## The data format
 
@@ -51,7 +61,7 @@ A release that writes something an older release cannot read raises `DATA_FORMAT
 
 ## Checks on the release tree
 
-Run these on the tree you are about to publish (`git archive "$(bash public-tree.sh <release sha>)"`, or a clone of the public commit for the suite), not on the history.
+`release.sh` does not run these: they need a reader. Run them on the tree you are about to publish (`git archive "$(bash public-tree.sh <release sha>)"`, or a clone of the public commit for the suite), not on the history.
 
 1. `npm ci && npm run typecheck && npm test`.
 2. `npm audit --omit=dev`. It sends the dependency list to the npm registry, so run it on purpose. The known finding is described under Dependencies in [known issues](known-issues.md#dependencies).
@@ -98,47 +108,41 @@ Run these on the tree you are about to publish (`git archive "$(bash public-tree
 
 ## Publishing
 
-Publish from a squashed commit, so the private history is not published. The first time, to a new repository:
+`release.sh` does it, in an order that lets nothing reach a user half done. It is the maintainer's and is not in the public repository. With the version raised, the CHANGELOG section written and `main` pushed:
 
 ```sh
-git clone --no-local <private repo> "$S/release" && cd "$S/release"
-git checkout --detach <release sha>
-git checkout --orphan public
-git -c user.name="<name>" -c user.email="<noreply address>" commit -m "feat: bots 0.1.0"
-# run the gitleaks step above on this one commit
-git remote add public <public repo URL>
-git push public public:main
-git tag v0.1.0 && git push public v0.1.0
-gh release create v0.1.0 --repo <public repo> --title "bots 0.1.0" --notes-file <the CHANGELOG section>
+./release.sh --dry-run --with-dmg            # everything that stays on this computer
+SIGN_ID="Developer ID Application: <name> (<team>)" ./release.sh
 ```
 
-Later releases add to the public history instead of replacing it. Make the commit from the release tree with the public `main` as its parent, then push it:
+| Step | What it does |
+| --- | --- |
+| `check` | the CHANGELOG section, the release key against the pinned list, `.node-sha256` against nodejs.org, the signing identity, the notary profile |
+| `ci` | waits for the private repository's checks of the commit, and stops when they are not green. `--no-private-ci` leaves it out, for when GitHub starts no job there (a billing limit); run the suite on this computer first. The checks in `branch` are never left out |
+| `build` | the public commit (the tree of `public-tree.sh`, the public `main` as its parent) and its tarball |
+| `branch` | pushes the commit to `release/v<version>` on the public repository, and waits for its checks, macOS included |
+| `dmg` | `mac/build.sh` on that tree: signed, notarized, stapled |
+| `sign` | `SHA256SUMS` and its signature, checked against the pinned keys |
+| `smoke` | `test/release-smoke.sh` on those files: the signature, the DMG, an install into a scratch home, a start |
+| `draft` | a draft release with every file, downloaded again and compared |
+| `publish` | asks you to type the tag, then pushes the tag, publishes, and moves the public `main` last, so the installer on `main` is never newer than the newest release |
+| `after` | the smoke check on what a user gets |
 
-```sh
-git fetch public
-tree=$(bash public-tree.sh <release sha>)
-git diff public/main "$tree"                 # only intended changes, and nothing `.private` lists
-new=$(git commit-tree "$tree" -p public/main -m "<subject>")
-git push public "$new:main"
-git tag v<version> "$new" && git push public v<version>
-gh release create v<version> --repo <public repo> --title "bots <version>" --notes-file <the CHANGELOG section>
-SIGN_ID="Developer ID Application: <name> (<team>)" NOTARY_PROFILE=bots mac/build.sh
-spctl -a -t open --context context:primary-signature -vv mac/dist/Bots.dmg   # must say accepted, source=Notarized Developer ID
-gh release upload v<version> mac/dist/Bots.dmg --repo <public repo>
-```
+It keeps the files and a mark per finished step in `~/.config/bots-release/v<version>/`. When a step fails, fix the cause and start it again: it goes on from that step. `--from <step>` does a step and those after it again, `--to <step>` stops after one. A different commit needs `--from check`. Before `publish`, look at what the public gets with the `git diff` line the `build` step prints: only intended changes, and nothing `.private` lists.
 
-The DMG is built from the release tree and signed and notarized on the maintainer's Mac ([The Mac App](mac-app.md)); CI holds no signing key. Every release needs its `Bots.dmg`: the front page links the latest release's, so a release without one leaves that link dead. What the Mac needs, once:
+The public repository has immutable releases switched on: once published, a release's files and tag cannot be changed or added to. That is why everything is uploaded to the draft and checked first, and why a mistake found later is a new version.
 
+A dry run pushes nothing, asks GitHub nothing and needs no key: with the placeholder in place it signs with a throwaway one. It leaves its folder under the temp folder and prints its name.
+
+What the Mac needs, once:
+
+- the release key (above);
 - the Developer ID Application certificate with its private key in the login keychain (`security find-identity -v -p codesigning` lists it). A certificate downloaded from the developer site has no key: export it with its key as a `.p12` from Keychain Access on the Mac that made it, and import that file;
-- the notary profile, `xcrun notarytool store-credentials bots --apple-id <Apple ID> --team-id <team>` with an app-specific password. `xcrun notarytool history --keychain-profile bots` says whether it is there; it has been seen to vanish, so check it before each release.
+- the notary profile, `xcrun notarytool store-credentials bots --apple-id <Apple ID> --team-id <team>` with an app-specific password. It has been seen to vanish, so `check` looks for it.
 
-The first signing asks for the keychain: answer Always Allow, or `codesign` waits on the dialog with no output. Run `build.sh` without a pipe after it (`| tail` hides its exit status), and upload only a DMG `spctl` accepts as notarized; to replace one, `gh release upload ... --clobber`. Then check what a user gets, from this Mac and without touching what runs on it:
+The first signing asks for the keychain: answer Always Allow, or `codesign` waits on the dialog with no output.
 
-```sh
-bash test/release-smoke.sh v<version>      # no tag: the latest release
-```
-
-It downloads the release's tarball and `Bots.dmg`, checks the DMG against the sha256 digest GitHub publishes for the asset (and a checksum asset when there is one), checks its notarization (`spctl`, `stapler validate`) and the app inside it (`codesign --verify --deep --strict`, `spctl`) mounted read-only in a scratch folder, never in /Applications, runs that release's `install/install.sh` into a scratch `HOME` with no login agent, starts the installed copy on a free port with a scratch house, and checks that `GET /api/status` answers and that `bots version` and `GET /api/update` name the tag. It never uses `~/.local/share/bots`, `local.bots`, `~/Bots` or port 7766, and removes everything it made (`--keep` leaves it). Every line it prints starts `ok` or `FAIL`; it exits 1 on the first failure.
+`test/release-smoke.sh v<version>` can be run on its own at any time, on any computer (no tag: the latest release). It checks the signature with openssl against the keys the release's installer carries and this checkout's, the tarball and the DMG against the signed list, the DMG's notarization (`spctl`, `stapler validate`) and the app inside it (`codesign --verify --deep --strict`, `spctl`) mounted read-only in a scratch folder, never in /Applications. It runs that release's `install/install.sh` into a scratch `HOME` with no login agent, starts the installed copy on a free port with a scratch house, and checks that `GET /api/status` answers and that `bots version` and `GET /api/update` name the tag. It never uses `~/.local/share/bots`, `local.bots`, `~/Bots` or port 7766, and removes everything it made (`--keep` leaves it). Every line it prints starts `ok` or `FAIL`; it exits 1 on the first failure.
 
 Then on a computer with the previous release installed: Settings, System, Check for updates must offer the new one, and Update must come back on it.
 

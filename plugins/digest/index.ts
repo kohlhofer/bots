@@ -240,14 +240,14 @@ export function digestHooks(env: HouseEnv): { sweep(): void } | undefined {
 
 export default {
 	name: "digest",
-	description: "A weekly notice to the owner of each persona's runs and the schedules that stopped firing, and if asked a daily one of what each made and what waits on the owner.",
+	description: "A weekly notice to the owner of each bot's runs and the schedules that stopped firing, and if asked a daily one of what each made and what waits on the owner.",
 	api: 13,
 	config: {
 		key: "digest",
 		settings: [
 			{ at: "at", label: "When", kind: "text", default: DEFAULT_AT, help: "A cron expression in this computer's time. The default is Sundays at 18:00." },
 			{ at: "stale_days", label: "Quiet schedule after", kind: "int", min: 1, default: DEFAULT_STALE_DAYS, help: "Days without a scheduled run before a schedule is listed as not firing." },
-			{ at: "daily", label: "Each day too", kind: "yesno", default: false, help: "Also a notice each day of what each bot made and what waits on you. Nothing is sent on a quiet day." },
+			{ at: "daily", label: "A summary each day too", kind: "yesno", default: false, help: "Also a notice each day of what each bot made and what waits on you. Nothing is sent on a quiet day." },
 			{ at: "daily_at", label: "Each day at", kind: "text", default: DEFAULT_DAILY_AT, help: "A cron expression in this computer's time. The default is 18:00, once the working day is over." },
 		],
 		parse: parseDigest,

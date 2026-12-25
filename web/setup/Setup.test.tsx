@@ -87,7 +87,7 @@ test("Setup: a persona that holds the browser gets one row, Ready or Not ready w
 	expect(pageText(await draw({ state: "checking" }))).toMatch(/Browser\s+Checking/);
 	expect(pageText(await draw(undefined))).not.toMatch(/Browser/);
 	const checked = pageText(await draw({ state: "ready", check: { model: "Thinklite-27B", level: "xhigh" } }));
-	expect(checked).toContain("Steps that could send or change something are checked by Thinklite-27B (thinking xhigh), the model every persona uses. It reads your words, the persona.md and the step as the browser read it: the control's label, the form's fields and where it goes, never the rest of the page.");
+	expect(checked).toContain("Steps that could send or change something are checked by Thinklite-27B (thinking xhigh), the model every bot uses. It reads your words, the persona.md and the step as the browser read it: the control's label, the form's fields and where it goes, never the rest of the page.");
 	expect(pageText(await draw({ state: "not_ready", why: "x", check: { model: "m", level: "l" } }))).not.toContain("are checked by");
 });
 
@@ -189,7 +189,7 @@ test("Setup tools: a plugin's tool says which plugin it comes from and what that
 		{ tool: "gone_tool", label: "gone_tool", line: "No plugin in bots.yaml gives it, so it is not offered", on: true, can: true, missing: true, warnings: [], notes: [], confirm: false },
 	);
 	await p.draw();
-	expect(pageText(p.row("moon_phase"))).toMatch(/Moon\s+On\s+Says the moon's phase on a date\s+moon_phase\s*From the plugin moon · says it only reads/);
+	expect(pageText(p.row("moon_phase"))).toMatch(/Moon\s+On\s+Says the moon's phase on a date\s+moon_phase\s*From the plugin moon · says it changes nothing outside the house/);
 	expect(pageText(p.row("undeclared_tool"))).toMatch(/From the plugin undeclared · acts outside the house · brings in outside text/);
 	expect(pageText(p.row("gone_tool"))).toMatch(/gone_tool\s+On\s+No plugin in bots.yaml gives it, so it is not offered\s+gone_tool\s*$/);
 	expect(pageText(p.section())).not.toMatch(/From the plugin gone/);

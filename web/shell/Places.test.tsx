@@ -22,7 +22,7 @@ const words = (el: Element | null) => {
 	while (walker.nextNode()) parts.push(walker.currentNode.nodeValue ?? "");
 	return parts.join(" ").replace(/\s+/g, " ").trim();
 };
-const heads = (s: Page) => [...s.root.querySelectorAll("h3")].map(words);
+const heads = (s: Page) => [...s.root.querySelectorAll(".group-head > h3")].map(words);
 const dismissIds = (s: Page) => [...s.root.querySelectorAll("button[data-dismiss]")].map((b) => b.id);
 const homeRow = (s: Page) => [...s.root.querySelectorAll('.rail a[href="#/"]')].find((a) => words(a).startsWith("Home"))!;
 const homeCount = (s: Page) => { const n = homeRow(s).querySelector(".n"); return n ? words(n) : null; };
@@ -37,53 +37,57 @@ async function home() {
 }
 
 describe("the Home place counts the notices Home lists", () => {
-	test("the sidebar's Home row counts the notices only, as many as the Notices group lists, and says so to a screen reader", async () => {
+	test("the sidebar's Home row counts what needs the owner, has a dot while only notices wait, and says both to a screen reader", async () => {
 		const s = await home();
 		s.S.messages = [notice("d1"), notice("d2"), msg("m1"), msg("m2"), msg("m3"), failedNote("F1"), notice("build-B1", { about: "ops" })];
-		s.S.approvals = [{ id: "a1", kind: "mcp", persona: "ops", server: "gh", tool: "create", asked: "x", asked_at: "2026-11-21T10:00:00" }];
+		s.S.approvals = [{ id: "a1", kind: "mcp", persona: "ops", server: "gh", tool: "create", args: { t: 1 }, args_text: "{}", origin: { from: "alex", hop: 0, quote: "q" }, details: null, unknown: null, hash: "h1", asked: "x", asked_at: "2026-11-21T10:00:00" }];
 		await s.draw();
-		expect(homeRow(s).getAttribute("aria-label")).toBe("Home, 2 notices");
-		expect(homeRow(s).getAttribute("title")).toBe("Home, 2 notices");
+		expect(homeRow(s).getAttribute("aria-label")).toBe("Home, 1 needs you, 2 notices");
+		expect(homeRow(s).getAttribute("title")).toBe("Home, 1 needs you, 2 notices");
+		expect(document.title, "the tab says the same number").toBe("(1) Bots");
 		expect(s.root.querySelector("#dismiss-d1")!.parentElement!.className).toBe("head");
-		expect(homeCount(s)).toBe("2");
+		expect(homeCount(s)).toBe("1");
 		expect(heads(s).filter((h) => h.startsWith("Notices"))).toEqual(["Notices 2"]);
 		expect(s.root.querySelector(".rail nav > a"), "the first place, after the selection pill").toBe(homeRow(s));
 		s.S.messages = [notice("d1")];
+		s.S.approvals = [];
 		await s.draw();
 		expect(homeRow(s).getAttribute("aria-label")).toBe("Home, 1 notice");
+		expect(homeCount(s), "a dot, no number").toBe("");
+		expect(document.title).toBe("Bots");
 		s.S.messages = [msg("m1"), failedNote("F1")];
 		await s.draw();
 		expect(homeCount(s)).toBeNull();
 		expect(homeRow(s).hasAttribute("aria-label")).toBe(false);
 	});
 
-	test("the Home count follows a dismissal and the stream: a notice that arrives raises it, one read in another tab lowers it", async () => {
+	test("what Home says follows a dismissal and the stream: a notice that arrives adds to it, one read in another tab takes from it", async () => {
 		const s = await home();
 		const { onEvent } = await s.mod("events");
 		s.S.messages = [notice("d1"), notice("d2")];
 		s.on("POST", /\/done$/, () => ({ ok: true }));
 		s.on("GET", "/api/personas", () => ({ personas: [persona()], owner: { id: "alex", name: "Alex" } }));
 		await s.draw();
-		expect(homeCount(s)).toBe("2");
+		expect(homeRow(s).getAttribute("aria-label")).toBe("Home, 2 notices");
 		await click(s.root.querySelector("#dismiss-d1"));
 		await settle();
-		expect(homeCount(s)).toBe("1");
+		expect(homeRow(s).getAttribute("aria-label")).toBe("Home, 1 notice");
 		let server = [notice("d2"), notice("d3"), notice("d4")];
 		s.on("GET", /^\/api\/messages/, () => ({ messages: server }));
 		s.on("GET", "/api/surfaces", () => ({ surfaces: [] }));
 		const refresh = async () => { await act(async () => { await new Promise((r) => setTimeout(r, 450)); }); await settle(); };
 		await act(() => { onEvent({ source: "bots", type: "message.created", persona: null, data: { id: "d3", from: "bots", to: "alex", kind: "notice" } }); });
 		await refresh();
-		expect(homeCount(s)).toBe("3");
+		expect(homeRow(s).getAttribute("aria-label")).toBe("Home, 3 notices");
 		server = [notice("d2")];
 		await act(() => { onEvent({ source: "bots", type: "messages.read", persona: null, data: { count: 2 } }); });
 		await refresh();
-		expect(homeCount(s)).toBe("1");
+		expect(homeRow(s).getAttribute("aria-label")).toBe("Home, 1 notice");
 	});
 
 	test("a thing shows once, where its action is: an approval's note is not also a message, a timed-out run with a Continue card is not also a failed run, and the model notice is not repeated under the banner", async () => {
 		const s = await home();
-		s.S.approvals = [{ id: "about_X1", kind: "about", persona: "ops", line: "Alex lives in Berlin", reason: "he said so", asked_at: "2026-11-21T10:00:00" }, limitCard("R1")];
+		s.S.approvals = [{ id: "about_X1", kind: "about", persona: "ops", line: "Alex lives in Berlin", reason: "he said so", origin: { from: "alex", hop: 0, quote: "q" }, asked_at: "2026-11-21T10:00:00" }, limitCard("R1")];
 		s.S.messages = [notice("about-card-about_X1", { from: "bots", about: "ops", body: "ops asks to note a line about you" }), failedNote("R1"), failedNote("R2"), msg("m1")];
 		s.S.runs = [run("R1", "timeout"), run("R2", "failed")];
 		await s.draw();
@@ -105,7 +109,7 @@ describe("the Home place counts the notices Home lists", () => {
 		expect(heads(s)).toEqual(["Notices 1"]);
 	});
 
-	test("a message from a persona since removed is a Messages row with its own Dismiss, not a notice; the sidebar's Home count equals the Notices count", async () => {
+	test("a message from a persona since removed is a Messages row with its own Dismiss, not a notice; the sidebar's Home row says as many notices as the group", async () => {
 		const s = await home();
 		s.S.messages = [notice("deploy"), failedNote("G1", "gone"), msg("x", { from: "gone" })];
 		await s.draw();
@@ -113,7 +117,7 @@ describe("the Home place counts the notices Home lists", () => {
 		const messages = s.root.querySelector("section")!;
 		expect(messages.textContent).toMatch(/Hello x/);
 		expect(messages.querySelectorAll("button#dismiss-x").length).toBe(1);
-		expect(homeCount(s)).toBe("1");
+		expect(homeRow(s).getAttribute("aria-label")).toBe("Home, 1 notice");
 	});
 });
 

@@ -108,6 +108,8 @@ export type Origin = {
 	tainted?: boolean;
 	/** On `via: "voice"`: the agent that passed the request on over MCP (plugins/mcp-server), when it was not a voice model. */
 	agent?: string;
+	/** With `agent`: it is a channel's name (Telegram), the words came in through it. */
+	channel?: true;
 	/** Who asked and what they said come from the earlier request a card's outcome carries, not from this run. */
 	inherited?: boolean;
 };
@@ -123,8 +125,8 @@ const words = (x: Message) => x.body.trim();
 const senderList = (batch: readonly Message[]) => [...new Set(batch.flatMap(authorsOf))];
 
 /** What a card's outcome message carries on of its origin, so a run two hops after an answer or a spoken request still reads it: `via` (and `by`, for a surface only); any other origin adds nothing, and its message is as it was. */
-export const viaOutcome = (o: Origin): { via?: "surface" | "voice"; by?: string; browsed?: boolean; tainted?: boolean; agent?: string } =>
-	o.via === "surface" ? { via: "surface", ...(o.by ? { by: o.by } : {}) } : o.via === "voice" ? { via: "voice", ...(o.browsed ? { browsed: true } : {}), ...(o.tainted || o.browsed ? { tainted: true } : {}), ...(o.agent ? { agent: o.agent } : {}) } : {};
+export const viaOutcome = (o: Origin): { via?: "surface" | "voice"; by?: string; browsed?: boolean; tainted?: boolean; agent?: string; channel?: true } =>
+	o.via === "surface" ? { via: "surface", ...(o.by ? { by: o.by } : {}) } : o.via === "voice" ? { via: "voice", ...(o.browsed ? { browsed: true } : {}), ...(o.tainted || o.browsed ? { tainted: true } : {}), ...(o.agent ? { agent: o.agent, ...(o.channel ? { channel: true as const } : {}) } : {}) } : {};
 
 /** What the surface's run was working on and had read, from the answer's record: only the keys that say something, since a run's state commits as strict JSON. */
 const surfaceMarks = (ui: NonNullable<Message["meta"]["ui"]>): Pick<Origin, "by" | "browsed" | "tainted"> => ({
@@ -143,7 +145,7 @@ export function runOrigin(batch: readonly Message[], triggers: readonly string[]
 	// ("Follows up your request"), and what the labels say is the persona's own, so the quote is the body that says whose words are whose.
 	if (isUiAction(m)) return { from: "bots", thread: m.meta.thread, hop: m.meta.hop, quote: originQuote(m.meta.ui!, owner), via: "surface", ...surfaceMarks(m.meta.ui!) };
 	// A spoken request: from bots too, a voice model's transcript of speech that may be misheard. It carries the run it came from on what that run read, as a surface does.
-	if (isVoice(m)) return { from: "bots", thread: m.meta.thread, hop: m.meta.hop, quote: voiceQuote(m.meta.voice!, owner), via: "voice", ...(m.meta.voice!.browsed ? { browsed: true } : {}), ...(m.meta.voice!.tainted || m.meta.voice!.browsed ? { tainted: true } : {}), ...(m.meta.voice!.agent ? { agent: m.meta.voice!.agent } : {}) };
+	if (isVoice(m)) return { from: "bots", thread: m.meta.thread, hop: m.meta.hop, quote: voiceQuote(m.meta.voice!, owner), via: "voice", ...(m.meta.voice!.browsed ? { browsed: true } : {}), ...(m.meta.voice!.tainted || m.meta.voice!.browsed ? { tainted: true } : {}), ...(m.meta.voice!.agent ? { agent: m.meta.voice!.agent, ...(m.meta.voice!.channel ? { channel: true as const } : {}) } : {}) };
 	// A script card's outcome ran nothing, so it carries no output; it must not hide an MCP result in the same batch.
 	const outcome = batch.findLast((x) => x.meta.kind === "mcp-result" && x.meta.from === "bots" && x.meta.origin && !x.meta.origin.card.startsWith("script_") && !x.meta.origin.card.startsWith("browser_"))?.meta.origin;
 	// A script's output may repeat what a persona wrote in work/, so a card never lets it pass as the house's own words.
@@ -154,7 +156,7 @@ export function runOrigin(batch: readonly Message[], triggers: readonly string[]
 	// A card's outcome carries on the request it answered, so a follow-up call still names who asked.
 	// No `thread` key when the request had none (a schedule, Run now): a run's state commits as strict JSON, and an undefined there jams the dispatch.
 	// A spoken request stays one down the chain of cards: the owner still waits for the answer in its thread.
-	if (m.meta.origin) return { from: m.meta.origin.from, ...(m.meta.origin.thread ? { thread: m.meta.origin.thread } : {}), hop: m.meta.hop, quote: m.meta.origin.quote, ...after, inherited: true, ...(m.meta.origin.via === "voice" ? { via: "voice" as const, ...(m.meta.origin.browsed ? { browsed: true } : {}), ...(m.meta.origin.tainted ? { tainted: true } : {}), ...(m.meta.origin.agent ? { agent: m.meta.origin.agent } : {}) } : {}) };
+	if (m.meta.origin) return { from: m.meta.origin.from, ...(m.meta.origin.thread ? { thread: m.meta.origin.thread } : {}), hop: m.meta.hop, quote: m.meta.origin.quote, ...after, inherited: true, ...(m.meta.origin.via === "voice" ? { via: "voice" as const, ...(m.meta.origin.browsed ? { browsed: true } : {}), ...(m.meta.origin.tainted ? { tainted: true } : {}), ...(m.meta.origin.agent ? { agent: m.meta.origin.agent, ...(m.meta.origin.channel ? { channel: true as const } : {}) } : {}) } : {}) };
 	const base = { from: authorsOf(m)[0] ?? m.meta.from, thread: m.meta.thread, hop: m.meta.hop, ...after };
 	const senders = senderList(batch);
 	if (senders.length > 1) {

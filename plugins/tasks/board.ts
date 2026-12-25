@@ -38,6 +38,8 @@ export const TASK_STATES = ["todo", "ready", "running", "blocked", "review", "do
 export type TaskState = (typeof TASK_STATES)[number];
 /** Runs that may end without completing before the task blocks and the owner is told. */
 export const MAX_ATTEMPTS = 3;
+/** Runs in a row the model's server failed that cost a task no attempt; with the holds between them (src/model-health.ts) that is most of a day. */
+export const MAX_STALLS = 20;
 /** Rounds of `changes` before a task blocks: two personas could otherwise bounce it for as long as the rate allows. */
 export const MAX_REVIEWS = 5;
 export const MAX_TITLE = 120;
@@ -66,6 +68,8 @@ export type Task = {
 	attempts: number;
 	/** Runs since the last fresh chance (a dispatch, reset by the owner's answer or a round of `changes`): capped at MAX_ATTEMPTS. */
 	tries: number;
+	/** Runs in a row that the model's server or the network failed; absent for none. */
+	stalls?: number;
 	comments: Comment[];
 	result: string | null;
 	created: string;
@@ -419,6 +423,7 @@ export class TaskBoard {
 		if (lostDep) t.depends_on = t.depends_on.filter((d) => { const dep = this.read(d); return !!dep && dep.state !== "cancelled"; });
 		t.state = lostDep && !t.depends_on.every((d) => this.read(d)?.state === "done") ? "todo" : "ready";
 		t.tries = 0;
+		delete t.stalls;
 		if (byAlex) t.reviews = 0;
 		delete t.block;
 		delete t.question;
@@ -583,6 +588,7 @@ export class TaskBoard {
 			t.result = String(result);
 			delete t.message;
 			t.tries = 0;
+			delete t.stalls;
 			if (t.reviewer) {
 				t.state = "review";
 				if (t.reviewer !== this.host.owner.id) this.sendReview(t);
@@ -674,6 +680,7 @@ export class TaskBoard {
 			t.depends_on = depends_on;
 			t.state = "todo";
 			t.tries = 0;
+			delete t.stalls;
 			delete t.message;
 		});
 	}
@@ -805,6 +812,7 @@ export class TaskBoard {
 		t.depends_on = t.depends_on.filter((d) => { const dep = this.read(d); return !!dep && dep.state !== "cancelled"; });
 		t.state = t.depends_on.every((d) => this.read(d)?.state === "done") ? "ready" : "todo";
 		t.tries = 0;
+		delete t.stalls;
 		delete t.finished;
 		delete t.approved;
 		delete t.block;
@@ -848,14 +856,20 @@ export class TaskBoard {
 	 * A run ended holding the task's current message and the task did not move on: the assignee neither completed nor
 	 * blocked it, or the reviewer gave no verdict. Called before the run's `reported` commit, so a finalizer that runs
 	 * again finds the state already moved (the message is no longer current). Stop is the owner's: nothing retries past it.
+	 * A run the model's server or the network failed (`failure` infra) costs no try: bots waits for the model and the task goes again, up to
+	 * MAX_STALLS times in a row.
 	 */
-	runEnded(messages: readonly string[], status: string): void {
+	runEnded(messages: readonly string[], status: string, failure?: string): void {
 		for (const m of messages) {
 			const hit = DISPATCH.exec(m);
 			if (!hit) continue;
 			const t = this.read(hit[1]);
 			if (!t || t.message !== m) continue;
 			delete t.unseen;
+			if (failure === "infra" && (t.stalls ?? 0) < MAX_STALLS) {
+				t.stalls = (t.stalls ?? 0) + 1;
+				t.tries = Math.max(0, t.tries - 1);
+			} else if (failure !== "infra") delete t.stalls;
 			if (t.state === "running") {
 				delete t.message;
 				if (status === "stopped") this.setBlocked(t, "stopped", undefined, undefined);

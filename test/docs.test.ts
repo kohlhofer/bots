@@ -192,3 +192,25 @@ test("a tool's signature in the docs or a guide line names only parameters the t
 		}
 	assert.deepEqual(wrong, []);
 });
+
+test("the models the setup docs name are the newest of their line in the catalog bots ships", async () => {
+	const { catalogModels } = await import("../src/catalog.ts");
+	// The line a model is of: its id without the version, so gpt-5 and gpt-6.2 are one and claude-sonnet-5-5 is not claude-opus-5.
+	const line = (id: string) => id.replace(/\d+([.-]\d+)*/, "#").replace(/^gpt-#$/, "gpt-#-sol");
+	const version = (id: string) => (/\d+([.-]\d+)*/.exec(id)?.[0] ?? "0").split(/[.-]/).map(Number).filter((n) => n < 1000);
+	const newer = (a: number[], b: number[]) => (a[0] - b[0] || (a[1] ?? 0) - (b[1] ?? 0)) > 0;
+	const found: string[] = [];
+	for (const f of ["getting-started.md", "agent-setup.md", "model.md"]) {
+		const text = fs.readFileSync(path.join(import.meta.dirname, "..", "docs", f), "utf8");
+		const named = [...text.matchAll(/--kind (chatgpt|anthropic) --id (\S+)/g), ...text.matchAll(/kind: (chatgpt|anthropic)\b[^\n]*\n\s+id: (\S+)/g)].map((m) => [m[1], m[2]]);
+		for (const m of text.matchAll(/`([\w.-]+)` is a good start/g)) named.push([m[1].startsWith("claude") ? "anthropic" : "chatgpt", m[1]]);
+		assert.ok(named.length >= 2, `${f} names a model of each`);
+		for (const [kind, id] of named) {
+			const all = catalogModels(kind === "anthropic" ? "anthropic" : "openai").map((m) => m.id);
+			if (!all.includes(id)) found.push(`${f}: ${id} is not in the catalog`);
+			const better = all.find((o) => line(o) === line(id) && newer(version(o), version(id)));
+			if (better) found.push(`${f}: ${id}, but the catalog has ${better}`);
+		}
+	}
+	assert.deepEqual(found, []);
+});

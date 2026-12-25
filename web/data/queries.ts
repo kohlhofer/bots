@@ -3,7 +3,7 @@
 // it when it changes, whatever changed it: its load, an event that marked it stale (soon() in server.ts refetches only queries a component on
 // screen reads), an optimistic Dismiss, a message just sent. Nothing is loaded for a page by the controller, and nothing redraws the page whole.
 import { useQueries, useQuery, type QueryKey } from "@tanstack/react-query";
-import type { Button, PluginView } from "../../src/block.ts";
+import type { Button, PluginView, Reply } from "../../src/block.ts";
 import { QK, queryClient } from "./cache.ts";
 import { api } from "../lib/net.ts";
 import { today } from "../lib/time.ts";
@@ -155,9 +155,9 @@ export function usePluginViews(pages: readonly ViewAt[], persona: string | null 
 	return qs.map((q) => ({ view: (q.data ?? null) as PluginView, error: q.error ? (q.error as Error).message : "", ready: q.data !== undefined }));
 }
 /** A view's Button pressed: the plugin's action, then its views read again. Answers the line it gave, or throws its sentence. */
-export async function runAction(plugin: string, b: Button, persona: string | null = null, path: readonly string[] = []): Promise<string | void> {
+export async function runAction(plugin: string, b: Button | Reply, persona: string | null = null, path: readonly string[] = [], text?: string): Promise<string | void> {
 	try {
-		const d = await api("/api/plugins/" + enc(plugin) + "/actions/" + enc(b.action), { method: "POST", body: JSON.stringify({ args: b.args ?? {}, persona, path }) });
+		const d = await api("/api/plugins/" + enc(plugin) + "/actions/" + enc(b.action), { method: "POST", body: JSON.stringify({ args: b.args ?? {}, persona, path, ...(text === undefined ? {} : { text }) }) });
 		if (!d.ok) throw new Error(d.error || "That did not work.");
 		return d.notice || undefined;
 	} finally {

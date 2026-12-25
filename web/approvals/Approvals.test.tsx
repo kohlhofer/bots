@@ -291,6 +291,25 @@ describe("cards Admin brings", () => {
 		expect(sent[3].body).toEqual({ decision: "once", hash: "h1" });
 	});
 
+	test("an app card whose sign-in is with another site asks by name first: no adds nothing and leaves the card, yes sends the provider", async () => {
+		const p = await page();
+		const row = await rowOf(p, { kind: "app", id: "app_01J00000000000000000000001", from: "admin", from_name: "Admin", name: "shop", url: "https://mcp.shop.example/mcp", description: "", give: [], why: "w", hash: "h1", asked_at: "2026-11-24T10:00:00+01:00" });
+		p.s.on("GET", "/api/connections", () => ({ connections: [], version: "v1", local: true, writable: true, invalid: {} }));
+		p.s.on("POST", "/api/connections/mcp", (c: Any) => (c?.body?.confirm_provider ? { connection: "shop", version: "v2", kind: "oauth", next: "ready" } : { status: 409, json: { needs_confirm: true, error: "x", found: { crossing: { server: "mcp.shop.example", provider: "auth.other.example" } } } }));
+		p.s.on("POST", "/api/approvals/app_01J00000000000000000000001", () => ({ ok: true }));
+		const asked: string[] = [];
+		let yes = false;
+		vi.stubGlobal("confirm", (t: string) => (asked.push(t), yes));
+		await press(button(row, "Add it"));
+		for (let i = 0; i < 10; i++) await settle();
+		expect(asked[0]).toContain("mcp.shop.example will get access to your auth.other.example account.");
+		expect(posts(p.s).map((c: Any) => c.path)).toEqual(["/api/connections/mcp"]);
+		yes = true;
+		await press(button(row, "Add it"));
+		for (let i = 0; i < 20 && posts(p.s).length < 4; i++) await settle();
+		expect(posts(p.s).map((c: Any) => c.body.confirm_provider)).toEqual([undefined, undefined, "auth.other.example", undefined]);
+	});
+
 	test("a settings card shows each change from and to, the warnings and why; Stage it posts the card to the Settings route, never the approvals one", async () => {
 		const p = await page();
 		const card = { kind: "settings", id: "set_01J00000000000000000000000", from: "admin", from_name: "Admin", run: "", lines: [{ key: "concurrency", label: "Runs at once", from: 1, to: 2 }, { key: "voice.id", label: "Voice: Voice model", from: null, to: "rt-1" }], warnings: ["Voice would talk to voice.example.com. Stage it only if you know that server."], why: "Alex asked for two runs at once.", hash: "h1", asked_at: "2026-12-01T10:00:00+01:00" };
@@ -575,7 +594,7 @@ describe("persona proposals", () => {
 	test("Approve sends the hash of what is shown, Reject a reason; cancelling the reason sends nothing", async () => {
 		const p = await page();
 		const row = await rowOf(p, proposal());
-		expect(words(row)).toMatch(/admin wants to change ops’s persona/);
+		expect(words(row)).toMatch(/admin wants to change ops’s setup/);
 		expect(row.querySelector(".reason strong")?.textContent, "the reason is Markdown, as it was").toBe("why");
 		p.s.on("POST", /^\/api\/approvals\//, () => ({ ok: true }));
 		p.s.on("GET", "/api/approvals", () => ({ approvals: [proposal()] })); // still listed after the answer, to press the other

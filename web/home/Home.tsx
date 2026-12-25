@@ -3,8 +3,8 @@
 import { useState, type ReactNode } from "react";
 import {
 	api, ask, canReply, clock, faceOf, FAILED_PREFIX, firstLine, focusOnRender, hopLine, isFailedNotice, kindLabel, needsApproval, ownerOf,
-	passedHere, pluginSections, plural, replyTo, runLink, runOwner, runWho, S, scrollToMessage, sendTo, setPaused, soon, soonAt, unmute, spendNotes, stateOf, statusWord,
-	today, ulidDay, unreadFailures, unreadNotices, who, type Approval, type Message, type PersonaFull, type Spend, type SurfaceRow,
+	passedHere, pluginSections, plural, plainLine, plainNotice, replyTo, runLink, runOwner, runWho, S, scrollToMessage, sendTo, setPaused, soon, soonAt, unmute, spendNotes, stateOf, statusWord,
+	today, ulidDay, unreadFailures, unreadNotices, who, type Message, type PersonaFull, type Spend, type SurfaceRow,
 } from "../lib/index.ts";
 import { BotLinks } from "../shell/Navigation.tsx";
 import { Avatar } from "../shell/Avatar.tsx";
@@ -14,11 +14,17 @@ import { useViewSections } from "../plugins/View.tsx";
 import { Files } from "../ui/Files.tsx";
 import { PassButton } from "../ui/Actions.tsx";
 import { Composer } from "../chat/Composer.tsx";
-import { approvalLine } from "../approvals/Approvals.tsx";
+import type { Card } from "../approvals/Approvals.tsx";
+import { CardStacks } from "../approvals/Stacks.tsx";
+import { drawable, Surface } from "../surface/Surface.tsx";
+import type { SurfaceView } from "../surface/model.ts";
 import { Clamped } from "../ui/Markdown.tsx";
 import { render } from "../ui/rerender.ts";
 import { useHouse } from "../data/queries.ts";
 import { draft, ui, useUi } from "../state/ui.ts";
+import { DigestOffer } from "./Digest.tsx";
+import { pickBot } from "./pick.ts";
+import { proposeStarter, STARTERS, type Starter } from "./starters.ts";
 import { Time } from "../ui/Time.tsx";
 import { ImportForm } from "../setup/Share.tsx";
 
@@ -27,8 +33,13 @@ const loadError = (m: Message) => m.from === "bots" && m.id.startsWith("load-") 
 // A card's note ("<persona> asks for ... on your approval") while the card waits: its Approvals row is where it is answered.
 const ABOUT_CARD = "about-card-";
 const cardNote = (m: Message) => m.from === "bots" && m.id.startsWith(ABOUT_CARD) && S.approvals.some((a) => needsApproval(a) && a.id === m.id.slice(ABOUT_CARD.length));
+// A call's note ("<bot> asks to run ...", src/mcp-cards.ts) is never a row here: the card is, while it waits, and once it is answered the note asks nothing.
+const callNote = (m: Message) => m.from === "bots" && /^card-mcp_/.test(m.id);
 // A run that stopped at its timeout or turn cap while its Continue card waits: that card, under Approvals, is where it is dealt with.
 const continueCard = (m: Message) => S.approvals.some((a) => needsApproval(a) && a.kind === "limit" && a.run && a.run === m.id.slice(FAILED_PREFIX.length));
+
+/** What a schedule's own run sent that asks nothing (the server marks it, src/web-messages.ts). */
+const isReport = (m: Message) => !!m.routine && !!ownerOf(m) && canReply(m) && !m.surface_view && !m.agent_thread && !m.rerouted_from;
 
 /** Home lists every message about no persona (it leaves by its Dismiss) and the five newest persona messages; the rest wait in their chats. */
 export function homeUnread(unread: Message[], owner: (m: Message) => string | null) {
@@ -60,8 +71,17 @@ let order: string[] = [];
 /** The personas whose folded Failed runs are open. */
 const openFailed = new Set<string>();
 let homeTo = "";
+// What he chose himself; without it the default is worked out at every drawing, since the bots can come after the first.
+let picked = "";
+/** The composer's "Anyone": the bot is picked from what is written (pick.ts). No persona id has a star. */
+const ANYONE = "*";
+/** The bot the owner wrote to last, by the messages the page has. */
+const lastTo = () => (S.messages as Message[]).filter((m) => m.from === S.owner.id && m.to !== S.owner.id && m.to !== "admin").sort((a, b) => b.created.localeCompare(a.created))[0]?.to ?? "";
+/** Who the composer's message goes to as it is written now. */
+const goesTo = () => (homeTo === ANYONE ? pickBot(draft.home || "", S.personas as PersonaFull[], lastTo()) : homeTo);
 
 export function resetForTest() {
+	picked = "";
 	homeTo = "";
 	order = [];
 	openFailed.clear();
@@ -126,11 +146,11 @@ function DismissButton({ m, name }: { m: Message; name: string }) {
 	return <button className="btn sm" id={id} data-dismiss={m.id} aria-label={name} aria-disabled={busy ? "true" : undefined} onClick={() => void dismissMessages([m], m.id)}>{busy ? "Dismissing…" : "Dismiss"}</button>;
 }
 /** A Dismiss all over several rows: the same button wherever it is, with the number in its label for a screen reader. */
-function DismissAll({ ms, k, label }: { ms: Message[]; k: string; label: string }) {
+function DismissAll({ ms, k, label, words = "Dismiss all" }: { ms: Message[]; k: string; label: string; words?: string }) {
 	const id = buttonOf(k);
 	const busy = dismissing.has(k);
 	order.push(id);
-	return <button className="link" id={id} aria-label={label} aria-disabled={busy ? "true" : undefined} onClick={() => void dismissMessages(ms, k)}>{busy ? "Dismissing…" : "Dismiss all"}</button>;
+	return <button className="link" id={id} aria-label={label} aria-disabled={busy ? "true" : undefined} onClick={() => void dismissMessages(ms, k)}>{busy ? "Dismissing…" : words}</button>;
 }
 const ErrorLine = ({ k }: { k: string }) => (dismissErr[k] ? <div className="error-line" role="status">{dismissErr[k]}</div> : null);
 const chatHref = (id: string) => "#/p/" + encodeURIComponent(id);
@@ -150,10 +170,10 @@ function MessageRow({ m, owner }: { m: Message; owner: string | null }) {
 					<span className="name">{owner && m.from !== "bots" ? <a href={chatHref(owner)}>{who(m.from)}</a> : who(m.from)}</span>
 					{m.from === "bots" && owner ? <span>about <a href={chatHref(owner)}>{who(owner)}</a></span> : kindLabel(m) ? <span>{kindLabel(m)}</span> : null}
 					<Time at={m.created} />
-					{notice ? <DismissButton m={m} name={"Dismiss the notice: " + firstLine(m.body).slice(0, 80)} /> : null}
+					{notice ? <DismissButton m={m} name={"Dismiss the notice: " + firstLine(plainNotice(m.body)).slice(0, 80)} /> : null}
 				</div>
 				{hop ? <div className="muted">{hop}</div> : null}
-				<Clamped id={m.id} text={m.body} lines={2} />
+				<Clamped id={m.id} text={m.from === "bots" ? plainNotice(m.body) : m.body} lines={2} />
 				<Files m={m} />
 				{canReply(m) && owner ? <div className="actions"><button className="btn" onClick={() => replyTo(m)}>Reply</button><PassButton m={m} /></div> : null}
 				{notice ? <ErrorLine k={m.id} /> : null}
@@ -175,7 +195,7 @@ function FailedRow({ m }: { m: Message }) {
 			<div>
 				<div className="head"><span className="dot" /><span className="name"><a href={chatHref(failedOwner(m))}>{name}</a></span><span className="why">{why}</span><Time at={m.created} /></div>
 				{/* The run's id is in the link, not in the sentence: a clamp could cut the sentence inside its parenthesis. */}
-				<Clamped id={m.id} text={m.body.replace(/\s*\(run [0-9A-Za-z_-]+\)\s*$/, "")} lines={2} />
+				<Clamped id={m.id} text={plainNotice(m.body.replace(/\s*\(run [0-9A-Za-z_-]+\)\s*$/, ""))} lines={2} />
 				<div className="actions">
 					<DismissButton m={m} name={"Dismiss " + name + ": " + why} />
 					<a className="link" href={runLink(id, run ? run.started : ulidDay(id) || today(m.created))}>See the run</a>
@@ -247,16 +267,55 @@ function SurfaceItem({ s }: { s: SurfaceRow }) {
 	);
 }
 
-function ApprovalItem({ a }: { a: Approval }) {
+/** A question answered here: the surface itself, as its chat draws it, under who asks. One the page cannot draw is a line that opens the chat. */
+function QuestionItem({ s, m }: { s: SurfaceRow; m: Message | undefined }) {
+	const view = m?.surface_view as SurfaceView | undefined;
+	if (!m || !drawable(view, s.persona)) return <SurfaceItem s={s} />;
 	return (
-		<a className="item" href="#/approvals">
-			<Avatar id={a.persona} />
+		<div className="item asked">
+			<Avatar id={s.persona} />
 			<div>
-				<div className="head"><span className="name">{who(a.persona)}</span><span>needs your approval</span><Time at={a.asked_at} /></div>
-				<div>{approvalLine(a)}</div>
-				<div className="muted clamp c1">{a.kind === "mcp" || a.kind === "script" || a.kind === "browser" ? a.asked : a.kind === "limit" ? a.summary : a.kind === "note" ? a.line : a.kind === "save" ? (a.what === "skill" ? "skill " : "schedule ") + a.name : a.reason}</div>
+				<div className="head"><span className="name"><a href={chatHref(s.persona)} onClick={() => scrollToMessage(m.id)}>{who(s.persona)}</a></span><span>{s.kind === "form" ? "has a form for you" : "asks you"}</span><Time at={s.created} /></div>
+				<Surface view={view} persona={s.persona} created={m.created} />
+			</div>
+		</div>
+	);
+}
+
+/** What the schedules sent: a line per bot, with how many and the newest one's first words. The messages are in its chat. */
+function ReportRow({ id, ms }: { id: string; ms: Message[] }) {
+	return (
+		<a className="item" href={chatHref(id)}>
+			<Avatar id={id} />
+			<div>
+				<div className="head"><span className="name">{who(id)}</span><span>{plural(ms.length, "report")}</span><Time at={ms[0].created} /></div>
+				<div className="muted clamp c1">{plainLine(ms[0].body)}</div>
 			</div>
 		</a>
+	);
+}
+
+const MISSED_MS = 2 * 86_400_000;
+/** What did not run in the last two days and nothing made up for: a schedule caught up on late is in its chat, so it is not told of here. */
+export function missedRows(personas: PersonaFull[], now = Date.now()): { persona: string; at: string; why: string }[] {
+	return personas.flatMap((p) => (p.missed_schedules ?? []).filter((m) => !m.ran && now - Date.parse(m.at) < MISSED_MS).map((m) => ({
+		persona: p.id,
+		at: m.last,
+		why: (m.source === "review" ? "Its weekly review" : m.source === "job" ? "A script" : "A schedule") + " did not run" + (m.count > 1 ? " " + m.count + " times" : "") + ": this computer was asleep or bots was off.",
+	}))).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** Schedules that did not fire lately, and why: a run that never happened leaves nothing else to see. */
+function Skipped({ rows }: { rows: { persona: string; at: string; why: string }[] }) {
+	if (!rows.length) return null;
+	return (
+		<section className="needs-more" aria-labelledby="skipped-h">
+			<h2 id="skipped-h">Did not run</h2>
+			<div className="list">
+				{rows.slice(0, 5).map((x) => <a key={x.persona + x.at} className="item" href={chatHref(x.persona)}><Avatar id={x.persona} /><div><div className="head"><span className="name">{who(x.persona)}</span><Time at={x.at} /></div><div className="muted">{x.why}</div></div></a>)}
+			</div>
+			{rows.length > 5 ? <p className="more-unread">{"and " + (rows.length - 5) + " more"}</p> : null}
+		</section>
 	);
 }
 
@@ -324,20 +383,56 @@ function SpendNote({ spend, personas }: { spend: Spend | null; personas: Persona
 	);
 }
 
+/** The starter bots this house has none of yet: a press leaves a card that shows the whole bot, and on Home the card is right below. */
+export function StarterBots({ onHome = false }: { onHome?: boolean }) {
+	const h = useHouse();
+	const [busy, setBusy] = useState("");
+	const [said, setSaid] = useState<{ text: string; bad: boolean } | null>(null);
+	const asked = new Set((h.approvals as Card[]).filter((a) => a.import).map((a) => String(a.target)));
+	const left = STARTERS.filter((s) => !h.personas.some((p) => p.id === s.id) && !asked.has(s.id));
+	const add = async (s: Starter) => {
+		if (busy) return;
+		setBusy(s.id);
+		setSaid(null);
+		try {
+			await proposeStarter(s);
+			setSaid({ text: s.title + " waits for your approval" + (onHome ? " below" : " on Home") + ". Nothing is made until then.", bad: false });
+			soon("approvals", "status");
+		} catch (e) {
+			setSaid({ text: "Could not add it: " + (e as Error).message, bad: true });
+		} finally {
+			setBusy("");
+		}
+	};
+	if (!left.length && !said) return null;
+	return (
+		<section className="starter-bots" aria-label="Ready-made bots">
+			{left.length ? <h3>Or start with one that is ready</h3> : null}
+			<div className="starters">
+				{left.map((s) => <button key={s.id} className="starter with-face" aria-disabled={busy ? "true" : undefined} onClick={() => void add(s)}><Avatar id={s.id} size="sm" /><span className="starter-t"><b>{s.title}</b><span>{busy === s.id ? "Adding…" : s.line}</span></span></button>)}
+			</div>
+			{said ? <p className={said.bad ? "error-line" : "muted"} role="status">{said.text}</p> : null}
+		</section>
+	);
+}
+
 function FirstRun({ ids }: { ids: string[] }) {
 	// A starter writes the message into the box above and leaves the sending to the owner.
 	const start = (to: string, text: string) => {
-		homeTo = to;
+		homeTo = picked = to;
 		draft.home = text;
 		render();
 		(document.querySelector(".composer.big textarea") as HTMLElement | null)?.focus();
 	};
 	return (
+		<>
 		<div className="starters" role="group" aria-label="To start">
 			{ids.includes("admin") ? <button className="starter" onClick={() => start("admin", "I'm new here. Ask me two or three questions about what I'd like help with, then propose a bot for it.")}><b>Make my first bot</b><span>{who("admin") + " asks what you want help with and proposes one. You approve it."}</span></button> : null}
 			{ids.includes("example") ? <button className="starter" onClick={() => start("example", "Hello! What can you do?")}><b>Say hello</b><span>{"Write to " + who("example") + " and see an answer come back."}</span></button> : null}
 			<a className="starter" href="#/settings/plugins"><b>Look at the plugins</b><span>A task board, your apps and more.</span></a>
 		</div>
+		<StarterBots onHome />
+		</>
 	);
 }
 
@@ -363,16 +458,24 @@ function FirstModel() {
 /** Who Home's composer writes to: the page's own homeTo, which HomeMain sets again when the bots change, so the picker never shows a stale one. */
 function Picker({ ids }: { ids: string[] }) {
 	const [, bump] = useState(0);
-	const to = homeTo;
+	const anyone = homeTo === ANYONE;
+	// Drawn again with every key: the composer draws its picker with it (Composer.tsx).
+	const to = goesTo();
+	const written = !!(draft.home || "").trim();
 	return (
-		<label className="picker">
-			To
-			<span>{to ? <Avatar id={to} size="sm" /> : null}</span>
-			<select aria-label="Send to" value={to} onChange={(e) => { homeTo = e.target.value; bump((n) => n + 1); }}>
-				{ids.map((id) => <option key={id} value={id}>{who(id)}</option>)}
-			</select>
-			<span className="chev"><Icon name="chev" size={14} /></span>
-		</label>
+		<>
+			<label className="picker">
+				To
+				<span>{!anyone && to ? <Avatar id={to} size="sm" /> : null}</span>
+				<select aria-label="Send to" value={homeTo} onChange={(e) => { homeTo = picked = e.target.value; bump((n) => n + 1); }}>
+					{ids.length > 1 ? <option value={ANYONE}>Anyone</option> : null}
+					{ids.map((id) => <option key={id} value={id}>{who(id)}</option>)}
+				</select>
+				<span className="chev"><Icon name="chev" size={14} /></span>
+			</label>
+			{/* Always there, so a reader hears it change; the bot shown is the one the message goes to. */}
+			<span className="goes-to" role="status">{anyone && written && to ? <><Avatar id={to} size="sm" />{"Goes to " + who(to)}</> : null}</span>
+		</>
 	);
 }
 
@@ -413,10 +516,15 @@ export function HomeMain() {
 	// A house nobody has written to and no run has happened in yet, by everything the page loaded.
 	const ran = h.runs.length || (S.dayRuns && S.dayRuns.length) || (h.status && h.status.running && h.status.running.length) || personas.some((p) => (p.runs_last_hour ?? 0) > 0);
 	const firstRun = h.owner.id !== "" && !h.messages.some((m) => m.from === h.owner.id) && !ran;
-	if (!ids.includes(homeTo)) homeTo = firstRun && ids.includes("example") ? "example" : ids.includes("chief") ? "chief" : ids[0] || "";
+	if (!ids.includes(picked) && !(picked === ANYONE && ids.length > 1)) picked = "";
+	homeTo = picked || (ids.length > 1 ? ANYONE : ids[0] || "");
 
 	// A message that shows a surface is listed from the surface files (while it waits), and read in the chat. A failure notice is a Failed runs row.
-	const unread = h.messages.filter((m) => m.to === h.owner.id && (!m.done || passedHere.has(m.id)) && !m.agent_thread && !m.surface_view && !isFailedNotice(m) && !loadError(m) && !cardNote(m) && !(m.from === "bots" && !ownerOf(m)));
+	const unread = h.messages.filter((m) => m.to === h.owner.id && (!m.done || passedHere.has(m.id)) && !m.agent_thread && !m.surface_view && !isFailedNotice(m) && !loadError(m) && !cardNote(m) && !callNote(m) && !(m.from === "bots" && !ownerOf(m)) && !isReport(m));
+	// What schedules sent and asks nothing is one quiet line per bot, under Reports.
+	const reports = new Map<string, Message[]>();
+	for (const m of h.messages) if (m.to === h.owner.id && !m.done && isReport(m)) reports.set(ownerOf(m)!, [...(reports.get(ownerOf(m)!) || []), m]);
+	const reportN = [...reports.values()].reduce((n, ms) => n + ms.length, 0);
 	const split = homeUnread(unread, ownerOf);
 	const restN = Object.values(split.rest).reduce((a, b) => a + b, 0);
 	const notices = unreadNotices();
@@ -429,10 +537,13 @@ export function HomeMain() {
 		...personas.filter((p) => p.schedule_errors && p.schedule_errors.length).map((p) => <FixRow key={"s" + p.id} id={p.id} name={who(p.id)} what="a schedule is not firing" text={p.schedule_errors!.join("; ")} />),
 	];
 	const muted = personas.filter((p) => p.muted);
-	// One more kind of thing that waits on the owner is one more entry here, where it should show.
+	const byMessage = new Map(h.messages.map((m) => [m.id, m]));
+	// What needs the owner is answered here; what is only worth knowing comes after it, and is not in the count (needsYou).
 	const groups: Group[] = [
-		{ key: "approvals", label: "Approvals", n: approvals.length, note: null, rows: approvals.map((a) => <ApprovalItem key={a.id} a={a} />) },
-		{ key: "questions", label: "Questions", n: h.surfaces.length, note: "They close when you answer, or after 7 days.", rows: h.surfaces.map((s) => <SurfaceItem key={s.id} s={s} />) },
+		{ key: "approvals", label: "Approvals", n: approvals.length, note: null, rows: <CardStacks cards={approvals as Card[]} /> },
+		{ key: "questions", label: "Questions", n: h.surfaces.length, note: "They close when you answer, or after 7 days.", rows: h.surfaces.map((s) => <QuestionItem key={s.id} s={s} m={s.message ? byMessage.get(s.message) : undefined} />) },
+	].filter((g) => g.n > 0);
+	const known: Group[] = [
 		{ key: "fix", label: "To fix", n: fix.length, note: "Clears once it is fixed.", rows: fix },
 		{ key: "muted", label: "Muted", n: muted.length, note: "Muted after 5 failed runs in an hour. Unattended work waits until you unmute it.", rows: muted.map((p) => <MutedRow key={p.id} p={p} />) },
 		{ key: "messages", label: "Messages", n: split.shown.length + restN, note: "Read when you open the chat.", rows: <>{split.shown.map((m) => <MessageRow key={m.id} m={m} owner={ownerOf(m)} />)}{Object.keys(split.rest).length ? <MoreUnread rest={split.rest} /> : null}</> },
@@ -442,7 +553,8 @@ export function HomeMain() {
 
 	// The plugins' sections: each is drawn only when it has something waiting, so it counts against "Nothing needs you".
 	const plugged = pluginSections("home");
-	const quiet = !groups.length && !plugged.length && !viewed.n;
+	const waits = !!groups.length || !!plugged.length || !!viewed.n;
+	const quiet = !waits && !known.length && !reportN;
 	// No model yet: the step that gives one stands where the composer goes, since nothing written now would be answered.
 	const noModel = !!h.status && h.status.model === "unreachable" && h.status.model_configured === false;
 	const starting = firstRun && (ids.includes("example") || ids.includes("admin"));
@@ -455,16 +567,18 @@ export function HomeMain() {
 		<main className="home">
 			<div className="hero">
 				<h1>{greeting()}</h1>
-				{noModel ? <FirstModel /> : <><Composer id="home" placeholder="What should happen?" big picker={ids.length ? <Picker ids={ids} /> : null} onSend={async (text, files) => { await sendTo(homeTo, text, null, files); location.hash = chatHref(homeTo); }} />
+				{noModel ? <FirstModel /> : <><Composer id="home" placeholder="What should happen?" big picker={ids.length ? () => <Picker ids={ids} /> : undefined} onSend={async (text, files) => { const to = goesTo(); await sendTo(to, text, null, files); picked = ""; location.hash = chatHref(to); }} />
 				<div className="hint">Enter sends · Shift+Enter for a new line</div>
 				{starting ? <FirstRun ids={ids} /> : null}</>}
 			</div>
 			<SpendNote spend={h.spend} personas={personas} />
 			<div className="needs">
 				{h.housePaused ? <HousePaused since={h.housePaused} /> : null}
+				{/* What answering a card here came to: a card's own words, as the Approvals page says them. */}
+				{ui.note ? <p className="muted home-note" role="status">{ui.note}</p> : null}
 				{/* Always there for the focus to land on, but not said over an empty first page. */}
 				<h2 id="needs-h" tabIndex={-1} className={quiet && (noModel || starting) ? "sr-only" : undefined}>Needs you</h2>
-				{groups.length || plugged.length || viewed.n ? (
+				{waits ? (
 					<>
 						{groups.map((g) => <GroupView key={g.key} g={g} />)}
 						<DomHost nodes={plugged} />
@@ -473,6 +587,23 @@ export function HomeMain() {
 				) : noModel || starting ? null : (
 					<div className="needs-empty"><Icon name="check" size={20} /><div><div className="lead">Nothing needs you right now.</div></div></div>
 				)}
+				{known.length ? (
+					<>
+						<h2>Worth knowing</h2>
+						{known.map((g) => <GroupView key={g.key} g={g} />)}
+					</>
+				) : null}
+				{reportN ? (
+					<section className="needs-more" aria-labelledby="reports-h">
+						<div className="group-head"><h2 id="reports-h">Reports</h2><DismissAll ms={[...reports.values()].flat()} k="reports" label={"Mark all " + reportN + " reports read"} words="Mark all read" /></div>
+						<p className="group-note">What your bots sent on schedule. Each is in its chat.</p>
+						<ErrorLine k="reports" />
+						<div className="list">{[...reports].map(([id, ms]) => <ReportRow key={id} id={id} ms={ms} />)}</div>
+						<DigestOffer n={reportN} />
+					</section>
+				) : null}
+				<Skipped rows={missedRows(personas)} />
+				{h.status?.update ? <p className="muted home-note"><a href="#/settings/system">{"bots " + h.status.update.tag.replace(/^v/, "") + " is out. Update in Settings, System"}</a></p> : null}
 				{now.length ? (
 					<>
 						<h2>Working now</h2>
@@ -501,7 +632,7 @@ export function HomeMain() {
 					</>
 				) : null}
 				{/* Out of the way at the foot, and it asks first: one press here stops the whole house. */}
-				{ids.length && !h.housePaused ? <p className="pause-all"><button className="link" onClick={askPauseAll}><Icon name="pause" size={14} />Pause every bot</button></p> : null}
+				{ids.length && !h.housePaused && !noModel ? <p className="pause-all"><button className="link" onClick={askPauseAll}><Icon name="pause" size={14} />Pause every bot</button></p> : null}
 			</div>
 		</main>
 	);
@@ -526,7 +657,7 @@ export function BotsBar() {
 function AddBot() {
 	const [open, setOpen] = useState(false);
 	if (open) return <ImportForm onClose={() => setOpen(false)} />;
-	return <p className="sub">To add a bot, <a href="#/p/admin">ask admin</a>, or <button className="inline-link" onClick={() => setOpen(true)}>import one</button>.</p>;
+	return <><p className="sub">To add a bot, <a href="#/p/admin">ask admin</a>, or <button className="inline-link" onClick={() => setOpen(true)}>import one</button>.</p><StarterBots /></>;
 }
 
 export function BotsMain() {

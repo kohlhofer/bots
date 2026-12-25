@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import { Devices, devicesFile, LINK_MS, linkOrigins, MAX_LINKS, nameProblem } from "../src/devices.ts";
+import { ownerOnly, PluginWeb } from "../src/plugin-web.ts";
 import { addSubscription, readSubscriptions } from "../src/push.ts";
 import { rig, TOKEN } from "./settings-rig.ts";
 
@@ -87,12 +88,12 @@ test("a link from Settings lets another device in with its own token; it is list
 		addSubscription(SUB(1), "tablet", new Date(), { HOME: r.home }, tablet.body.device);
 		addSubscription(SUB(2), "phone", new Date(), { HOME: r.home }, trade.body.device);
 		assert.equal((await r.call("POST", `/api/devices/${tablet.body.device}/revoke`, {}, as(phone, far))).status, 403, "not another device, from elsewhere");
-		assert.deepEqual((await r.call("POST", `/api/devices/${tablet.body.device}/revoke`, {})).body, { removed: true, self: false });
+		assert.deepEqual((await r.call("POST", `/api/devices/${tablet.body.device}/revoke`, {})).body, { removed: true, self: false, agents: 0 });
 		assert.equal((await r.call("GET", "/api/approvals", undefined, as(tablet.body.token, TAILNET))).status, 401);
 		assert.equal((await r.call("GET", "/api/approvals", undefined, as(phone, TAILNET))).status, 200);
 		assert.deepEqual(readSubscriptions({ HOME: r.home }).map((s) => s.label), ["phone"]);
 		assert.equal((await r.call("POST", `/api/devices/${tablet.body.device}/revoke`, {})).status, 404);
-		assert.deepEqual((await r.call("POST", `/api/devices/${trade.body.device}/revoke`, {}, as(phone, far))).body, { removed: true, self: true });
+		assert.deepEqual((await r.call("POST", `/api/devices/${trade.body.device}/revoke`, {}, as(phone, far))).body, { removed: true, self: true, agents: 0 });
 		assert.equal((await r.call("GET", "/api/approvals", undefined, as(phone, TAILNET))).status, 401);
 	} finally {
 		await r.close();
@@ -144,4 +145,93 @@ test("a code of bots open still answers this computer's token to this computer a
 	} finally {
 		await r.close();
 	}
+});
+
+const AGENTS = path.join(import.meta.dirname, "..", "plugins", "mcp-server");
+const LAN = { host: "192.168.1.4:7766", origin: "http://192.168.1.4:7766" };
+const LAN_YAML = "concurrency: 1\nallowed_hosts: [bots.tail.ts.net, '192.168.1.4:7766']\n";
+
+test("a lost device: its waiting links and the agents it let in go with it, others stay, and Sign out everywhere takes every agent", async () => {
+	const r = await rig({ yaml: LAN_YAML, plugins: [AGENTS] });
+	const signIn = async (name: string, by?: string) => (await r.call("POST", "/api/signin", { code: (await r.call("POST", "/api/devices/link", { name }, by ? as(by, TAILNET) : {})).body.code }, { token: false, headers: TAILNET })).body as { token: string; device: string };
+	const add = (name: string, opts: object = {}) => r.call("POST", "/api/plugins/mcp-server/clients", { name }, opts);
+	const asks = async (token: string) => (await r.call("POST", "/plugins/mcp-server/mcp", { jsonrpc: "2.0", id: 1, method: "tools/list" }, { token: false, headers: { authorization: `Bearer ${token}`, accept: "application/json, text/event-stream" } })).status;
+	try {
+		const phone = await signIn("My phone");
+		// From an address that is not the owner's own device the core refuses, however the route is spelled.
+		for (const route of ["clients", "/clients", "clients/", "%63lients"]) {
+			const no = await r.call("POST", `/api/plugins/mcp-server/${route}`, { name: "Sneaky" }, as(phone.token, LAN));
+			assert.equal(no.status, 403, route);
+			assert.match(no.body.error, /your own devices through Tailscale Serve/);
+		}
+		const mine = (await add("Mine")).body as { token: string; client: { id: string } };
+		const its = (await add("Its", as(phone.token, TAILNET))).body as { token: string };
+		assert.deepEqual([await asks(mine.token), await asks(its.token)], [200, 200]);
+		const tablet = await signIn("Tablet", phone.token);
+		const waiting = (await r.call("POST", "/api/devices/link", { name: "Later" }, as(phone.token, TAILNET))).body.code;
+		const kept = (await r.call("POST", "/api/devices/link", { name: "Kept" })).body.code;
+		const seen = (await r.call("GET", "/api/devices")).body;
+		assert.deepEqual(seen.devices.map((d: { name: string; by: unknown }) => [d.name, d.by]), [["My phone", null], ["Tablet", phone.device]]);
+		assert.deepEqual(seen.access.map((a: Record<string, unknown>) => [a.plugin, a.name, a.kind, a.by]), [["mcp-server", "Mine", "agent", null], ["mcp-server", "Its", "agent", phone.device]]);
+		assert.ok(!JSON.stringify(seen).includes("hash"));
+		assert.deepEqual((await r.call("POST", `/api/devices/${phone.device}/revoke`, {})).body, { removed: true, self: false, agents: 1 });
+		assert.deepEqual([await asks(mine.token), await asks(its.token)], [200, 401]);
+		assert.equal((await r.call("POST", "/api/signin", { code: waiting }, { token: false, headers: LAN })).status, 410, "its waiting link is gone");
+		assert.equal((await r.call("POST", "/api/signin", { code: kept }, { token: false, headers: LAN })).status, 200, "another's is not");
+		assert.equal((await r.call("GET", "/api/approvals", undefined, as(tablet.token, TAILNET))).status, 200);
+		// One alone, from the owner's own device only.
+		const extra = (await add("Extra")).body as { token: string; client: { id: string } };
+		assert.equal((await r.call("POST", `/api/devices/access/mcp-server/${extra.client.id}/revoke`, {}, as(tablet.token, LAN))).status, 403);
+		assert.equal((await r.call("POST", `/api/devices/access/mcp-server/${extra.client.id}/revoke`, {})).status, 200);
+		assert.equal((await r.call("POST", `/api/devices/access/mcp-server/${extra.client.id}/revoke`, {})).status, 404);
+		assert.equal(await asks(extra.token), 401);
+		assert.match((await r.call("POST", "/api/devices/signout", {})).body.error, /The agent you let in is shut out too and needs a new token\./);
+		assert.equal(await asks(mine.token), 200, "asking changes nothing");
+		assert.equal((await r.call("POST", "/api/devices/signout", { confirm: true })).body.agents, 1);
+		assert.equal(await asks(mine.token), 401);
+	} finally {
+		await r.close();
+	}
+});
+
+test("what a plugin that was off missed is made good at the next start; an unreadable devices file concludes nothing; what stays, stays", () => {
+	const home = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-dev-"));
+	const clock = { t: Date.parse("2026-12-20T10:00:00Z") };
+	const d = new Devices(home, { now: () => clock.t });
+	const phone = d.trade((d.link("Phone") as { code: string }).code)!.device.id;
+	let rows: { id: string; name: string; kind: string; added: string; by?: string | null; stays?: boolean }[] = [];
+	const web = new PluginWeb({ port: 1, hostAllowed: () => true, holdsToken: () => false, now: () => clock.t, log: () => {} });
+	web.start([{ name: "x", files: new Map(), pages: [], plugin: { start: () => ({ access: { list: () => rows, revoke: (id: string) => rows.length !== (rows = rows.filter((r) => r.id !== id)).length } }) } } as never], () => ({}) as never);
+	const left = () => rows.map((r) => r.id);
+	const row = (id: string, by: string | null | undefined, stays = false) => ({ id, name: id, kind: "agent", added: new Date(clock.t).toISOString(), ...(by === undefined ? {} : { by }), stays });
+	rows = [row("old", undefined), row("here", null), row("phone", phone), row("gone", "ffffffffffff"), row("desk", null, true)];
+	web.reconcile(undefined);
+	assert.equal(rows.length, 5);
+	web.reconcile(d.standing());
+	assert.deepEqual(left(), ["old", "here", "phone", "desk"]);
+	clock.t += 60_000;
+	d.revokeAll();
+	clock.t += 60_000;
+	rows.push(row("new", null));
+	assert.equal(new Devices(home).standing()?.out, "2026-12-20T10:01:00.000Z");
+	d.trade((d.link("Next") as { code: string }).code);
+	web.reconcile(new Devices(home).standing());
+	assert.deepEqual(left(), ["desk", "new"], "the time is kept when a device is let in after");
+	fs.writeFileSync(devicesFile(home), "{", { mode: 0o600 });
+	assert.equal(new Devices(home).standing(), undefined);
+	web.close();
+});
+
+test("ownerDevice: true covers every POST, a list its routes; one that cannot be read keeps the service from starting", () => {
+	assert.equal(ownerOnly({ ownerDevice: true }, "POST", "actions/x"), true);
+	assert.equal(ownerOnly({ ownerDevice: true }, "GET", "status"), false);
+	const list = { ownerDevice: ["GET poll", "POST clients/*/revoke"] };
+	assert.deepEqual([ownerOnly(list, "GET", "poll"), ownerOnly(list, "POST", "poll"), ownerOnly(list, "POST", "clients/A1/revoke"), ownerOnly(list, "POST", "clients//A1/revoke"), ownerOnly(list, "POST", "clients/revoke"), ownerOnly(list, "GET", "%")], [true, false, true, true, false, true]);
+	assert.equal(ownerOnly({}, "POST", "x"), false);
+	const logs: string[] = [];
+	const web = new PluginWeb({ port: 1, hostAllowed: () => true, holdsToken: () => false, now: Date.now, log: (l) => logs.push(l) });
+	web.start([{ name: "x", files: new Map(), pages: [], plugin: { start: () => ({ route: () => ({ body: 1 }), ownerDevice: ["clients"] }) } } as never], () => ({}) as never);
+	assert.match(logs.join("\n"), /start failed: ownerDevice: "clients" is not such as/);
+	assert.equal(web.service("x"), undefined);
+	web.close();
 });

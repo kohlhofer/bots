@@ -61,7 +61,9 @@ One tool call returns at most 50 KB or 2,000 lines to the model (Pi Durable's bo
 | `runs/builds/<id>.json`, `.log`; `builds/` | `build` and the build phases (the clone and each build's worktree) |
 | `runs/jobs/<id>.json` | the runtime: one per scheduled script's fire, with its result |
 | `runs/owner-pause.json` | the owner's Pause and Resume: the paused personas, the whole house's pause and when each ended ([Pause](runs.md#pause)) |
+| `runs/schedule-state.json` | the schedule pass: when it last looked, the schedules it knew and the fires nothing made up for ([After a Sleep](runs.md#after-a-sleep)) |
 | `runs/schedule-skipped.json` | the one-time schedule fires skipped while a persona was paused or muted, so they do not fire after ([Pause](runs.md#pause)) |
+| `runs/retried.json` | the messages that went back to an inbox after the model's server failed their run, and from which run ([Why a run failed](runs.md#why-a-run-failed)) |
 | `runs/failure-mute.json` | the failure mute: each persona's failed runs of the last hour and the muted personas ([Failure mute](runs.md#failure-mute)) |
 | `runs/goals/<persona>.json` | the runtime, on the owner's goal, end and resume and on each round and verdict |
 | `runs/tasks/<id>.json` | the task tools, the sweep and the owner's Board; never pruned |

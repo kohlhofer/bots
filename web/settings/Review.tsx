@@ -11,8 +11,8 @@ import { render } from "../ui/rerender.ts";
 type Json = any;
 
 /** The tab's line under the title. */
-export const REVIEW_LINE = "How each persona's week went, and who in the cast needs a look";
-const WEEKS_NOTE = "Written when each persona's weekly review starts. Bad runs failed or timed out; runs the host or the model broke are left out. Worse needs 5 runs in both weeks, 15 points more and 2 more runs.";
+export const REVIEW_LINE = "How each bot's week went, and who in the cast needs a look";
+const WEEKS_NOTE = "Written when each bot's weekly review starts. Bad runs failed or timed out; runs the host or the model broke are left out. Worse needs 5 runs in both weeks, 15 points more and 2 more runs.";
 
 /** A card's heading, with a word at its right. */
 const Head = ({ title, aside }: { title: string; aside?: string }) => <div className="set-card-h"><h2>{title}</h2>{aside ? <span className="sub">{aside}</span> : null}</div>;
@@ -58,7 +58,7 @@ function Cast() {
 			<p className="muted">Worked out from the last 28 days each time this page opens; nothing is saved. It says where to look, and proves nothing.</p>
 			{castError ? <div className="error-line" role="alert">{castError}</div> : null}
 			{!rows ? (castError ? null : <p className="muted">Loading.</p>)
-				: !flagged.length ? <p className="muted">{rows.length ? "Nothing flagged for " + plural(rows.length, "persona") + "." : "No personas."}</p>
+				: !flagged.length ? <p className="muted">{rows.length ? "Nothing flagged for " + plural(rows.length, "bot") + "." : "No bots."}</p>
 				: (
 					<div className="rev-wrap">
 						<table className="rev cast">
@@ -87,7 +87,7 @@ const COLUMNS = ["Persona", "Verdict", "Runs", "Bad", "Not right", "Good", "Chan
 function WeekRows({ l }: { l: Json }) {
 	const notes: ReactNode[] = [
 		...(l.repeats || []).map((r: Json, i: number) => <div key={"r" + i}>{"Keeps happening: " + plural(r.count, "run") + " over " + plural(r.weeks, "week") + " ended with "}<code>{"“" + r.signature + "”"}</code>.</div>),
-		...(l.probation || []).filter((p: Json) => p.watch).map((p: Json, i: number) => <div key={"p" + i}>{"On watch: " + p.name + " (updated " + shortDay(p.updated) + "): " + p.bad_or_wrong + " of " + p.n + " runs that read it went wrong or were Not right, against " + p.other_bad_or_wrong + " of " + p.other_n + " other runs. That compares with this persona’s other runs; it is not proof."}</div>),
+		...(l.probation || []).filter((p: Json) => p.watch).map((p: Json, i: number) => <div key={"p" + i}>{"On watch: " + p.name + " (updated " + shortDay(p.updated) + "): " + p.bad_or_wrong + " of " + p.n + " runs that read it went wrong or were Not right, against " + p.other_bad_or_wrong + " of " + p.other_n + " other runs. That compares with this bot’s other runs; it is not proof."}</div>),
 	];
 	return (
 		<>
@@ -114,7 +114,7 @@ function WeekRows({ l }: { l: Json }) {
 function Week({ w, first }: { w: Json; first: boolean }) {
 	return (
 		<Card label="Week">
-			<Head title={"Week of " + fullDate(w.at)} aside={plural(w.lines.length, "persona")} />
+			<Head title={"Week of " + fullDate(w.at)} aside={plural(w.lines.length, "bot")} />
 			{first ? <p className="muted">{WEEKS_NOTE}</p> : null}
 			<div className="rev-wrap">
 				<table className="rev">
@@ -140,7 +140,7 @@ export function ReviewCards() {
 					<Head title="Weeks" />
 					<p className="muted">{WEEKS_NOTE}</p>
 					{err}
-					{!weeks ? (reviewError ? null : <p className="muted">Loading.</p>) : <p className="muted">Nothing yet: a line is written for each persona when its weekly review starts.</p>}
+					{!weeks ? (reviewError ? null : <p className="muted">Loading.</p>) : <p className="muted">Nothing yet: a line is written for each bot when its weekly review starts.</p>}
 				</Card>
 			</>
 		);

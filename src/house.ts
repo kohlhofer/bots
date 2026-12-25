@@ -89,7 +89,7 @@ export type UiMeta = {
 };
 
 /** A spoken request: the voice session it came from, what the voice model passed on as the request, and whether a reply that session delivered came from a run that read outside text or browsed. */
-export type VoiceMeta = { session: string; asked: string; tainted?: true; browsed?: true; /** Set when an agent passed it on over MCP (plugins/mcp-server), not a voice model: the agent's name as the owner gave it. */ agent?: string };
+export type VoiceMeta = { session: string; asked: string; tainted?: true; browsed?: true; /** Set when an agent passed it on over MCP (plugins/mcp-server), not a voice model: the agent's name as the owner gave it. */ agent?: string; /** With `agent`: not an agent but a channel the owner paired (plugins/telegram), and `agent` is its name: the words came in through it, most likely the owner's, which nothing here proves. */ channel?: true };
 
 /** An agent's name as the owner gives it on the Agents page: a word or a few, letters and digits first. */
 export const AGENT_NAME = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,39}$/u;
@@ -122,7 +122,7 @@ export type Meta = {
 	/** A plugin's message for work the owner asked for: the owner's priority, outside the rate, no more trusted (limits.ts isApprovalResult). */
 	owned?: true;
 	/** On a `mcp-result` from bots: who a gated call was for and how it ended (prompt.ts mcpResultFrame). */
-	origin?: { from: string; thread?: string; quote: string; card: string; tool: string; outcome: string; /** Only when the run that asked was woken by an answer on a surface: that, and whose message the question was made on. */ via?: "surface" | "voice"; by?: string; /** On `via: "voice"`: what the voice session had read. */ browsed?: boolean; tainted?: boolean; /** On `via: "voice"`: the agent that passed the request on over MCP, when not a voice model. */ agent?: string };
+	origin?: { from: string; thread?: string; quote: string; card: string; tool: string; outcome: string; /** Only when the run that asked was woken by an answer on a surface: that, and whose message the question was made on. */ via?: "surface" | "voice"; by?: string; /** On `via: "voice"`: what the voice session had read. */ browsed?: boolean; tainted?: boolean; /** On `via: "voice"`: the agent that passed the request on over MCP, when not a voice model. */ agent?: string; /** `agent` is a channel's name (Telegram), not an agent's. */ channel?: true };
 	/** On a persona's message to the owner that shows a surface (src/surface.ts): its id. The body is the plain-text fallback older code shows. */
 	surface?: string;
 	/** On a persona's message to the owner made with bots_show (src/block.ts): the display block the page draws. The body is its plain text. */
@@ -202,7 +202,7 @@ export function parseUi(raw: unknown): UiMeta | undefined {
 /** The `voice` of a voice message, or undefined when any part is not the shape src/voice-ask.ts writes: such a message is read as a plain one from bots. */
 export function parseVoice(raw: unknown): VoiceMeta | undefined {
 	if (!isObj(raw) || !isStr(raw.session) || !TOKEN.test(raw.session) || !isStr(raw.asked)) return undefined;
-	return { session: raw.session, asked: raw.asked, ...(raw.tainted === true ? { tainted: true as const } : {}), ...(raw.browsed === true ? { browsed: true as const } : {}), ...(isStr(raw.agent) && AGENT_NAME.test(raw.agent) ? { agent: raw.agent } : {}) };
+	return { session: raw.session, asked: raw.asked, ...(raw.tainted === true ? { tainted: true as const } : {}), ...(raw.browsed === true ? { browsed: true as const } : {}), ...(isStr(raw.agent) && AGENT_NAME.test(raw.agent) ? { agent: raw.agent, ...(raw.channel === true ? { channel: true as const } : {}) } : {}) };
 }
 
 /** The headers parse reads itself: a plugin's old header is never one of these. */
@@ -271,7 +271,7 @@ export function parse(text: string, stem: string, owner: string): { meta: Meta; 
 	}
 	const o = raw.origin as Record<string, unknown> | undefined;
 	if (o && typeof o === "object" && ["from", "quote", "card", "tool", "outcome"].every((k) => typeof o[k] === "string"))
-		meta.origin = { from: String(o.from), ...(typeof o.thread === "string" ? { thread: o.thread } : {}), quote: String(o.quote), card: String(o.card), tool: String(o.tool), outcome: String(o.outcome), ...(o.via === "surface" || o.via === "voice" ? { via: o.via } : {}), ...(o.via === "surface" && typeof o.by === "string" ? { by: o.by } : {}), ...(o.via === "voice" && o.browsed === true ? { browsed: true } : {}), ...(o.via === "voice" && o.tainted === true ? { tainted: true } : {}), ...(o.via === "voice" && typeof o.agent === "string" && AGENT_NAME.test(o.agent) ? { agent: o.agent } : {}) };
+		meta.origin = { from: String(o.from), ...(typeof o.thread === "string" ? { thread: o.thread } : {}), quote: String(o.quote), card: String(o.card), tool: String(o.tool), outcome: String(o.outcome), ...(o.via === "surface" || o.via === "voice" ? { via: o.via } : {}), ...(o.via === "surface" && typeof o.by === "string" ? { by: o.by } : {}), ...(o.via === "voice" && o.browsed === true ? { browsed: true } : {}), ...(o.via === "voice" && o.tainted === true ? { tainted: true } : {}), ...(o.via === "voice" && typeof o.agent === "string" && AGENT_NAME.test(o.agent) ? { agent: o.agent, ...(o.channel === true ? { channel: true as const } : {}) } : {}) };
 	if (typeof raw.surface === "string" && SURFACE_ID.test(raw.surface)) meta.surface = raw.surface;
 	// A block that does not check is dropped: the body says the same in plain text.
 	const block = raw.block === undefined ? undefined : parseBlock(raw.block);
@@ -371,6 +371,16 @@ export class House {
 			fs.renameSync(m.path, path.join(done, path.basename(m.path)));
 		} catch (err) {
 			// Already moved by an earlier pass: what matters is that it is out of the inbox.
+			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+		}
+	}
+
+	/** A message a run took goes back to the inbox, for another run (src/retry-later.ts); one that is not in done/ stays where it is. */
+	moveBack(who: string, id: string): void {
+		const dir = this.inbox(who);
+		try {
+			fs.renameSync(path.join(dir, "done", `${id}.md`), path.join(dir, `${id}.md`));
+		} catch (err) {
 			if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
 		}
 	}

@@ -14,7 +14,7 @@ func newApprovals(before: Status?, now: Status?) -> Int {
  * or all is quiet. Nil when bots does not answer, so the Dock keeps the plain icon. Pure, so a test covers it. */
 func dockMood(_ s: Status?) -> String? {
 	guard let s else { return nil }
-	if (s.approvals ?? 0) > 0 { return "needs" }
+	if (s.needs_you ?? s.approvals ?? 0) > 0 { return "needs" }
 	if !(s.running ?? []).isEmpty { return "busy" }
 	return "quiet"
 }
@@ -56,6 +56,12 @@ final class Watch {
 		self.client = client
 	}
 
+	/** Whether what answers holds this Mac's token, for Copy diagnostics. */
+	func proof() async -> Proof? {
+		guard let token = client.place.token, !token.isEmpty else { return nil }
+		return await client.proof(token)
+	}
+
 	func start() {
 		guard timer == nil else { return }
 		UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
@@ -78,7 +84,7 @@ final class Watch {
 		// A bots that stopped answering forgets the count, so its return is not taken for new approvals.
 		last = now
 		if arrived > 0 { notify(arrived, total: now?.approvals ?? arrived) }
-		let waiting = now?.approvals ?? 0
+		let waiting = now?.needs_you ?? now?.approvals ?? 0
 		NSApp.dockTile.badgeLabel = waiting > 0 ? String(waiting) : nil
 		showMood(dockMood(now))
 		changed?()

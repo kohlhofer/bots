@@ -21,7 +21,9 @@ export type Row = { c: "Row"; children: (Stat | Tag)[] };
 export type Link = { c: "Link"; label: string; href: string };
 /** A button that runs one of the plugin's registered actions (a plugin view only), with plain arguments. */
 export type Button = { c: "Button"; label: string; action: string; args?: Record<string, string | number | boolean>; tone?: Tone };
-export type CardChild = Stat | Tag | Callout | Steps | EntityList | Table | BarChart | Row | Link | Button;
+/** A line the owner types and sends to one of the plugin's actions (a plugin view only, API 19): what was typed reaches the action as `text`. */
+export type Reply = { c: "Reply"; label: string; action: string; args?: Record<string, string | number | boolean>; placeholder?: string };
+export type CardChild = Stat | Tag | Callout | Steps | EntityList | Table | BarChart | Row | Link | Button | Reply;
 export type Card = { c: "Card"; title?: string; children: CardChild[] };
 export type Node = Card | CardChild | Step | Item | Bar;
 /** What a plugin's view answers (docs/plugins.md, Declarative pages): a Card drawn with the house's components, or null for nothing to show. */
@@ -49,15 +51,17 @@ export const CATALOG: Catalog = {
 };
 /**
  * What a plugin's view may use (API 9): the same components, a Card whose title may be left out (a section is headed by its page's label), an Item
- * that links to a place in the page and shows a persona's picture, a Link, and a Button that runs one of the plugin's registered actions. Every
+ * that links to a place in the page and shows a persona's picture, a Link, a Button that runs one of the plugin's registered actions, and a
+ * Reply (API 19), a line the owner types that goes to one. Every
  * string is still text: a link goes only to an address inside the page ("#/..."), never to a web address.
  */
 export const PLUGIN_CATALOG: Catalog = {
 	...CATALOG,
-	Card: [["title", "str?"], ["children", "list:Stat|Tag|Callout|Steps|EntityList|Table|BarChart|Row|Link|Button"]],
+	Card: [["title", "str?"], ["children", "list:Stat|Tag|Callout|Steps|EntityList|Table|BarChart|Row|Link|Button|Reply"]],
 	Item: [["title", "str"], ["meta", "str?"], ["href", "href?"], ["persona", "id?"]],
 	Link: [["label", "str"], ["href", "href"]],
 	Button: [["label", "str"], ["action", "name"], ["args", "args?"], ["tone", "tone?"]],
+	Reply: [["label", "str"], ["action", "name"], ["args", "args?"], ["placeholder", "str?"]],
 };
 const HREF = /^#\/[A-Za-z0-9._~%\/-]{0,200}$/;
 const ID = /^[a-z0-9][a-z0-9_-]{0,63}$/;
@@ -75,6 +79,8 @@ export const MAX_STRING = 200;
 /** A Callout's text says why: a little more room than a label. */
 export const MAX_CALLOUT = 300;
 export const MAX_WORDS = 2000;
+/** What the owner may type into a Reply of a plugin's view. */
+export const MAX_REPLY = 4000;
 const MAX_COLUMNS = 8;
 const MAX_ROWS = 40;
 const MAX_ITEMS = 120;

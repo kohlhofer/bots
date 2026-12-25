@@ -14,6 +14,9 @@ export const DEFAULT_LABEL = "local.bots";
 /** `service install` where nothing can supervise bots: the installer goes on, since the rest of the install is good. */
 export const NO_SUPERVISOR = 3;
 
+/** How long bots may take to answer after the agent is loaded: a first start on a slow computer reads a lot. */
+const START_MS = 60_000;
+
 export type ServiceEnv = {
 	home: string;
 	uid: number;
@@ -80,9 +83,9 @@ ${Object.entries(env).map(([k, v]) => `\t\t<key>${xml(k)}</key>\n\t\t<string>${x
 
 const quote = (s: string) => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `"${s.replace(/(["\\$`])/g, "\\$1")}"`);
 
-export function unit(program: string[], env: Record<string, string>, cwd: string): string {
+export function unit(program: string[], env: Record<string, string>, cwd: string, label = DEFAULT_LABEL): string {
 	const { HOME: _home, ...rest } = env;
-	return `# Written by \`bots service install\`. \`bots service uninstall\` removes it. Read its log with \`journalctl --user -u bots\`.
+	return `# Written by \`bots service install\`. \`bots service uninstall\` removes it. Read its log with \`journalctl --user -u ${label}\`.
 [Unit]
 Description=bots: the personas of a house in one process
 
@@ -98,9 +101,33 @@ WantedBy=default.target
 `;
 }
 
-async function waitFor(e: ServiceEnv, port: number, ms = 20_000): Promise<boolean> {
-	const end = Date.now() + ms;
-	while (Date.now() < end) {
+/** The file the login agent is kept in: a launchd plist on a Mac, a systemd user unit on Linux. */
+export const agentFile = (home: string, platform: NodeJS.Platform, label: string): string =>
+	platform === "darwin" ? path.join(home, "Library", "LaunchAgents", `${label}.plist`) : path.join(home, ".config", "systemd", "user", `${label}.service`);
+
+/**
+ * The BOTS_ settings an installed agent carries (its house, its port), read back from its own file as plist() and unit() write it. Installing
+ * again, starting and removing it are about that house, not ~/Bots, unless the shell says otherwise.
+ */
+export function agentSettings(home: string, platform: NodeJS.Platform, label: string): Record<string, string> {
+	let text: string;
+	try {
+		text = fs.readFileSync(agentFile(home, platform, label), "utf8");
+	} catch {
+		return {};
+	}
+	const out: Record<string, string> = {};
+	if (platform === "darwin") {
+		const plain = (v: string) => v.replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+		for (const m of text.matchAll(/<key>(BOTS_[A-Z_]+)<\/key>\s*<string>([^<]*)<\/string>/g)) out[m[1]] = plain(m[2]);
+	} else {
+		for (const m of text.matchAll(/^Environment=(?:"(BOTS_[A-Z_]+)=((?:\\.|[^"\\])*)"|(BOTS_[A-Z_]+)=(\S*))$/gm)) out[m[1] ?? m[3]] = m[1] ? m[2].replace(/\\(.)/g, "$1") : m[4];
+	}
+	return out;
+}
+
+async function waitFor(e: ServiceEnv, port: number, ms = START_MS): Promise<boolean> {
+	for (let i = 0; i < ms / 500; i++) {
 		if (await e.listening(port)) return true;
 		await e.sleep(500);
 	}
@@ -114,10 +141,11 @@ export async function serviceCommand(args: string[], e: ServiceEnv): Promise<num
 	if (rest.length || !["install", "uninstall", "start", "stop", "status"].includes(sub ?? "")) return e.err("usage: bots service install | uninstall | start | stop | status"), 64;
 	if (e.platform !== "darwin" && e.platform !== "linux") return e.err(`bots service knows launchd (macOS) and systemd (Linux), not ${e.platform}.`), 1;
 	const mac = e.platform === "darwin";
-	const file = mac ? path.join(e.home, "Library", "LaunchAgents", `${label}.plist`) : path.join(e.home, ".config", "systemd", "user", `${label}.service`);
+	const file = agentFile(e.home, e.platform, label);
 	const domain = `gui/${e.uid}`;
 	const loaded = async () => (mac ? (await e.run("/bin/launchctl", ["print", `${domain}/${label}`], {})).code === 0 : (await e.run("systemctl", ["--user", "is-active", "--quiet", label], {})).code === 0);
 	const port = e.port;
+	const silent = (p: number) => `The login agent is loaded, but bots has not answered on port ${p} within a minute. The last lines of its log say why: ${mac ? "~/Library/Logs/bots.log" : `journalctl --user -u ${label}`}. bots service status asks again.`;
 
 	if (sub === "status") {
 		const on = await loaded();
@@ -161,8 +189,8 @@ export async function serviceCommand(args: string[], e: ServiceEnv): Promise<num
 			const on = await e.run("systemctl", ["--user", "start", label], {});
 			if (on.code !== 0) return e.err(`systemctl could not start the unit: ${on.out.trim()}`), 1;
 		}
-		if (await waitFor(e, port)) e.out(`Started bots: it answers on http://127.0.0.1:${port}/.`);
-		else e.out(`Started bots, but it has not answered on port ${port} yet. bots service status checks again; the log says why.`);
+		if (!(await waitFor(e, port))) return e.err(silent(port)), 1;
+		e.out(`Started bots: it answers on http://127.0.0.1:${port}/.`);
 		return 0;
 	}
 
@@ -209,14 +237,14 @@ export async function serviceCommand(args: string[], e: ServiceEnv): Promise<num
 		if (boot.code !== 0) return e.err(`launchctl could not load the agent: ${boot.out.trim()}`), 1;
 		e.out(`Installed the login agent ${label}: bots runs now and whenever you log in. Its log is ${log}.`);
 	} else {
-		fs.writeFileSync(file, unit(program, env, cwd));
+		fs.writeFileSync(file, unit(program, env, cwd, label));
 		await e.run("systemctl", ["--user", "daemon-reload"], {});
 		const on = await e.run("systemctl", ["--user", wasLoaded ? "restart" : "enable", ...(wasLoaded ? [] : ["--now"]), label], {});
 		if (on.code !== 0) return e.err(`systemctl could not start the unit: ${on.out.trim()}`), 1;
 		e.out(`Installed the user unit ${label}: bots runs now and whenever you log in. Read its log with journalctl --user -u ${label}. To keep it running while you are logged out: loginctl enable-linger $USER`);
 	}
-	if (await waitFor(e, port)) e.out(`bots answers on http://127.0.0.1:${port}/. Run bots open to sign in.`);
-	else e.out(`bots has not answered on port ${port} yet. bots service status checks again; the log says why.`);
+	if (!(await waitFor(e, port))) return e.err(silent(port)), 1;
+	e.out(`bots answers on http://127.0.0.1:${port}/. Run bots open to sign in.`);
 	return 0;
 }
 
@@ -238,13 +266,18 @@ function stableNode(): string {
 	return process.execPath;
 }
 
-export function realServiceEnv(port: number): ServiceEnv {
+/** This shell's environment over the settings of the agent that is installed (agentSettings). */
+export function serviceShellEnv(env: NodeJS.ProcessEnv = process.env, platform = process.platform): NodeJS.ProcessEnv {
+	return { ...agentSettings(env.HOME ?? "/", platform, env.BOTS_SERVICE_LABEL || DEFAULT_LABEL), ...env };
+}
+
+export function realServiceEnv(port: number, env: NodeJS.ProcessEnv = process.env): ServiceEnv {
 	return {
 		port,
 		home: process.env.HOME ?? "/",
 		uid: process.getuid?.() ?? 0,
 		platform: process.platform,
-		env: process.env,
+		env,
 		run: realRun,
 		copy: copyOf(),
 		node: stableNode(),

@@ -8,7 +8,7 @@ import type { EntryRecord } from "@earendil-works/pi-durable";
 import { readFeedback } from "./feedback.ts";
 import type { House, Meta } from "./house.ts";
 import { writeAtomic } from "./fsx.ts";
-import { localShort, utcStamp } from "./own-schedule.ts";
+import { LATE_AFTER_MS, LATE_WHY, lastFire, localShort, utcStamp } from "./own-schedule.ts";
 import { parseCron } from "./persona.ts";
 import { cap, type Owner } from "./owner.ts";
 import { BROWSED_SUMMARY, longLocal, youAre } from "./prompt.ts";
@@ -41,8 +41,7 @@ export function reflectDue(expr: string, ids: string[], since: number, now: numb
 	const out: { persona: string; due: number }[] = [];
 	[...ids].sort().forEach((persona, i) => {
 		const off = i * STAGGER_MS;
-		let last: number | undefined;
-		for (let t = cron.nextRun(new Date(since - off))?.getTime(), n = 0; t !== undefined && t <= now - off && n < 1000; t = cron.nextRun(new Date(t))?.getTime(), n++) last = t;
+		const last = lastFire(cron, since - off, now - off);
 		if (last !== undefined) out.push({ persona, due: last + off });
 	});
 	return out;
@@ -81,7 +80,7 @@ export function firedRecently(house: House, persona: string, now: number): boole
 export function writeReflectFire(house: House, persona: string, due: number, now: number): Meta {
 	const id = reflectFireId(persona, due);
 	const meta: Meta = { id, from: "bots", to: persona, thread: id, hop: 0, created: new Date(now).toISOString(), kind: "reflect" };
-	house.write(meta, `Your weekly review is due (${localShort(due)}).\n`);
+	house.write(meta, `Your weekly review is due (${localShort(due)}${now - due > LATE_AFTER_MS ? `; it runs late: ${LATE_WHY}` : ""}).\n`);
 	return meta;
 }
 

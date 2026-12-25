@@ -8,7 +8,7 @@ Report a vulnerability in private. Please do not open a public issue.
 
 Use GitHub's private vulnerability reporting on this repository (Security, then Report a vulnerability). That is the only channel.
 
-Say which commit you tested, which control you got past, the steps to repeat it, and what the threat model says about it. I answer within 14 days. This is best effort, from one person.
+Say which version you tested (`bots version`), which control you got past, the steps to repeat it, and what the threat model says about it. I answer within 14 days. This is best effort, from one person.
 
 ## In scope
 

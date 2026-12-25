@@ -52,6 +52,7 @@ export async function configCommand(houseDir: string, args: string[], env: NodeJ
 						id: s.id,
 						base_url: s.baseUrl,
 						thinking: s.thinking,
+						...(s.chatThinking ? { chat_thinking: s.chatThinking } : {}),
 						context_window: s.contextWindow,
 						max_tokens: s.maxTokens,
 						images: s.images,

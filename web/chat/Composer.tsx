@@ -7,7 +7,7 @@ import { Icon } from "../shell/Icon.tsx";
 const ACCEPT = ".png,.jpg,.jpeg,.gif,.webp,.heic,.pdf,.txt,.md,.csv,.json,.mp4,.mov";
 const MAX_FILE = 20 * 1024 * 1024;
 
-export function Composer({ id, placeholder, onSend, big, picker }: { id: string; placeholder: string; onSend(text: string, paths: string[]): Promise<void>; big?: boolean; picker?: React.ReactNode }) {
+export function Composer({ id, placeholder, onSend, big, picker }: { id: string; placeholder: string; onSend(text: string, paths: string[]): Promise<void>; big?: boolean; /** Drawn again with every key, since it may say who the text goes to. */ picker?: () => React.ReactNode }) {
 	const [, bump] = useReducer((n: number) => n + 1, 0);
 	const ta = useRef<HTMLTextAreaElement>(null);
 	const input = useRef<HTMLInputElement>(null);
@@ -92,6 +92,6 @@ export function Composer({ id, placeholder, onSend, big, picker }: { id: string;
 		onDrop: (e: React.DragEvent<HTMLDivElement>) => { e.preventDefault(); e.currentTarget.classList.remove("drop"); add([...e.dataTransfer.files]); },
 	};
 	// The big one (Home): the chips over the field, and a row under it with the attach, the picker and the send.
-	if (big) return <div className="composer big" {...drop}>{chips}{field}<div className="row"><div className="left">{attach}{picker}</div>{send}</div>{file}</div>;
+	if (big) return <div className="composer big" {...drop}>{chips}{field}<div className="row"><div className="left">{attach}{picker?.()}</div>{send}</div>{file}</div>;
 	return <div>{chips}<div className="composer" {...drop}>{attach}{field}{send}{file}</div></div>;
 }

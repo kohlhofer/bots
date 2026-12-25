@@ -16,11 +16,21 @@ The tests run on a faux model provider and need no server or key. [Testing](docs
 To try a change, use a throwaway house and never your own:
 
 ```sh
-HOME=<scratch>/home BOTS_HOUSE=<scratch>/house BOTS_PORT=<free port> node src/cli.ts up
-# on macOS also set BOTS_KEYCHAIN_SERVICE=<a scratch name>, so it never touches your Keychain items (docs/connections.md)
+node src/cli.ts fixture
 ```
 
-`node src/cli.ts init <scratch>/house` makes the house. To try a model that is down, point `model.base_url` at a port nothing listens on, for example `http://127.0.0.1:54321/v1`.
+It makes a house in a temp folder with its own port, home and Keychain service, prints a sign-in link, and removes it all on Ctrl-C. Its model is down unless you give it one with `--model-url` ([A throwaway house](docs/running.md#a-throwaway-house)).
+
+## What happens to a pull request
+
+This repository is published from a private one, one commit per release, so a pull request is never merged here. When it is taken:
+
+1. The maintainer reviews it here and may ask for changes.
+2. The change is applied to the private repository, with you named as its author or co-author (`Co-authored-by`), sometimes with edits.
+3. It ships in the next release, and the changelog names you.
+4. The pull request is then closed with a note saying which release has it. Closed means taken when the note says so.
+
+Base your branch on the newest `main`. If you would rather not be named, say so in the pull request.
 
 ## Commits
 

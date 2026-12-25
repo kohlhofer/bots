@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { House } from "./house.ts";
 import { writeAtomic } from "./fsx.ts";
-import { CATCH_UP_MS } from "./own-schedule.ts";
+import { LATE_MAX_MS } from "./own-schedule.ts";
 
 /** The key the whole house's pause is kept under in `resumed`; persona ids cannot hold a `*`. */
 export const ALL = "*";
@@ -45,7 +45,7 @@ export function readPause(house: House): { pause: OwnerPause; bad?: string } {
 
 /** Writes it whole; a `resumed` stamp past the catch-up window is dropped, since nothing reads it any more. */
 export function writePause(house: House, p: OwnerPause, now: number): void {
-	const resumed = Object.fromEntries(Object.entries(p.resumed).filter(([, at]) => Date.parse(at) > now - CATCH_UP_MS));
+	const resumed = Object.fromEntries(Object.entries(p.resumed).filter(([, at]) => Date.parse(at) > now - LATE_MAX_MS));
 	fs.mkdirSync(house.runsDir(), { recursive: true });
 	writeAtomic(pauseFile(house), JSON.stringify({ ...(p.house ? { house: p.house } : {}), personas: p.personas, resumed }, null, 2) + "\n");
 }

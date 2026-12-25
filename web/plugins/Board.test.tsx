@@ -48,6 +48,23 @@ describe("the Board", () => {
 		expect(s.root.querySelector("main.plugin-page.board.wide"), "its main takes the whole column").not.toBeNull();
 	});
 
+	test("on a phone the board opens on the first lane that needs the owner; on a wide screen it stays where it is", async () => {
+		const wide = window.innerWidth;
+		const lane = vi.spyOn(HTMLElement.prototype, "offsetLeft", "get").mockImplementation(function (this: HTMLElement) { return this.dataset.state === "blocked" ? 1200 : 0; });
+		try {
+			for (const [width, left] of [[390, 1200], [1280, 0]]) {
+				vi.stubGlobal("innerWidth", width);
+				vi.stubGlobal("matchMedia", (q: string) => ({ matches: /max-width/.test(q) && width < 700, addEventListener() {}, removeEventListener() {} }));
+				const s = await boardPage({ tasks: [task("a", "ready"), task("b", "blocked", { block: "question" })], boards: [{ id: "main", name: "Main" }] });
+				await view(s, "#/board");
+				expect(s.root.querySelector(".kb")!.scrollLeft, width + " wide").toBe(left);
+			}
+		} finally {
+			lane.mockRestore();
+			vi.stubGlobal("innerWidth", wide);
+		}
+	});
+
 	test("boards are tabs; a board shows only its tasks, the choice is kept, and a task's link opens its own board", async () => {
 		const s = await boardPage({ boards: [{ id: "main", name: "Main" }, { id: "g1", name: "Garden" }], tasks: [task("a", "ready", { board: "main" }), task("b", "ready", { board: "g1" }), task("c", "blocked", { board: "g1", block: "question", question: "why?" })] });
 		await view(s, "#/board");

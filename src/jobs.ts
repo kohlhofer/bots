@@ -133,6 +133,11 @@ export class Jobs {
 		return path.join(this.house.runsDir(), "jobs", `${id}.json`);
 	}
 
+	/** Whether the fire of this claim was started here or by an earlier process. */
+	claimed(id: string): boolean {
+		return fs.existsSync(this.claimFile(id));
+	}
+
 	/**
 	 * Fires what is due in (since, now], the latest per job, by the rules of the owner's own schedules. `paused`: the owner's pause
 	 * of a persona (src/owner-pause.ts), whose fires are skipped, and when its last pause ended, which a fire is never looked for before.

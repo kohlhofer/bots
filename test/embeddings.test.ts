@@ -88,6 +88,9 @@ test("the embedder embeds what it is given in batches, keeps the vectors across 
 	const other = new Embedder({ ...s, id: "m2" }, dir, () => {}, { fetch: fakeServer(log), env: { HOME: home } });
 	assert.equal(other.status().vectors, 0, "another model's vectors are not used");
 	other.close();
+	const back = new Embedder(s, dir, () => {}, { fetch: fakeServer(log), env: { HOME: home } });
+	assert.equal(back.status().vectors, 0, "and are deleted, so a change of model does not leave them behind");
+	back.close();
 });
 
 test("a server that fails is tried again after a wait, said once in the log, and the status names the error until it answers", async () => {
@@ -102,6 +105,41 @@ test("a server that fails is tried again after a wait, said once in the log, and
 	assert.equal(e.status().error, null);
 	assert.equal(lines.filter((l) => l.startsWith("WARN")).length, 1, "a failure streak is said once");
 	assert.ok(lines.some((l) => /answers again/.test(l)));
+	e.close();
+});
+
+test("one text the server refuses holds up nothing: the batch is split, a long one goes in cut short, a hopeless one is set aside", async () => {
+	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "emb-"));
+	const lines: string[] = [];
+	const inner = fakeServer({ inputs: [], auth: [] });
+	let calls = 0;
+	const picky = (async (url: string, init?: RequestInit) => {
+		calls++;
+		const { input } = JSON.parse(String(init?.body)) as { input: string[] };
+		if (input.some((t) => t.includes("NEVER") || t.length > 1500)) return new Response("input is too large to process", { status: 500 });
+		return inner(url, init);
+	}) as typeof fetch;
+	const e = new Embedder({ ...parse({ id: "m1", base_url: "http://127.0.0.1:9003/v1" }), batch: 8 }, dir, (l) => lines.push(l), { fetch: picky, backoff: [5, 5] });
+	const texts = Array.from({ length: 40 }, (_, i) => ({ key: `k${i}`, text: i === 3 ? "NEVER this" : i === 20 ? `backup ${"disk ".repeat(500)}` : `flight ${i}` }));
+	e.sync(texts, []);
+	await until(() => e.status().queued === 0);
+	assert.equal(e.status().vectors, 39);
+	assert.equal(e.status().set_aside, 1);
+	assert.equal(e.status().error, null);
+	assert.ok(calls < 30, String(calls));
+	assert.equal((await e.search("storage", 1, () => true))[0].key, "k20", "the long one is found by its start");
+	const before = calls;
+	e.sync([texts[3]], []);
+	await new Promise((r) => setTimeout(r, 30));
+	assert.equal(calls, before, "not asked again while bots runs");
+	e.close();
+});
+
+test("a server that refuses everything is an outage: no text is set aside", async () => {
+	const e = new Embedder({ ...parse({ id: "m1", base_url: "http://127.0.0.1:9004/v1" }), batch: 4 }, fs.mkdtempSync(path.join(os.tmpdir(), "emb-")), () => {}, { fetch: (async () => new Response("no", { status: 500 })) as typeof fetch, backoff: [5, 60_000] });
+	e.sync(Array.from({ length: 10 }, (_, i) => ({ key: `k${i}`, text: `t${i}` })), []);
+	await until(() => e.status().error !== null);
+	assert.deepEqual([e.status().queued, e.status().set_aside], [10, 0]);
 	e.close();
 });
 

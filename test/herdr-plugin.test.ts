@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { pluginEnv } from "../src/plugin.ts";
-import { herdrTools, textProblem } from "../plugins/herdr/index.ts";
+import { herdrTools, targetOf, textProblem } from "../plugins/herdr/index.ts";
 import { makeHouse } from "./helpers.ts";
 
 const TERMS = [
@@ -74,4 +74,19 @@ test("a direction's text: plain lines and tabs pass; empty, long, control and hi
 	assert.match(textProblem("x".repeat(4001)) ?? "", /longer/);
 	assert.match(textProblem("a\u0003") ?? "", /control/);
 	assert.match(textProblem("a​b") ?? "", /hidden/);
+});
+
+test("a card's target is the terminal it described: another terminal at the address, another agent or another folder is not it; a change of state is", async () => {
+	let t: Record<string, unknown> = { address: "t2d", state: "live", cwd: "/w", created_ms: 1, pid: 10, labels: { where: "a / 1" }, status: { app: "claude-code", state: "idle" } };
+	const hc = async () => ({ ok: true as const, out: JSON.stringify(t) });
+	const was = await targetOf(hc, { terminal: "t2d" });
+	const now = async (over: Record<string, unknown>) => ((t = { ...t, ...over }), await targetOf(hc, { terminal: "t2d" }));
+	const base = { ...t };
+	assert.equal(await now({ status: { app: "claude-code", state: "done" }, labels: { where: "renamed / 1" } }), was);
+	for (const over of [{ created_ms: 2 }, { pid: 11 }, { cwd: "/other" }, { status: { app: "codex", state: "idle" } }, { status: null }]) {
+		t = { ...base };
+		assert.notEqual(await now(over), was, JSON.stringify(over));
+	}
+	await assert.rejects(targetOf(async () => ({ ok: false, error: "no terminal" }), { terminal: "t2d" }), /no terminal/);
+	await assert.rejects(targetOf(hc, { terminal: "box/t7" }), /not a terminal address/);
 });

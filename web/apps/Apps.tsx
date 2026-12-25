@@ -10,7 +10,7 @@ import { pageInfo, sdkModuleFor } from "../plugins/host.ts";
 import { Row } from "../ui/Card.tsx";
 import { render } from "../ui/rerender.ts";
 import { Time } from "../ui/Time.tsx";
-import { askDelete, changed, connUi, finishPasted, note, refreshTools, removeFromPlugin, saveSecret, setGrant, slotPath, startConnect } from "./actions.ts";
+import { askDelete, changed, connUi, crossingWords, finishPasted, note, refreshTools, removeFromPlugin, saveSecret, setGrant, slotPath, startConnect, type Crossing } from "./actions.ts";
 import {
 	atHome, blankForm, blankOp, buildDefinition, canConnectHere, canSignIn, connectionStatus, connections, connInfo, deleteWords, formSlots, KIND_LABEL,
 	ownedBy, ownerTab, pluginTabs, SLOT_LABEL, storeWords, suggestName, tabHref, VIA_LABEL, type AppForm, type AuthFields, type Connection, type ConnInfo, type Grant, type Op,
@@ -138,7 +138,7 @@ function AppRow({ x, info }: { x: Connection; info: ConnInfo }) {
 	const sub = (t: ReactNode, k?: string | number) => <span key={k} className="sub">{t}</span>;
 	const admin = usePersonas().personas.some((g) => g.id === "admin");
 	const heldBy = !x.held_by.length && x.grants && x.grants.length ? <span>No bot yet. <LinkBtn onClick={() => { ui.assign = true; render(); }}>Give it to one</LinkBtn>.</span>
-		: !x.held_by.length ? <span>No persona yet. {admin ? <><a className="link" href="#/p/admin">{"Ask " + who("admin")}</a> to give it to one.</> : "Ask the admin to give it to one."}</span>
+		: !x.held_by.length ? <span>No bot yet. {admin ? <><a className="link" href="#/p/admin">{"Ask " + who("admin")}</a> to give it to one.</> : "Ask the admin to give it to one."}</span>
 		: x.held_by.map((g, i) => <span key={g.persona + i}>{i ? ", " : ""}<a className="link" href={"#/p/" + encodeURIComponent(g.persona) + "/setup"}>{who(g.persona)}</a></span>);
 	const grants = x.held_by.map((g, i) => sub(who(g.persona) + " (" + VIA_LABEL[g.via] + "): " + ([g.reads.length ? "reads " + g.reads.join(", ") : "", g.writes.length ? "asks you first for " + g.writes.join(", ") : ""].filter(Boolean).join("; ") || "nothing yet"), i));
 	const last = x.last_used ? <span><Time at={x.last_used.at} />{sub(who(x.last_used.persona ?? ""))}</span> : "Never";
@@ -352,9 +352,9 @@ function AppFormView({ close }: { close(): void }) {
 
 // ---- Add an MCP server by its address: bots asks the server what it needs, then shows only that ----
 
-type Found = { kind: "none" | "token" | "oauth" | "failed"; url: string; why?: string; server?: { name?: string; title?: string } | null; provider?: string; register?: boolean; scopes: string[] };
-type McpForm = { url: string; name: string; description: string; found: Found | null; redirects: string[]; use_token: boolean; client_id: string; confidential: boolean };
-const blankMcp = (): McpForm => ({ url: "", name: "", description: "", found: null, redirects: [], use_token: false, client_id: "", confidential: false });
+type Found = { kind: "none" | "token" | "oauth" | "failed"; url: string; why?: string; server?: { name?: string; title?: string } | null; provider?: string; register?: boolean; scopes: string[]; crossing?: Crossing };
+type McpForm = { url: string; name: string; description: string; found: Found | null; redirects: string[]; use_token: boolean; client_id: string; confidential: boolean; agreed: boolean };
+const blankMcp = (): McpForm => ({ url: "", name: "", description: "", found: null, redirects: [], use_token: false, client_id: "", confidential: false, agreed: false });
 /** What the server read from a paste (never the key), what the owner is asked to fix in place, and the tools of a server just added. */
 type Pasted = { found: { name: string; url: string; description: string; header: string | null }; fix: "" | "key" | "name"; added?: { name: string; tools: number } };
 type PasteAnswer = { next?: "look"; found?: Pasted["found"]; fix?: "key" | "name"; connection?: string; tools?: number; version?: string; error?: string };
@@ -380,7 +380,7 @@ function McpFormView({ close }: { close(): void }) {
 		if (!isAddress(raw)) return pasteAdd();
 		setBusy(true);
 		setMsg("");
-		put({ found: null, url: raw });
+		put({ found: null, url: raw, agreed: false });
 		try {
 			const d = (await api("/api/connections/look", { method: "POST", body: JSON.stringify({ url: raw }) })) as { found: Found; redirects?: string[] };
 			setF((cur) => ({
@@ -456,12 +456,15 @@ function McpFormView({ close }: { close(): void }) {
 		if (value) { const bad = secretProblem(value); if (bad) { setMsg(bad); return; } }
 		const needsClient = x.kind === "oauth" && !x.register && !f.use_token;
 		if (needsClient && !f.client_id.trim()) { setMsg("Type the client id you registered with the provider, or use a token instead."); return; }
+		const over = x.kind === "oauth" && !f.use_token ? x.crossing : undefined;
+		if (over && !f.agreed) { setMsg("Tick the box about your " + over.provider + " account first, if you trust " + over.server + " with it."); return; }
 		const name = f.name.trim();
 		if (!name) { setMsg("Give it a name."); return; }
 		setBusy(true);
 		setMsg("");
 		const body: Record<string, unknown> = { name, url: x.url, description: f.description.trim(), version: connInfo()!.version };
 		if (f.use_token) body.use_token = true;
+		if (over) body.confirm_provider = over.provider;
 		if (needsClient) { body.client_id = f.client_id.trim(); if (f.confidential) body.confidential = true; }
 		let d: { version: string; error?: string; note?: string; next?: string };
 		try {
@@ -531,6 +534,9 @@ function McpFormView({ close }: { close(): void }) {
 						{x.kind === "oauth" && x.scopes.length ? <Help>{"Asks for: " + x.scopes.join(", ")}</Help> : null}
 					</Row>
 					{x.kind === "oauth" ? <Row k="Sign-in"><label className="chk"><input type="checkbox" checked={f.use_token} onChange={(e) => put({ use_token: e.target.checked })} /> Use a token or API key instead</label></Row> : null}
+					{x.kind === "oauth" && x.crossing && !f.use_token ? (
+						<Row k="Your account"><label className="chk"><input type="checkbox" checked={f.agreed} onChange={(e) => put({ agreed: e.target.checked })} /> {crossingWords(x.crossing)}</label></Row>
+					) : null}
 					{x.kind === "oauth" && !x.register && !f.use_token ? (
 						<>
 							<Row k={f.redirects.length > 1 ? "Redirect addresses" : "Redirect address"}>{f.redirects.map((u) => <span key={u} className="mono" style={{ userSelect: "all", display: "block" }}>{u}</span>)}<Help>{f.redirects.length > 1 ? "Register all of these with the provider: the first is this computer's, the others your devices' through Tailscale Serve." : "Register this with the provider."}</Help></Row>

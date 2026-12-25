@@ -6,6 +6,7 @@ import http from "node:http";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import type { McpDeps } from "../src/web-connections.ts";
 import { test } from "node:test";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { ListToolsRequestSchema } from "@modelcontextprotocol/sdk/types.js";
@@ -58,7 +59,7 @@ const codeDef = (origin: string) => ({ type: "api", base_url: origin, auth: { ki
 type Answer = { status: number; headers: http.IncomingHttpHeaders; text: string };
 
 /** A runtime over a scratch house and a real connections.json, with the stand-in for `security` and the web server on a free port. */
-async function start(initial: Record<string, unknown> = {}, opts: { personas?: Record<string, string>; mcpServers?: string[]; steps?: FauxResponseFactory[]; secrets?: SecretStore; connector?: Connector } = {}) {
+async function start(initial: Record<string, unknown> = {}, opts: { personas?: Record<string, string>; mcpServers?: string[]; steps?: FauxResponseFactory[]; secrets?: SecretStore; connector?: Connector; mcp?: McpDeps } = {}) {
 	const dir = fs.mkdtempSync(path.join(os.tmpdir(), "pibots-apps-"));
 	const file = path.join(dir, "config", "connections.json");
 	fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
@@ -71,7 +72,7 @@ async function start(initial: Record<string, unknown> = {}, opts: { personas?: R
 	const { rt, logs } = await openRuntime(house, opts.steps ?? [], { connections: { config: readConnections(file), secrets: store, file }, mcp: { config: { file: "(test)", servers, skipped: [] }, ...(opts.connector ? { connector: opts.connector } : {}) } });
 	const events: { type: string; data: unknown }[] = [];
 	rt.bus.subscribe((e) => events.push({ type: e.type, data: e.data }));
-	const web: Web = await listen({ ...rt.config, port, allowedHosts: [`bots.test:${port}`] }, TOKEN);
+	const web: Web = await listen({ ...rt.config, port, allowedHosts: [`bots.test:${port}`] }, TOKEN, opts.mcp ? { mcp: opts.mcp } : {});
 	web.attach(rt);
 	const call = (route: string, init: { method?: string; headers?: Record<string, string>; body?: string; token?: string | null } = {}) =>
 		new Promise<Answer>((resolve, reject) => {
@@ -871,6 +872,28 @@ test("Add MCP server: look reads what the server asks for and makes nothing; add
 			await s.close();
 			m.close();
 		}
+	}
+});
+
+test("Add MCP server: a sign-in with a provider on another site is 409 until its host is confirmed, and nothing is registered before", async () => {
+	let registered = 0;
+	const oauth = { resource: "https://mcp.shop.example/mcp", issuer: "https://auth.other.example/", authorize_url: "https://auth.other.example/a", token_url: "https://auth.other.example/t", registration_url: "https://auth.other.example/r", scopes: [], pkce: "s256" as const };
+	const s = await start({}, { mcp: { discover: async (url) => ({ kind: "oauth", url, oauth, register: true }), register: async () => (registered++, { client_id: "c1", token_auth: "none" }) } });
+	try {
+		const add = async (more: Record<string, unknown>) => s.call("/api/connections/mcp", { method: "POST", body: JSON.stringify({ name: "shop", url: "https://mcp.shop.example/mcp", description: "", version: await s.version(), ...more }) });
+		for (const more of [{}, { confirm_provider: "mcp.shop.example" }, { confirm_provider: true }]) {
+			const no = await add(more);
+			assert.equal(no.status, 409, no.text);
+			assert.equal(jsonOf(no).needs_confirm, true);
+			assert.equal(jsonOf(no).error, "mcp.shop.example will get access to your auth.other.example account.");
+			assert.deepEqual(jsonOf(no).found.crossing, { server: "mcp.shop.example", provider: "auth.other.example" });
+		}
+		assert.equal(registered, 0);
+		assert.equal(s.onDisk().connections.shop, undefined);
+		assert.equal((await add({ confirm_provider: "auth.other.example" })).status, 201);
+		assert.equal(registered, 1);
+	} finally {
+		await s.close();
 	}
 });
 

@@ -2,7 +2,8 @@
 // address alone. One `initialize` without credentials: an answer means no sign-in; a 401 points to the server's protected-resource metadata
 // (RFC 9728: the WWW-Authenticate `resource_metadata`, else the well-known address), which names its authorization server, whose metadata
 // (RFC 8414, else OpenID discovery) names the endpoints; with a registration endpoint the client registers itself (RFC 7591) as a public client
-// with PKCE, and the sign-in names the resource (RFC 8707). A 401 with none of that is a server that takes a token. `look` asks and changes
+// with PKCE, and the sign-in names the resource (RFC 8707). A resource that is not the server's own address and metadata that names another issuer
+// than the one asked are refused: either would have the owner sign in for one server and hand the token to another. A 401 with none of that is a server that takes a token. `look` asks and changes
 // nothing; `register` is the one step that makes something at the provider, run when the owner adds the app. Nothing here follows a redirect,
 // reads more than 256 KB of an answer or waits more than 10 seconds on one.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -103,16 +104,54 @@ export function wellKnown(u: URL, suffix: string): string[] {
 
 const strs = (v: unknown): string[] => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && !!x && !/\s/.test(x)) : []);
 
-/** The authorization server's metadata: RFC 8414, then OpenID discovery, path-aware first, and only one whose issuer is the one asked for. */
-async function serverMeta(f: Fetch, issuer: URL): Promise<Record<string, unknown> | undefined> {
+/** An address with no slash at the end, for comparing two spellings of one (`https://auth.example` and `https://auth.example/`). */
+const bare = (u: URL) => `${u.origin}${u.pathname.replace(/\/+$/, "")}${u.search}`;
+
+/** Whether a protected resource's name covers a server's URL (RFC 9728 section 3.3, RFC 8707): the same origin, and its path the URL's or one above it. */
+export function covers(resource: URL, url: URL): boolean {
+	const at = (u: URL) => `${u.pathname.replace(/\/+$/, "")}/`;
+	return resource.origin === url.origin && at(url).startsWith(at(resource));
+}
+
+/** Suffixes many owners share a name under, so two hosts there are two sites: country second levels (co.uk) and hosting services. */
+const SECOND_LEVEL = new Set(["ac", "co", "com", "edu", "gob", "gov", "gouv", "ltd", "me", "ne", "net", "nom", "or", "org", "plc", "sch"]);
+const HOSTING = ["amazonaws.com", "azurefd.net", "azurewebsites.net", "cloudfront.net", "cloudfunctions.net", "deno.dev", "deno.net", "firebaseapp.com", "fly.dev", "github.io", "gitlab.io", "herokuapp.com", "hf.space", "koyeb.app", "modal.run", "netlify.app", "ngrok.app", "ngrok.dev", "ngrok.io", "ngrok-free.app", "ngrok-free.dev", "on.aws", "ondigitalocean.app", "onrender.com", "pages.dev", "railway.app", "repl.co", "replit.app", "replit.dev", "run.app", "supabase.co", "trycloudflare.com", "ts.net", "vercel.app", "web.app", "workers.dev", "azurecontainerapps.io", "azure-api.net", "lhr.life", "loca.lt"];
+
+/** The site a host belongs to: its last two labels, three under a country's second level, and the whole host on a hosting service or for a number. */
+export function siteOf(host: string): string {
+	const h = host.toLowerCase().replace(/\.$/, "");
+	if (h.startsWith("[") || /^[\d.]+$/.test(h) || HOSTING.some((s) => h === s || h.endsWith(`.${s}`))) return h;
+	const parts = h.split(".");
+	const n = parts.length > 2 && parts.at(-1)!.length === 2 && SECOND_LEVEL.has(parts.at(-2)!) ? 3 : 2;
+	return parts.slice(-n).join(".");
+}
+
+/** The server and the provider whose account it will reach, when they are different sites: what the owner confirms by name before the app is added. */
+export function crossing(url: string, plan: Pick<OAuthPlan, "authorize_url">): { server: string; provider: string } | undefined {
+	const [server, provider] = [new URL(url), new URL(plan.authorize_url)];
+	return siteOf(server.hostname) === siteOf(provider.hostname) ? undefined : { server: server.host, provider: provider.host };
+}
+
+/**
+ * The authorization server's metadata: RFC 8414, then OpenID discovery, path-aware first, and only one whose issuer is the one asked for
+ * (RFC 8414 section 3.3; a slash at the end aside). `other` is the issuer the first refused one named, empty when it named none.
+ */
+async function serverMeta(f: Fetch, issuer: URL): Promise<{ meta?: Record<string, unknown>; other?: string }> {
+	let other: string | undefined;
 	const tries = [...wellKnown(issuer, "oauth-authorization-server"), ...wellKnown(issuer, "openid-configuration")];
 	// OpenID's own form appends the suffix to the issuer's path.
 	if (issuer.pathname.replace(/\/+$/, "")) tries.push(`${issuer.href.replace(/\/+$/, "")}/.well-known/openid-configuration`);
 	for (const t of tries) {
 		const m = await getJson(f, t);
-		if (m && typeof m.authorization_endpoint === "string" && typeof m.token_endpoint === "string") return m;
+		if (!m || typeof m.authorization_endpoint !== "string" || typeof m.token_endpoint !== "string") continue;
+		let named: URL | undefined;
+		try {
+			named = new URL(String(m.issuer));
+		} catch {}
+		if (named && bare(named) === bare(issuer)) return { meta: m };
+		other ??= named?.href ?? "";
 	}
-	return undefined;
+	return other === undefined ? {} : { other };
 }
 
 /** Asks the server at `raw` what it needs. Never throws; makes nothing anywhere. */
@@ -161,11 +200,25 @@ export async function look(raw: string, f: Fetch = fetch): Promise<Look> {
 		prm = await getJson(f, t);
 		if (prm) break;
 	}
+	// The metadata must be about this server (RFC 9728 section 3.3): one that names another would have the owner sign in there for this one.
+	if (prm && prm.resource !== undefined) {
+		const names = safeUrl(prm.resource, local);
+		if (!names || !covers(names, u)) return { kind: "failed", url, why: `The server's sign-in is for another address${names ? ` (${names.href.slice(0, 200)})` : ""}, not for this one, so bots does not use it. If that is the server you mean, use its address.` };
+	}
 	const issuers = strs(prm?.authorization_servers).map((x) => safeUrl(x, local)).filter((x): x is URL => !!x);
 	// A server from before RFC 9728 was its own authorization server (the 2025-03-26 spec).
 	const candidates = issuers.length ? issuers : [new URL(u.origin)];
-	for (const issuer of candidates) {
-		const meta = await serverMeta(f, issuer);
+	let mismatch: { asked: string; other: string } | undefined;
+	for (let i = 0; i < candidates.length; i++) {
+		const issuer = candidates[i];
+		const { meta, other } = await serverMeta(f, issuer);
+		if (other !== undefined) {
+			mismatch ??= { asked: issuer.href, other };
+			// An older server that hands out a copy of its provider's metadata: the provider itself is asked, and its own answer counts.
+			const real = !issuers.length && i === 0 ? safeUrl(other, local) : undefined;
+			if (real) candidates.push(real);
+			continue;
+		}
 		const authorize = safeUrl(meta?.authorization_endpoint, local);
 		const token = safeUrl(meta?.token_endpoint, local);
 		if (!meta || !authorize || !token) continue;
@@ -191,6 +244,7 @@ export async function look(raw: string, f: Fetch = fetch): Promise<Look> {
 			register: !!registration,
 		};
 	}
+	if (mismatch) return { kind: "failed", url, why: `The sign-in this server names (${mismatch.asked.slice(0, 200)}) says it is ${mismatch.other ? mismatch.other.slice(0, 200) : "nobody in particular"}, so bots does not use it. The server's maker has to fix that.` };
 	return { kind: "token", url, ...(ch.scheme ? { scheme: ch.scheme } : {}) };
 }
 

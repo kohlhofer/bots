@@ -1,9 +1,9 @@
 // A display block (docs/blocks.md) drawn from the house's components: what a persona's bots_show put in a message's `block` header, already
 // checked by the server. Display only: nothing in a persona's block can be pressed, and every string is text. A plugin's view (docs/plugins.md,
 // Declarative pages) is drawn by the same parts, with three of its own: an Item that links into the page with a persona's picture, a Link, and a
-// Button that runs one of the plugin's actions (`act`, given by web/plugins/View.tsx).
+// Button or a Reply that runs one of the plugin's actions (`act`, given by web/plugins/View.tsx).
 import { useState, type CSSProperties, type ReactNode } from "react";
-import type { Bar, BarChart, Block as BlockData, Button, Callout, Card, CardChild, EntityList, Row, Stat, Steps, Table, Tag, Tone } from "../../src/block.ts";
+import type { Bar, BarChart, Block as BlockData, Button, Callout, Card, CardChild, EntityList, Reply, Row, Stat, Steps, Table, Tag, Tone } from "../../src/block.ts";
 import { hue } from "../lib/index.ts";
 import { Markdown } from "../ui/Markdown.tsx";
 import { Avatar } from "../shell/Avatar.tsx";
@@ -20,8 +20,8 @@ export function Block({ block, persona }: { block: BlockData; persona: string })
 	);
 }
 
-/** What a Button does when pressed: the plugin's action, which answers a line to show or throws a sentence. */
-export type Act = (b: Button) => Promise<string | void>;
+/** What a Button does when pressed, or a Reply when sent with its text: the plugin's action, which answers a line to show or throws a sentence. */
+export type Act = (b: Button | Reply, text?: string) => Promise<string | void>;
 
 export function CardView({ card, act, label }: { card: Card; act?: Act; label?: string }) {
 	return (
@@ -57,6 +57,7 @@ function Child({ node, act }: { node: CardChild; act?: Act }): ReactNode {
 		case "BarChart": return <ChartView b={node} />;
 		case "Link": return <p className="bk-link"><a className="link" href={node.href}>{node.label}</a></p>;
 		case "Button": return act ? <ButtonView b={node} act={act} /> : null;
+		case "Reply": return act ? <ReplyView r={node} act={act} /> : null;
 	}
 }
 
@@ -80,6 +81,39 @@ function ButtonView({ b, act }: { b: Button; act: Act }) {
 		<div className="bk-act">
 			<button type="button" className={"btn" + (b.tone === "bad" ? " danger" : b.tone === "good" ? " primary" : "")} disabled={busy} aria-busy={busy || undefined} onClick={() => void press()}>{b.label}</button>
 			{said ? <span className={said.bad ? "error-line" : "muted"} role="status">{said.text}</span> : null}
+		</div>
+	);
+}
+
+/** What is typed into a Reply, by its action and arguments: the view is read again on every event, and a half-typed answer outlives that. */
+const typedReplies = new Map<string, string>();
+const replyKey = (r: Reply) => r.action + JSON.stringify(r.args ?? {});
+
+/** A plugin's reply line: Enter or its button sends what was typed to the action; a refusal keeps the text and says why. */
+function ReplyView({ r, act }: { r: Reply; act: Act }) {
+	const k = replyKey(r);
+	const [text, setText] = useState(() => typedReplies.get(k) ?? "");
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState("");
+	const type = (v: string) => { if (v) typedReplies.set(k, v); else typedReplies.delete(k); setText(v); };
+	const send = async () => {
+		if (busy || !text.trim()) return;
+		setBusy(true);
+		setError("");
+		try {
+			await act(r, text);
+			type("");
+		} catch (err) {
+			setError((err as Error).message || String(err));
+		} finally {
+			setBusy(false);
+		}
+	};
+	return (
+		<div className="bk-act bk-reply">
+			<input type="text" value={text} placeholder={r.placeholder} aria-label={r.placeholder || r.label} autoComplete="off" onChange={(e) => type(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }} />
+			<button type="button" className="btn" disabled={busy || !text.trim()} aria-busy={busy || undefined} onClick={() => void send()}>{r.label}</button>
+			{error ? <span className="error-line" role="status">{error}</span> : null}
 		</div>
 	);
 }

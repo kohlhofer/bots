@@ -174,13 +174,13 @@ test("Check now: while a key refusal is held, the verdict says why runs still wa
 		const plain = (await (await call("/api/settings/model/check", post())).json()) as Record<string, unknown>;
 		assert.equal(plain.held, undefined);
 		const priv = rt as unknown as { health: { refused?: unknown }; modelKeyNow(): string | undefined; checking?: unknown };
-		priv.health.refused = { status: 401, key: priv.modelKeyNow(), at: clock.t };
+		priv.health.refused = { code: 401, key: priv.modelKeyNow(), why: "the model's server refused the key (401): fix the key file or the account, then restart bots" };
 		priv.checking = undefined;
 		clock.t += 6_000;
 		const held = (await (await call("/api/settings/model/check", post())).json()) as Record<string, unknown>;
 		assert.equal(held.ok, true);
 		assert.match(String(held.held), /^the model's server refused the key \(401\)/);
-		priv.health.refused = { status: 401, key: "another key", at: clock.t };
+		priv.health.refused = { code: 401, key: "another key", why: "the model's server refused the key (401): fix the key file or the account, then restart bots" };
 		priv.checking = undefined;
 		clock.t += 6_000;
 		assert.equal(((await (await call("/api/settings/model/check", post())).json()) as Record<string, unknown>).held, undefined, "a key written since lifts the hold");

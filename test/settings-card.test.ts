@@ -39,7 +39,7 @@ test("bots_settings_propose makes one card with the lines from and to, warns of 
 	assert.match(results[0].text, /^Proposed as card set_[0-9A-Z]{26}\. Nothing has changed/);
 	assert.match(results[1].text, /Not proposed: bind is changed in bots\.yaml by hand/);
 	assert.match(results[2].text, /Not proposed: Runs at once must be a whole number, at least 1/);
-	assert.match(results[3].text, /Not proposed: Persona that answers must be one of the house's personas/);
+	assert.match(results[3].text, /Not proposed: Persona that answers must be one of the house's bots/);
 	assert.match(results[4].text, /Not proposed: model\.kind is not one the page changes/);
 	assert.match(results[5].text, /Not proposed: name at least one setting to change/);
 	assert.match(results[6].text, /Not proposed: say why/);

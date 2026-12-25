@@ -89,10 +89,10 @@ test("a cron run without messages", () => {
 
 test("schedule fires are named in woke-for and not counted as messages", () => {
 	const own = msg("sched-tidy-202611061200", "bots", "Your schedule tidy fired.", { kind: "schedule", schedule: "tidy" });
-	const late = msg("sched-once-202611061100", "bots", "x", { kind: "schedule", schedule: "once", note: "late: the runtime was down" });
+	const late = msg("sched-once-202611061100", "bots", "x", { kind: "schedule", schedule: "once", note: "late: the computer was asleep or bots was off" });
 	const alex = msg("cron-example-202611061200", "bots", "Alex's schedule fired.", { kind: "schedule", note: "alex cron 0 12 * * *" });
 	assert.ok(buildPrompt(input({ triggers: ["cron"], messages: [own, late, alex] })).includes(
-		"You woke for: your schedule tidy fired; your one-time schedule once fired late (the runtime was down); Alex's schedule fired.",
+		"You woke for: your schedule tidy fired; your schedule once fired late (the computer was asleep or bots was off); Alex's schedule fired.",
 	));
 	assert.ok(buildPrompt(input({ triggers: ["message"], messages: [own, msg("01A", "chief", "x")] })).includes("You woke for: 1 new message; your schedule tidy fired."));
 	assert.ok(buildPrompt(input({ triggers: ["manual"], messages: [] })).includes("You woke for: Alex started this run by hand."));

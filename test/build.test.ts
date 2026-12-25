@@ -349,6 +349,9 @@ test("what tools run on checkout is refused anywhere in the path, case folded; n
 			".GitHub/workflows/x.yml (.github/ is off limits)",
 		],
 	);
+	const others = ["Launchd/x.plist", "LAUNCHD/x.plist", "SystemD/bots.service", "\u017fystemd/bots.service", ".GITHUB/workflows/x.yml", ".hu\u017fky/pre-commit", ".cl\u200daude/settings.json"];
+	assert.equal(forbidden(others.map(e)).length, others.length, "every folder it names, whatever the case or form");
+	assert.deepEqual(sensitive(["Package.json", "Install/run.sh", "src/package.json"].map(e)), ["Package.json", "Install/run.sh"]);
 	assert.deepEqual(forbidden(["src/claude.ts", "web/claude.tsx", "test/fixtures/x.claude", "src/envrc.ts"].map(e)), []);
 });
 

@@ -2,7 +2,7 @@
 // A plugin's section is its module's DOM, placed with <Legacy>.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
-	api, chatState, clock, dayLabel, faceOf, draft, firstLine, hopLine, kindLabel, kTokens, modelWords, needsApproval,
+	api, chatState, clock, dayLabel, faceOf, draft, firstLine, hopLine, kindLabel, kTokens, modelWords, needsApproval, plainLine, plainNotice,
 	pausedByOwner, pluginSections, unmute, plural, runLink, runningRun, runsPaused, runTask, S, sendTo, setPaused, soon, stateOf, statusWord,
 	taskName, taskVerb, toBottom, who, workingOn, ago, type Message, type PersonaFull, type Run, type Session,
 } from "../lib/index.ts";
@@ -133,9 +133,25 @@ function Meter({ p }: { p: PersonaFull }) {
 	else if (s.upkeep) parts.push(<span key="u">{s.upkeep.action === "new" ? "saving before a new session" : "saving before compacting"}<span className="dots" /></span>);
 	if (s.tokens != null && s.window) {
 		const over = s.compact_at != null && s.tokens >= s.compact_at;
-		parts.push(<span key="t" className={over ? "over" : undefined} title={s.tokens.toLocaleString() + " tokens in context; compacts past " + kTokens(s.compact_at ?? 0)}>{kTokens(s.tokens) + " of " + kTokens(s.window)}</span>);
+		parts.push(<span key="t" className={over ? "over" : undefined} title={"How full the memory of this chat is: " + kTokens(s.tokens) + " of " + kTokens(s.window) + " tokens." + (s.compact_at ? " Past " + kTokens(s.compact_at) + " the older part is summed up." : "")}>{"chat memory: " + Math.min(100, Math.max(s.tokens ? 1 : 0, Math.round((s.tokens / s.window) * 100))) + "% full"}</span>);
 	}
 	return parts.length ? <div className="meter">{parts}</div> : null;
+}
+
+/** Says a message that comes in while its chat is open, politely, for who does not see it arrive: who wrote and its first line. What was there when the chat opened is not said. */
+function useSpoken(id: string, h: House): ReactNode {
+	const [said, setSaid] = useState("");
+	const heard = useRef<{ id: string; ids: Set<string> } | null>(null);
+	useEffect(() => {
+		const ms = h.messages.filter((m) => m.from === id && m.to === h.owner.id);
+		const before = heard.current && heard.current.id === id ? heard.current.ids : null;
+		if (before || h.messages.length) heard.current = { id, ids: new Set(ms.map((m) => m.id)) };
+		if (!before) return;
+		const news = ms.filter((m) => !before.has(m.id)).sort((a, b) => a.created.localeCompare(b.created));
+		if (news.length) setSaid((news.length > 1 ? plural(news.length, "message") + " from " : "") + who(id) + ": " + plainLine(news[news.length - 1].body).slice(0, 200));
+	}, [id, h.messages]);
+	useEffect(() => setSaid(""), [id]);
+	return <div className="sr-only" role="log" aria-live="polite" aria-label="New messages">{said}</div>;
 }
 
 // ---- the page ----
@@ -150,7 +166,8 @@ export function ChatMain({ id }: { id: string }) {
 	// A message that comes in while the chat is open rises into place (web/ui/motion.ts).
 	const thread = useRef<HTMLDivElement>(null);
 	useArrivals(thread, id, ".msg");
-	if (!p && !err) return <main><p className="sub">There is no persona by that name.</p></main>;
+	const spoken = useSpoken(id, h);
+	if (!p && !err) return <main><p className="sub">There is no bot by that name.</p></main>;
 	return (
 		<main className="chat">
 			{p && p.description ? <p className="desc">{p.description}</p> : null}
@@ -162,6 +179,7 @@ export function ChatMain({ id }: { id: string }) {
 			{p ? <DomHost nodes={pluginSections("chat", id)} /> : null}
 			{p ? viewed.nodes : null}
 			<Cards id={id} />
+			{spoken}
 			<div className="thread" ref={thread}>
 				<Thread id={id} />
 				{p ? <Working p={p} /> : null}
@@ -250,7 +268,7 @@ function Cards({ id }: { id: string }) {
 // ---- the thread ----
 
 /** Why the session before this one ended, as the "New session" divider says it. */
-const ENDED: Record<string, string> = { alex: "you started it", recovery: "the last one kept failing", upgrade: "sessions began", deleted: "the persona was made again", mode: "it went from fresh to continuous", browsed: "its last run used the browser", model: "it moved to a model with less room" };
+const ENDED: Record<string, string> = { alex: "you started it", recovery: "the last one kept failing", upgrade: "sessions began", deleted: "the bot was made again", mode: "it went from fresh to continuous", browsed: "its last run used the browser", model: "it moved to a model with less room" };
 
 type Item = { t: number; k: string; m?: Message; at?: string; session?: Session; prev?: Session; compaction?: Session["compactions"] extends (infer C)[] | undefined ? C : never; upkeep?: Run; goalRun?: Run };
 
@@ -260,7 +278,8 @@ export function threadItems(h: House, sessions: Session[], id: string): Item[] {
 	sessions.forEach((s, i) => {
 		// At the moment the last session ended: the owner's message that started the new one comes after it.
 		const at = i > 0 ? sessions[i - 1].ended || s.started : null;
-		if (at) items.push({ t: Date.parse(at), k: "s" + s.conv, at, session: s, prev: sessions[i - 1] });
+		// A fresh persona starts over every run anyway: that its conversation was replaced for retention says nothing to the owner.
+		if (at && sessions[i - 1].reason !== "age") items.push({ t: Date.parse(at), k: "s" + s.conv, at, session: s, prev: sessions[i - 1] });
 		for (const c of s.compactions || []) if (c.at) items.push({ t: Date.parse(c.at), k: "c" + c.entry, compaction: c });
 	});
 	for (const r of h.runs) if (r.persona === id && r.upkeep && r.status !== "running") items.push({ t: Date.parse(r.started) || 0, k: r.id, upkeep: r });
@@ -301,7 +320,7 @@ function Thread({ id }: { id: string }) {
 			continue;
 		}
 		if (m.from === "bots" && m.to === h.owner.id) {
-			out.push(<Sys key={m.id}><div>Notice · <Time at={m.created} /></div><Clamped id={m.id} text={m.body} lines={2} /></Sys>);
+			out.push(<Sys key={m.id}><div>Notice · <Time at={m.created} /></div><Clamped id={m.id} text={plainNotice(m.body)} lines={2} /></Sys>);
 			lastWho = "";
 			continue;
 		}

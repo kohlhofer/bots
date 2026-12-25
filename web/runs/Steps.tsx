@@ -24,13 +24,13 @@ export function stepText(name: string, input: unknown, done: boolean): string {
 		case "bots_schedule_set": return both("set schedule ", "setting schedule ") + (a.id || "");
 		case "bots_schedule_remove": return both("removed schedule ", "removing schedule ") + (a.id || "");
 		case "bots_spawn": return both("started a worker", "starting a worker");
-		case "bots_persona_read": return both("read ", "reading ") + (a.persona ? who(String(a.persona)) + "’s persona" : "the personas");
-		case "bots_persona_propose": return both("proposed a change to ", "proposing a change to ") + (a.persona ? who(String(a.persona)) : "a persona");
-		case "bots_persona_delete": return both("proposed deleting ", "proposing to delete ") + (a.persona ? who(String(a.persona)) : "a persona");
+		case "bots_persona_read": return both("read ", "reading ") + (a.persona ? who(String(a.persona)) + "’s setup" : "the bots");
+		case "bots_persona_propose": return both("proposed a change to ", "proposing a change to ") + (a.persona ? who(String(a.persona)) : "a bot");
+		case "bots_persona_delete": return both("proposed deleting ", "proposing to delete ") + (a.persona ? who(String(a.persona)) : "a bot");
 		case "oc": return both("browsed", "browsing") + (a.command ? ": " + a.command : " the web");
 		case "kb_search": return a.path ? both("read ", "reading ") + a.path.split("/").pop() : both("searched the notes", "searching the notes") + (a.query ? " for " + q(a.query) : "");
 		case "vox": return both("spoke", "speaking") + (a.line ? ": " + q(a.line) : "");
-		default: return both("used ", "using ") + name;
+		default: return both("used ", "using ") + name.replace(/_/g, " ");
 	}
 }
 
