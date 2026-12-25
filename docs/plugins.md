@@ -57,6 +57,24 @@ Each entry is a folder (or one `.ts`, `.js` or `.mjs` file) given as an absolute
 
 A persona holds a plugin's tool by naming it in `bots.tools`, through its Setup page or an approved Admin card. A plugin cannot grant a tool to a persona.
 
+## OpenCLI
+
+The optional `opencli` plugin reads public sites through [OpenCLI](https://github.com/jackwener/OpenCLI). Give a persona either tool or both in Setup. Neither tool signs in or uses the browser.
+
+- `opencli_feed(command, limit?)` reads a feed. Try `{"command":"hackernews top","limit":3}`. Other choices include BBC News, GitHub trending repositories and Apple Podcasts.
+- `opencli_search(command, query, limit?)` sends the query to the selected public service. Try `{"command":"wikipedia search","query":"solar sailing"}`. Use public terms only. A query takes 1 to 300 characters and cannot start with a dash or contain control characters.
+
+Both return up to five results by default. Choose a limit from 1 to 10. The tool schema lists the exact command choices. Bots treats the results as outside text, so later writes in the same run can be blocked or need approval. See [limits](known-issues.md#plugins).
+
+### Installing OpenCLI
+
+1. Copy the shipped `plugins/opencli` folder into your house's `plugins/` directory. This keeps the CLI with the house across Bots upgrades. Review the plugin and its lockfile. It runs as you.
+2. In Settings, Plugins, add `opencli` from **In your house** and apply the change. Do this before installing the CLI because the Settings page checks the folder contents and rejects a large dependency tree. The tools show as unavailable until the next step.
+3. In the house's `plugins/opencli` directory, run `npm ci --ignore-scripts` and `npm test` with Node 24. This installs the pinned CLI just for this plugin and checks its command manifest offline. Run `bots plugins` to check availability.
+4. Turn on OpenCLI search or OpenCLI feeds in each persona's Setup. Installing the plugin grants neither tool.
+
+The plugin passes a fixed command and separate arguments to Node. It creates a temporary home for each call so OpenCLI cannot pick up your personal adapters there. Review the adapters again before changing the pinned version.
+
 ## Write one
 
 A plugin outside this repo loads from anywhere because it imports nothing at runtime: Node resolves a bare name such as `@earendil-works/pi-durable` from the importing file, so a plugin folder with no `node_modules` cannot import it. The one import is a type, which Node erases. `parameters` is plain JSON Schema and a result comes from `env.text`.

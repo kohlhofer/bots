@@ -1,0 +1,11 @@
+{
+  "name": "bots-opencli",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test test.mjs"
+  },
+  "dependencies": {
+    "@jackwener/opencli": "2.1.0"
+  }
+}
